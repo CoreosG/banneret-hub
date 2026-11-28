@@ -135,9 +135,6 @@
       {
         "board": "platform",
         "channel": "platform"
-      },
-      {
-        "board": "ops"
       }
     ],
     "maxTextBytes": 16384,

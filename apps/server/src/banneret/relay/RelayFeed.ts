@@ -873,11 +873,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           );
           boardChannels = Object.fromEntries(
             list(hidden.has("chat") ? [] : fields(fields(reply.body)?.chat)?.boards, 50).flatMap(
-              (entry) => {
+              (entry): Array<[string, string | null]> => {
                 const row = fields(entry);
                 const board = text(row?.board, 128);
-                // No name: this person cannot find the channel.
-                return board ? [[board, text(row?.channel, 128) ?? null]] : [];
+                if (!board) return [];
+                // Null: the board posts to a channel this person cannot find.
+                if (row?.private === true) return [[board, null]];
+                const channel = text(row?.channel, 128);
+                return channel ? [[board, channel]] : [];
               },
             ),
           );

@@ -2674,9 +2674,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
   const hidden = (m: ChatMessage, personId: string) =>
     hiddenLine(m.id, personId) || (!!m.threadRootId && hiddenLine(m.threadRootId, personId));
-  /** A relay line about a task, or a reply under one. */
+  /** A relay line about a task, a reply under one, or a first message whose reply count includes such lines. */
   const taskContent = (m: ChatMessage) =>
-    taskLines.has(m.id) || taskLines.has(m.threadRootId ?? "");
+    taskLines.has(m.id) ||
+    (m.threadRootId
+      ? taskLines.has(m.threadRootId)
+      : [...messages.values()].some((r) => r.threadRootId === m.id && taskLines.has(r.id)));
   /** Takes out of a message the reader may get what still tells of a task they may not see. */
   const redact = (m: ChatMessage, personId: string): ChatMessage => {
     let out = m;
@@ -2701,8 +2704,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       .filter(([, ids]) => ids.size > 0)
       .map(([emoji, ids]) => ({ emoji, count: ids.size, mine: ids.has(person) })),
   });
-  // The task's one linked thread root. README, "Task threads", has the link state table.
-  const taskThreads = new Map<string, string>();
+  // The task's one linked thread, and the board whose mapping chose its channel. README, "Task threads", has the
+  // link state table.
+  const taskThreads = new Map<string, { root: string; board: string }>();
   // Hand-offs whose thread was taken from the task's link, not named by the offer.
   const takenThreads = new Set<string>();
   /**
@@ -2723,15 +2727,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
   type TaskRefusal = "not_found" | "forbidden" | "unavailable";
   /**
-   * A caller learns only the boards their role lets them see, and a channel's name only when they could find that
-   * channel: they are a member, or it is public to them. A channel not made yet reads like a private one.
+   * A caller learns only the boards their role lets them see, and a channel's name only when they can read it or
+   * the directory lists it to them. Otherwise, also for a channel not made yet, the entry only says "private".
    */
   const boardChannels = (p: Person) => {
     const boards = chatConfig!
       .boards!.filter((b) => boardAllowed(p, b.board))
       .map(({ board, channel }) => {
         const named = [...channels.values()].find((c) => !c.dmKey && c.name === channel);
-        return named && visible(named, p.id) ? { board, channel } : { board };
+        return named && (visible(named, p.id) || has(p, "channels.directoryAll"))
+          ? { board, channel }
+          : { board, channel: "", private: true };
       });
     return boards.length ? { boards } : {};
   };
@@ -2748,7 +2754,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const waitingLines = new Map<string, { event: string; text: string }[]>();
   /** The task's linked root, while the relay may write there. */
   const safeThread = (taskId: string) => {
-    const root = messages.get(taskThreads.get(taskId) ?? "");
+    const root = messages.get(taskThreads.get(taskId)?.root ?? "");
     const task = boardTasks.find((t) => t.id === taskId);
     const channel = task && taskChannel(task);
     return root && typeof channel === "object" && channel.id === root.conversationId
@@ -2913,7 +2919,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           "message" in value
             ? { ...value, message: messageView(value.message, stream.personId) }
             : value;
-        // A task line, or a reply under one, sends no alert either: the alert would carry its text.
+        // Task content sends no alert either: a task line's, or a reply's under one, would carry its text.
         const m =
           !content && value.kind === "message.created" && "message" in value
             ? value.message
@@ -3239,12 +3245,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return next;
   }
   function handoffEvent(h: Handoff, event: string, text: string) {
-    const root = messages.get(h.threadRootId ?? taskThreads.get(h.taskId) ?? "");
+    const root = messages.get(h.threadRootId ?? taskThreads.get(h.taskId)?.root ?? "");
     if (!root) return;
     // A line goes into a task's thread only for that task, with its chip, and only while the thread is safe.
     // A thread the offer named itself gets a line with no chip.
     const taskThread =
-      !h.threadRootId || takenThreads.has(h.id) || [...taskThreads.values()].includes(root.id);
+      !h.threadRootId ||
+      takenThreads.has(h.id) ||
+      [...taskThreads.values()].some((link) => link.root === root.id);
     if (taskThread && safeThread(h.taskId)?.id !== root.id) return;
     systemMessage(
       channels.get(root.conversationId)!,
@@ -4779,8 +4787,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             : undefined;
         const ask = progress ? undefined : (parseJson(body, "ChatNewAsk") as ChatNewAsk);
         const h = owned((progress ?? ask)!.asHandle).view;
-        const root = messages.get(ask?.threadRootId ?? id);
-        if (root && hidden(root, person.id)) throw new RelayError("not_found", "Unknown thread.");
+        const found = messages.get(ask?.threadRootId ?? id);
+        const root = found && !hidden(found, person.id) ? found : undefined;
         let c = channels.get(root?.conversationId ?? id);
         const target = ask?.to.kind === "agent" ? handles.get(ask.to.handle)?.view : undefined;
         const to = target
@@ -4881,6 +4889,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ).length >= 5
         )
           throw new RelayError("rate_limited", "Answer or cancel an open question first.");
+        // A thread starting with a task line is hidden whole from who may not see the task: they could not open
+        // the question, and their agent would never get it.
+        const homeTask = ask && root ? taskLines.get(root.id) : undefined;
+        if (homeTask && to && !maySee(to.id, homeTask)) {
+          if (boardPartial)
+            throw new RelayError("unavailable", "The board was not read whole. Try again later.");
+          throw new RelayError("not_found", "Choose a thread the person asked can see.", {
+            account: account(person),
+            asHandle: h.id,
+            owner: personRef(person),
+          });
+        }
         let row: ChatAsk | undefined;
         if (ask && to) {
           if (ask.receipt && ask.receipt.handle !== h.id)
@@ -5736,7 +5756,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (!channel.members.has(person.id) || channel.archived)
             throw new RelayError("forbidden", "Join an open channel to link a task.");
         }
-        const linked = root && [...taskThreads].find(([, messageId]) => messageId === id)?.[0];
+        const linked = root && [...taskThreads].find(([, link]) => link.root === id)?.[0];
         if (method === "DELETE") {
           if (linked && root) {
             taskThreads.delete(linked);
@@ -5758,17 +5778,20 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           throw new RelayError("unavailable", "The board was not read whole. Try again later.");
         if (!task || !taskAllowed(person, task))
           throw new RelayError("not_found", "Unknown board task.");
-        const channel = taskChannel(task);
-        // A remap frees a task whose old thread stays in an archived channel. The old thread stays as history, and
-        // the link moves only when the new thread is made, so a refusal below leaves it as it was.
-        const linkedRoot = messages.get(taskThreads.get(taskId) ?? "");
-        const stranded =
-          typeof channel === "object" &&
+        const link = taskThreads.get(taskId);
+        const linkedRoot = messages.get(link?.root ?? "");
+        // A remap: the channel holding the thread is no longer the one the link's own board names. The next open or
+        // link then makes a new thread. A card shown only elsewhere does not choose a new place while its old board
+        // still names a channel. The old thread stays as history, and a refusal below leaves the link as it was.
+        const mapped = chatConfig?.boards?.find((b) => b.board === link?.board)?.channel;
+        const remapped =
+          !!link &&
           !!linkedRoot &&
-          linkedRoot.conversationId !== channel.id &&
-          !!channels.get(linkedRoot.conversationId)?.archived;
-        const existing = stranded ? undefined : linkedRoot?.id;
+          channels.get(linkedRoot.conversationId)?.name !== mapped &&
+          !(mapped && task.board !== link.board);
+        const existing = remapped ? undefined : linkedRoot?.id;
         let destination = existing ? messageFor(existing) : root;
+        const channel = taskChannel(task);
         if (typeof channel === "string") throw noTaskThread(channel);
         if (existing) {
           if (destination!.conversationId !== channel.id) throw noTaskThread("not_found");
@@ -5795,7 +5818,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               taskId,
             );
           }
-          taskThreads.set(taskId, destination!.id);
+          taskThreads.set(taskId, { root: destination!.id, board: task.board });
           waitingLines.delete(taskId);
         }
         return send("ChatThreadLocation", {
@@ -6089,7 +6112,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ...(last && { lastReplyAt: last.createdAt }),
             });
           }
-          if (m.taskRef && taskThreads.get(m.taskRef) === id) taskThreads.delete(m.taskRef);
+          if (m.taskRef && taskThreads.get(m.taskRef)?.root === id) taskThreads.delete(m.taskRef);
         }
         messages.set(id, edited);
         chatChange(channelFor(m.conversationId), {

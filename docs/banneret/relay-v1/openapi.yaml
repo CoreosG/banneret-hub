@@ -1202,8 +1202,8 @@ paths:
       operationId: discussTask
       description: >-
         Relay slice CR5. Returns the task's thread, or opens one in the channel mapped to the task's board, only
-        while every reader of that channel can see the task. There is no fallback channel. After a remap, a task
-        whose old thread is in an archived channel gets a new thread in the new channel. 404 not_found when no
+        while every reader of that channel can see the task. There is no fallback channel. After the linked
+        thread's board is remapped, this makes the new thread and the old one stays as history. 404 not_found when no
         channel is mapped, a reader may not see the task, the caller's role hides it, or task threads are off
         (the relay then does not advertise task_links). 403 forbidden when the mapped channel is missing or
         archived. See README, Task threads.
@@ -5507,14 +5507,20 @@ components:
             type: object
             required:
             - board
+            - channel
             properties:
               board:
                 type: string
               channel:
                 description: >-
-                  The channel's name, only when the caller could find that channel: they are a member, or it is
-                  public to them. Otherwise absent, and a client says "a private channel".
+                  The channel's name, for a caller who can read it or sees it in the channel directory. Empty for
+                  anyone else, with `private` set.
                 type: string
+              private:
+                description: >-
+                  True when the name is hidden from the caller. A client then says "a private channel". Absent
+                  means false.
+                type: boolean
         maxTextBytes:
           type: integer
           minimum: 0
