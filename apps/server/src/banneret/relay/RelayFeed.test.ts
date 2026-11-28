@@ -207,6 +207,32 @@ describe("BanneretRelayFeed", () => {
     ),
   );
 
+  it.live("keeps a board whose channel this person cannot find, with no name", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const client = yield* subscribe;
+            yield* join(fake, relay);
+            const state = yield* client.next(
+              (event) => event.boardChannels?.platform !== undefined,
+              "board channels",
+            );
+            // `launch` is not made yet, which reads like a private channel. `general` is public.
+            expect(state.boardChannels).toEqual({ platform: null, ops: "general" });
+          }),
+        ),
+      {
+        chat: {
+          boards: [
+            { board: "platform", channel: "launch" },
+            { board: "ops", channel: "general" },
+          ],
+        },
+      },
+    ),
+  );
+
   it.live("makes no relay call while the environment has not joined, nor after Leave", () =>
     withFake((fake, relay) =>
       onFreshHub(

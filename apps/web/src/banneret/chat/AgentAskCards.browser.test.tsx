@@ -158,3 +158,27 @@ it("says in plain words that a review ended because its pull request left the bo
     .toBeVisible();
   expect(card.getByText("pr_gone").elements()).toHaveLength(0);
 });
+
+it("names an ask's task, and never prints the bare id of one it cannot name", async () => {
+  const person = { id: "leo", login: "leo" };
+  const ask = {
+    id: "task-ask",
+    kind: "question" as const,
+    from: { owner: person, handle: "ana/builder" },
+    to: { kind: "agent" as const, owner: person, handle: "leo/reviewer" },
+    onBehalfOf: person,
+    question: "Which file?",
+    taskRef: "t_unlisted",
+    choices: [],
+    depth: 1,
+    receipts: [],
+    createdAt: "2026-11-28T00:00:00Z",
+    expiresAt: "2026-11-28T04:00:00Z",
+    state: "open" as const,
+  };
+  await using card = await render(<AskCard ask={ask} />);
+  await expect.element(card.getByText("A task you can't see")).toBeVisible();
+  expect(card.getByText("t_unlisted").elements()).toHaveLength(0);
+  await using named = await render(<AskCard ask={ask} taskTitle="Upload retries" />);
+  await expect.element(named.getByText("Upload retries")).toBeVisible();
+});

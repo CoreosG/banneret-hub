@@ -665,7 +665,7 @@ export const BanneretFeedState = Schema.Struct({
   elsewhere: Schema.optional(ElsewhereOwners),
   /** The open needs-you count from the last `needs.changed`, if one arrived. */
   needsCount: Schema.NullOr(Schema.Number),
-  boardChannels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  boardChannels: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
   chatFlags: Schema.optional(Schema.Array(Schema.String)),
   chatNotice: Schema.optional(ChatNotice),
   chatRevision: Schema.optional(Schema.Number),

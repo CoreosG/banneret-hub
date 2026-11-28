@@ -170,7 +170,10 @@ function HandoffCard({
             Hand-off offer · from {h.from.login}
             {h.fromHandle && " · written by " + h.fromHandle}
           </small>
-          <h3 className="font-semibold">{task?.title ?? h.taskId}</h3>
+          <h3 className="font-semibold">
+            {task?.title ??
+              (read.kind === "done" && read.read?.notFound ? "A task you can't see" : "Task")}
+          </h3>
         </header>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
           {Object.entries({

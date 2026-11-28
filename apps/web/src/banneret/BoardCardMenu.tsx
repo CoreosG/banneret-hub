@@ -134,7 +134,9 @@ export function BoardCardMenu(props: {
             <MenuItem disabled>
               <span className="grid">
                 Open chat
-                <small className="text-muted-foreground">No channel for this board</small>
+                <small className="text-muted-foreground">
+                  {chat.private ? "A private channel" : "No channel for this board"}
+                </small>
               </span>
             </MenuItem>
           )

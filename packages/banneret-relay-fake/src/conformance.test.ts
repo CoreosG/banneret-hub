@@ -5368,17 +5368,19 @@ describe("chat contract", () => {
     },
   );
   type BoardChannel = { board: string; channel: string };
+  // The mapped channel's name. Capabilities name it only to who can find it, so the suite knows it beforehand.
+  const taskChannelName = process.env.BANNERET_RELAY_TASK_CHANNEL ?? "task-talk";
   const meOf = async (machine: Enrolled) =>
     (await call(machine, "GET", "/relay/v1/capabilities")).body as {
       me: { id: string };
-      chat?: { boards?: BoardChannel[] };
+      chat?: { boards?: { board: string; channel?: string }[] };
       sections: { kind: string; flags: string[] }[];
     };
   /** The relay's first board channel. A relay that maps none has task threads off, so the case skips. */
-  async function boardChannel(context: TestContext) {
+  async function boardChannel(context: TestContext): Promise<BoardChannel> {
     const mapping = (await meOf(await enrol())).chat?.boards?.[0];
     context.skip(!mapping, "this relay maps no board to a channel");
-    return mapping!;
+    return { board: mapping!.board, channel: taskChannelName };
   }
   // The mapped channel, made private and once per relay, so its readers are only the people a case adds.
   const taskRooms = new Map<RelayClient, { owner: Enrolled; id: string; name: string }>();
@@ -5417,24 +5419,26 @@ describe("chat contract", () => {
   const taskRepo = "example-org/example-app";
   /** A member whose role hides the tasks these cases seed: they may see another repository only. */
   const restricted = () => enrol({ role: "staff", repoKeys: ["example-org/other"] });
-  async function seedTask(board: string) {
-    const taskId = "t_" + randomText(6),
-      title = "Secret upload " + randomText(4);
+  /** Seeds that many tasks. A seed replaces the board, so a case that needs two makes both at once. */
+  async function seedTasks(board: string, count: number) {
+    const tasks = Array.from({ length: count }, () => ({
+      taskId: "t_" + randomText(6),
+      title: "Secret upload " + randomText(4),
+    }));
     await client.control("/board/seed", {
-      tasks: [
-        {
-          id: taskId,
-          title,
-          board,
-          projectKey: taskRepo,
-          comments: [],
-          assignees: [],
-          labels: [],
-        },
-      ],
+      tasks: tasks.map(({ taskId: id, title }) => ({
+        id,
+        title,
+        board,
+        projectKey: taskRepo,
+        comments: [],
+        assignees: [],
+        labels: [],
+      })),
     });
-    return { taskId, title };
+    return tasks;
   }
+  const seedTask = async (board: string) => (await seedTasks(board, 1))[0]!;
   /** Whether any message the caller can list in the conversation belongs to the task. */
   const mentionsTask = async (machine: Enrolled, conversationId: string, taskId: string) => {
     const reply = await call(
@@ -5719,6 +5723,430 @@ describe("chat contract", () => {
     expect(await lines(member, threadRootId)).toEqual(["lease_released"]);
   });
 
+  /** The caller may read what the reply holds, and nothing in it tells of these tasks. */
+  const tellsNothing = (reply: Reply, tasks: { taskId: string; title: string }[]) => {
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    const body = JSON.stringify(reply.body);
+    for (const { taskId, title } of tasks) {
+      expect(body).not.toContain(taskId);
+      expect(body).not.toContain(title);
+    }
+  };
+  type Row = {
+    id: string;
+    seq: number;
+    text: string;
+    taskRef?: string;
+    replyCount: number;
+    lastReplyAt?: string;
+    deleted: boolean;
+    author: { kind: string; id?: string };
+  };
+  /** Every root the caller can list, newest first, read in pages of the given size. */
+  const roots = async (machine: Enrolled, conversationId: string, limit = 100) => {
+    const rows: Row[] = [];
+    let cursor: string | null = null;
+    do {
+      const reply = await call(
+        machine,
+        "GET",
+        "/relay/v1/chat/conversations/" +
+          conversationId +
+          "/messages?limit=" +
+          limit +
+          (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+      );
+      expectSchema("ChatMessages", reply.body);
+      const page = reply.body as { items: Row[]; nextCursor: string | null };
+      // A hidden message takes no place in a page.
+      if (page.nextCursor) expect(page.items).toHaveLength(limit);
+      rows.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return rows;
+  };
+  /** The caller's unread count and last position are those of the roots they can list. */
+  const expectOwnCounts = async (machine: Enrolled, conversationId: string) => {
+    const rows = await roots(machine, conversationId);
+    const myId = (await meOf(machine)).me.id;
+    const listed = await call(machine, "GET", "/relay/v1/chat/conversations?limit=100");
+    let page = listed.body as {
+      items: { id: string; lastSeq: number; me: { readSeq: number; unread: number } }[];
+      nextCursor: string | null;
+    };
+    while (!page.items.some((c) => c.id === conversationId) && page.nextCursor)
+      page = (
+        await call(
+          machine,
+          "GET",
+          "/relay/v1/chat/conversations?limit=100&cursor=" + encodeURIComponent(page.nextCursor),
+        )
+      ).body as typeof page;
+    const view = page.items.find((c) => c.id === conversationId)!;
+    expect(view.lastSeq).toBe(Math.max(...rows.map((m) => m.seq)));
+    expect(view.me.unread).toBe(
+      rows.filter((m) => !m.deleted && m.seq > view.me.readSeq && m.author.id !== myId).length,
+    );
+    return view;
+  };
+  /** A role that sees no board, given to a member who saw every task. */
+  const hideEveryBoard = async (founder: Enrolled, reader: Enrolled) => {
+    const id = "blind_" + randomText(5);
+    const role = await call(founder, "PUT", "/relay/v1/roles/" + id, {
+      name: "No boards",
+      forOutside: false,
+      permissions: {
+        "channels.seePublic": true,
+        "dm.start": "anyone",
+        "agents.mention": true,
+        "scope.people": "all",
+        "scope.boards": [],
+      },
+    });
+    expectSchema("RoleDetail", role.body);
+    const reply = await call(
+      founder,
+      "PUT",
+      "/relay/v1/staff/" + (await meOf(reader)).me.id + "/role",
+      { roleId: id },
+    );
+    expect(reply.status, JSON.stringify(reply.body)).toBe(204);
+  };
+
+  it("hides task lines, titles and counts from a reader whose current role cannot see the task", async (context) => {
+    const mapping = await boardChannel(context);
+    const room = await taskRoom(mapping.channel),
+      member = await enrol(),
+      // Sees every task until the role changes below.
+      demoted = await enrol();
+    await seat(room, member);
+    await seat(room, demoted);
+    const tasks = await seedTasks(mapping.board, 2);
+    const [opened, chipped] = tasks;
+    const path = "/relay/v1/chat/";
+    const post = async (body: object) => {
+      const reply = await call(member, "POST", path + "messages", {
+        conversationId: room.id,
+        key: randomText(8),
+        ...body,
+      });
+      expectSchema("ChatMessage", reply.body);
+      return reply.body as Row;
+    };
+    const mine = await post({ text: "A thread of my own" });
+    expect(
+      (
+        await call(member, "PUT", path + "threads/" + mine.id + "/task", {
+          taskRef: chipped!.taskId,
+        })
+      ).status,
+    ).toBe(200);
+    const open = await call(member, "PUT", path + "tasks/" + opened!.taskId + "/thread");
+    expectSchema("ChatThreadLocation", open.body);
+    const taskRoot = (open.body as { threadRootId: string }).threadRootId;
+    await post({ text: "Said under the task", threadRootId: taskRoot });
+    await post({ text: "Said under my thread", threadRootId: mine.id });
+    // A lease line in the member's own thread, which a hidden reader does not get.
+    await client.control("/board/tracker", {
+      taskId: chipped!.taskId,
+      comments: [{ author: member.login, body: "claim: " + member.login + "/hub" }],
+      assignees: [member.login],
+      labels: ["claimed"],
+    });
+    expect(await lines(demoted, mine.id)).toContain("lease_taken");
+    expect((await call(demoted, "GET", path + "threads/" + taskRoot)).status).toBe(200);
+    const sighted = (await roots(member, room.id)).find((m) => m.id === mine.id)!;
+    expect(sighted).toMatchObject({ taskRef: chipped!.taskId, replyCount: 2 });
+    await expectOwnCounts(member, room.id);
+
+    const founder = await enrol(),
+      joinedLater = await restricted();
+    await seat(room, joinedLater);
+    try {
+      await hideEveryBoard(founder, demoted);
+      for (const reader of [demoted, joinedLater]) {
+        const rows = await roots(reader, room.id, 2);
+        expect(rows.map((m) => m.id)).not.toContain(taskRoot);
+        const seen = rows.find((m) => m.id === mine.id)!;
+        expect(seen).not.toHaveProperty("taskRef");
+        expect(seen).toMatchObject({ replyCount: 1 });
+        const thread = await call(reader, "GET", path + "threads/" + mine.id);
+        expectSchema("ChatThread", thread.body);
+        expect(thread.body).toMatchObject({
+          root: { replyCount: 1 },
+          items: [{ text: "Said under my thread" }],
+        });
+        expect(seen.lastReplyAt).toBe(
+          (thread.body as { items: { createdAt: string }[] }).items[0]!.createdAt,
+        );
+        tellsNothing(thread, tasks);
+        tellsNothing(
+          await call(reader, "GET", path + "conversations/" + room.id + "/messages?limit=100"),
+          tasks,
+        );
+        await expectOwnCounts(reader, room.id);
+        // The task's own thread answers like one that does not exist.
+        expectError(await call(reader, "GET", path + "threads/" + taskRoot), 404, "not_found");
+        expectError(
+          await call(
+            reader,
+            "GET",
+            path + "conversations/" + room.id + "/messages?around=" + taskRoot,
+          ),
+          404,
+          "not_found",
+        );
+        expectError(
+          await call(reader, "POST", path + "messages", {
+            conversationId: room.id,
+            threadRootId: taskRoot,
+            text: "Into a hidden thread",
+            key: randomText(8),
+          }),
+          404,
+          "not_found",
+        );
+        expectError(
+          await call(reader, "PUT", path + "messages/" + taskRoot + "/reactions/%F0%9F%91%8D"),
+          404,
+          "not_found",
+        );
+      }
+    } finally {
+      await seat(room, joinedLater, "DELETE");
+      await seat(room, demoted, "DELETE");
+    }
+    // A reader who may see the task keeps all of it.
+    expect((await roots(member, room.id)).map((m) => m.id)).toContain(taskRoot);
+  });
+
+  it("keeps hidden task content out of changes, Needs, deliveries and the agent inbox", async (context) => {
+    const mapping = await boardChannel(context);
+    const room = await taskRoom(mapping.channel),
+      member = await enrol();
+    await seat(room, member);
+    const tasks = await seedTasks(mapping.board, 1);
+    const [task] = tasks;
+    const path = "/relay/v1/chat/";
+    // The feed is followed from here, so it holds only what this case writes.
+    let after = 0;
+    for (;;) {
+      const page = (await call(member, "GET", path + "changes?limit=100&after=" + after)).body as {
+        items: unknown[];
+        nextSeq: number;
+      };
+      after = page.nextSeq;
+      if (page.items.length < 100) break;
+    }
+    const open = await call(member, "PUT", path + "tasks/" + task!.taskId + "/thread");
+    const taskRoot = (open.body as { threadRootId: string }).threadRootId;
+    // The reader joins after the thread is there, and has an agent in the channel.
+    const reader = await restricted();
+    await seat(room, reader);
+    try {
+      const handle = "h_" + randomText(8);
+      const registered = await call(reader, "PUT", path + "handles/" + handle, {
+        threadRef: handle,
+        name: "reader",
+        provider: "codex",
+        machineId: reader.machineId,
+      });
+      expectSchema("ChatHandle", registered.body);
+      const added = await call(
+        reader,
+        "PUT",
+        path + "conversations/" + room.id + "/members/" + handle,
+      );
+      expect(added.status, JSON.stringify(added.body)).toBe(200);
+      const label = reader.login + "/reader";
+      const mention = async (words: string, extra: object) => {
+        const reply = await call(room.owner, "POST", path + "messages", {
+          conversationId: room.id,
+          key: randomText(8),
+          text: "@" + reader.login + " @" + label + " " + words,
+          ...extra,
+        });
+        expectSchema("ChatMessage", reply.body);
+        return (reply.body as { id: string }).id;
+      };
+      const inside = await mention("inside the task thread", { threadRootId: taskRoot });
+      const outside = await mention("outside it", { taskRef: task!.taskId });
+
+      const changes = await call(reader, "GET", path + "changes?limit=100&after=" + after);
+      expectSchema("ChatChanges", changes.body);
+      tellsNothing(changes, tasks);
+      expect(JSON.stringify(changes.body)).toContain(outside);
+      expect(JSON.stringify(changes.body)).not.toContain(inside);
+      expect(JSON.stringify(changes.body)).not.toContain(taskRoot);
+      expect(
+        JSON.stringify((await call(member, "GET", path + "changes?limit=100&after=" + after)).body),
+      ).toContain(inside);
+
+      const needs = await call(reader, "GET", "/relay/v1/needs?limit=100");
+      tellsNothing(needs, tasks);
+      expect(JSON.stringify(needs.body)).toContain("outside it");
+      expect(JSON.stringify(needs.body)).not.toContain("inside the task thread");
+
+      const deliveries = await call(reader, "GET", path + "deliveries?limit=100");
+      expectSchema("ChatDeliveries", deliveries.body);
+      tellsNothing(deliveries, tasks);
+      expect(
+        (deliveries.body as { items: { messageId: string }[] }).items.map((d) => d.messageId),
+      ).toEqual([outside]);
+
+      // Held in the inbox instead of waking: the agent's batch hides the same.
+      const settings = (await call(reader, "GET", path + "me/settings")).body as object;
+      expect(
+        (await call(reader, "PUT", path + "me/settings", { ...settings, agentsPaused: true }))
+          .status,
+      ).toBe(200);
+      const inbox = await call(reader, "POST", path + "inbox", { asHandle: handle });
+      expectSchema("ChatDeliveries", inbox.body);
+      tellsNothing(inbox, tasks);
+      expect(
+        (inbox.body as { items: { messageId: string }[] }).items.map((d) => d.messageId),
+      ).toEqual([outside]);
+      // The agent reads with its owner's sight.
+      expectError(
+        await call(reader, "GET", path + "threads/" + taskRoot + "?asHandle=" + handle),
+        404,
+        "not_found",
+      );
+    } finally {
+      await seat(room, reader, "DELETE");
+    }
+  });
+
+  it("sends only the position of a live event about task content, and no alert under a task line", async (context) => {
+    const mapping = await boardChannel(context);
+    const { room, member, taskId, path, open } = await taskWorld(mapping);
+    const listener = await enrol();
+    await seat(room, listener);
+    const events = await openEvents(listener);
+    try {
+      const location = await open();
+      expectSchema("ChatThreadLocation", location.body);
+      const taskRoot = (location.body as { threadRootId: string }).threadRootId;
+      const rootSeq = (
+        (await call(listener, "GET", path + "threads/" + taskRoot)).body as {
+          root: { seq: number };
+        }
+      ).root.seq;
+      const mention = async (words: string, extra: object) => {
+        const reply = await call(member, "POST", path + "messages", {
+          conversationId: room.id,
+          key: randomText(8),
+          text: "@" + listener.login + " " + words,
+          ...extra,
+        });
+        expectSchema("ChatMessage", reply.body);
+        return (reply.body as { seq: number }).seq;
+      };
+      const under = await mention("under the task line", { threadRootId: taskRoot });
+      const chip = await mention("with a chip", { taskRef: taskId });
+      const plain = await mention("plain", {});
+      const heard = new Map<number, { change?: unknown; notice?: unknown }>();
+      while (!heard.has(plain)) {
+        const event = await nextEvent(events);
+        if (event.event !== "chat.changed") continue;
+        const data = event.data as { seq: number; change?: unknown; notice?: unknown };
+        heard.set(data.seq, data);
+      }
+      // Also for a listener who may see the task.
+      expect(heard.get(rootSeq)).toEqual({ seq: rootSeq });
+      expect(heard.get(under)).toEqual({ seq: under });
+      // A chip alone alerts as usual: the alert has no chip.
+      expect(Object.keys(heard.get(chip)!).toSorted()).toEqual(["notice", "seq"]);
+      expect(JSON.stringify(heard.get(chip))).not.toContain(taskId);
+      expect(heard.get(plain)).toHaveProperty("change");
+      expect(heard.get(plain)).toHaveProperty("notice");
+    } finally {
+      await events.cancel();
+    }
+  });
+
+  it("names a board's channel only to who can find that channel", async (context) => {
+    const mapping = await boardChannel(context);
+    const room = await taskRoom(mapping.channel),
+      reader = await enrol({ role: "staff" });
+    const entry = async () =>
+      (await meOf(reader)).chat?.boards?.find((b) => b.board === mapping.board);
+    const version = async () =>
+      (
+        (await call(reader, "POST", "/relay/v1/facts", factsFor(reader))).body as {
+          capabilitiesVersion: string;
+        }
+      ).capabilitiesVersion;
+    expect(await entry()).toEqual({ board: mapping.board });
+    const before = await version();
+    await seat(room, reader);
+    try {
+      expect(await entry()).toEqual(mapping);
+      // The Hub rereads capabilities when this changes.
+      expect(await version()).not.toBe(before);
+    } finally {
+      await seat(room, reader, "DELETE");
+    }
+    expect(await entry()).toEqual({ board: mapping.board });
+  });
+
+  it("frees a task for the board's new channel only while its old channel stays archived", async (context) => {
+    const mapping = await boardChannel(context);
+    const world = await taskDiscussion(mapping);
+    const { room, member, taskId, path, open, location, threadRootId, tracker } = world;
+    const channel = (id: string, patch: object) =>
+      call(room.owner, "PATCH", path + "conversations/" + id, patch);
+    const patched = async (id: string, patch: object) => {
+      const reply = await channel(id, patch);
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    };
+    // The mapping names a channel, so a renamed channel and a new one under that name remap the board.
+    await patched(room.id, { name: "old-" + randomText(5) });
+    let next: typeof room | undefined;
+    try {
+      const created = await call(room.owner, "POST", path + "conversations", {
+        kind: "channel",
+        name: mapping.channel,
+        template: "private",
+      });
+      expectSchema("ChatConversation", created.body);
+      next = { owner: room.owner, id: (created.body as { id: string }).id, name: mapping.channel };
+      await seat(next, member);
+      // While the old channel is open the task stays with its old thread.
+      expectError(await open(), 404, "not_found");
+      await patched(room.id, { archived: true });
+      expectError(
+        await call(member, "DELETE", path + "threads/" + threadRootId + "/task"),
+        403,
+        "forbidden",
+      );
+      const moved = await open();
+      expectSchema("ChatThreadLocation", moved.body);
+      expect(moved.body).toMatchObject({ conversationId: next.id });
+      const newRoot = (moved.body as { threadRootId: string }).threadRootId;
+      expect(newRoot).not.toBe(threadRootId);
+      // The old thread stays as history.
+      expect((await call(member, "GET", path + "threads/" + threadRootId)).body).toMatchObject({
+        root: { systemEvent: "task_linked", taskRef: taskId },
+      });
+      await patched(room.id, { archived: false });
+      expect((await open()).body).toEqual(moved.body);
+      expect(location.body).not.toEqual(moved.body);
+      // The old thread no longer holds the task, so unlinking it changes nothing.
+      expect(
+        (await call(member, "DELETE", path + "threads/" + threadRootId + "/task")).status,
+      ).toBe(204);
+      expect((await open()).body).toEqual(moved.body);
+      await tracker("claim: " + member.login + "/hub", true);
+      expect(await lines(member, newRoot)).toEqual(["lease_taken"]);
+      expect(await lines(member, threadRootId)).toEqual([]);
+    } finally {
+      // Later cases use whichever channel now carries the mapped name.
+      if (next) taskRooms.set(client, next);
+      else await patched(room.id, { name: mapping.channel });
+    }
+  });
+
   // The switches and the board's channel are relay config, so these two need their own fake.
   it.skipIf(external)("keeps task threads off without a board channel mapping", async () => {
     const boards = [{ board: "platform", channel: "general" }];
@@ -5756,6 +6184,8 @@ describe("chat contract", () => {
             expect(await mentionsTask(member, general.id, taskId)).toBe(false);
           };
           await refused(403, "forbidden");
+          // A channel not made yet reads like a private one.
+          expect((await meOf(member)).chat?.boards).toEqual([{ board: "platform" }]);
           const created = await call(member, "POST", path + "conversations", {
             kind: "channel",
             name: "launch",

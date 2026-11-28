@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import {
   ChatAsks,
+  allBoardCards,
   type BanneretBoardCard,
   ChatSettings,
   type ChatAsk,
@@ -14,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { RelayTarget } from "../enrolmentStore";
+import { useEnvironmentFeed } from "../relayFeedStore";
 import { chatRpc, conversations, handles, members, pageItems, useChatRead } from "./client";
 
 const decode = Schema.decodeUnknownSync(ChatAsks);
@@ -39,8 +41,11 @@ export function AskCard({
   currentHead,
   viewer,
   postReview,
+  taskTitle,
 }: {
   ask: ChatAsk;
+  /** The title of the ask's task, when this person's board shows it. */
+  taskTitle?: string | undefined;
   names?: ReadonlyMap<string, string>;
   children?: ReactNode;
   currentHead?: string | undefined;
@@ -90,7 +95,7 @@ export function AskCard({
         {ask.taskRef && (
           <>
             <dt>Task</dt>
-            <dd>{ask.taskRef}</dd>
+            <dd>{taskTitle ?? "A task you can't see"}</dd>
           </>
         )}
       </dl>
@@ -175,6 +180,7 @@ export function TaskReviews({
       key={ask.id}
       ask={ask}
       currentHead={card.prs.find((p) => matchesReview(p, ask.pr))?.headSha}
+      taskTitle={ask.taskRef === card.task.id ? card.task.title : undefined}
       viewer={owner}
       postReview={() => chatRpc.run(target, { kind: "postReview", id: ask.id })}
     />
@@ -296,6 +302,10 @@ export function WaitingAsks({
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const feed = useEnvironmentFeed(target);
+  const titles = new Map(
+    allBoardCards(feed.board?.value).map((card) => [card.task.id, card.task.title]),
+  );
 
   const data = useChatRead(async () => {
     const load = (state: "waiting_owner" | "draft") =>
@@ -364,7 +374,12 @@ export function WaitingAsks({
           : item.owner?.login + "'s agents: " + item.count + " waiting"}
       </strong>
       {data.value?.asks.map((ask) => (
-        <AskCard key={ask.id} ask={ask} names={data.value!.names}>
+        <AskCard
+          key={ask.id}
+          ask={ask}
+          names={data.value!.names}
+          taskTitle={titles.get(ask.taskRef ?? "")}
+        >
           <p>
             Answer shows in{" "}
             {homes?.get(ask.id) ? (

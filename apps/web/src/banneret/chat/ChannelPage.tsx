@@ -455,15 +455,21 @@ function Timeline({
   const [localRevision, refresh] = useState(0);
   const [openingCursor] = useState(channel.me.readSeq);
   const [seekUnread] = useState(channel.me.unread > 0);
-  const load = () =>
+  const readHistory = (anchor: string | undefined) =>
     history(
       { environmentId, relayOrigin },
       channel.id,
       root,
       pages,
       seekUnread ? openingCursor : undefined,
-      focus,
+      anchor,
     );
+  const load = () =>
+    readHistory(focus).catch((e) => {
+      // A linked message can be one this person may no longer see. The channel is still theirs.
+      if (root || !focus || e.code !== "not_found") throw e;
+      return readHistory(undefined);
+    });
   const read = useChatRead(
     load,
     [enterprise.feed.chatRevision, localRevision, pages].join(":"),
@@ -546,7 +552,16 @@ function Timeline({
     input.current?.focus();
   }
   const mention = /(?:^|\s)@([\w/-]*)$/.exec(draft);
-  if (read.missing) return <QuietLine fact="This channel is no longer available to you." />;
+  if (read.missing)
+    return (
+      <QuietLine
+        fact={
+          root
+            ? "This thread isn't available. It may belong to a task you can't see."
+            : "This channel is no longer available to you."
+        }
+      />
+    );
   return (
     <>
       {read.error && <p role="alert">{read.error}</p>}
@@ -582,11 +597,8 @@ function Timeline({
             estimatedItemSize={82}
             className="min-h-0 flex-1"
             initialScrollIndex={
-              focus
-                ? Math.max(
-                    0,
-                    items.findIndex((m) => m.id === focus),
-                  )
+              items.some((m) => m.id === focus)
+                ? items.findIndex((m) => m.id === focus)
                 : unreadIndex < 0
                   ? items.length - 1
                   : unreadIndex
@@ -645,6 +657,7 @@ function Timeline({
                               : undefined
                           }
                           names={new Map(people.map((person) => [person.id, person.login]))}
+                          taskTitle={tasks.get(m.ask.taskRef ?? "")?.task.title}
                         />
                       ) : (
                         <Markdown text={m.text} />
@@ -660,7 +673,7 @@ function Timeline({
                               {task.task.title}
                             </button>
                           ) : (
-                            m.taskRef
+                            "A task you can't see"
                           )}
                           {task && task.lease && (
                             <LeaseChip

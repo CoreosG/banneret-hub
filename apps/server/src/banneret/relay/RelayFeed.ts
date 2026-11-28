@@ -651,7 +651,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // Never reset, so a client can tell any two states apart.
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;
-  let boardChannels: Record<string, string> = {};
+  let boardChannels: Record<string, string | null> = {};
   let chatRevision = 0;
   let revision = 0;
   let needsCount: number | null = null;
@@ -876,8 +876,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
               (entry) => {
                 const row = fields(entry);
                 const board = text(row?.board, 128);
-                const channel = text(row?.channel, 128);
-                return board && channel ? [[board, channel]] : [];
+                // No name: this person cannot find the channel.
+                return board ? [[board, text(row?.channel, 128) ?? null]] : [];
               },
             ),
           );
