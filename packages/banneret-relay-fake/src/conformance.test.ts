@@ -6487,6 +6487,19 @@ describe("chat contract", () => {
       );
       const answered = await ask({ kind: "person", person: (await meOf(sighted)).me.id });
       expectSchema("ChatAsk", answered.body);
+      // A home thread hidden from the asker is refused like one that does not exist.
+      for (const home of [threadRootId, "m_" + randomText(6)])
+        expectError(
+          await call(reader, "POST", path + "asks", {
+            to: { kind: "person", person: (await meOf(sighted)).me.id },
+            question: "Which file?",
+            asHandle: theirs,
+            threadRootId: home,
+            key: randomText(6),
+          }),
+          403,
+          "forbidden",
+        );
     } finally {
       await seat(room, reader, "DELETE");
       await seat(room, sighted, "DELETE");
@@ -6708,6 +6721,101 @@ describe("chat contract", () => {
     expectSchema("ChatAsk", (await send(await toPerson(sighted), { taskRef: taskId, pr })).body);
   });
 
+  it("refuses an ask about work the asking side may not see, whether or not it exists", async () => {
+    const t = await sharedAskThread({
+      asker: { role: "staff", repoKeys: ["example-org/other"] },
+    });
+    const { taskId, pr } = await askedWork(t);
+    const sighted = await toPerson(t.answerer);
+    const words = new Set<string>();
+    for (const named of [
+      { taskRef: taskId },
+      { taskRef: "task_" + randomText(5) },
+      { pr },
+      { pr: { ...pr, number: 999 } },
+    ])
+      for (const body of [
+        askBody(t, sighted, named),
+        askBody(t, toAgent(t), { ...named, doneWhen: "Name it." }),
+      ]) {
+        const reply = await call(t.asker, "POST", t.chat + "asks", body);
+        expectError(reply, 404, "not_found");
+        words.add((reply.body as { error: { message: string } }).error.message);
+      }
+    // One answer for every probe, so a refusal tells nothing about what exists.
+    expect([...words]).toHaveLength(1);
+    expect(await listedAsks(t.answerer, "answerer")).toEqual([]);
+    expectSchema(
+      "ChatAsk",
+      (await call(t.asker, "POST", t.chat + "asks", askBody(t, sighted))).body,
+    );
+  });
+
+  it("follows a chain to whoever started it before an agent asks about work", async () => {
+    const t = await sharedAskThread({
+      asker: { role: "staff", repoKeys: ["example-org/other"] },
+    });
+    const { taskId } = await askedWork(t);
+    const third = await thirdOwner(t, t.answerer);
+    const parent = await asked(t, askBody(t, toAgent(t), { doneWhen: "Check it." }));
+    const allowed = await call(t.answerer, "POST", t.chat + "asks/" + parent.id + "/decision", {
+      allow: "once",
+    });
+    expect(allowed.body).toMatchObject({ state: "open" });
+    // The answering agent sees the task, but asks for someone who does not.
+    const onward = (extra: object) =>
+      call(t.answerer, "POST", t.chat + "asks", {
+        to: { kind: "agent", handle: third.handle },
+        question: "Onward " + randomText(5),
+        doneWhen: "Name it.",
+        asHandle: t.to.id,
+        threadRootId: t.threadRootId,
+        parentAskId: parent.id,
+        key: randomText(8),
+        ...extra,
+      });
+    expectError(await onward({ taskRef: taskId }), 404, "not_found");
+    expectSchema("ChatAsk", (await onward({})).body);
+  });
+
+  it("counts only readable asks when it checks for a repeated question", async () => {
+    const t = await sharedAskThread();
+    const { taskId } = await askedWork(t);
+    const founder = await enrol();
+    const question = "Same " + randomText(5);
+    /** A person speaking lets the thread's agents take their next turn. */
+    const send = async (extra: object = {}) => {
+      await call(t.asker, "POST", t.chat + "messages", {
+        conversationId: t.conversationId,
+        threadRootId: t.threadRootId,
+        text: "Go on",
+        key: randomText(8),
+      });
+      return call(
+        t.asker,
+        "POST",
+        t.chat + "asks",
+        askBody(t, toAgent(t), { question, doneWhen: "Name it.", ...extra }),
+      );
+    };
+    const sent: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const reply = await send({ taskRef: taskId });
+      expectSchema("ChatAsk", reply.body);
+      sent.push((reply.body as { id: string }).id);
+      if (i > 0) await call(t.asker, "POST", t.chat + "asks/" + sent[i] + "/cancel");
+    }
+    expectError(await send(), 403, "agent_ask_circle");
+    const declined = await call(t.answerer, "POST", t.chat + "asks/" + sent[0] + "/decision", {
+      decline: true,
+      reason: "Not now",
+    });
+    expect(declined.body).toMatchObject({ state: "declined" });
+    // Neither the three in this thread nor the declined one is readable now.
+    await hideEveryBoard(founder, t.asker);
+    expectSchema("ChatAsk", (await send()).body);
+  });
+
   it.skipIf(external)("makes an ask about work wait while the board cannot say", async () => {
     const t = await sharedAskThread({
       answerer: { role: "staff", repoKeys: ["example-org/other"] },
@@ -6719,6 +6827,20 @@ describe("chat contract", () => {
         "POST",
         t.chat + "asks",
         askBody(t, await toPerson(t.answerer), { taskRef: "task_unread" }),
+      ),
+      503,
+      "unavailable",
+    );
+    const limited = await sharedAskThread({
+      asker: { role: "staff", repoKeys: ["example-org/other"] },
+    });
+    await client.control("/board/seed", { tasks: [], partial: true });
+    expectError(
+      await call(
+        limited.asker,
+        "POST",
+        limited.chat + "asks",
+        askBody(limited, await toPerson(limited.answerer), { taskRef: "task_unread" }),
       ),
       503,
       "unavailable",

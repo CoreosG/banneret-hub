@@ -1298,15 +1298,26 @@ its owner's role. A hidden item leaves no title, count or placeholder.
 | A retry, with the same key, of the call that made it | 404 `not_found` |
 | The asking owner cancels their own agent's ask | Cancelled as usual. The reply holds the ask |
 
-**Nobody is asked what they could not read.** `POST /chat/asks` returns 404 `not_found` when the person asked, or
-the asked agent's owner:
+**Nobody asks, or is asked, about what they could not read.** `POST /chat/asks` judges the ask before it is
+written. In this order:
 
-- may not see the task whose line starts the home thread, or
-- may not see the ask's `taskRef`, or the `pr` of a question. A review's pull request keeps its own rules (see
-  [Review asks](#review-asks)). Its `taskRef` is checked like any other.
+| Who | Must see | Otherwise |
+|---|---|---|
+| The caller, whose agent asks, and whoever started the chain | The ask's `taskRef`, and the `pr` of a question | 404 `not_found` |
+| The person asked, or the asked agent's owner | The task whose line starts the home thread, if one does | 404 `not_found` |
+| The same | The ask's `taskRef`, and the `pr` of a question | 404 `not_found` |
 
-While the board cannot say, it returns 503 `unavailable`. An ask that names nothing, in an ordinary thread, is
-unchanged.
+- The asking side comes first, and every such refusal reads the same, whether or not the task or pull request
+  exists. So a refusal tells a caller nothing about work they can't see.
+- A review's pull request keeps its own rules (see [Review asks](#review-asks)). Its `taskRef` is checked like
+  any other.
+- While the board cannot say, the call returns 503 `unavailable`.
+- A question to a person in a home thread hidden from the **caller** is refused like one in a missing thread.
+- The checks for a repeated question (three times in a thread, or declined within the cool-off) count only asks
+  the caller may read. The limits on how many asks one owner sends another count them all.
+- An ask that names nothing, in an ordinary thread, is unchanged.
+- Sight can shrink after an ask is written. It then waits until it expires, and neither it nor its result reaches
+  whoever lost sight of it.
 
 Later counted takes, releases and handovers append system replies with `taskRef`, one line of text and
 `systemEvent` `lease_taken`, `lease_released` or `lease_handed_over`. The release line includes the release

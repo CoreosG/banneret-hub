@@ -4925,20 +4925,26 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ).length >= 5
         )
           throw new RelayError("rate_limited", "Answer or cancel an open question first.");
-        // Nobody is asked what they could not read: they would see nothing, and their agent would never get it.
-        // First the home thread, then what the ask names. A review's pull request keeps its own rules.
+        // Nobody asks, or is asked, about what they could not read. The asking side comes first and gets the same
+        // words, whether or not the work exists. A review's pull request keeps its own rules.
         if (ask && to) {
           const homeTask = root && taskLines.get(root.id);
           const named = {
             taskRef: ask.taskRef,
             pr: ask.kind === "review" ? undefined : ask.pr,
           };
-          const refusal =
-            homeTask && !maySee(to.id, homeTask)
+          const unseen = "The person asked cannot see what this question is about.";
+          const origin = [...messages.values()].find((m) => m.ask?.id === ask.parentAskId)?.ask
+            ?.onBehalfOf.id;
+          const refusal = ![person.id, ...(origin ? [origin] : [])].every((id) =>
+            maySeeNamed(id, named),
+          )
+            ? unseen
+            : homeTask && !maySee(to.id, homeTask)
               ? "Choose a thread the person asked can see."
               : maySeeNamed(to.id, named)
                 ? undefined
-                : "The person asked cannot see what this question is about.";
+                : unseen;
           if (refusal) {
             if (boardPartial)
               throw new RelayError("unavailable", "The board was not read whole. Try again later.");
@@ -4987,9 +4993,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             pair.filter((r) => activeAsk(r.ask)).length >= askLimits.pairOpen ||
             pair.filter((r) => Date.now() - Date.parse(r.ask.createdAt) < 86400000).length >=
               askLimits.pairPerDay;
+          // The repeated-question checks count only asks the caller may read, so they tell of no hidden one.
           const declinedRecently = () =>
             pair.some(
               (r) =>
+                !hidden(r.m, person.id) &&
                 r.ask.state === "declined" &&
                 r.ask.question === ask.question &&
                 Date.now() - Date.parse(r.ask.closedAt!) < askLimits.declineCooloffSeconds * 1000,
@@ -5037,6 +5045,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (
               all.filter(
                 (r) =>
+                  !hidden(r.m, person.id) &&
                   r.m.threadRootId === root?.id &&
                   r.ask.to.kind === "agent" &&
                   r.ask.to.handle === target.id &&
@@ -5112,6 +5121,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (
               all.filter(
                 (r) =>
+                  !hidden(r.m, person.id) &&
                   r.m.conversationId === c.id &&
                   r.m.threadRootId === rootId &&
                   r.ask.to.kind === "person" &&
