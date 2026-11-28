@@ -292,24 +292,38 @@ class. [Orchestrator]
 
 ### Chat items have neutral titles
 
-An item with `chatRead` comes from chat. Its `title` holds no message text, and it has no `recommendation`:
+An item with `chatRead` comes from chat. Its `title` holds no message text, and it has no `recommendation`.
+Review and hand-off items have no `chatRead`, and the same holds for them: their `title` holds no review question,
+goal or note text, and they have no `recommendation`:
 
 | Kind | Title | The name in it |
 |---|---|---|
 | `mention` | `New message in #<channel>` | The channel's `name`, also for a mention in a thread |
 | `agent_message` | `New direct message from <login>` | The author of the message in the DM: a person's `login`, or an agent's `handle` as `ChatAuthor` shows it (`owner/name`) |
 | `chat_ask` | `Question from <agent>` | The asking agent's handle, as `ChatAuthor.handle` shows it (`owner/name`) |
+| `review_request` | `Review requested by <agent>` | The asking agent's handle, as `ChatAuthor.handle` shows it (`owner/name`) |
+| `handoff_offer` | `Hand-off offered by <login>` | The giver's `login` |
+| `handoff_stalled` | `Hand-off waiting on <login>` | The `login` of the person whose write is next: the giver on `waiting_release`, the receiver on `waiting_take` |
 
 An `agent_inbox` item counts waiting deliveries. Its title may name the agent, and holds no message text.
 
 **Why:** `GET /needs` takes no `asHandle`. A relay reads it as the person, so it cannot apply an agent's read rules.
-Text in a title reached an agent even from a DM that the agent may not read. The same title is in Today's needs-you
-block, the `needs` snapshot file and the `mention` event.
+Text in a title reached an agent even from a DM that the agent may not read. A title is also all that a client
+without the Hub's agent rules can safely pass on. The same title is in Today's needs-you block, the `needs`
+snapshot file and the `mention` event.
 
 To show the text, a client reads it through the chat reads that `chatRead` points to. There the scope and `asHandle`
 rules apply. A `chat_ask` item also keeps its required `ask`, so that the person can answer from Needs. `ask` is chat
 text too (question, choices, context): a client shows it to the person and never passes it, or any part of it, to an
 agent.
+
+A review or hand-off item keeps the text a person needs in its own field, under the same rule:
+
+- `review_request`: `ask`, the waiting review ask. Its `question` is the review question.
+- `handoff_offer` and `handoff_stalled`: `goal`, the first 300 characters of the hand-off note's goal.
+
+Both fields are optional. Without them a client shows the title alone, and reads the rest with the ask and
+hand-off reads (`askId`, `handoffId`).
 
 Error `code` is an open set too. A client treats an unknown error code by its HTTP status.
 
@@ -1691,8 +1705,8 @@ Promotion is for a person: no agent tool calls it, and the relay refuses it with
 delivery and reconciliation calls for a machine are not agent tool calls and follow their own sections.
 
 **Other relay reads.** The board, task, Team, pool, skills and Needs calls take no `asHandle`. Needs needs care.
-Items with `chatRead` have neutral titles (see Chat items have neutral titles), but `ask` holds chat text, and a
-`review_request` or hand-off title holds the review question or the hand-off goal. So, as a second guard,
+Chat, review and hand-off items have neutral titles (see Chat items have neutral titles), but `ask` and `goal`
+hold text that people and agents wrote. So, as a second guard,
 `banneret_needs` gives an agent the title, recommendation, sender and link only for an item with no `chatRead`
 and one of these kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
 `waiting_for_approver`, `founder_question`, `promotion`, `health` and `suggestion`. Any other kind, including one

@@ -13,4 +13,33 @@
         "from": { "id": "p_3Nc8vR", "login": "bo-example" },
         "url": "https://github.com/example-org/example-app/issues/42",
         "createdAt": "2026-11-26T08:00:00Z"
+      }, {
+        "id": "a_review",
+        "kind": "review_request",
+        "title": "Review requested by bo-example/release-builder",
+        "askId": "a_review",
+        "ask": {
+          "id": "a_review",
+          "from": { "handle": "h_builder", "owner": { "id": "p_3Nc8vR", "login": "bo-example" } },
+          "onBehalfOf": { "id": "p_3Nc8vR", "login": "bo-example" },
+          "to": { "kind": "agent", "handle": "h_reviewer", "owner": { "id": "example_1", "login": "ada-example" } },
+          "kind": "review",
+          "question": "Does the retry path keep the upload order?",
+          "doneWhen": "A verdict on the pinned head.",
+          "pr": { "repo": "example-org/example-app", "number": 17, "headSha": "8d1f0c2b9a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c" },
+          "choices": [],
+          "depth": 1,
+          "receipts": [],
+          "state": "waiting_owner",
+          "createdAt": "2026-11-26T09:00:00Z",
+          "expiresAt": "2026-11-26T13:00:00Z"
+        },
+        "createdAt": "2026-11-26T09:00:00Z"
+      }, {
+        "id": "ho_upload",
+        "kind": "handoff_offer",
+        "title": "Hand-off offered by bo-example",
+        "handoffId": "ho_upload",
+        "goal": "Ship the upload release",
+        "createdAt": "2026-11-26T09:10:00Z"
       } ], "nextCursor": "c_eyJvIjoyfQ" }

@@ -381,6 +381,8 @@ interface NeedsItem {
   readonly askId?: string;
   readonly handoffId?: string;
   readonly step?: Handoff["step"];
+  readonly goal?: string;
+  readonly ask?: ChatAsk;
   readonly count?: number;
   /** Recording order: the tie-break within a class and createdAt. Not sent. */
   readonly seq: number;
@@ -3542,7 +3544,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           seq: 0,
           id: ask.id,
           kind: "review_request",
-          title: ask.question.slice(0, 300),
+          // Neutral like a chat title: the question stays in the ask.
+          title: `Review requested by ${handleName(ask.from.handle)}`,
+          ask,
           createdAt: ask.createdAt,
         });
       else {
@@ -3576,7 +3580,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           seq: 0,
           id: h.id,
           kind: stalled ? "handoff_stalled" : "handoff_offer",
-          title: h.note.goal.slice(0, 300),
+          title: stalled
+            ? `Hand-off waiting on ${(h.step === "waiting_release" ? h.from : h.to).login}`
+            : `Hand-off offered by ${h.from.login}`,
+          goal: h.note.goal.slice(0, 300),
           createdAt: h.createdAt,
         });
     }

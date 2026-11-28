@@ -307,6 +307,7 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
     ...(source?.step === "waiting_release" || source?.step === "waiting_take"
       ? { step: source.step }
       : {}),
+    ...optional("goal", text(source?.goal, 300)),
     ...optional("conversationId", text(source?.conversationId, 64)),
     ...optional("handleId", text(source?.handleId, 64)),
     ...(isChatAsk(source?.ask) ? { ask: source.ask } : {}),

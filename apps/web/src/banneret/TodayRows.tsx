@@ -200,6 +200,8 @@ export function NeedsRow(props: {
   }
   if (item.kind === "chat_ask" && !props.asks) return null;
   const read = item.chatRead;
+  // Titles hold no text people or agents wrote, so the row shows the question or goal itself.
+  const detail = item.ask?.question ?? item.goal;
   const Icon = NEEDS_ICONS[item.kind] ?? CircleDotIcon;
   return (
     <li data-kind={item.kind} className="min-w-0">
@@ -218,9 +220,8 @@ export function NeedsRow(props: {
             {" · "}
             <RelativeTime at={item.createdAt} />
           </span>
-          {/* A chat title holds no message text, so the question comes from the ask. */}
-          {item.ask === undefined || item.ask.question === item.title ? null : (
-            <span className="whitespace-pre-wrap break-words text-sm">{item.ask.question}</span>
+          {detail === undefined || detail === item.title ? null : (
+            <span className="whitespace-pre-wrap break-words text-sm">{detail}</span>
           )}
           {props.asks &&
             item.ask?.state === "open" &&

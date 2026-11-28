@@ -59,6 +59,8 @@ export const BanneretFeedNeedsItem = Schema.Struct({
   askId: Schema.optional(Schema.String),
   handoffId: Schema.optional(Schema.String),
   step: Schema.optional(Schema.Literals(["waiting_release", "waiting_take"])),
+  /** A hand-off item's goal. Text a person wrote: shown to the person, never to an agent. */
+  goal: Schema.optional(Schema.String),
   ask: Schema.optional(ChatAsk),
   chatRead: Schema.optional(ChatRead),
   id: Schema.String,

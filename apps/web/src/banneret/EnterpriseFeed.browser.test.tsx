@@ -361,6 +361,77 @@ forEachViewport("Needs you shows chat items with neutral titles", async (at) => 
   await at.screenshot();
 });
 
+/** Review and hand-off items as a relay serves them: neutral titles, the text in `ask` or `goal`. */
+const WORK_NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
+  item("w1", "review_request", "Review requested by bo-example/release-builder", {
+    askId: "a_review",
+    ask: {
+      id: "a_review",
+      from: { handle: "h_1", owner: { id: "p_bo", login: "bo-example" } },
+      onBehalfOf: { id: "p_bo", login: "bo-example" },
+      to: { kind: "agent", handle: "h_2", owner: { id: "p_me", login: "ada-example" } },
+      kind: "review",
+      question:
+        "Does the retry path keep the upload order when the second request finishes before the first one, and does a cancelled upload leave no partial file behind?",
+      choices: [],
+      depth: 1,
+      receipts: [],
+      state: "waiting_owner",
+      createdAt: "2026-11-26T09:00:00Z",
+      expiresAt: "2026-11-26T13:00:00Z",
+    },
+  }),
+  item("w2", "handoff_offer", "Hand-off offered by bo-example", {
+    handoffId: "ho_1",
+    goal: "Ship the upload release with resumable uploads and a clear error for a file that is too large",
+  }),
+  item("w3", "handoff_stalled", "Hand-off waiting on ada-example", {
+    handoffId: "ho_2",
+    step: "waiting_take",
+    goal: "Finish the search filters",
+  }),
+];
+
+for (const [screenName, path] of [
+  ["Today", "/today"],
+  ["Needs you", "/needs"],
+] as const) {
+  forEachViewport(`${screenName} shows a review's question and a hand-off's goal`, async (at) => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack, null);
+    const { server, emit } = setup();
+    server.needs = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: { items: WORK_NEEDS, nextCursor: null },
+    };
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: WORK_NEEDS } },
+    };
+    const router = createFeedRouter(path);
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    // No ask or hand-off cards on this relay, so each row shows the detail from its own fields.
+    await emit({ ...snapshot(["today", "needs"]), chatFlags: [] });
+    for (const entry of WORK_NEEDS) {
+      await expect.element(screen.getByText(entry.title)).toBeVisible();
+      await expect
+        .element(screen.getByText(entry.ask?.question ?? entry.goal!, { exact: true }))
+        .toBeVisible();
+    }
+    await expect.element(screen.getByText("Review request ·", { exact: false })).toBeVisible();
+    const rows = [...screen.getByRole("list", { name: "Needs you items" }).element().children];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
+      // A review that waits for its owner has no answer form here.
+      expect(row.querySelector("form")).toBeNull();
+    }
+    await at.screenshot();
+  });
+}
+
 describe("Enterprise Today and Needs you", () => {
   it("presents live chat notices through the desktop renderer", async () => {
     using stack = new DisposableStack();

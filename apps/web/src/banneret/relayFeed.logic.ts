@@ -15,6 +15,7 @@ const NEEDS_KINDS: Readonly<Record<string, string>> = {
   mention: "Mention",
   agent_message: "Message from an agent",
   persona_ask: "A persona asks",
+  review_request: "Review request",
   suggestion: "Suggestion",
   handoff_offer: "Hand-off offer",
   handoff_stalled: "Hand-off is waiting",
