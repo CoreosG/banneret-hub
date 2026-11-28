@@ -7,6 +7,8 @@ import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { OfferButton } from "./chat/HandoffCards";
+import { Ending } from "./chat/AgentAskCards";
+import { handoffProblem } from "./chat/askEnding";
 import { chatRpc } from "./chat/client";
 import { Button } from "../components/ui/button";
 import {
@@ -337,7 +339,7 @@ function LeaseConfirmDialog() {
   const [sending, setSending] = useState(false);
   const [destination, setDestination] = useState<Awaited<ReturnType<typeof sandboxHandoff>>>(null);
   const words = CONFIRM_WORDS[target.operation];
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (target.handoffId) {
       setSending(true);
@@ -349,7 +351,7 @@ function LeaseConfirmDialog() {
         chooseLeaseMachine(machine.ref, machine.environmentId);
         openLeaseConfirm(null);
       } catch (e) {
-        setProblem(String(e));
+        setProblem(handoffProblem(e));
       }
       setSending(false);
       return;
@@ -446,7 +448,11 @@ function LeaseConfirmDialog() {
               ? "Accept and take on " + machine.label
               : `${words.action} on ${machine.label}`}
           </Button>
-          {problem && <p role="alert">{problem}</p>}
+          {problem && (
+            <div role="alert">
+              <Ending {...problem} />
+            </div>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

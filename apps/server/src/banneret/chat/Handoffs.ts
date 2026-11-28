@@ -14,11 +14,13 @@ import { ProjectService } from "../../project/ProjectService.ts";
 import { LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
 import { sendTask } from "../Orchestrator.ts";
 import type { RelayEnrolment as FullEnrolment } from "../relay/Enrolment.ts";
+import { RelayCallError } from "../relay/RelayClient.ts";
 import { invalid } from "./AgentChat.ts";
 import { verifyPushedWork } from "./pushedWork.ts";
 import { handoffNote } from "./handoffNote.ts";
 
 type RelayEnrolment = Pick<FullEnrolment, "origin" | "status" | "signedChat">;
+const isRelayRefusal = Schema.is(RelayCallError);
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
 const decode = Schema.decodeUnknownEffect(ChatHandoffs);
 type ReadTask = (id: string) => Effect.Effect<BanneretTaskRead>;
@@ -212,7 +214,12 @@ export function handoffsForMachine(
       .pipe(
         Effect.match({
           onSuccess: (value) => ({ ok: true as const, value }),
-          onFailure: (e) => ({ ok: false as const, message: e.message }),
+          // A relay refusal keeps its code, so the card can say it in plain words.
+          onFailure: (e) => ({
+            ok: false as const,
+            message: e.message,
+            ...(isRelayRefusal(e) && { code: e.code }),
+          }),
         }),
       );
   return { act, reconcile };

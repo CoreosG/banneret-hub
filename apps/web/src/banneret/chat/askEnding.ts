@@ -1,6 +1,7 @@
-// Banneret Hub: how an ask or review ended, in plain words. The relay and the Hub send `reason` as a
-// code (docs/banneret/relay-v1, "Requests between agents"). A decline's reason is the person's own text.
-import type { ChatAsk } from "@t3tools/contracts";
+// Banneret Hub: how an ask, review or hand-off stands, in plain words. The relay and the Hub send an
+// ask's `reason` as a code (docs/banneret/relay-v1, "Requests between agents"). A decline's reason is the
+// person's own text, and so is every hand-off reason.
+import type { ChatAsk, Handoff } from "@t3tools/contracts";
 
 /** What the card's corner says for each state. */
 export const stateLabels: Readonly<Record<ChatAsk["state"], string>> = {
@@ -57,4 +58,62 @@ export function askEnding(ask: Pick<ChatAsk, "kind" | "state" | "reason">) {
   const noun = ask.kind === "review" ? "review" : "question";
   if (words) return { text: words(noun), ...(code && { code }) };
   return code ? { text: `The ${noun} stopped for another reason.`, code } : undefined;
+}
+
+type HandoffFacts = Pick<Handoff, "state" | "step" | "outcome" | "from" | "to" | "expiresAt">;
+
+/**
+ * The sentence for where a hand-off stands, with the relay's own words for it as the code
+ * (docs/banneret/relay-v1, "Named hand-offs"). `holder` is who holds the task now, when it is known.
+ */
+export function handoffStatus(h: HandoffFacts, holder?: string) {
+  const [from, to] = [h.from.login, h.to.login];
+  const part = h.state === "accepted" ? h.step : h.state === "closed" ? h.outcome : undefined;
+  const words: Readonly<Record<Handoff["state"], () => string>> = {
+    offered: () =>
+      `Offered to ${to}. The lease stays with ${from} until acceptance. Expires ${new Date(h.expiresAt).toLocaleString()}.`,
+    accepted: () =>
+      h.step === "waiting_release"
+        ? `Accepted. Waiting for ${from} to release the task.`
+        : h.step === "waiting_take"
+          ? `Accepted. Waiting for ${to} to take the task.`
+          : "Accepted.",
+    declined: () => `${to} declined the offer.`,
+    withdrawn: () => `${from} withdrew the offer.`,
+    expired: () => "The offer ran out of time.",
+    void: () =>
+      `The offer was called off. ${from} no longer holds the task, the task closed, or someone lost access to it.`,
+    closed: () =>
+      h.outcome === "done"
+        ? `Done. ${to} took over the task.`
+        : h.outcome === "lost"
+          ? `${holder ?? "Another person"} claimed the task first and keeps it.`
+          : "The hand-off has ended.",
+  };
+  return { text: words[h.state](), code: part ? `${h.state}: ${part}` : h.state };
+}
+
+/** Shown while the relay lists a hand-off as `handoff_stalled`. The relay sets how long that takes. */
+export const handoffStalled = {
+  text: "This hand-off has been waiting on this step for a while.",
+  code: "handoff_stalled",
+};
+
+const refusals: Readonly<Record<string, string>> = {
+  auto_accept_scope:
+    "No current auto-accept rule covers this offer. You can still accept it yourself.",
+  handoff_key_reused:
+    "This offer was already sent with another task or receiver. Cancel, then start a new offer.",
+  handoff_open: "This task already has an open hand-off.",
+  handoff_closed: "This offer has already moved on.",
+  handoff_not_holder: "Only the person who holds the task can offer it.",
+  handoff_cannot_take: "That person can’t take this task.",
+};
+
+/** Why a hand-off call failed. A code without words here shows the message as it came. */
+export function handoffProblem(error: unknown) {
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  if (typeof code === "string" && Object.hasOwn(refusals, code))
+    return { text: refusals[code]!, code };
+  return { text: typeof message === "string" ? message : String(error) };
 }

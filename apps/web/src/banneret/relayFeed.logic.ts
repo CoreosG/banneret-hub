@@ -16,6 +16,8 @@ const NEEDS_KINDS: Readonly<Record<string, string>> = {
   agent_message: "Message from an agent",
   persona_ask: "A persona asks",
   suggestion: "Suggestion",
+  handoff_offer: "Hand-off offer",
+  handoff_stalled: "Hand-off is waiting",
 };
 
 /** The label of a needs-you kind; `other` and unknown kinds share the generic one. */
