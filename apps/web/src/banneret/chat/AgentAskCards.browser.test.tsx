@@ -70,7 +70,10 @@ it("lets the owner allow a question, posts its receipt and auto-accepts the next
     <AskCard ask={{ ...ruled, state: "unanswered", reason: "turn_ended" }} />,
   );
   await expect.element(accepted.getByText("Auto-accepted by " + owner + "’s rule")).toBeVisible();
-  await expect.element(accepted.getByText("turn_ended")).toBeVisible();
+  await expect
+    .element(accepted.getByText("The agent’s turn ended without a result."))
+    .toBeVisible();
+  expect(accepted.getByText("turn_ended").elements()).toHaveLength(0);
   expect(card.getByText(/Auto-accepted by/).elements()).toHaveLength(0);
 });
 
@@ -228,4 +231,90 @@ forEachViewport("an ask and a hand-off never print a task's bare id", async (at)
   expectUnclipped(row.element(), "the ask's task row");
   expectUnclipped(heading.element(), "the hand-off heading");
   await at.screenshot();
+});
+
+// Every code the relay and the Hub send (docs/banneret/agents.md, "How a request ends").
+const ENDINGS: ReadonlyArray<readonly [ChatAsk["state"], string | undefined, string]> = [
+  ["unanswered", "head_moved", "The pull request moved on before the review finished."],
+  [
+    "orphaned",
+    "review_same_owner",
+    "The reviewer’s owner opened this pull request or holds its task, so they can’t review it.",
+  ],
+  ["unanswered", "not_delivered", "The review could not be delivered to the other agent."],
+  [
+    "unanswered",
+    "checkout_failed",
+    "The reviewer’s computer could not check out the requested commit.",
+  ],
+  ["unanswered", "start_failed", "The agent could not start working on this review."],
+  ["unanswered", "paused", "Agents were paused, so the review did not run."],
+  [
+    "unanswered",
+    "provider_supervision_unavailable",
+    "Only Codex and Claude agents can take this review, and this agent runs on neither.",
+  ],
+  ["unanswered", "token_cap", "The agent reached its token limit before the review finished."],
+  ["unanswered", "time_cap", "The agent reached its time limit before the review finished."],
+  ["unanswered", "turn_ended", "The agent’s turn ended without a result."],
+  ["unanswered", "expired", "Time ran out before the review finished."],
+  [
+    "orphaned",
+    undefined,
+    "This review ended early. The pull request may be merged or closed, or the review lost an agent, message or access it needs.",
+  ],
+  ["cancelled", undefined, "The review was cancelled."],
+  ["expired", "auto_accepted", "Time ran out before the review finished."],
+  ["unanswered", "some_new_code", "The review ended without a result."],
+];
+
+forEachViewport("a review card says in plain words how it ended", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const person = { id: "leo", login: "leo" };
+  const review: ChatAsk = {
+    id: "ended",
+    kind: "review",
+    from: { owner: person, handle: "ana/builder" },
+    to: { kind: "agent", owner: person, handle: "leo/reviewer" },
+    onBehalfOf: person,
+    question: "Check the retry.",
+    pr: { repo: "acme/platform", number: 17, headSha: "a".repeat(40) },
+    choices: [],
+    depth: 1,
+    receipts: [],
+    createdAt: "2026-11-28T00:00:00Z",
+    expiresAt: "2026-11-28T04:00:00Z",
+    state: "unanswered",
+  };
+  await using screen = await render(
+    <main className="mx-auto grid max-w-5xl grid-cols-2 gap-x-3 p-4">
+      <style>{appCss}</style>
+      {ENDINGS.map(([state, reason, words]) => (
+        <div key={words + state} data-testid={reason ?? state}>
+          <AskCard ask={{ ...review, state, ...(reason && { reason }) }} />
+        </div>
+      ))}
+      {/* A decline's reason is what a person typed, so it stays as written. */}
+      <AskCard ask={{ ...review, state: "declined", reason: "Ask me after the release." }} />
+    </main>,
+  );
+  for (const [state, reason, words] of ENDINGS) {
+    const card = screen.getByTestId(reason ?? state);
+    const line = card.getByText(words);
+    await expect.element(line).toBeVisible();
+    expectUnclipped(line.element(), words, "x");
+    // The code is for support: a tooltip and description, never text on the card.
+    const code = reason === "auto_accepted" ? undefined : reason;
+    expect(line.element().getAttribute("aria-description")).toBe(code ?? null);
+    if (code?.includes("_")) expect(card.getByText(code).elements()).toHaveLength(0);
+  }
+  await expect.element(screen.getByText("Ask me after the release.")).toBeVisible();
+  expect(screen.getByText("orphaned").elements()).toHaveLength(0);
+  await expect.element(screen.getByText("ended early").first()).toBeVisible();
+  await at.screenshot();
+  const moved = screen.getByRole("button", { name: ENDINGS[0]![2] });
+  await userEvent.hover(moved);
+  await expect.element(page.getByText("head_moved", { exact: true })).toBeVisible();
+  await userEvent.unhover(moved);
 });

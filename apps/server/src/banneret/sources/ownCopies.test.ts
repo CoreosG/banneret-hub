@@ -2,7 +2,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 
-import { markCompanyEntry, switchOffInClaude, switchOffInCodex } from "./ownCopies.ts";
+import {
+  forgetLaunch,
+  markCompanyEntry,
+  recordLaunch,
+  renamedServersOf,
+  switchOffInClaude,
+  switchOffInCodex,
+} from "./ownCopies.ts";
 
 const COMPANY = "https://mcp.acme.test/mcp";
 const hub = (url = COMPANY) =>
@@ -59,6 +66,12 @@ describe("a Codex copy", () => {
     ]);
     // Theirs was off already, so there is nothing to tell.
     expect(plan.copies).toEqual([]);
+    // The join page still has to name the server this chat has.
+    expect([...plan.renamed]).toEqual([["acme", "co-acme-hub-3"]]);
+  });
+
+  it("renames nothing when neither side has the Hub's name", () => {
+    expect(codex({ mine: { url: COMPANY } }).renamed.size).toBe(0);
   });
 
   it.each(["acme.direct", "acme=direct"])(
@@ -72,7 +85,27 @@ describe("a Codex copy", () => {
 
   it("leaves a chat without company servers as it was", () => {
     const config = { "mcp_servers.notes": { url: COMPANY } };
-    expect(switchOffInCodex(config, { mine: { url: COMPANY } })).toEqual({ config, copies: [] });
+    expect(switchOffInCodex(config, { mine: { url: COMPANY } })).toEqual({
+      config,
+      copies: [],
+      renamed: new Map(),
+    });
+  });
+});
+
+describe("a renamed Hub server", () => {
+  const thread = ThreadId.make("renamed");
+  const names = new Map([["acme", "co-acme-hub"]]);
+
+  it("lasts until the next launch or a new agent session", () => {
+    recordLaunch(thread, "Codex", [], names);
+    expect(renamedServersOf(thread)).toEqual(names);
+    // Claude takes the session's server over a configured one, so it keeps co-<source>.
+    recordLaunch(thread, "Claude", []);
+    expect(renamedServersOf(thread)).toBeUndefined();
+    recordLaunch(thread, "Codex", [], names);
+    forgetLaunch(thread);
+    expect(renamedServersOf(thread)).toBeUndefined();
   });
 });
 

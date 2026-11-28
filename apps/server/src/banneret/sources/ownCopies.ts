@@ -74,11 +74,16 @@ const SERVER_KEY = /^mcp_servers\.([^.]+)$/;
 export function switchOffInCodex(
   config: Readonly<Record<string, Schema.Json>>,
   own: unknown,
-): { config: Record<string, Schema.Json>; copies: ReadonlyArray<FoundCopy> } {
+): {
+  config: Record<string, Schema.Json>;
+  copies: ReadonlyArray<FoundCopy>;
+  renamed: ServerNames;
+} {
   const servers = record(own);
   /** Every server name the Hub itself sets in this launch. None of them is ever switched off. */
   const hubNames = new Set(Object.keys(config).flatMap((key) => SERVER_KEY.exec(key)?.[1] ?? []));
   const next: Record<string, Schema.Json> = { ...config };
+  const renamed = new Map<string, string>();
   const copies = marked(config).flatMap(({ key, entry, sourceId, url }) => {
     const states: boolean[] = [];
     const name = SERVER_KEY.exec(key)?.[1] ?? "";
@@ -89,6 +94,7 @@ export function switchOffInCodex(
       for (let n = 2; Object.hasOwn(servers, free) || hubNames.has(free); n += 1)
         free = `${name}-hub-${n}`;
       hubNames.add(free);
+      renamed.set(sourceId, free);
       delete next[key];
       next[`mcp_servers.${free}`] = entry;
       if (record(servers[name]).enabled !== false) {
@@ -106,7 +112,7 @@ export function switchOffInCodex(
     }
     return found(sourceId, states);
   });
-  return { config: next, copies };
+  return { config: next, copies, renamed };
 }
 
 /** One server from the person's Claude settings. */
@@ -164,6 +170,18 @@ export function switchOffInClaude<Settings>(
 /** What each thread's latest agent launch did, in memory only. */
 const launched = new Map<ThreadId, ReadonlyMap<string, OwnCopy>>();
 
+/** By source id, each Hub server the latest launch gave another name than `co-<source>`. */
+export type ServerNames = ReadonlyMap<string, string>;
+
+/**
+ * Written with `launched`, by the same two calls. Kept apart because a rename happens even when the
+ * person's same-named copy was already off, which is no copy to tell them about.
+ */
+const serverNames = new Map<ThreadId, ServerNames>();
+
+export const renamedServersOf = (threadId: ThreadId): ServerNames | undefined =>
+  serverNames.get(threadId);
+
 const same = (a: ReadonlyMap<string, OwnCopy>, b: ReadonlyMap<string, OwnCopy>) =>
   a.size === b.size &&
   [...a].every(([id, copy]) => {
@@ -182,10 +200,18 @@ export const recordLaunch = (
   threadId: ThreadId,
   settings: OwnCopy["settings"],
   copies: ReadonlyArray<FoundCopy>,
-) => replace(threadId, new Map(copies.map(({ sourceId, off }) => [sourceId, { settings, off }])));
+  renamed: ServerNames = new Map(),
+) => {
+  if (renamed.size) serverNames.set(threadId, renamed);
+  else serverNames.delete(threadId);
+  replace(threadId, new Map(copies.map(({ sourceId, off }) => [sourceId, { settings, off }])));
+};
 
 /** A new agent session is coming, perhaps another provider's: nothing is known until it launches. */
-export const forgetLaunch = (threadId: ThreadId) => replace(threadId, new Map());
+export const forgetLaunch = (threadId: ThreadId) => {
+  serverNames.delete(threadId);
+  replace(threadId, new Map());
+};
 
 export const ownCopyOf = (threadId: ThreadId, sourceId: string) =>
   launched.get(threadId)?.get(sourceId);

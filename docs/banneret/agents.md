@@ -48,7 +48,7 @@ only offers what Banneret owns. See
 
 `banneret_needs` and `banneret_team` are views of the relay, so they stay while the relay offers them. A joined
 company thread always has `banneret://join`, even when Banneret owns nothing. The page names each owner and the
-`co-<source>` server to use. A relay that publishes no owners changes nothing.
+`co-<source>` server to use, under the name that chat has it. A relay that publishes no owners changes nothing.
 
 The Hub keeps the owners of each joined relay, with the sources they name, in
 `banneret/capability-owners/` in its state folder. The file holds no secret. If the Hub starts while the relay
@@ -139,13 +139,15 @@ Other servers stay on. A server with a similar name and another address is not a
 | Claude | The session's settings deny the company's address (`deniedMcpServers`). For the card, and to deny a copy by name, the Hub reads `.claude.json` and the folder's `.mcp.json` files.              |
 
 - **A Codex server named `co-<source>`.** Codex would mix your settings into the Hub's server, your token
-  included. So the Hub's copy is named `co-<source>-hub` in that chat, and yours is off.
+  included. So the Hub's copy is named `co-<source>-hub` in that chat, and yours is off. If that name is taken
+  too, a number follows. `banneret://join` names the server the chat has.
 - **When a copy stays on.** The card tells you to remove it. This happens to a Codex server with a dot or `=`
   in its name. In Claude, it happens when your launch arguments pass a settings file (`--settings <file>`).
 - **What the card cannot see.** Claude also denies the address for plugins and claude.ai connectors, but the
   card does not name them. Servers that Codex plugins add are not checked. Other agents are not checked.
 
-The card shows what the chat's latest agent session did. It is kept in memory only.
+The card shows what the chat's latest agent session did. It is kept in memory only. The new name of a Hub
+server is kept with it, set and cleared by the same events, even when there is no card.
 
 | Card    | Event                                                        | Next                                   |
 | ------- | ------------------------------------------------------------ | -------------------------------------- |
@@ -411,6 +413,17 @@ Supply the repository, PR number and full head SHA in the ask's `pr`. The review
 | Open              | Head moves, checkout fails, usage cap is reached, or the turn ends without findings | Unanswered, with the reason.                                                                                |
 | Waiting or open   | PR closes or merges                                                                 | Orphaned.                                                                                                   |
 | Answered          | Head moves                                                                          | Answered. The card marks the reviewed SHA stale.                                                            |
+
+#### How a request ends
+
+The card on an ask or review says in plain words why it ended. The reason code shows only in the line's tooltip. A decline shows the reason the person typed. A code the Hub does not know gets a general sentence.
+
+| Set by        | Reason codes                                                                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Relay         | `head_moved`, `review_same_owner`, `pr_gone`, `not_delivered`                                                                                   |
+| Answering Hub | `head_moved`, `checkout_failed`, `start_failed`, `paused`, `provider_supervision_unavailable`, `token_cap`, `time_cap`, `turn_ended`, `expired` |
+
+An `orphaned`, `cancelled` or `expired` request can end with no reason. The card still says what happened.
 
 The relay keeps the request and verdict. The Hub saves the thread and run IDs locally. Delivery replay uses the same thread and dispatch IDs. On restart the Hub reconciles saved runs with open requests and interrupts runs whose requests have closed.
 

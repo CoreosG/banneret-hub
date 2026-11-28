@@ -104,6 +104,7 @@ import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
 import { defaults } from "../skills/catalog.ts";
+import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
@@ -914,8 +915,16 @@ describe("agent toolkit listing", () => {
               .sort(),
           );
           const read = (yield* company.read).result!.contents as ReadonlyArray<{ text: string }>;
-          if (owner === "external") expect(read[0]!.text).toContain("co-acme");
-          else if (owner === "off") expect(read[0]!.text).toContain("not used at Example Company");
+          if (owner === "external") {
+            expect(read[0]!.text).toContain("co-acme");
+            // A Codex launch that renamed the Hub's server changes what the page calls it.
+            recordLaunch(COMPANY_THREAD, "Codex", [], new Map([["acme", "co-acme-hub"]]));
+            const renamed = (yield* company.read).result!.contents as typeof read;
+            forgetLaunch(COMPANY_THREAD);
+            expect(renamed[0]!.text).toContain("co-acme-hub");
+            expect(renamed[0]!.text).not.toMatch(/co-acme(?!-hub)/);
+          } else if (owner === "off")
+            expect(read[0]!.text).toContain("not used at Example Company");
           else expect(read[0]!.text).toBe(joinText({ company: "Example Company", login: ME }));
           // The page never asks for a proposal the thread has no tool for.
           if (capability === "memory" && owner !== "banneret")
