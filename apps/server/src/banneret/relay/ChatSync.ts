@@ -1,5 +1,7 @@
 import {
   callChannel,
+  CHAT_SEARCH_TOO_LONG,
+  chatSearchFits,
   ChatChanges,
   type ChannelAction,
   type ChannelResult,
@@ -19,6 +21,13 @@ export function channelAction(
   call: RelayEnrolment["signedChat"],
   action: ChannelAction,
 ): Effect.Effect<ChannelResult> {
+  // Never sent: the relay refuses it with the same code.
+  if (action.kind === "search" && !chatSearchFits(action.query))
+    return Effect.succeed({
+      ok: false,
+      message: CHAT_SEARCH_TOO_LONG,
+      code: "search_query_too_long",
+    });
   return callChannel(action, call).pipe(
     Effect.match({
       onSuccess: (r) => ({ ok: true as const, value: r.body }),

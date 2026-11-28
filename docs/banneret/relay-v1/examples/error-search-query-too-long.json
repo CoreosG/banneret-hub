@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "search_query_too_long",
+    "message": "Search for fewer words.",
+    "retryable": false,
+    "details": {}
+  }
+}

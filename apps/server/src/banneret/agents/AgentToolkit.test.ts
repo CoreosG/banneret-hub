@@ -1625,8 +1625,9 @@ describe("agent lease tools against the fake relay", () => {
                 const directory = yield* device.signedGet("/relay/v1/team/people?q=cy-example");
                 const [to] = (directory.body as { people: Array<{ id: string; login: string }> })
                   .people;
-                expect(
-                  yield* call("banneret_handoff_offer", {
+                const offered = yield* recordChat(
+                  device,
+                  call("banneret_handoff_offer", {
                     taskId: "t_free",
                     to: { id: to!.id, login: to!.login },
                     note: { goal: "Limit invites", done: "Test", next: "Review" },
@@ -1634,7 +1635,13 @@ describe("agent lease tools against the fake relay", () => {
                     headSha: head,
                     key: "offer",
                   }),
-                ).toMatchObject({ handoffId: expect.any(String) });
+                );
+                expect(offered.result).toMatchObject({ handoffId: expect.any(String) });
+                expect(offered.calls).toEqual([
+                  "PUT tasks/t_free/thread as owner",
+                  REGISTERS,
+                  "POST handoffs as agent",
+                ]);
               }),
             );
             expect(
@@ -1860,6 +1867,361 @@ describe("agent lease tools against the fake relay", () => {
         ),
       { chat: { agentAsks: { enabled: true } } },
     ),
+  );
+
+  /**
+   * The chat calls an agent tool may make as its owner (README, "Agent calls and asHandle"). Written out
+   * here, not imported: a new exception has to be added in both places.
+   */
+  const OWNER_CALLS = [
+    new RegExp(`^PUT handles/${handleId(COMPANY_THREAD)}$`),
+    /^GET handles$/,
+    /^GET me\/settings$/,
+    /^GET asks$/,
+    /^PUT tasks\/[A-Za-z0-9_-]+\/thread$/,
+  ];
+
+  /**
+   * Runs one tool call and lists every chat call the Hub sent meanwhile, as `<method> <path> <who>`.
+   * Fails on a call without `asHandle` that is not a listed owner call.
+   */
+  const recordChat = <A, E, R>(device: Enrolment.RelayEnrolment, run: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      // Records a call when it runs: preparing one sends nothing.
+      const sent: Array<Parameters<Enrolment.RelayEnrolment["signedChat"]>> = [];
+      const signedChat = device.signedChat;
+      const spy = vi.spyOn(device, "signedChat").mockImplementation((...args) =>
+        Effect.suspend(() => {
+          sent.push(args);
+          return signedChat(...args);
+        }),
+      );
+      return run.pipe(
+        Effect.map((result) => ({
+          result,
+          calls: sent.map(([method, target, body]) => {
+            const [path = "", query = ""] = target.split("?");
+            const handle =
+              method === "GET"
+                ? new URLSearchParams(query).get("asHandle")
+                : (body as { asHandle?: string } | undefined)?.asHandle;
+            const call = `${method} ${path}`;
+            if (!handle) {
+              expect(
+                OWNER_CALLS.some((allowed) => allowed.test(call)),
+                `an agent's call went out without asHandle: ${call}`,
+              ).toBe(true);
+              if (call === "GET asks")
+                expect(new URLSearchParams(query).get("role")).toBe("answerer");
+              return call + " as owner";
+            }
+            expect(handle).toBe(handleId(COMPANY_THREAD));
+            return call + " as agent";
+          }),
+        })),
+        Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+      );
+    });
+
+  const REGISTERS = `PUT handles/${handleId(COMPANY_THREAD)} as owner`;
+
+  /** A relay with chat and agent asks on. */
+  const CHAT = { chat: { agentAsks: { enabled: true } } } satisfies FakeRelayOptions;
+
+  /** A joined Hub with one thread in #general, and its device. */
+  const withThread = <E, R>(
+    body: (device: Enrolment.RelayEnrolment, root: string) => Effect.Effect<void, E, R>,
+  ) =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const post = yield* call("banneret_chat_post", {
+              conversation: "c_general",
+              key: "root",
+              text: "Release checks",
+            });
+            expect(post.messageId).toEqual(expect.any(String));
+            yield* body(device, String(post.messageId));
+          }),
+        ),
+      CHAT,
+    );
+
+  it("classifies every agent tool by whether it makes chat calls", () => {
+    // A new tool fails here until it is listed. One that makes chat calls also needs a test of
+    // its calls with recordChat.
+    const chat = [
+      "banneret_chat_read",
+      "banneret_chat_search",
+      "banneret_chat_post",
+      "banneret_chat_reply",
+      "banneret_chat_progress",
+      "banneret_chat_ask",
+      "banneret_chat_inbox",
+      "banneret_agent_ask",
+      "banneret_agent_answer",
+      "banneret_handoff_offer",
+    ];
+    const noChat = [
+      "banneret_board",
+      "banneret_needs",
+      "banneret_task",
+      "banneret_team",
+      "banneret_lease_check",
+      "banneret_lease_take",
+      "banneret_lease_release",
+      "banneret_lease_withdraw",
+      "banneret_pool_status",
+      "banneret_sandbox_request",
+      "banneret_sandbox_status",
+      "banneret_sandbox_cancel",
+      "banneret_pause",
+      "banneret_kb_search",
+      ...skillNames,
+      ...memoryNames,
+    ];
+    expect(Object.keys(AgentToolkit.tools).toSorted()).toEqual([...chat, ...noChat].toSorted());
+  });
+
+  it.live("banneret_chat_read reads a conversation and a thread as the agent", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        expect(
+          (yield* recordChat(device, call("banneret_chat_read", { conversation: "c_general" })))
+            .calls,
+        ).toEqual([REGISTERS, "GET conversations/c_general/messages as agent"]);
+        expect(
+          (yield* recordChat(device, call("banneret_chat_read", { thread: root }))).calls,
+        ).toEqual([REGISTERS, `GET threads/${root} as agent`]);
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_search searches as the agent", () =>
+    withThread((device) =>
+      Effect.gen(function* () {
+        const found = yield* recordChat(device, call("banneret_chat_search", { query: "release" }));
+        expect(found.calls).toEqual([REGISTERS, "GET search as agent"]);
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_search refuses a query over the limit and sends nothing", () =>
+    withThread((device) =>
+      Effect.gen(function* () {
+        for (const query of [Array(17).fill("a").join(" "), "é".repeat(129)]) {
+          const refused = yield* recordChat(device, call("banneret_chat_search", { query }));
+          expect(refused.result).toMatchObject({
+            code: "invalid_request",
+            message: expect.stringContaining("16 words and filters, and 256 bytes"),
+          });
+          expect(refused.calls).toEqual([]);
+        }
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_post posts as the agent", () =>
+    withThread((device) =>
+      Effect.gen(function* () {
+        const posted = yield* recordChat(
+          device,
+          call("banneret_chat_post", { conversation: "c_general", key: "next", text: "Ready." }),
+        );
+        expect(posted.calls).toEqual([REGISTERS, "POST messages as agent"]);
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_reply reads the thread and replies as the agent", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        const replied = yield* recordChat(
+          device,
+          call("banneret_chat_reply", { thread: root, key: "reply", text: "Done." }),
+        );
+        expect(replied.calls).toEqual([
+          REGISTERS,
+          `GET threads/${root} as agent`,
+          "POST messages as agent",
+        ]);
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_progress writes as the agent, with steps cut to the relay's cap", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        const steps = Array.from({ length: 12 }, (_, i) => ({
+          title: i + " " + "é".repeat(1000),
+          state: "working",
+        }));
+        const first = yield* recordChat(
+          device,
+          call("banneret_chat_progress", { thread: root, state: "working", text: "On it", steps }),
+        );
+        expect(first.calls).toEqual([REGISTERS, `PUT messages/${root}/progress as agent`]);
+        const id = String(first.result.messageId);
+        // Held for the 2-second window, then replaced by the final state, which goes at once.
+        const held = yield* recordChat(
+          device,
+          call("banneret_chat_progress", { thread: root, state: "working", text: "Still" }),
+        );
+        expect(held.result).toEqual({ messageId: id });
+        expect(held.calls).toEqual([REGISTERS]);
+        const done = yield* recordChat(
+          device,
+          call("banneret_chat_progress", { thread: root, state: "done", text: "Done" }),
+        );
+        expect(done.result).toEqual({ messageId: id });
+        expect(done.calls).toEqual([REGISTERS, `PUT messages/${root}/progress as agent`]);
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_ask asks a person as the agent", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        const directory = yield* device.signedGet("/relay/v1/team/people?q=cy-example");
+        const [person] = (directory.body as { people: Array<{ id: string }> }).people;
+        const asked = yield* recordChat(
+          device,
+          call("banneret_chat_ask", {
+            to: person!.id,
+            thread: root,
+            question: "Which upload?",
+            key: "ask",
+          }),
+        );
+        expect(asked.result).toMatchObject({ askId: expect.any(String) });
+        expect(asked.calls).toEqual([REGISTERS, "POST asks as agent"]);
+      }),
+    ),
+  );
+
+  it.live("banneret_agent_ask finds the agent as the owner and asks as the agent", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        const asked = yield* recordChat(device, askSelf(root, "Which upload?", "first"));
+        expect(asked.calls).toEqual([REGISTERS, "GET handles as owner", "POST asks as agent"]);
+      }),
+    ),
+  );
+
+  it.live("banneret_chat_inbox and banneret_agent_answer consume and answer as the agent", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            const { device, ask } = yield* askIntoInbox(fake, relay);
+            const { threads } = yield* answerThreads;
+            const hub = Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threads,
+            );
+            const inbox = yield* recordChat(device, call("banneret_chat_inbox", {}).pipe(hub));
+            expect(inbox.result).toMatchObject({ answerTurns: 1 });
+            expect(inbox.calls).toEqual([
+              REGISTERS,
+              "POST inbox as agent",
+              "GET me/settings as owner",
+              "GET me/settings as owner",
+            ]);
+            const answering = Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              {
+                ...threads,
+                getThreadShell: (id) =>
+                  threads
+                    .getThreadShell(id)
+                    .pipe(Effect.map((t) => t && { ...t, activeRunId: RunId.make("inbox-run-1") })),
+              },
+            );
+            const answered = yield* recordChat(
+              device,
+              call("banneret_agent_answer", { text: "The Linux one." }).pipe(answering),
+            );
+            expect(answered.result).toEqual({ askId: ask });
+            expect(answered.calls).toEqual([
+              REGISTERS,
+              "GET me/settings as owner",
+              `POST asks/${ask}/answer as agent`,
+            ]);
+          }),
+        ),
+      CHAT,
+    ),
+  );
+
+  it.live("banneret_needs gives an agent no chat text from the owner's Needs", () =>
+    withFake((fake, relay) => {
+      const at = "2026-11-26T10:00:00.000Z";
+      const chatRead = { conversationId: "c_dm", threadRootId: "", seq: 4 };
+      const item = (id: string, kind: string, extra: object = {}) => ({
+        id,
+        kind,
+        title: "SECRET " + id,
+        recommendation: "SECRET advice",
+        from: { id: "p_bo", login: "bo-secret" },
+        url: "https://example.test/SECRET",
+        createdAt: at,
+        ...extra,
+      });
+      relay.intercept = (request) =>
+        request.url.startsWith("/relay/v1/needs")
+          ? {
+              status: 200,
+              body: JSON.stringify({
+                items: [
+                  item("n_dm", "agent_message", { chatRead }),
+                  item("n_mention", "mention"),
+                  item("n_ask", "chat_ask", { chatRead }),
+                  item("n_review", "review_request", { askId: "a_1" }),
+                  item("n_new", "kind_from_a_newer_relay"),
+                  // A listed kind that points at a chat message is chat all the same.
+                  item("n_chat", "health", { chatRead }),
+                  {
+                    id: "n_pr",
+                    kind: "pull_request",
+                    title: "Review the rate limit",
+                    createdAt: at,
+                  },
+                ],
+                nextCursor: null,
+              }),
+            }
+          : undefined;
+      return onHub(
+        newTracker(),
+        Effect.gen(function* () {
+          yield* joinWithBoard(fake, relay);
+          const needs = yield* call("banneret_needs", {});
+          expect(JSON.stringify(needs)).not.toMatch(/SECRET|bo-secret/);
+          const items = needs.items as Array<{ id: string; title: string }>;
+          expect(items.map((i) => i.id)).toEqual([
+            "n_dm",
+            "n_mention",
+            "n_ask",
+            "n_review",
+            "n_new",
+            "n_chat",
+            "n_pr",
+          ]);
+          expect(items[0]).toEqual({
+            id: "n_dm",
+            kind: "agent_message",
+            title: "Not shown to agents. Your person can open it in Needs you.",
+            createdAt: at,
+          });
+          expect(items.at(-1)?.title).toBe("Review the rate limit");
+        }),
+      );
+    }),
   );
 
   /** Joins, sets this agent to wake for nobody and asks itself, so the ask waits in its inbox. */
@@ -2091,13 +2453,19 @@ describe("agent lease tools against the fake relay", () => {
                   threads.getThreadRecords(COMPANY_THREAD, kinds, options),
               },
             );
-            const failure = yield* call("banneret_agent_answer", {
-              text: "No findings.",
-              verdict: "clean",
-            }).pipe(
-              answering,
-              Effect.catchCause((cause) => Effect.succeed(Cause.squash(cause))),
+            const recorded = yield* recordChat(
+              device,
+              call("banneret_agent_answer", { text: "No findings.", verdict: "clean" }).pipe(
+                answering,
+                Effect.catchCause((cause) => Effect.succeed(Cause.squash(cause))),
+              ),
             );
+            const failure = recorded.result;
+            // A review turn registers no handle: it answers as the reviewer the ask names.
+            expect(recorded.calls).toEqual([
+              "GET asks as owner",
+              `POST asks/${atAnswer}/answer as agent`,
+            ]);
             expect(failure).toMatchObject({ message: "The head moved. Request another review." });
             expect(currentHead).toHaveBeenCalledWith(pr);
             expect(yield* askStates(device)).toMatchObject({

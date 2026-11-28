@@ -1,5 +1,9 @@
 {
-  "text": "example",
+  "text": "Checking the upload",
   "state": "working",
+  "steps": [
+    { "title": "Read the build log", "state": "done" },
+    { "title": "Run the upload checks", "state": "working" }
+  ],
   "asHandle": "example_1"
 }

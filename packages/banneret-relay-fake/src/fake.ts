@@ -88,6 +88,7 @@ type ErrorCode =
   | "level_not_offered"
   | "capacity"
   | "malformed"
+  | "search_query_too_long"
   | "rate_limited"
   | "too_large"
   | "unauthenticated"
@@ -568,6 +569,7 @@ class RelayError extends Error {
 const STATUS: Record<ErrorCode, number> = {
   capacity: 409,
   malformed: 400,
+  search_query_too_long: 400,
   stale_offer: 409,
   pool_limit_reached: 409,
   level_not_offered: 403,
@@ -2652,6 +2654,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
   const messages = new Map<string, ChatMessage>();
   const postKeys = new Map<string, string>();
+  /** When each live progress message was edited, to refuse the 11th edit in 10 seconds. */
+  const progressEdits = new Map<string, number[]>();
   const cursors = new Map<string, number>();
   const cursorKey = (personId: string, id: string, root = "") =>
     JSON.stringify([personId, id, root]);
@@ -4893,6 +4897,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             : undefined;
         const ask = progress ? undefined : (parseJson(body, "ChatNewAsk") as ChatNewAsk);
         const h = owned((progress ?? ask)!.asHandle).view;
+        if (progress && Buffer.byteLength(JSON.stringify(progress.steps ?? [])) > 4096)
+          throw new RelayError("too_large", "The progress steps are too large.");
         const found = messages.get(ask?.threadRootId ?? id);
         const root = found && !hidden(found, person.id) ? found : undefined;
         let c = channels.get(root?.conversationId ?? id);
@@ -4982,6 +4988,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           );
         if (root?.kind === "progress" && (!prior || prior.id !== root.id))
           throw new RelayError("malformed", "This progress message is already closed.");
+        if (prior && progress?.state === "working") {
+          const now = Date.now();
+          const recent = (progressEdits.get(prior.id) ?? []).filter((at) => now - at < 10_000);
+          if (recent.length >= 10) {
+            response.setHeader("retry-after", Math.ceil((recent[0]! + 10_000 - now) / 1000));
+            throw new RelayError("rate_limited", "Wait before updating this progress again.");
+          }
+          progressEdits.set(prior.id, [...recent, now]);
+        }
         const key = ask && JSON.stringify([h.id, ask.key]);
         if (key && postKeys.has(key)) {
           const prior = messages.get(postKeys.get(key)!);
@@ -5298,7 +5313,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (resource === "search" && method === "GET") {
         if (options.search === false)
           throw new RelayError("forbidden", "Message search is unavailable.");
-        const tokens = (query.get("q") ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const q = query.get("q") ?? "";
+        if (Buffer.byteLength(q) > 256 || q.split(/[\s\u0085]+/u).filter(Boolean).length > 16)
+          throw new RelayError("search_query_too_long", "Search for fewer words.");
+        const tokens = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
         if (!tokens.length) throw new RelayError("malformed", "Enter a search term or filter.");
         const words = tokens.filter((t) => !/^(in|from|is|kind|has|task|before|after):/.test(t));
         const filters = tokens.filter((t) => !words.includes(t));
