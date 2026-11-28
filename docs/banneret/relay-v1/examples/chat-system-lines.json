@@ -1,0 +1,372 @@
+{
+  "items": [
+    {
+      "id": "m_line01",
+      "conversationId": "c_general",
+      "seq": 1,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "task_linked",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "title": "Resume uploads after a reconnect"
+      },
+      "text": "Resume uploads after a reconnect",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:00:00Z",
+      "deleted": false
+    },
+    {
+      "id": "m_line02",
+      "conversationId": "c_general",
+      "seq": 2,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "lease_taken",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        }
+      },
+      "text": "ada-example took the task.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:01:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line03",
+      "conversationId": "c_general",
+      "seq": 3,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "lease_released",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "reason": "out_of_usage"
+      },
+      "text": "ada-example released the task: out of usage.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:02:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line04",
+      "conversationId": "c_general",
+      "seq": 4,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "lease_handed_over",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "reason": "handing_over"
+      },
+      "text": "ada-example released the task: handing over.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:03:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line05",
+      "conversationId": "c_general",
+      "seq": 5,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "member_joined",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        }
+      },
+      "text": "ada-example joined.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:04:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line06",
+      "conversationId": "c_general",
+      "seq": 6,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "outside_access_closed",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "count": 2
+      },
+      "text": "2 outside collaborators removed.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:05:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line07",
+      "conversationId": "c_general",
+      "seq": 7,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "outside_access_ended",
+      "detail": {
+        "actor": {
+          "id": "p_bo",
+          "login": "bo-example"
+        }
+      },
+      "text": "bo-example's access ended.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:06:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line08",
+      "conversationId": "c_general",
+      "seq": 8,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "ask_updated",
+      "detail": {
+        "actor": {
+          "id": "p_bo",
+          "login": "bo-example"
+        },
+        "askId": "a_review",
+        "state": "declined",
+        "reason": "I am away until Monday."
+      },
+      "text": "bo-example set the ask to declined.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:07:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line09",
+      "conversationId": "c_general",
+      "seq": 9,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "ask_auto_accepted",
+      "detail": {
+        "actor": {
+          "id": "p_bo",
+          "login": "bo-example"
+        },
+        "askId": "a_review",
+        "byRule": true
+      },
+      "text": "Auto-accepted by bo-example's rule.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:08:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line10",
+      "conversationId": "c_general",
+      "seq": 10,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "not_delivered",
+      "detail": {
+        "actor": {
+          "id": "h_review",
+          "handle": "bo-example/reviewer",
+          "ownerLogin": "bo-example"
+        },
+        "askId": "a_review"
+      },
+      "text": "Not delivered: bo-example/reviewer could not be reached.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:09:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line11",
+      "conversationId": "c_general",
+      "seq": 11,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "handoff_offered",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "to": {
+          "id": "p_bo",
+          "login": "bo-example"
+        },
+        "handoffId": "ho_upload",
+        "state": "offered"
+      },
+      "text": "ada-example offered the task to bo-example.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:10:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line12",
+      "conversationId": "c_general",
+      "seq": 12,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "handoff_accepted",
+      "detail": {
+        "actor": {
+          "id": "p_bo",
+          "login": "bo-example"
+        },
+        "handoffId": "ho_upload",
+        "state": "accepted",
+        "byRule": true
+      },
+      "text": "Auto-accepted by bo-example's rule.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:11:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line13",
+      "conversationId": "c_general",
+      "seq": 13,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "handoff_declined",
+      "detail": {
+        "actor": {
+          "id": "p_bo",
+          "login": "bo-example"
+        },
+        "handoffId": "ho_upload",
+        "state": "declined",
+        "reason": "No time this week."
+      },
+      "text": "bo-example declined the hand-off.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:12:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line14",
+      "conversationId": "c_general",
+      "seq": 14,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "handoff_closed",
+      "detail": {
+        "handoffId": "ho_upload",
+        "state": "void"
+      },
+      "text": "Hand-off void.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:13:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line15",
+      "conversationId": "c_general",
+      "seq": 15,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "handoff_stalled",
+      "detail": {
+        "actor": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "handoffId": "ho_upload",
+        "state": "accepted"
+      },
+      "text": "The hand-off is waiting on ada-example.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:14:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    }
+  ],
+  "nextCursor": null
+}

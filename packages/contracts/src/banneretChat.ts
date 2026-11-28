@@ -355,6 +355,30 @@ export const ChatAuthor = Schema.Union([
 ]);
 export type ChatAuthor = typeof ChatAuthor.Type;
 
+export const ChatHandleRef = Schema.Struct({
+  id: Schema.String,
+  handle: Schema.String,
+  ownerLogin: Schema.String,
+});
+export type ChatHandleRef = typeof ChatHandleRef.Type;
+
+/**
+ * The facts of a system line (README, "System lines"). Every field is optional: the line's text is
+ * complete on its own. `state` is the ask's or the hand-off's, and stays open here.
+ */
+export const ChatSystemDetail = Schema.Struct({
+  actor: Schema.optionalKey(Schema.Union([ChatPerson, ChatHandleRef])),
+  to: Schema.optionalKey(ChatPerson),
+  askId: Schema.optionalKey(Schema.String),
+  handoffId: Schema.optionalKey(Schema.String),
+  state: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  byRule: Schema.optionalKey(Schema.Boolean),
+  count: Schema.optionalKey(PositiveInt),
+  title: Schema.optionalKey(Schema.String),
+});
+export type ChatSystemDetail = typeof ChatSystemDetail.Type;
+
 export const ChatMessage = Schema.Struct({
   id: Schema.String,
   conversationId: Schema.String,
@@ -365,6 +389,7 @@ export const ChatMessage = Schema.Struct({
   text: Schema.String,
   card: Schema.optionalKey(ChatCard),
   systemEvent: Schema.optionalKey(Schema.String),
+  detail: Schema.optionalKey(ChatSystemDetail),
   progress: Schema.optionalKey(ChatProgress),
   ask: Schema.optionalKey(ChatAsk),
   taskRef: Schema.optionalKey(Schema.String),

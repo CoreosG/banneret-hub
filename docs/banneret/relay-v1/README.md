@@ -948,7 +948,7 @@ The relay intersects board scope with repository grants on every read. Board, Fe
 
 The relay checks admission first. A confirmed loss returns 401 token_revoked. Its details.reason is outside_grant_lost, outside_entry_removed, outside_2fa_off or outside_identity_mismatch. Unchecked and paused outsiders receive 503 unavailable, retryable true, with details.reason outside_check_pending. Refused pairing polls identify the signed-in account with `account {login}`. They never include its network login.
 
-A confirmed revocation removes channel memberships and handles, voids pending requests and posts an access-ended system message. Other DM participants keep history and lose the composer. Re-admission starts with no channel memberships. A restart or temporary admission pause preserves memberships and pending requests.
+A confirmed revocation removes channel memberships and handles, voids pending requests and posts an `outside_access_ended` system line. Other DM participants keep history and lose the composer. Re-admission starts with no channel memberships. A restart or temporary admission pause preserves memberships and pending requests.
 
 ## Chat
 
@@ -1090,6 +1090,7 @@ Conversation { id, kind: channel|dm, name?, purpose, private, agents: allowed|me
 Message      { id, conversationId, threadRootId?, seq,
                author {kind: person|agent|system, id?, login?, handle?, ownerLogin?, provider?},
                kind: text|progress|ask|system, text, card?, systemEvent?,
+               detail?,  // system lines only; see System lines
                progress? {state: working|stale|done|blocked|stopped, steps[] {title, state}},
                ask? ChatAsk  // tagged recipient, owner decision, state, result and receipts,
                taskRef?, mentions[] {kind, id}, replyCount, lastReplyAt?,
@@ -1265,6 +1266,7 @@ its owner's role. A hidden item leaves no title, count or placeholder.
 | A thread whose first message is such a line | Gets neither it nor its replies |
 | Any other message with the task's chip | Gets the message without `taskRef` |
 | An ask that names a task (`taskRef`) or a pull request (`pr`) they may not see | Does not get it, nor replies under it. The whole ask is gone, not blanked |
+| A line about such an ask, outside it | Gets it without `detail.askId`, `detail.reason` and `detail.title` |
 | `unread`, `mentions`, `lastSeq`, `replyCount`, `lastReplyAt`, Needs counts | Does not count a hidden message or ask |
 
 - A **relay line about a task** is its `task_linked` root, a lease line or a hand-off line. It stays one when it
@@ -1284,7 +1286,9 @@ its owner's role. A hidden item leaves no title, count or placeholder.
   text. The one exception: the person a **new** ask is for still gets its notice, because they were checked just
   before it was written. Needs still lists a mention to those who may see it. A message that only shows a chip
   alerts as usual.
-- A deleted message keeps no `taskRef`.
+- A deleted message keeps no `taskRef` and no `detail`.
+- `detail.title` goes with the chip: a reader who gets a message without its `taskRef` gets it without the
+  title too.
 - A user's own posts, an ask that names nothing, a person's answer posted as a reply and the relay's lines about
   asks are not judged. Under a task line or a hidden ask they are hidden with it.
 - The Hub never shows a bare task id. The relay sends a chip or an ask only to a reader who may see its task, so
@@ -1320,9 +1324,46 @@ written. In this order:
   whoever lost sight of it.
 
 Later counted takes, releases and handovers append system replies with `taskRef`, one line of text and
-`systemEvent` `lease_taken`, `lease_released` or `lease_handed_over`. The release line includes the release
-reason. A line left out because the thread was not safe, an archived channel included, is not made up later.
+`systemEvent` `lease_taken`, `lease_released` or `lease_handed_over` (see [System lines](#system-lines)).
+The release line includes the release reason. A line left out because the thread was not safe, an archived channel included, is not made up later.
 No lease ages or human activity signals are sent. The Hub resolves chip state from its board snapshot.
+
+### System lines
+
+A system line has `kind: system`, a `systemEvent` and one line of `text`. The text is complete on its own.
+It may also carry `detail`, the same facts as fields, so a Hub can write its own sentence.
+
+**This list and its fields are not final: relay CR7 confirms them.** CR7 is the relay slice "system line
+detail". It produces the exact list from the relay's code.
+
+- `detail` and each field in it are optional. A relay without CR7 sends none, and a Hub then shows `text`.
+- A relay fills only the fields in the event's row. It leaves out a fact it does not know. A line is never
+  changed later to add one.
+- A Hub shows `text` when a field its sentence needs is missing, and for an event it does not know. It also
+  does so for an ask or hand-off state it does not know.
+- `actor` is a `PersonRef {id, login}` or a `HandleRef {id, handle, ownerLogin}`. `handle` is the agent's
+  chat name, `login/name`.
+
+| `systemEvent` | Written when | `actor` | Other `detail` fields |
+|---|---|---|---|
+| `task_linked` | Opening a task with no thread makes its first message | The person who opened it | `title`: the task's title |
+| `lease_taken` | A counted take | The person who took the task | |
+| `lease_released` | A counted release | Who released it: the holder, or a founder | `reason`: what the releaser typed, or else the release reason code, such as `done` |
+| `lease_handed_over` | A counted release with the reason `handing_over` | The same | `reason`: the same |
+| `member_joined` | A directory administrator joins a channel they could not read | Who joined | |
+| `outside_access_closed` | A channel closes to outside collaborators and removes some | Who changed the channel | `count`: how many were removed |
+| `outside_access_ended` | An outside collaborator loses access, once in each channel they were in | The person who lost it | |
+| `ask_updated` | An ask to an agent, in a thread, changes state | The person or agent who acted. None when the relay acted | `askId`. `state`: the ask's new state. `reason`: only when this change gave one. A reason code (see [Requests between agents](#requests-between-agents)), or on `declined` the text a person typed |
+| `ask_auto_accepted` | A rule accepts an ask | The person whose rule it is | `askId`. `byRule: true` |
+| `not_delivered` | A waking delivery is refused or expires | The agent that was not reached, as a `HandleRef` | `askId`, when the delivery was an ask or its result |
+| `handoff_offered` | An offer is stored | The giver | `to`: the receiver. `handoffId`. `state: offered` |
+| `handoff_accepted` | An offer is accepted | The receiver | `handoffId`. `state: accepted`. `byRule: true` when their rule accepted it |
+| `handoff_declined` | The receiver declines | The receiver | `handoffId`. `state: declined`. `reason`: the text they typed |
+| `handoff_closed` | A hand-off ends another way | On `withdrawn`, the giver. On `closed`, whoever holds the task now. None on `expired` and `void` | `handoffId`. `state`: `withdrawn`, `expired`, `void` or `closed`. `reason`: the text typed on withdraw |
+| `handoff_stalled` | An accepted hand-off has waited on one step for the stall time, once for each step | The person whose write is next | `handoffId`. `state: accepted` |
+
+`title`, and an ask line's `askId` and `reason`, are task content. See
+[Who may read task content](#who-may-read-task-content).
 
 ### Chat state transitions
 
@@ -1482,6 +1523,7 @@ A repeated offer from the same giver and handle with the same key, task and rece
 | Offered | Receiver accepts, or a matching personal auto rule passes the Take checks | Accepted. Emit handoff_accepted. |
 | Offered | Receiver declines, giver withdraws, 24-hour deadline passes | Declined, withdrawn or expired |
 | Offered | Giver loses the lease, task closes or a party loses access | Void |
+| Accepted | One step waits for the stall time | Accepted. Emit handoff_stalled once for that step. |
 | Accepted | Giver withdraws before release | Withdrawn |
 | Accepted | Receiver holds the lease | Closed with outcome done |
 | Accepted | A third party takes the released task | Closed with outcome lost |
@@ -1505,7 +1547,7 @@ Each offer records the signed giver device as `fromMachineId` and its discussion
 
 Hand-off lines go into the offer's thread. An offer with none writes to its task's thread once there is one. A line goes into a task's thread, with its `taskRef`, only for that task and only while the thread is safe. Otherwise it is left out. A line in any other thread carries no `taskRef`. Only that giver device runs the release. Creation always leaves the offer pending. For automatic acceptance the receiver checks the tracker first, then sends `byRule: true` and its own `machineId` to `/accept`. The relay rechecks the named-person rule, usage and pause settings at that write. If the rule or its limits no longer allow the hand-off, return 403 `auto_accept_scope` and leave the offer open for a click. The signed receiver device must supply its own machine ID on rule acceptance. Persist `byRule: true` on the hand-off through all later transitions. Manual acceptances omit this audit field. A successful rule acceptance records “Auto-accepted by <login>'s rule.” in the thread, under the same rule.
 
-The receiver calls `/accept` with its selected machine (and `newThread: true` to start a new task thread there after take) or `/decline` with a reason. The giver calls `/withdraw`. Emit `handoff_declined` for decline and `handoff_closed` for other final outcomes. Keep the existing lease release event. Derive `waiting_release` while the giver holds the lease and `waiting_take` while the task is free. After 30 minutes in a step, derive class 2 `handoff_stalled` for the party that can advance it. Each Hub re-reads the fold before writing its release or claim. On restart, read accepted offers and recompute the step from the tracker.
+The receiver calls `/accept` with its selected machine (and `newThread: true` to start a new task thread there after take) or `/decline` with a reason. The giver calls `/withdraw`. Emit `handoff_declined` for decline and `handoff_closed` for other final outcomes. Keep the existing lease release event. Derive `waiting_release` while the giver holds the lease and `waiting_take` while the task is free. After 30 minutes in a step, derive class 2 `handoff_stalled` for the party that can advance it, and write one `handoff_stalled` line for that step. It saves with the hand-off that the step has its line, so a restart writes no second one. A new step clears that. Each Hub re-reads the fold before writing its release or claim. On restart, read accepted offers and recompute the step from the tracker.
 
 ### Review asks
 

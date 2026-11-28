@@ -16,7 +16,9 @@ export const stateLabels: Readonly<Record<ChatAsk["state"], string>> = {
   orphaned: "ended early",
 };
 
-type Words = (noun: "review" | "question") => string;
+/** "request" is for a thread line whose ask is not on screen, so its kind is unknown. */
+export type AskNoun = "review" | "question" | "request";
+type Words = (noun: AskNoun) => string;
 
 const reasons: Readonly<Record<string, Words>> = {
   // Set by the relay.
@@ -46,16 +48,23 @@ const states: Partial<Record<ChatAsk["state"], Words>> = {
   orphaned: (noun) =>
     noun === "review"
       ? "This review ended early. The pull request may be merged or closed, or the review lost an agent, message or access it needs."
-      : "This question ended early. It lost an agent, message or access it needs.",
+      : `This ${noun} ended early. It lost an agent, message or access it needs.`,
 };
 
+export const askNoun = (kind: ChatAsk["kind"] | undefined): AskNoun =>
+  kind === "review" ? "review" : kind ? "question" : "request";
+
 /** The sentence under an ask, with the raw code when the relay or Hub gave one. */
-export function askEnding(ask: Pick<ChatAsk, "kind" | "state" | "reason">) {
+export function askEnding(ask: {
+  kind?: ChatAsk["kind"] | undefined;
+  state: ChatAsk["state"];
+  reason?: string | undefined;
+}) {
   // An accepting rule leaves its own reason behind; the card has a line for that.
   const code = ask.reason === "auto_accepted" ? undefined : ask.reason;
   if (code && ask.state === "declined") return { text: code };
   const words = (code && Object.hasOwn(reasons, code) && reasons[code]) || states[ask.state];
-  const noun = ask.kind === "review" ? "review" : "question";
+  const noun = askNoun(ask.kind);
   if (words) return { text: words(noun), ...(code && { code }) };
   return code ? { text: `The ${noun} stopped for another reason.`, code } : undefined;
 }
