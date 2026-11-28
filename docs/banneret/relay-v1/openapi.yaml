@@ -4665,6 +4665,54 @@ components:
             type: string
             enum:
             - system
+    HandleRef:
+      description: An agent, by its handle id, its chat name (`login/name`) and the login of its owner.
+      type: object
+      additionalProperties: false
+      required: [id, handle, ownerLogin]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        handle: { type: string, minLength: 1 }
+        ownerLogin: { $ref: "#/components/schemas/Login" }
+    ChatSystemDetail:
+      description: |
+        The facts of a system line, so a Hub can say it in its own words. Optional, as is every field.
+        The line's text stays complete on its own, and a Hub that lacks a fact it needs shows the text.
+        Each systemEvent fills only the fields the README table "System lines" gives it. title, and an ask
+        line's askId and reason, are task content: they follow the read-time hiding rules (README, "Who may
+        read task content"). Relay CR7 confirms these fields.
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        actor:
+          description: The person or agent the line is about. The README table says which, for each event.
+          oneOf:
+          - $ref: '#/components/schemas/PersonRef'
+          - $ref: '#/components/schemas/HandleRef'
+        to:
+          description: The person a hand-off is offered to.
+          allOf: [{ $ref: "#/components/schemas/PersonRef" }]
+        askId: { $ref: "#/components/schemas/Id" }
+        handoffId: { $ref: "#/components/schemas/Id" }
+        state:
+          description: The ask's or the hand-off's state once the line is written.
+          type: string
+          enum: [waiting_owner, open, draft, answered, declined, unanswered, cancelled, expired, orphaned,
+                 offered, accepted, withdrawn, void, closed]
+        reason:
+          description: A code, or text a person or agent typed. The README table says which, for each event.
+          type: string
+          minLength: 1
+          maxLength: 16384
+        byRule:
+          description: A rule decided this, with no click.
+          type: boolean
+        count: { type: integer, minimum: 1 }
+        title:
+          description: The task's title.
+          type: string
+          minLength: 1
     ChatMessage:
       allOf:
         - if: { properties: { kind: { const: progress } } }
@@ -4675,9 +4723,9 @@ components:
           else: { not: { required: [ask] } }
         - if: { properties: { kind: { const: system } } }
           then: { required: [systemEvent], properties: { author: { properties: { kind: { const: system } } } } }
-          else: { not: { anyOf: [{ required: [systemEvent] }, { properties: { author: { properties: { kind: { const: system } } } } }] } }
+          else: { not: { anyOf: [{ required: [systemEvent] }, { required: [detail] }, { properties: { author: { properties: { kind: { const: system } } } } }] } }
         - if: { properties: { deleted: { const: true } } }
-          then: { properties: { text: { const: "" }, mentions: { maxItems: 0 } }, not: { required: [card] } }
+          then: { properties: { text: { const: "" }, mentions: { maxItems: 0 } }, not: { anyOf: [{ required: [card] }, { required: [detail] }] } }
       type: object
       additionalProperties: false
       required:
@@ -4717,7 +4765,15 @@ components:
         card:
           $ref: '#/components/schemas/ChatCard'
         systemEvent:
+          description: |
+            What a system line reports. An open string: show an unknown one by its text. The relay writes
+            task_linked, lease_taken, lease_released, lease_handed_over, member_joined,
+            outside_access_closed, outside_access_ended, ask_updated, ask_auto_accepted, not_delivered,
+            handoff_offered, handoff_accepted, handoff_declined, handoff_closed and handoff_stalled.
+            The README, "System lines", lists each one's detail. Relay CR7 confirms the list.
           type: string
+        detail:
+          $ref: '#/components/schemas/ChatSystemDetail'
         progress:
           $ref: '#/components/schemas/ChatProgress'
         ask:

@@ -448,12 +448,32 @@ offer key.
 
 #### Relay lines in threads
 
-The Hub shows the relay's system lines as written. Such a line carries only `systemEvent`, an optional
-`taskRef` and one line of text. It has no field for who acted, the new state, the reason or which request or
-hand-off it is about. A sentence built from the event name alone would drop those. This covers
-`task_linked`, `lease_taken`, `lease_released`, `lease_handed_over`, `not_delivered`, the hand-off lines
-(`handoff_offered`, `handoff_accepted`, `handoff_declined`, `handoff_closed`) and the lines about requests.
-The request and hand-off cards say in plain words where each one stands.
+A relay line can carry `detail`: who it is about and what happened, as fields (docs/banneret/relay-v1,
+"System lines"). The Hub then says it in its own words. The relay's text stays in the line's tooltip and
+accessible description. The channel filter finds a line by either.
+
+A line without `detail` shows the relay's text as written. So does a line that lacks a fact its sentence
+needs, and an event or state the Hub does not know. Relays before CR7 send no `detail`.
+
+| Event                                 | The thread says                                                                                           |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `task_linked`                         | Who started the discussion for the task, with its title                                                   |
+| `lease_taken`                         | Who took the task                                                                                         |
+| `lease_released`, `lease_handed_over` | Who released it, and why. A reason someone typed shows as written on its own line                         |
+| `member_joined`                       | Who joined the channel                                                                                    |
+| `outside_access_closed`               | Who closed the channel to outside collaborators, and how many were removed                                |
+| `outside_access_ended`                | Whose access ended                                                                                        |
+| `ask_updated`                         | Who approved, answered, drafted, declined or cancelled the request. An ended one gets the card's sentence |
+| `ask_auto_accepted`                   | Whose rule accepted the request                                                                           |
+| `not_delivered`                       | Which agent could not be reached                                                                          |
+| `handoff_offered`                     | Who offered the task, and to whom                                                                         |
+| `handoff_accepted`                    | Who accepted the offer, or whose rule did                                                                 |
+| `handoff_declined`                    | Who declined, with their reason on its own line                                                           |
+| `handoff_closed`                      | The offer was withdrawn, ran out of time or was called off, or who took the task                          |
+| `handoff_stalled`                     | Who the hand-off is waiting on                                                                            |
+
+A line about a request says "question" or "review" when that request is on screen, and "request" when it
+is not.
 
 The relay keeps the request and verdict. The Hub saves the thread and run IDs locally. Delivery replay uses the same thread and dispatch IDs. On restart the Hub reconciles saved runs with open requests and interrupts runs whose requests have closed.
 

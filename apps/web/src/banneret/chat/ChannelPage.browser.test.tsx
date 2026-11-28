@@ -36,6 +36,7 @@ import { DmPrivacy, ChannelPage } from "./ChannelPage";
 import { NeedsRow } from "../TodayRows";
 import { chatRpc } from "./client";
 import { keepBrowserStorage } from "../test/browserStorage";
+import systemLines from "../../../../../docs/banneret/relay-v1/examples/chat-system-lines.json";
 import {
   expectCentred,
   expectClickable,
@@ -168,6 +169,8 @@ async function setupChannel(
     limited: scenario === "messages",
     /** The relay hides a task from this reader: its thread and a link into it answer 404. */
     hiddenTask: false,
+    /** The channel's messages are the contract's system lines, with their detail or without it. */
+    systemLines: undefined as "detail" | "text" | undefined,
     rights: "normal" as "normal" | "reply" | "readonly" | "hidden",
   };
   const emit = (sections: string[]) =>
@@ -191,6 +194,7 @@ async function setupChannel(
             "others_agents",
             "agent_owner_dm_read",
             ...(access.hiddenTask ? ["task_links"] : []),
+            ...(access.systemLines ? ["search"] : []),
           ],
       chatRevision: ++revision,
       revision: 1,
@@ -207,6 +211,8 @@ async function setupChannel(
   const rpc = resources.use(vi.spyOn(chatRpc, "run")).mockImplementation(async (target, action) => {
     if (access.hiddenTask && (action.kind === "thread" || action.kind === "around"))
       throw Object.assign(new Error("Unknown thread."), { code: "not_found" });
+    // The example lines carry sequence numbers the relay never gave out.
+    if (access.systemLines && action.kind === "read") return undefined;
     const result = await commands.companyChat(
       target.environmentId === "manager" ? `${scenario}:leo` : `${scenario}:call`,
       action,
@@ -245,6 +251,17 @@ async function setupChannel(
                   },
                 ],
         ),
+      };
+    }
+    if (access.systemLines && action.kind === "messages") {
+      const { items } = decodeMessages(systemLines);
+      return {
+        nextCursor: null,
+        items: items.map(({ detail, threadRootId: _root, ...m }) => ({
+          ...m,
+          conversationId: action.id,
+          ...(access.systemLines === "detail" && detail && { detail }),
+        })),
       };
     }
     if (access.hiddenTask && action.kind === "messages") {
@@ -414,6 +431,99 @@ forEachViewport("a task the reader cannot see reads cleanly in a channel", async
   expectUnclipped(gone.element(), "the unavailable thread note");
   // The list scrolls vertically, so only its sides may not cut the chip.
   expectUnclipped(unnamed.element(), "the unnamed task chip", "x");
+  await at.screenshot();
+});
+
+/** Opens #platform with the contract's example of each system line as its messages. */
+async function showSystemLines(
+  setup: Awaited<ReturnType<typeof setupChannel>>,
+  screen: Awaited<ReturnType<typeof render>>,
+) {
+  await setup.show(["chat"]);
+  const channels = await setup.asLeo({ kind: "list" });
+  if (!channels.ok) throw new Error(channels.message);
+  await screen.getByRole("button", { name: /^platform\b/ }).click();
+}
+
+it("says each system line from its detail and keeps the relay's words on it", async () => {
+  await using resources = new AsyncDisposableStack();
+  const setup = await setupChannel(resources, "messages");
+  setup.access.limited = false;
+  setup.access.systemLines = "detail";
+  await using screen = await render(<RouterProvider router={setup.router} />, { router: false });
+  await showSystemLines(setup, screen);
+  const released = screen.getByRole("button", {
+    name: "ada-example released the task after running out of usage.",
+  });
+  await expect
+    .element(released)
+    .toHaveAttribute("aria-description", "ada-example released the task: out of usage.");
+  await released.hover();
+  await expect
+    .element(page.getByText("ada-example released the task: out of usage.", { exact: true }))
+    .toBeVisible();
+  const input = screen.getByRole("textbox", { name: "Channel message" });
+  // The search box finds a line by what it shows, and by the relay's own words.
+  const filter = screen.getByRole("searchbox");
+  for (const words of ["declined the request", "set the ask to declined", "away until Monday"]) {
+    await filter.fill(words);
+    await expect
+      .element(screen.getByRole("button", { name: "bo-example declined the request." }))
+      .toBeVisible();
+    await expect.element(released).not.toBeInTheDocument();
+  }
+  await expect.element(screen.getByText("I am away until Monday.")).toBeVisible();
+  await filter.fill("ho_upload");
+  await expect.element(screen.getByText("No matching messages.")).toBeVisible();
+  await expect.element(input).toBeInTheDocument();
+});
+
+it("shows the relay's words for a system line without detail", async () => {
+  await using resources = new AsyncDisposableStack();
+  const setup = await setupChannel(resources, "messages");
+  setup.access.limited = false;
+  setup.access.systemLines = "text";
+  await using screen = await render(<RouterProvider router={setup.router} />, { router: false });
+  await showSystemLines(setup, screen);
+  const filter = screen.getByRole("searchbox");
+  // One at a time: the list draws only the rows in view.
+  for (const { text } of systemLines.items) {
+    await filter.fill(text);
+    await expect.element(screen.getByText(text, { exact: true }).first()).toBeVisible();
+    expect(
+      screen.container.querySelectorAll("[data-chat-content] [aria-description]"),
+    ).toHaveLength(0);
+  }
+  await filter.fill("");
+  // Plain text, as before: the Hub's own sentences are nowhere.
+  await filter.fill("accepted the offer");
+  await expect.element(screen.getByText("No matching messages.")).toBeVisible();
+});
+
+forEachViewport("system lines read as plain sentences in a channel", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const setup = await setupChannel(resources, "messages", null);
+  setup.access.limited = false;
+  setup.access.systemLines = "detail";
+  await using screen = await render(<RouterProvider router={setup.router} />, { router: false });
+  await showSystemLines(setup, screen);
+  const first = screen.getByRole("button", {
+    name: "ada-example started the discussion for “Resume uploads after a reconnect”.",
+  });
+  await expect.element(first).toBeVisible();
+  const column = screen.container.querySelector("[data-chat-column]")!;
+  const scroll = screen.container.querySelector("[data-chat-column] > [data-chat-scroll]")!;
+  const composer = screen.container.querySelector("[data-chat-column] > [data-chat-composer]")!;
+  await vi.waitFor(() => {
+    expectCentred(scroll, column, "channel messages");
+    expectReadableLines(scroll, "channel messages");
+    expectNoOverlap({ "the messages": scroll, "the composer": composer });
+  });
+  // The list scrolls vertically, so only a line's sides may not be cut.
+  for (const line of scroll.querySelectorAll("[data-chat-content] button[aria-description]"))
+    expectUnclipped(line, "a system line", "x");
+  expectClickable(first.element(), "the first system line");
+  expect(screen.getByRole("alert").elements()).toHaveLength(0);
   await at.screenshot();
 });
 

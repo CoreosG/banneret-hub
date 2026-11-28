@@ -77,6 +77,36 @@ describe("relay v1 contract", () => {
     ]);
   });
 
+  it("names every system event and shows an example of each", () => {
+    const { items } = readExample("chat-system-lines.json") as {
+      items: { systemEvent: string }[];
+    };
+    const { schemas } = readOpenApi().components as {
+      schemas: { ChatMessage: { properties: { systemEvent: { description: string } } } };
+    };
+    const named =
+      schemas.ChatMessage.properties.systemEvent.description.match(/\b[a-z]+(?:_[a-z]+)+\b/g);
+    expect(items.map((m) => m.systemEvent).toSorted()).toEqual(named?.toSorted());
+  });
+
+  it("allows detail only on a system line that is not deleted", () => {
+    const line = readExample("chat-lease-echo.json") as { detail: object };
+    expect(spec.check("ChatMessage", line)).toBeNull();
+    const { detail: _detail, ...bare } = line;
+    expect(spec.check("ChatMessage", bare)).toBeNull();
+    expect(spec.check("ChatMessage", { ...line, deleted: true, text: "" })).not.toBeNull();
+    const { systemEvent: _event, ...message } = line as { systemEvent?: string; detail: object };
+    expect(
+      spec.check("ChatMessage", {
+        ...message,
+        kind: "text",
+        author: { kind: "person", id: "p_ada", login: "ada-example" },
+      }),
+    ).not.toBeNull();
+    for (const detail of [{}, { count: 0 }, { state: "paused" }, { actor: { id: "p_ada" } }])
+      expect(spec.check("ChatMessage", { ...line, detail })).not.toBeNull();
+  });
+
   it("compiles every schema", () => {
     const components = readOpenApi().components as { schemas: Record<string, unknown> };
     expect(spec.schemaNames.toSorted()).toEqual(Object.keys(components.schemas).toSorted());

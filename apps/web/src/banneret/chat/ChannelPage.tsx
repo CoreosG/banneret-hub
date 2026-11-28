@@ -40,6 +40,8 @@ import { chatHref } from "./ChannelRows";
 import { PostToGitHub } from "./PostToGitHub";
 import { OwnedElsewhere } from "../OwnedElsewhere";
 import { Markdown } from "./Markdown";
+import { SystemLine } from "./SystemLine";
+import { systemSentence } from "./systemSentence";
 
 type Person = Pick<Extract<ChatMember, { kind: "person" }>, "id" | "login">;
 const day = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
@@ -475,9 +477,21 @@ function Timeline({
     [enterprise.feed.chatRevision, localRevision, pages].join(":"),
     root ? undefined : missing,
   );
-  const items = (read.value?.items ?? []).filter(
-    (m) => !query || m.text.toLowerCase().includes(query.toLowerCase()),
-  );
+  const loaded = read.value?.items ?? [];
+  /** A system line in plain words, when it carries the facts for them. */
+  const sentence = (m: ChatMessage) =>
+    m.kind === "system"
+      ? systemSentence(m, loaded.find((a) => a.ask && a.ask.id === m.detail?.askId)?.ask?.kind)
+      : undefined;
+  const items = loaded.filter((m) => {
+    if (!query) return true;
+    const line = sentence(m);
+    // A filter finds a system line by what it shows and by the relay's own words.
+    return [m.text, line?.text, line?.reason]
+      .join("\n")
+      .toLowerCase()
+      .includes(query.toLowerCase());
+  });
   const openTask = useOpenTask(enterprise.target);
   const tasks = new Map(
     allBoardCards(enterprise.feed.board?.value).map((card) => [card.task.id, card]),
@@ -609,6 +623,7 @@ function Timeline({
             }}
             renderItem={({ item: m, index }) => {
               const task = m.taskRef && tasks.get(m.taskRef);
+              const line = sentence(m);
               const prior = items[index - 1];
               const date = new Date(m.createdAt);
               const newDay =
@@ -659,6 +674,8 @@ function Timeline({
                           names={new Map(people.map((person) => [person.id, person.login]))}
                           taskTitle={tasks.get(m.ask.taskRef ?? "")?.task.title}
                         />
+                      ) : line ? (
+                        <SystemLine {...line} relayText={m.text} />
                       ) : (
                         <Markdown text={m.text} />
                       )}

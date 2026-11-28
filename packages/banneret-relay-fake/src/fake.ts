@@ -41,6 +41,7 @@ import type {
   ChatCreate,
   ChatEdit,
   ChatMessage,
+  ChatSystemDetail,
   ChatPatch,
   ChatNotifications,
   ChatPost,
@@ -2641,6 +2642,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const agentHops = new Map<string, number>();
   const pairWrites = new Map<string, number[]>();
   const label = (h: ChatHandle) => h.owner.login + "/" + (h.shortName ?? h.claimName);
+  const handleRef = (h: ChatHandle) => ({ id: h.id, handle: label(h), ownerLogin: h.owner.login });
   const retiredHandles = new Map<string, ChatHandle>();
   const member = (id: string): ChatMember => {
     const h = handles.get(id)?.view ?? retiredHandles.get(id);
@@ -2703,9 +2705,24 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   /** Takes out of a message the reader may get what still tells of a task they may not see. */
   const redact = (m: ChatMessage, personId: string): ChatMessage => {
     let out = m;
+    // A detail with nothing left to say is left off.
+    const keep = (message: ChatMessage, detail: ChatSystemDetail) => {
+      const { detail: _detail, ...rest } = message;
+      return Object.keys(detail).length ? { ...rest, detail } : rest;
+    };
     if (m.taskRef && !maySee(personId, m.taskRef)) {
       const { taskRef: _task, ...rest } = m;
       out = rest;
+      if (rest.detail) {
+        const { title: _title, ...detail } = rest.detail;
+        out = keep(rest, detail);
+      }
+    }
+    // A line about an ask is not judged as a whole. What it says of an ask the reader may not get is.
+    const askId = out.detail?.askId;
+    if (askId && [...messages.values()].some((a) => a.ask?.id === askId && hidden(a, personId))) {
+      const { askId: _id, reason: _reason, title: _title, ...detail } = out.detail!;
+      out = keep(out, detail);
     }
     if (m.threadRootId || !m.replyCount) return out;
     const replies = [...messages.values()].filter((r) => r.threadRootId === m.id);
@@ -2771,7 +2788,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       }[code],
     );
   /** Lease lines, by task, that wait while the relay cannot tell whether the thread is safe. */
-  const waitingLines = new Map<string, { event: string; text: string }[]>();
+  type LeaseLine = { event: string; text: string; detail: ChatSystemDetail };
+  const waitingLines = new Map<string, LeaseLine[]>();
   /** The task's linked root, while the relay may write there. */
   const safeThread = (taskId: string) => {
     const root = messages.get(taskThreads.get(taskId)?.root ?? "");
@@ -3074,6 +3092,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     text: string,
     root?: ChatMessage,
     about?: string,
+    detail?: ChatSystemDetail,
   ) {
     const m: ChatMessage = {
       id: randomId("m"),
@@ -3082,6 +3101,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       author: { kind: "system" },
       kind: "system",
       systemEvent,
+      ...(detail && { detail }),
       ...(taskRef && { taskRef }),
       text: text.replace(/\s+/g, " "),
       mentions: [],
@@ -3104,9 +3124,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     chatChange(channel, { kind: "message.created", seq: m.seq, message: m });
     return m;
   }
-  function echoLease(task: BoardTask, event: string, text: string) {
+  function echoLease(task: BoardTask, line: LeaseLine) {
     if (!taskThreads.has(task.id)) return;
-    waitingLines.set(task.id, [...(waitingLines.get(task.id) ?? []), { event, text }]);
+    waitingLines.set(task.id, [...(waitingLines.get(task.id) ?? []), line]);
     writeLeaseLines();
   }
   function writeLeaseLines() {
@@ -3117,8 +3137,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       // A line left out is not made up later.
       const root = safeThread(taskId);
       if (root)
-        for (const { event, text } of lines)
-          systemMessage(channels.get(root.conversationId)!, taskId, event, text, root, taskId);
+        for (const { event, text, detail } of lines)
+          systemMessage(
+            channels.get(root.conversationId)!,
+            taskId,
+            event,
+            text,
+            root,
+            taskId,
+            detail,
+          );
     }
   }
 
@@ -3189,11 +3217,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       row.machineId,
     );
   }
-  // The actor names the thread line. It is not stored: decidedBy records only a person's click.
+  // The actor names the thread line, and none means the relay acted. It is not stored: decidedBy records
+  // only a person's click.
   function changeAsk(
     message: ChatMessage,
     patch: Partial<ChatAsk>,
-    actor = patch.decidedBy?.login ?? "Relay",
+    actor: ChatSystemDetail["actor"] = patch.decidedBy,
   ) {
     const ask = { ...message.ask!, ...patch };
     if (ask.kind === "review" && ask.state === "answered") ask.answerMessageId = message.id;
@@ -3230,8 +3259,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           channel,
           ask.taskRef,
           "ask_updated",
-          actor + " set the ask to " + ask.state + ".",
+          (!actor ? "Relay" : "login" in actor ? actor.login : actor.handle) +
+            " set the ask to " +
+            ask.state +
+            ".",
           root,
+          undefined,
+          {
+            ...(actor && { actor }),
+            askId: ask.id,
+            state: ask.state,
+            // Only this change's own reason: a rule's "auto_accepted" stays on the ask afterwards.
+            ...(patch.reason && { reason: patch.reason }),
+          },
         );
     }
     return ask;
@@ -3246,7 +3286,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         id,
       );
   }
-  function moveHandoff(h: Handoff, patch: Partial<Handoff>, text: string) {
+  // The actor is who made the change, or who holds the task once the hand-off closes. None means the relay.
+  function moveHandoff(h: Handoff, patch: Partial<Handoff>, text: string, actor?: Handoff["from"]) {
     const { step: _step, ...rest } = h;
     const next = {
       ...rest,
@@ -3262,12 +3303,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         : next.state === "declined"
           ? "handoff_declined"
           : "handoff_closed";
-    handoffEvent(h, event, text);
+    handoffEvent(h, event, text, {
+      ...(actor && { actor }),
+      handoffId: h.id,
+      state: next.state,
+      // Typed by the person who declined or withdrew. An accept carries none.
+      ...(patch.reason?.trim() && { reason: patch.reason }),
+      ...(patch.byRule && { byRule: true }),
+    });
     notifyWork(h.from.id);
     notifyWork(h.to.id);
     return next;
   }
-  function handoffEvent(h: Handoff, event: string, text: string) {
+  function handoffEvent(h: Handoff, event: string, text: string, detail: ChatSystemDetail) {
     const root = messages.get(h.threadRootId ?? taskThreads.get(h.taskId)?.root ?? "");
     if (!root) return;
     // A line goes into a task's thread only for that task, with its chip, and only while the thread is safe.
@@ -3284,6 +3332,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       text,
       root,
       h.taskId,
+      detail,
     );
   }
   function settleHandoffs() {
@@ -3319,6 +3368,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             h,
             { state: "closed", outcome: holder === h.to.id ? "done" : "lost" },
             "Hand-off closed.",
+            { id: holder, login: lease!.holder.login },
           );
         else if (!incomplete && !holder && h.step !== "waiting_take") {
           handoffs.set(h.id, { ...h, step: "waiting_take" });
@@ -3330,7 +3380,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           Date.now() - (stepSince.get(h.id) ?? Date.now()) >= handoffLimits.stallAfterSeconds * 1000
         ) {
           stalledNotified.add(h.id);
-          notifyWork(h.step === "waiting_release" ? h.from.id : h.to.id);
+          const next = h.step === "waiting_release" ? h.from : h.to;
+          handoffEvent(h, "handoff_stalled", "The hand-off is waiting on " + next.login + ".", {
+            actor: next,
+            handoffId: h.id,
+            state: "accepted",
+          });
+          notifyWork(next.id);
         }
       }
     }
@@ -3582,7 +3638,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     for (const c of channels.values()) {
       c.managers.delete(person.id);
       if (!c.dmKey && c.members.delete(person.id) && person.admission === "outside")
-        systemMessage(c, undefined, "access_ended", person.login + "'s access ended.");
+        systemMessage(
+          c,
+          undefined,
+          "outside_access_ended",
+          person.login + "'s access ended.",
+          undefined,
+          undefined,
+          { actor: personRef(person) },
+        );
     }
     for (const [id, h] of handles) {
       if (h.view.owner.id !== person.id) continue;
@@ -4294,7 +4358,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               changeAsk(
                 m,
                 { state: "cancelled", ...(!reader && { decidedBy }) },
-                reader && label(reader.view),
+                reader && handleRef(reader.view),
               ),
             );
           }
@@ -4369,7 +4433,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 throw new RelayError("forbidden", "Only the target handle may answer.");
               if (a.state !== "open") throw closed();
             } else if (a.state !== "waiting_owner") throw closed();
-            const agent = input.asHandle ? label(handles.get(input.asHandle)!.view) : undefined;
+            const agent = input.asHandle ? handleRef(handles.get(input.asHandle)!.view) : undefined;
             const move = (patch: Partial<ChatAsk>) =>
               changeAsk(m, { ...patch, ...(!agent && { decidedBy }) }, agent);
             if ("none" in input)
@@ -4533,6 +4597,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             h,
             "handoff_offered",
             person.login + " offered the task to " + to.login + ".",
+            { actor: h.from, to: h.to, handoffId: h.id, state: "offered" },
           );
           notifyWork(to.id);
           return send("Handoff", handoffs.get(h.id));
@@ -4599,6 +4664,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 input.byRule
                   ? "Auto-accepted by " + person.login + "'s rule."
                   : person.login + " accepted the hand-off.",
+                personRef(person),
               ),
             );
           }
@@ -4614,6 +4680,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 person.login +
                   (action === "decline" ? " declined" : " withdrew") +
                   " the hand-off.",
+                personRef(person),
               ),
             );
           }
@@ -4694,6 +4761,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             seq: ++chatSeq,
             kind: "system",
             systemEvent: "not_delivered",
+            detail: {
+              actor: handleRef(handles.get(d.handleId)!.view),
+              ...((d.reason === "ask" || d.reason === "ask_result") &&
+                original.ask && { askId: original.ask.id }),
+            },
             author: { kind: "system" },
             text:
               "Not delivered: " + label(handles.get(d.handleId)!.view) + " could not be reached.",
@@ -5206,6 +5278,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             "ask_auto_accepted",
             "Auto-accepted by " + target.owner.login + "'s rule.",
             root,
+            undefined,
+            { actor: { ...target.owner }, askId: m.ask!.id, byRule: true },
           );
         if (m.ask && target) askDelivery(m, target.id, "ask");
         return m.ask ? send("ChatAsk", m.ask) : send("ChatMessage", m);
@@ -5679,6 +5753,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 undefined,
                 "outside_access_closed",
                 removed.length + " outside collaborators removed.",
+                undefined,
+                undefined,
+                { actor: personRef(person), count: removed.length },
               );
           }
           Object.assign(c, settings);
@@ -5741,7 +5818,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             snapshotHeads.clear();
             settleRequests();
             if (directoryManager)
-              systemMessage(c, undefined, "member_joined", person.login + " joined.");
+              systemMessage(
+                c,
+                undefined,
+                "member_joined",
+                person.login + " joined.",
+                undefined,
+                undefined,
+                { actor: personRef(person) },
+              );
             chatChange(c, {
               kind: method === "PUT" ? "member.added" : "member.removed",
               seq: ++chatSeq,
@@ -5874,6 +5959,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               task.title,
               undefined,
               taskId,
+              { actor: personRef(person), title: task.title },
             );
           }
           taskThreads.set(taskId, { root: destination!.id, board: task.board });
@@ -6147,7 +6233,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (m.deleted) throw new RelayError("malformed", "This message has been deleted.");
         const input = method === "PATCH" ? (parseJson(body, "ChatEdit") as ChatEdit) : undefined;
         if (input?.asHandle) throw new RelayError("forbidden", "Unknown agent handle.");
-        const { card: _card, taskRef: _chip, ...base } = m;
+        const { card: _card, taskRef: _chip, detail: _detail, ...base } = m;
         const edited = input
           ? {
               ...m,
@@ -6849,12 +6935,21 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (!fresh.has(comment)) return;
           if (release) {
             const reason = release.reasonText ?? REASON_WORDS[release.reason] ?? release.reason;
-            echoLease(
-              task,
-              release.reason === "handing_over" ? "lease_handed_over" : "lease_released",
-              release.by + " released the task: " + reason + ".",
-            );
-          } else echoLease(task, "lease_taken", holder + " took the task.");
+            echoLease(task, {
+              event: release.reason === "handing_over" ? "lease_handed_over" : "lease_released",
+              text: release.by + " released the task: " + reason + ".",
+              // What the releaser typed says more than the code, so it wins, as in the text.
+              detail: {
+                actor: personRefFor(release.by),
+                reason: release.reasonText ?? release.reason,
+              },
+            });
+          } else
+            echoLease(task, {
+              event: "lease_taken",
+              text: holder + " took the task.",
+              detail: { actor: personRefFor(holder!) },
+            });
         });
       }
       refreshAllHeads();

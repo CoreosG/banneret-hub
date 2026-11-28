@@ -6,7 +6,7 @@
     "kind": "system"
   },
   "kind": "system",
-  "text": "Ada released the task: done.",
+  "text": "ada-example released the task: done.",
   "mentions": [],
   "replyCount": 0,
   "reactions": [],
@@ -14,5 +14,12 @@
   "deleted": false,
   "threadRootId": "m_discussion",
   "systemEvent": "lease_released",
+  "detail": {
+    "actor": {
+      "id": "p_ada",
+      "login": "ada-example"
+    },
+    "reason": "done"
+  },
   "taskRef": "t_build"
 }

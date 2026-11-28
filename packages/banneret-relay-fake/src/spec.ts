@@ -301,6 +301,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "chat-write-progress.json": "ChatWriteProgress",
   "chat-thread-location.json": "ChatThreadLocation",
   "chat-lease-echo.json": "ChatMessage",
+  "chat-system-lines.json": "ChatMessages",
   "chat-task.json": "ChatTask",
   "chat-new-ask.json": "ChatNewAsk",
   "chat-answer.json": "ChatAnswer",

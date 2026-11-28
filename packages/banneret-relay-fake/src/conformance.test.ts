@@ -5620,6 +5620,297 @@ describe("chat contract", () => {
     return reply.body as { id: string; threadRootId?: string };
   };
 
+  // README, "System lines". Pending relay slice CR7, "system line detail": until then a relay sends no
+  // detail, and calls an ended outside collaborator's line something else.
+  const CR7 = "(pending relay slice CR7, system line detail)";
+  const refOf = async (machine: Enrolled) => ({
+    id: (await meOf(machine)).me.id,
+    login: machine.login,
+  });
+  type Line = { id: string; systemEvent?: string; detail?: Record<string, unknown>; text: string };
+  /** The thread's system lines. A stall line comes and goes with the clock, so a case asks for it by name. */
+  const systemLines = async (machine: Enrolled, rootId: string, stalls = false) => {
+    const reply = await call(machine, "GET", "/relay/v1/chat/threads/" + rootId + "?limit=100");
+    expectSchema("ChatThread", reply.body);
+    return (reply.body as { items: Line[] }).items.filter(
+      (m) => m.systemEvent && (stalls || m.systemEvent !== "handoff_stalled"),
+    );
+  };
+  const facts = (rows: Line[]) => rows.map((m) => [m.systemEvent, m.detail]);
+  const decide = async (machine: Enrolled, id: string, action: string, body: object = {}) => {
+    const reply = await call(machine, "POST", "/relay/v1/chat/handoffs/" + id + "/" + action, body);
+    expectSchema("Handoff", reply.body);
+  };
+
+  it.skipIf(external)(`gives every task and hand-off line its facts ${CR7}`, async (context) => {
+    const world = await taskDiscussion(await boardChannel(context));
+    const { room, member, taskId, title, path, threadRootId, tracker } = world;
+    const receiver = await enrol();
+    await seat(room, receiver);
+    const giver = await refOf(member),
+      taker = await refOf(receiver);
+    expect((await call(member, "GET", path + "threads/" + threadRootId)).body).toMatchObject({
+      root: { systemEvent: "task_linked", detail: { actor: giver, title } },
+    });
+    await tracker("claim: " + member.login + "/hub", true);
+
+    const declined = await offerTo(member, receiver, taskId);
+    await decide(receiver, declined.id, "decline", { reason: "No time this week." });
+    const withdrawn = await offerTo(member, receiver, taskId);
+    await decide(member, withdrawn.id, "withdraw", { reason: "Wrong person." });
+    const done = await offerTo(member, receiver, taskId);
+    await decide(receiver, done.id, "accept");
+    await tracker("release: handing_over", false);
+    await client.control("/board/tracker", {
+      taskId,
+      comments: [{ author: receiver.login, body: "claim: " + receiver.login + "/hub" }],
+      assignees: [receiver.login],
+      labels: ["claimed"],
+    });
+    await systemLines(member, threadRootId);
+    const voided = await offerTo(receiver, member, taskId);
+    await client.control("/board/tracker", {
+      taskId,
+      comments: [{ author: receiver.login, body: "release: done" }],
+      assignees: [],
+      labels: [],
+    });
+
+    const offered = (id: string, from: object, to: object) => [
+      "handoff_offered",
+      { actor: from, to, handoffId: id, state: "offered" },
+    ];
+    expect(facts(await systemLines(member, threadRootId))).toEqual([
+      ["lease_taken", { actor: giver }],
+      offered(declined.id, giver, taker),
+      [
+        "handoff_declined",
+        { actor: taker, handoffId: declined.id, state: "declined", reason: "No time this week." },
+      ],
+      offered(withdrawn.id, giver, taker),
+      [
+        "handoff_closed",
+        { actor: giver, handoffId: withdrawn.id, state: "withdrawn", reason: "Wrong person." },
+      ],
+      offered(done.id, giver, taker),
+      ["handoff_accepted", { actor: taker, handoffId: done.id, state: "accepted" }],
+      ["lease_handed_over", { actor: giver, reason: "handing_over" }],
+      ["lease_taken", { actor: taker }],
+      // Whoever holds the task once the hand-off closes.
+      ["handoff_closed", { actor: taker, handoffId: done.id, state: "closed" }],
+      offered(voided.id, taker, giver),
+      ["lease_released", { actor: taker, reason: "done" }],
+      // The relay ended this one, so it names nobody.
+      ["handoff_closed", { handoffId: voided.id, state: "void" }],
+    ]);
+  });
+
+  it.skipIf(external)(
+    `writes one line for each step a hand-off waits too long on ${CR7}`,
+    async (context) => {
+      const world = await taskDiscussion(await boardChannel(context));
+      const { room, member, taskId, threadRootId, tracker } = world;
+      const receiver = await enrol();
+      await seat(room, receiver);
+      await tracker("claim: " + member.login + "/hub", true);
+      const offer = await offerTo(member, receiver, taskId);
+      await decide(receiver, offer.id, "accept");
+      const stalls = async () =>
+        (await systemLines(member, threadRootId, true))
+          .filter((m) => m.systemEvent === "handoff_stalled")
+          .map((m) => m.detail);
+      const waiting = async (actor: object) => ({ actor, handoffId: offer.id, state: "accepted" });
+      const first = await waiting(await refOf(member));
+      const wait = { timeout: 5000 };
+      await expect.poll(stalls, wait).toEqual([first]);
+      // Reading again writes no second line for the same step.
+      expect(await stalls()).toEqual([first]);
+      await tracker("release: handing_over", false);
+      await expect.poll(stalls, wait).toEqual([first, await waiting(await refOf(receiver))]);
+    },
+  );
+
+  it.skipIf(external)(`gives every line about an ask its facts ${CR7}`, async () => {
+    const t = await sharedAskThread();
+    const ask = async (question: string) => {
+      const reply = await call(t.asker, "POST", t.chat + "asks", {
+        ...t.newAsk,
+        question,
+        key: randomText(6),
+      });
+      expectSchema("ChatAsk", reply.body);
+      return reply.body as { id: string; state: string };
+    };
+    const act = async (id: string, action: string, body: object) => {
+      const reply = await call(t.answerer, "POST", t.chat + "asks/" + id + "/" + action, body);
+      expectSchema("ChatAsk", reply.body);
+    };
+    const owner = t.to.owner,
+      agent = { id: t.to.id, handle: t.answerer.login + "/reader", ownerLogin: t.answerer.login };
+
+    const answered = await ask("Which file?");
+    await act(answered.id, "decision", { allow: "once" });
+    await act(answered.id, "answer", { asHandle: t.to.id, text: "upload.ts" });
+    const refused = await ask("Which branch?");
+    await act(refused.id, "decision", { decline: true, reason: "Ask me after the release." });
+    const allowed = await ask("Which test?");
+    await act(allowed.id, "decision", { allow: "always" });
+    const byRule = await ask("Which line?");
+    expect(byRule.state).toBe("open");
+    const queued = await call(
+      t.answerer,
+      "GET",
+      t.chat + "deliveries?limit=100&asHandle=" + t.to.id,
+    );
+    const delivery = (
+      queued.body as { items: { id: string; message: { ask?: { id: string } } }[] }
+    ).items.find((d) => d.message.ask?.id === byRule.id)!;
+    expect(
+      (
+        await call(t.answerer, "POST", t.chat + "deliveries/" + delivery.id + "/refuse", {
+          asHandle: t.to.id,
+          reason: "thread_gone",
+        })
+      ).status,
+    ).toBe(200);
+
+    expect(facts(await systemLines(t.asker, t.threadRootId))).toEqual([
+      ["ask_updated", { actor: owner, askId: answered.id, state: "open" }],
+      ["ask_updated", { actor: agent, askId: answered.id, state: "answered" }],
+      [
+        "ask_updated",
+        { actor: owner, askId: refused.id, state: "declined", reason: "Ask me after the release." },
+      ],
+      ["ask_updated", { actor: owner, askId: allowed.id, state: "open" }],
+      ["ask_auto_accepted", { actor: owner, askId: byRule.id, byRule: true }],
+      ["not_delivered", { actor: agent, askId: byRule.id }],
+      // The relay ended it, so it names nobody.
+      ["ask_updated", { askId: byRule.id, state: "unanswered", reason: "not_delivered" }],
+    ]);
+  });
+
+  it.skipIf(external)(
+    `keeps a hidden ask's id and reason out of the lines about it ${CR7}`,
+    async (context) => {
+      const mapping = await boardChannel(context);
+      const task = await seedTask(mapping.board);
+      const t = await sharedAskThread();
+      const created = await call(t.asker, "POST", t.chat + "asks", {
+        ...t.newAsk,
+        taskRef: task.taskId,
+      });
+      expectSchema("ChatAsk", created.body);
+      const askId = (created.body as { id: string }).id;
+      const secret = "Not before " + task.title + " ships.";
+      const declined = await call(t.answerer, "POST", t.chat + "asks/" + askId + "/decision", {
+        decline: true,
+        reason: secret,
+      });
+      expectSchema("ChatAsk", declined.body);
+      const reader = await restricted();
+      expect(
+        (
+          await call(
+            t.asker,
+            "PUT",
+            t.chat + "conversations/" + t.conversationId + "/members/" + (await meOf(reader)).me.id,
+          )
+        ).status,
+      ).toBe(200);
+
+      expect(facts(await systemLines(t.asker, t.threadRootId))).toEqual([
+        ["ask_updated", { actor: t.to.owner, askId, state: "declined", reason: secret }],
+      ]);
+      expect(facts(await systemLines(reader, t.threadRootId))).toEqual([
+        ["ask_updated", { actor: t.to.owner, state: "declined" }],
+      ]);
+      const thread = await call(reader, "GET", t.chat + "threads/" + t.threadRootId);
+      tellsNothing(thread, [task]);
+      expect(JSON.stringify(thread.body)).not.toContain(askId);
+      // The change feed, read to its end, hides the same.
+      let after = 0,
+        heard = 0;
+      for (;;) {
+        const reply = await call(reader, "GET", t.chat + "changes?limit=100&after=" + after);
+        expectSchema("ChatChanges", reply.body);
+        tellsNothing(reply, [task]);
+        expect(JSON.stringify(reply.body)).not.toContain(askId);
+        const page = reply.body as { items: object[]; nextSeq: number };
+        heard += JSON.stringify(page.items).split('"ask_updated"').length - 1;
+        after = page.nextSeq;
+        if (page.items.length < 100) break;
+      }
+      expect(heard).toBeGreaterThan(0);
+    },
+  );
+
+  it.skipIf(external)(
+    `gives channel lines their facts, and a deleted line keeps none ${CR7}`,
+    async () => {
+      const owner = await enrol(),
+        admin = await enrol(),
+        path = "/relay/v1/chat/conversations";
+      const create = async (template: string) => {
+        const reply = await call(owner, "POST", path, {
+          kind: "channel",
+          template,
+          name: "lines-" + randomText(5),
+        });
+        expectSchema("ChatConversation", reply.body);
+        return reply.body as { id: string; access: object };
+      };
+      const written = async (channelId: string) => {
+        const reply = await call(owner, "GET", path + "/" + channelId + "/messages?limit=100");
+        expectSchema("ChatMessages", reply.body);
+        return (reply.body as { items: Line[] }).items
+          .filter((m) => m.systemEvent)
+          .toSorted((a, b) => Number(a.text > b.text) - Number(a.text < b.text));
+      };
+
+      const quiet = await create("private");
+      const joined = await call(
+        admin,
+        "PUT",
+        path + "/" + quiet.id + "/members/" + (await meOf(admin)).me.id,
+      );
+      expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+      const [line] = await written(quiet.id);
+      expect(facts([line!])).toEqual([["member_joined", { actor: await refOf(admin) }]]);
+      const deleted = await call(admin, "DELETE", "/relay/v1/chat/messages/" + line!.id);
+      expectSchema("ChatMessage", deleted.body);
+      expect(deleted.body).toMatchObject({ deleted: true, text: "" });
+      expect(deleted.body).not.toHaveProperty("detail");
+
+      const outside = async () => {
+        const guest = await enrol({ admission: "outside" });
+        return { guest, ref: await refOf(guest) };
+      };
+      const open = await create("community");
+      const add = async (channelId: string, id: string) =>
+        expect((await call(owner, "PUT", path + "/" + channelId + "/members/" + id)).status).toBe(
+          200,
+        );
+      const gone = await outside();
+      await add(open.id, gone.ref.id);
+      await client.control("/outside/check", {
+        login: gone.guest.login,
+        reason: "outside_grant_lost",
+      });
+      expect(facts(await written(open.id))).toEqual([
+        ["outside_access_ended", { actor: gone.ref }],
+      ]);
+      const shut = await create("community");
+      await add(shut.id, (await outside()).ref.id);
+      const closed = await call(owner, "PATCH", path + "/" + shut.id, {
+        access: { ...shut.access, outsiders: "none" },
+      });
+      expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+      expect(facts(await written(shut.id))).toEqual([
+        ["outside_access_closed", { actor: await refOf(owner), count: 1 }],
+      ]);
+    },
+  );
+
   it("opens and links no thread while any reader of the channel cannot see the task", async (context) => {
     const mapping = await boardChannel(context);
     const { room, member, taskId, path, open, say } = await taskWorld(mapping);
