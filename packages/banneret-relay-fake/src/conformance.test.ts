@@ -6679,7 +6679,7 @@ describe("chat contract", () => {
     await hideEveryBoard(founder, t.asker);
     expect((await listedAsks(t.asker, "asker")).map((a) => a.id)).toEqual([]);
     expectError(await call(t.asker, "POST", t.chat + "asks", namedBody), 404, "not_found");
-    const cancelled = await call(t.asker, "POST", path + waiting.id + "/cancel", {});
+    const cancelled = await call(t.asker, "POST", path + waiting.id + "/cancel");
     expectSchema("ChatAsk", cancelled.body);
     expect(cancelled.body).toMatchObject({ id: waiting.id, state: "cancelled" });
   });
