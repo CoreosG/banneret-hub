@@ -31,12 +31,12 @@ function CommitSha({ sha }: { sha: string }) {
     </Tooltip>
   );
 }
-/** How the ask ended. A reason code stays in the tooltip and the accessible description. */
-function Ending({ text, code }: { text: string; code?: string }) {
+/** A plain sentence. The relay's code for it stays in the tooltip and the accessible description. */
+export function Ending({ text, code }: { text: string; code?: string }) {
   if (!code) return <p>{text}</p>;
   return (
     <Tooltip>
-      <TooltipTrigger className="text-left" aria-description={code}>
+      <TooltipTrigger type="button" className="text-left" aria-description={code}>
         {text}
       </TooltipTrigger>
       <TooltipPopup>{code}</TooltipPopup>

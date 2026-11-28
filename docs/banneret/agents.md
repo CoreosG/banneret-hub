@@ -425,6 +425,36 @@ The card on an ask or review says in plain words why it ended. The reason code s
 
 An `orphaned`, `cancelled` or `expired` request can end with no reason. The card still says what happened.
 
+#### Where a hand-off stands
+
+The hand-off card says in plain words where the offer stands. The relay's own words show only in the line's
+tooltip. A reason is always text a person typed, so the card shows it as written.
+
+| Relay `state` (and `step` or `outcome`) | The card says                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| `offered`                               | Who it is offered to, who keeps the lease, and when it expires          |
+| `accepted`, `waiting_release`           | Waiting for the giver to release the task                               |
+| `accepted`, `waiting_take`              | Waiting for the receiver to take the task                               |
+| `declined`, `withdrawn`                 | Who declined or withdrew the offer                                      |
+| `expired`                               | The offer ran out of time                                               |
+| `void`                                  | Called off: the giver lost the task, the task closed or access was lost |
+| `closed`, `done`                        | The receiver took over the task                                         |
+| `closed`, `lost`                        | Another person claimed the task first                                   |
+
+When Needs you lists the offer as `handoff_stalled`, the card there also says it has been waiting for a while.
+A refused call (`auto_accept_scope`, `handoff_key_reused`, `handoff_open`, `handoff_closed`,
+`handoff_not_holder`, `handoff_cannot_take`) gets a sentence too. Cancelling the offer form starts a new
+offer key.
+
+#### Relay lines in threads
+
+The Hub shows the relay's system lines as written. Such a line carries only `systemEvent`, an optional
+`taskRef` and one line of text. It has no field for who acted, the new state, the reason or which request or
+hand-off it is about. A sentence built from the event name alone would drop those. This covers
+`task_linked`, `lease_taken`, `lease_released`, `lease_handed_over`, `not_delivered`, the hand-off lines
+(`handoff_offered`, `handoff_accepted`, `handoff_declined`, `handoff_closed`) and the lines about requests.
+The request and hand-off cards say in plain words where each one stands.
+
 The relay keeps the request and verdict. The Hub saves the thread and run IDs locally. Delivery replay uses the same thread and dispatch IDs. On restart the Hub reconciles saved runs with open requests and interrupts runs whose requests have closed.
 
 ## Pause automatic work

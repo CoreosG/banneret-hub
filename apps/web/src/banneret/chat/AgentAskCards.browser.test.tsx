@@ -1,5 +1,5 @@
 import appCss from "../../index.css?inline";
-import { EnvironmentId, type ChatAsk } from "@t3tools/contracts";
+import { EnvironmentId, type ChatAsk, type Handoff } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, commands, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -9,7 +9,9 @@ import { expectUnclipped, forEachViewport } from "../test/viewports";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { AskCard, WaitingAsks } from "./AgentAskCards";
 import { chatRpc } from "./client";
-import { HandoffCards } from "./HandoffCards";
+import { HandoffCards, OfferButton } from "./HandoffCards";
+import { relayKey } from "../enrolmentStore";
+import { useRelayFeedStore } from "../relayFeedStore";
 
 it("lets the owner allow a question, posts its receipt and auto-accepts the next question", async () => {
   await commands.companyChat("h1:start");
@@ -317,4 +319,216 @@ forEachViewport("a review card says in plain words how it ended", async (at) => 
   await userEvent.hover(moved);
   await expect.element(page.getByText("head_moved", { exact: true })).toBeVisible();
   await userEvent.unhover(moved);
+});
+
+const EXPIRES = "2026-11-29T00:00:00Z";
+// One row for every place a hand-off can stand (docs/banneret/agents.md, "Where a hand-off stands").
+const HANDOFFS: ReadonlyArray<readonly [Partial<Handoff>, string, string]> = [
+  [
+    { state: "offered" },
+    "offered",
+    `Offered to ana. The lease stays with leo until acceptance. Expires ${new Date(EXPIRES).toLocaleString()}.`,
+  ],
+  [
+    { state: "accepted", step: "waiting_release" },
+    "accepted: waiting_release",
+    "Accepted. Waiting for leo to release the task.",
+  ],
+  [
+    { state: "accepted", step: "waiting_take" },
+    "accepted: waiting_take",
+    "Accepted. Waiting for ana to take the task.",
+  ],
+  [
+    { state: "declined", reason: "Ask me after the release." },
+    "declined",
+    "ana declined the offer.",
+  ],
+  [{ state: "withdrawn" }, "withdrawn", "leo withdrew the offer."],
+  [{ state: "expired" }, "expired", "The offer ran out of time."],
+  [
+    { state: "void" },
+    "void",
+    "The offer was called off. leo no longer holds the task, the task closed, or someone lost access to it.",
+  ],
+  [{ state: "closed", outcome: "done" }, "closed: done", "Done. ana took over the task."],
+  [
+    { state: "closed", outcome: "lost" },
+    "closed: lost",
+    "Another person claimed the task first and keeps it.",
+  ],
+];
+
+forEachViewport("a hand-off card says in plain words where it stands", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const environmentId = EnvironmentId.make("local");
+  const target = { environmentId, relayOrigin: "https://relay.test" };
+  using _task = vi
+    .spyOn(taskRpc, "read")
+    .mockResolvedValue({ joined: true, fetchedAt: null, notFound: true, value: null });
+  const offer: Handoff = {
+    id: "h0",
+    fromMachineId: "desk",
+    receipts: [],
+    taskId: "t_unlisted",
+    state: "offered",
+    from: { id: "leo", login: "leo" },
+    to: { id: "ana", login: "ana" },
+    note: { goal: "Fix invites", done: "Unit tests pass", next: "Integration test" },
+    createdAt: "2026-11-28T00:00:00Z",
+    expiresAt: EXPIRES,
+  };
+  const rows = HANDOFFS.map(([row], index): Handoff => ({ ...offer, ...row, id: "h" + index }));
+  using _rpc = vi.spyOn(chatRpc, "run").mockResolvedValue({ items: rows, nextCursor: null });
+  // The receiver's view.
+  const enterprise = {
+    target,
+    environmentId,
+    enrolment: { me: { id: "ana" } },
+    feed: {},
+  } as EnterpriseFeed;
+  await using screen = await render(
+    <main className="grid items-start gap-3 p-4 min-[1900px]:grid-cols-2">
+      <style>{appCss}</style>
+      {rows.map((h) => (
+        <div key={h.id} data-testid={h.id}>
+          {/* The second row is also the one Needs you lists as stalled. */}
+          <HandoffCards id={h.id} enterprise={enterprise} stalled={h.id === "h1"} />
+        </div>
+      ))}
+    </main>,
+  );
+  for (const [index, [, code, words]] of HANDOFFS.entries()) {
+    const line = screen.getByTestId("h" + index).getByText(words);
+    await expect.element(line).toBeVisible();
+    expectUnclipped(line.element(), words, "x");
+    expect(line.element().getAttribute("aria-description")).toBe(code);
+  }
+  for (const raw of ["void", "waiting_release", "waiting_take", "handoff_stalled"])
+    expect(screen.getByText(raw).elements()).toHaveLength(0);
+  const stalled = screen.getByText("This hand-off has been waiting on this step for a while.");
+  expect(stalled.elements()).toHaveLength(1);
+  expect(stalled.element().getAttribute("aria-description")).toBe("handoff_stalled");
+  // A reason is what a person typed.
+  const typed = screen.getByText("Ask me after the release.");
+  await expect.element(typed).toBeVisible();
+  expect(typed.element().getAttribute("aria-description")).toBeNull();
+  await at.screenshot();
+  await userEvent.hover(screen.getByRole("button", { name: HANDOFFS[6]![2] }));
+  await expect.element(page.getByText("void", { exact: true })).toBeVisible();
+});
+
+it("says in plain words why the relay refused to accept or decline a hand-off", async () => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const environmentId = EnvironmentId.make("local");
+  const target = { environmentId, relayOrigin: "https://relay.test" };
+  using _task = vi
+    .spyOn(taskRpc, "read")
+    .mockResolvedValue({ joined: true, fetchedAt: null, notFound: true, value: null });
+  let code = "";
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind !== "handoffs")
+      throw Object.assign(new Error("Relay words for " + code), { code });
+    return {
+      items: [
+        {
+          id: "h1",
+          fromMachineId: "desk",
+          receipts: [],
+          taskId: "t_unlisted",
+          state: "offered",
+          from: { id: "leo", login: "leo" },
+          to: { id: "ana", login: "ana" },
+          note: { goal: "Fix invites", done: "Unit tests pass", next: "Integration test" },
+          createdAt: "2026-11-28T00:00:00Z",
+          expiresAt: EXPIRES,
+        },
+      ],
+      nextCursor: null,
+    };
+  });
+  await using screen = await render(
+    <>
+      <style>{appCss}</style>
+      <HandoffCards
+        id="h1"
+        enterprise={
+          { target, environmentId, enrolment: { me: { id: "ana" } }, feed: {} } as EnterpriseFeed
+        }
+      />
+    </>,
+  );
+  await screen.getByRole("button", { name: "Decline", exact: true }).click();
+  await screen.getByRole("textbox").fill("Not this week.");
+  const refusals: ReadonlyArray<readonly [string, string]> = [
+    [
+      "auto_accept_scope",
+      "No current auto-accept rule covers this offer. You can still accept it yourself.",
+    ],
+    [
+      "handoff_key_reused",
+      "This offer was already sent with another task or receiver. Cancel, then start a new offer.",
+    ],
+    ["handoff_open", "This task already has an open hand-off."],
+    ["handoff_closed", "This offer has already moved on."],
+    ["handoff_not_holder", "Only the person who holds the task can offer it."],
+    ["handoff_cannot_take", "That person can’t take this task."],
+  ];
+  for (const [refusal, words] of refusals) {
+    code = refusal;
+    await screen.getByRole("button", { name: "Decline offer" }).click();
+    const line = screen.getByRole("alert").getByText(words);
+    await expect.element(line).toBeVisible();
+    expect(line.element().getAttribute("aria-description")).toBe(refusal);
+  }
+  // A code with no words here shows the relay's message, without an "Error:" prefix.
+  code = "brand_new";
+  await screen.getByRole("button", { name: "Decline offer" }).click();
+  await expect
+    .element(screen.getByText("Relay words for brand_new", { exact: true }))
+    .toBeVisible();
+});
+
+it("starts a new offer key when the offer form is cancelled", async () => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const target = { environmentId: EnvironmentId.make("local"), relayOrigin: "https://offer.test" };
+  const feeds = useRelayFeedStore.getState().feeds;
+  stack.defer(() => useRelayFeedStore.setState({ feeds }));
+  useRelayFeedStore.setState({
+    feeds: {
+      [relayKey(target)]: {
+        chatFlags: ["handoffs"],
+        team: { value: { people: [{ id: "ana", login: "ana" }] } },
+      } as never,
+    },
+  });
+  const keys: string[] = [];
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind === "offerHandoff") keys.push(action.offer.key);
+    throw Object.assign(new Error("Relay words"), { code: "handoff_key_reused" });
+  });
+  await using screen = await render(<OfferButton target={target} taskId="t1" />);
+  const send = async () => {
+    await screen.getByRole("button", { name: "Offer", exact: true }).click();
+    await screen.getByRole("combobox").selectOptions("ana");
+    for (const field of ["Goal", "Done", "Next", "Branch", "Full head SHA"])
+      await screen.getByRole("textbox", { name: field }).fill("x");
+    await screen.getByRole("button", { name: "Send offer" }).click();
+    await expect
+      .element(
+        screen.getByText(
+          "This offer was already sent with another task or receiver. Cancel, then start a new offer.",
+        ),
+      )
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+  };
+  await send();
+  await send();
+  // One call each: the tooltip on the refusal never submits the form.
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
 });

@@ -141,7 +141,11 @@ export function NeedsPage() {
                   />
                 ) : item.handoffId && feed.chatFlags?.includes("handoffs") ? (
                   <li key={item.id}>
-                    <HandoffCards enterprise={enterprise} id={item.handoffId} />
+                    <HandoffCards
+                      enterprise={enterprise}
+                      id={item.handoffId}
+                      stalled={item.kind === "handoff_stalled"}
+                    />
                   </li>
                 ) : item.kind === "chat_join_requests" &&
                   item.conversationId &&

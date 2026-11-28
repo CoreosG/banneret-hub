@@ -236,5 +236,24 @@ it.effect("opens the task thread before an offer only on a relay with task threa
     noThread = true;
     expect(yield* giver.act(relay, read, offer, true)).toMatchObject({ ok: true });
     expect(calls).toEqual(["PUT tasks/t1/thread", "POST handoffs"]);
+    // The card words a refusal by its code, so the code has to arrive.
+    const message = "This key was used for another offer.";
+    const refusing = {
+      ...relay,
+      signedChat: () =>
+        Effect.fail(
+          new RelayCallError({
+            status: 409,
+            code: "handoff_key_reused",
+            message,
+            retryable: false,
+          }),
+        ),
+    };
+    expect(yield* giver.act(refusing, read, offer, false)).toEqual({
+      ok: false,
+      code: "handoff_key_reused",
+      message,
+    });
   }),
 );

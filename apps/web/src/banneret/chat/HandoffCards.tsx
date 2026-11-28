@@ -11,12 +11,14 @@ import { useTaskRead } from "../taskStore";
 import type { TaskIdentity } from "../taskSurface";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { chatRpc, pageItems, useChatRead } from "./client";
+import { Ending } from "./AgentAskCards";
+import { handoffProblem, handoffStalled, handoffStatus } from "./askEnding";
 
 const decode = Schema.decodeUnknownSync(ChatHandoffs);
 export function OfferButton({ target, taskId }: { target: RelayTarget; taskId: string }) {
   const feed = useEnvironmentFeed(target);
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const [busy, setBusy] = useState(false);
   const [key, newKey] = useState(randomUUID);
   if (!feed.chatFlags?.includes("handoffs")) return null;
@@ -55,9 +57,9 @@ export function OfferButton({ target, taskId }: { target: RelayTarget; taskId: s
           });
           setOpen(false);
           newKey(randomUUID());
-          setError("");
+          setProblem(null);
         } catch (err) {
-          setError(String(err));
+          setProblem(handoffProblem(err));
         }
         setBusy(false);
       }}
@@ -79,11 +81,24 @@ export function OfferButton({ target, taskId }: { target: RelayTarget; taskId: s
           <input name={label.toLowerCase()} required={label !== "Risks"} />
         </label>
       ))}
-      {error && <p role="alert">{error}</p>}
+      {problem && (
+        <div role="alert">
+          <Ending {...problem} />
+        </div>
+      )}
       <Button disabled={busy} type="submit">
         Send offer
       </Button>
-      <Button disabled={busy} type="button" variant="outline" onClick={() => setOpen(false)}>
+      <Button
+        disabled={busy}
+        type="button"
+        variant="outline"
+        onClick={() => {
+          setOpen(false);
+          setProblem(null);
+          newKey(randomUUID());
+        }}
+      >
         Cancel
       </Button>
     </form>
@@ -116,10 +131,12 @@ function Accept({ target, task, h }: { target: RelayTarget; task: TaskIdentity; 
 function HandoffCard({
   h,
   enterprise,
+  stalled,
   refresh,
 }: {
   h: Handoff;
   enterprise: EnterpriseFeed;
+  stalled: boolean;
   refresh: () => void;
 }) {
   const { target, enrolment } = enterprise;
@@ -127,7 +144,7 @@ function HandoffCard({
   const task = read.kind === "done" ? read.read?.value?.task : null;
   const [reason, setReason] = useState("");
   const [declining, setDeclining] = useState(false);
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const [busy, setBusy] = useState(false);
   const giver = h.from.id === enrolment.me?.id;
   async function change(kind: "advanceHandoff" | "withdrawHandoff" | "declineHandoff") {
@@ -145,7 +162,7 @@ function HandoffCard({
           ),
         );
         if (!route) {
-          setError("Connect the machine selected for this hand-off.");
+          setProblem({ text: "Connect the machine selected for this hand-off." });
           setBusy(false);
           return;
         }
@@ -155,16 +172,16 @@ function HandoffCard({
         device,
         kind === "declineHandoff" ? { kind, id: h.id, reason } : { kind, id: h.id },
       );
-      setError("");
+      setProblem(null);
       refresh();
     } catch (e) {
-      setError(String(e));
+      setProblem(handoffProblem(e));
     }
     setBusy(false);
   }
   return (
     <article className="grid gap-4 rounded-md border p-4 text-sm lg:grid-cols-[minmax(0,1fr)_16rem]">
-      <div className="grid gap-3">
+      <div className="grid content-start justify-items-start gap-3">
         <header>
           <small>
             Hand-off offer · from {h.from.login}
@@ -200,30 +217,15 @@ function HandoffCard({
             )}
           </dd>
         </dl>
-        <p>
-          {h.state === "offered"
-            ? "Offered to " +
-              h.to.login +
-              ". The lease stays with " +
-              h.from.login +
-              " until acceptance. Expires " +
-              new Date(h.expiresAt).toLocaleString() +
-              "."
-            : h.state === "accepted"
-              ? "Accepted · " +
-                (h.step === "waiting_release"
-                  ? "Waiting for " + h.from.login + " to release"
-                  : "Waiting for " + h.to.login + " to take")
-              : h.outcome === "done"
-                ? "Done · held by " + h.to.login
-                : h.outcome === "lost"
-                  ? "Lost · " +
-                    (read.kind === "done"
-                      ? (read.read?.value?.lease?.holder.login ?? "another person")
-                      : "another person") +
-                    " claimed first"
-                  : h.state + (h.reason ? " · " + h.reason : "")}
-        </p>
+        <Ending
+          {...handoffStatus(
+            h,
+            read.kind === "done" ? read.read?.value?.lease?.holder.login : undefined,
+          )}
+        />
+        {/* A reason here is what a person typed, so it stays as written. */}
+        {h.reason && <p className="whitespace-pre-wrap">{h.reason}</p>}
+        {stalled && h.state === "accepted" && <Ending {...handoffStalled} />}
         {h.state === "offered" && !giver && (
           <>
             <p>
@@ -260,7 +262,11 @@ function HandoffCard({
               {giver ? "Release now" : "Take now"}
             </Button>
           )}
-        {error && <p role="alert">{error}</p>}
+        {problem && (
+          <div role="alert">
+            <Ending {...problem} />
+          </div>
+        )}
       </div>
       <aside className="grid content-start gap-2 rounded-md bg-muted p-3">
         {h.receipts.map((r) => (
@@ -289,10 +295,13 @@ export function HandoffCards({
   enterprise,
   id,
   threadRootId,
+  stalled = false,
 }: {
   enterprise: EnterpriseFeed;
   id?: string;
   threadRootId?: string;
+  /** Needs you lists this hand-off as stalled. */
+  stalled?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
   const rows = useChatRead(
@@ -320,6 +329,7 @@ export function HandoffCards({
             key={h.id}
             h={h}
             enterprise={enterprise}
+            stalled={stalled}
             refresh={() => setRevision((n) => n + 1)}
           />
         ))}
