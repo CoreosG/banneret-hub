@@ -2660,13 +2660,73 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const changes: { channel: Channel; person?: string; value: StoredChange }[] = [];
   const follows = new Map<string, Set<string>>();
   const reactions = new Map<string, Map<string, Set<string>>>();
+  // README, "Who may read task content": every read judges by the reader's current role. A hidden task line or
+  // ask, and any reply under it, is gone. A chip and the counts leave no trace of it.
+  // Which task each relay line is about, also when it shows no chip. Relay only, never on the wire.
+  const taskLines = new Map<string, string>();
+  const maySee = (personId: string, taskId: string) => {
+    const p = people.get(personId);
+    return !!p && recordAllowed(p, taskId);
+  };
+  /** A pull request is seen on a card the person sees, found as a review finds it. */
+  const maySeePr = (personId: string, pr: NonNullable<ChatAsk["pr"]>) => {
+    const p = people.get(personId);
+    return !!p && (unrestricted(p) || reviewFacts(pr).tasks.some((t) => taskAllowed(p, t)));
+  };
+  const maySeeNamed = (
+    personId: string,
+    named: { readonly taskRef?: string | undefined; readonly pr?: ChatAsk["pr"] | undefined },
+  ) =>
+    (!named.taskRef || maySee(personId, named.taskRef)) &&
+    (!named.pr || maySeePr(personId, named.pr));
+  /** The message is itself a task line, or an ask naming work, that the person may not see. */
+  const hiddenOwn = (m: ChatMessage, personId: string) => {
+    const about = taskLines.get(m.id);
+    return (
+      (about !== undefined && !maySee(personId, about)) ||
+      (!!m.ask && !maySeeNamed(personId, m.ask))
+    );
+  };
+  const hidden = (m: ChatMessage, personId: string) => {
+    const root = messages.get(m.threadRootId ?? "");
+    return hiddenOwn(m, personId) || (!!root && hiddenOwn(root, personId));
+  };
+  const namesWork = (m: ChatMessage) => taskLines.has(m.id) || !!m.ask?.taskRef || !!m.ask?.pr;
+  /** One that names work, a reply under one, or a first message whose reply count includes such replies. */
+  const taskContent = (m: ChatMessage) => {
+    if (namesWork(m)) return true;
+    if (!m.threadRootId)
+      return [...messages.values()].some((r) => r.threadRootId === m.id && namesWork(r));
+    const root = messages.get(m.threadRootId);
+    return !!root && namesWork(root);
+  };
+  /** Takes out of a message the reader may get what still tells of a task they may not see. */
+  const redact = (m: ChatMessage, personId: string): ChatMessage => {
+    let out = m;
+    if (m.taskRef && !maySee(personId, m.taskRef)) {
+      const { taskRef: _task, ...rest } = m;
+      out = rest;
+    }
+    if (m.threadRootId || !m.replyCount) return out;
+    const replies = [...messages.values()].filter((r) => r.threadRootId === m.id);
+    if (!replies.some((r) => hidden(r, personId))) return out;
+    const shown = replies.filter((r) => !r.deleted && !hidden(r, personId));
+    const { lastReplyAt: _last, ...rest } = out;
+    return {
+      ...rest,
+      replyCount: shown.length,
+      ...(shown.length && { lastReplyAt: shown.at(-1)!.createdAt }),
+    };
+  };
   const messageView = (m: ChatMessage, person: string): ChatMessage => ({
-    ...m,
+    ...redact(m, person),
     reactions: [...(reactions.get(m.id) ?? [])]
       .filter(([, ids]) => ids.size > 0)
       .map(([emoji, ids]) => ({ emoji, count: ids.size, mine: ids.has(person) })),
   });
-  const taskThreads = new Map<string, string>();
+  // The task's one linked thread, and the board whose mapping chose its channel. README, "Task threads", has the
+  // link state table.
+  const taskThreads = new Map<string, { root: string; board: string }>();
   // Hand-offs whose thread was taken from the task's link, not named by the offer.
   const takenThreads = new Set<string>();
   /**
@@ -2686,9 +2746,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return readers.some(pending) ? "unavailable" : channel;
   };
   type TaskRefusal = "not_found" | "forbidden" | "unavailable";
-  /** A caller learns only the channels of boards their role lets them see. */
+  /**
+   * A caller learns only the boards their role lets them see, and a channel's name only when they can read it or
+   * the directory lists it to them. Otherwise, also for a channel not made yet, the entry only says "private".
+   */
   const boardChannels = (p: Person) => {
-    const boards = chatConfig!.boards!.filter((b) => boardAllowed(p, b.board));
+    const boards = chatConfig!
+      .boards!.filter((b) => boardAllowed(p, b.board))
+      .map(({ board, channel }) => {
+        const named = [...channels.values()].find((c) => !c.dmKey && c.name === channel);
+        return named && (visible(named, p.id) || has(p, "channels.directoryAll"))
+          ? { board, channel }
+          : { board, channel: "", private: true };
+      });
     return boards.length ? { boards } : {};
   };
   const noTaskThread = (code: TaskRefusal) =>
@@ -2704,7 +2774,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const waitingLines = new Map<string, { event: string; text: string }[]>();
   /** The task's linked root, while the relay may write there. */
   const safeThread = (taskId: string) => {
-    const root = messages.get(taskThreads.get(taskId) ?? "");
+    const root = messages.get(taskThreads.get(taskId)?.root ?? "");
     const task = boardTasks.find((t) => t.id === taskId);
     const channel = task && taskChannel(task);
     return root && typeof channel === "object" && channel.id === root.conversationId
@@ -2838,6 +2908,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       );
       if (index >= 0) changes.splice(index, 1);
     }
+    // chat.boards names a channel only to who can find it, so the capabilities document may have changed. As on a
+    // relay that hashes the document, no event says so: the next heartbeat's capabilitiesVersion does.
+    if (
+      taskLinksEnabled &&
+      [
+        "conversation.updated",
+        "access.updated",
+        "request.updated",
+        "member.added",
+        "member.removed",
+      ].includes(value.kind)
+    )
+      capabilitiesRevision++;
     const stored =
       "message" in value
         ? { kind: value.kind, seq: value.seq, messageId: value.message.id }
@@ -2848,12 +2931,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         (person === undefined || person === stream.personId) &&
         visible(channel, stream.personId)
       ) {
+        // An event about task content carries only its position: each client reads the change under its own access.
+        const about = "message" in value ? value.message : undefined;
+        const content = !!about && taskContent(about);
+        const withhold = content || !!about?.taskRef;
         const change =
           "message" in value
             ? { ...value, message: messageView(value.message, stream.personId) }
             : value;
+        // Task content sends no alert either, since it would carry the text. The person a new ask is for is the
+        // exception: they were checked to see what it names before it was written.
         const m =
-          value.kind === "message.created" && "message" in value ? value.message : undefined;
+          value.kind === "message.created" &&
+          "message" in value &&
+          (!content || askOwner(value.message.ask) === stream.personId)
+            ? value.message
+            : undefined;
         const prefs = preferences.get(cursorKey(stream.personId, channel.id));
         const eligible =
           m &&
@@ -2881,7 +2974,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             : {}),
         };
         const inline = { ...hint, change };
-        const event = Buffer.byteLength(JSON.stringify(inline)) <= 8192 ? inline : hint;
+        const event =
+          !withhold && Buffer.byteLength(JSON.stringify(inline)) <= 8192 ? inline : hint;
         stream.response.write(`event: chat.changed\ndata: ${JSON.stringify(event)}\n\n`);
       }
     }
@@ -2914,7 +3008,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const channelView = (channel: Channel, person: Person): ChatConversation => {
     const pending = pendingRequest(channel, person);
     const roots = [...messages.values()].filter(
-      (m) => visible(channel, person.id) && m.conversationId === channel.id && !m.threadRootId,
+      (m) =>
+        visible(channel, person.id) &&
+        m.conversationId === channel.id &&
+        !m.threadRootId &&
+        !hidden(m, person.id),
     );
     const readSeq = cursors.get(cursorKey(person.id, channel.id)) ?? 0;
     const unread = roots.filter(
@@ -2975,6 +3073,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     systemEvent: string,
     text: string,
     root?: ChatMessage,
+    about?: string,
   ) {
     const m: ChatMessage = {
       id: randomId("m"),
@@ -2993,6 +3092,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...(root ? { threadRootId: root.id } : {}),
     };
     messages.set(m.id, m);
+    if (about) taskLines.set(m.id, about);
     if (root) {
       const current = messages.get(root.id)!;
       messages.set(root.id, {
@@ -3018,7 +3118,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const root = safeThread(taskId);
       if (root)
         for (const { event, text } of lines)
-          systemMessage(channels.get(root.conversationId)!, taskId, event, text, root);
+          systemMessage(channels.get(root.conversationId)!, taskId, event, text, root, taskId);
     }
   }
 
@@ -3168,12 +3268,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return next;
   }
   function handoffEvent(h: Handoff, event: string, text: string) {
-    const root = messages.get(h.threadRootId ?? taskThreads.get(h.taskId) ?? "");
+    const root = messages.get(h.threadRootId ?? taskThreads.get(h.taskId)?.root ?? "");
     if (!root) return;
     // A line goes into a task's thread only for that task, with its chip, and only while the thread is safe.
     // A thread the offer named itself gets a line with no chip.
     const taskThread =
-      !h.threadRootId || takenThreads.has(h.id) || [...taskThreads.values()].includes(root.id);
+      !h.threadRootId ||
+      takenThreads.has(h.id) ||
+      [...taskThreads.values()].some((link) => link.root === root.id);
     if (taskThread && safeThread(h.taskId)?.id !== root.id) return;
     systemMessage(
       channels.get(root.conversationId)!,
@@ -3181,6 +3283,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       event,
       text,
       root,
+      h.taskId,
     );
   }
   function settleHandoffs() {
@@ -3308,7 +3411,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const channel = channels.get(d.message.conversationId);
     return (
       !!channel &&
-      (visible(channel, person.id) || (!!channel.dmKey && channel.members.has(d.handleId)))
+      (visible(channel, person.id) || (!!channel.dmKey && channel.members.has(d.handleId))) &&
+      !hidden(d.message, person.id)
     );
   };
   function requestNeeds(person: Person): NeedsItem[] {
@@ -3358,8 +3462,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   function workNeeds(person: Person): NeedsItem[] {
     const items: NeedsItem[] = [];
     const groups = new Map<string, { first: ChatAsk; count: number }>();
-    for (const { ask, conversationId } of messages.values()) {
+    for (const message of messages.values()) {
+      const { ask, conversationId } = message;
       if (
+        hidden(message, person.id) ||
         ask?.to.kind !== "agent" ||
         ask.to.owner.id !== person.id ||
         !["draft", "waiting_owner"].includes(ask.state) ||
@@ -3418,6 +3524,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (
         c &&
         visible(c, person.id) &&
+        !hidden(m, person.id) &&
         !m.deleted &&
         m.ask?.state === "open" &&
         m.ask.to.kind === "person" &&
@@ -3443,6 +3550,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         m.kind === "progress" ||
         !c ||
         !visible(c, person.id) ||
+        hidden(m, person.id) ||
         m.deleted ||
         m.author.kind === "system" ||
         (m.author.kind === "person" && m.author.id === person.id) ||
@@ -4083,7 +4191,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       };
       const messageFor = (id: string) => {
         const m = messages.get(id);
-        if (!m) throw new RelayError("not_found", "Unknown message.");
+        if (!m || hidden(m, person.id)) throw new RelayError("not_found", "Unknown message.");
         channelFor(m.conversationId);
         return m;
       };
@@ -4132,7 +4240,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         throw new RelayError("forbidden", "This call is unavailable to agents.");
       if (resource === "asks") {
         const all = [...messages.values()].filter(
-          (m) => m.ask && visible(channels.get(m.conversationId)!, person.id),
+          (m) =>
+            m.ask && visible(channels.get(m.conversationId)!, person.id) && !hidden(m, person.id),
         );
         if (method === "GET" && !id) {
           const role = query.get("role"),
@@ -4155,7 +4264,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return send("ChatAsks", paged(rows));
         }
         if (id && method === "POST") {
-          const m = all.find((m) => m.ask?.id === id);
+          // The asking owner may always end their own agent's ask, also one hidden from them.
+          const m =
+            all.find((m) => m.ask?.id === id) ??
+            (action === "cancel"
+              ? [...messages.values()].find(
+                  (m) => m.ask?.id === id && m.ask.from.owner.id === person.id,
+                )
+              : undefined);
           if (!m?.ask) throw new RelayError("not_found", "Unknown question.");
           const a = m.ask,
             target = a.to.kind === "agent" ? a.to : undefined;
@@ -4617,10 +4733,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 deliveryReadable(d.row, person),
             )
             .slice(0, 100)
-            .map(
-              (d) =>
-                (d.row = { ...d.row, message: messages.get(d.row.messageId)!, state: "consumed" }),
-            );
+            .map((d) => {
+              d.row = { ...d.row, message: messages.get(d.row.messageId)!, state: "consumed" };
+              return { ...d.row, message: redact(d.row.message, person.id) };
+            });
           if (items.length)
             emit(
               "needs.changed",
@@ -4632,7 +4748,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         }
         const current = (row: ChatDelivery) => ({
           ...row,
-          message: messages.get(row.messageId)!,
+          message: redact(messages.get(row.messageId)!, person.id),
         });
         if (method === "GET" && !id)
           return send(
@@ -4686,9 +4802,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             [...messages.values()].flatMap((m) => {
               const h = m.author.kind === "agent" && handles.get(m.author.id);
               return h &&
+                !hidden(m, person.id) &&
                 h.view.machine.id === caller.machine.id &&
                 (m.progress?.state === "working" || m.progress?.state === "stale")
-                ? [{ threadRef: h.threadRef, handleId: h.view.id, message: m }]
+                ? [{ threadRef: h.threadRef, handleId: h.view.id, message: redact(m, person.id) }]
                 : [];
             }),
           ),
@@ -4704,7 +4821,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             : undefined;
         const ask = progress ? undefined : (parseJson(body, "ChatNewAsk") as ChatNewAsk);
         const h = owned((progress ?? ask)!.asHandle).view;
-        const root = messages.get(ask?.threadRootId ?? id);
+        const found = messages.get(ask?.threadRootId ?? id);
+        const root = found && !hidden(found, person.id) ? found : undefined;
         let c = channels.get(root?.conversationId ?? id);
         const target = ask?.to.kind === "agent" ? handles.get(ask.to.handle)?.view : undefined;
         const to = target
@@ -4794,8 +4912,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           throw new RelayError("malformed", "This progress message is already closed.");
         const key = ask && JSON.stringify([h.id, ask.key]);
         if (key && postKeys.has(key)) {
-          const priorAsk = messages.get(postKeys.get(key)!)?.ask;
+          const prior = messages.get(postKeys.get(key)!);
+          const priorAsk = prior?.ask;
           if (!priorAsk) throw new RelayError("malformed", "This key already belongs to a post.");
+          if (hidden(prior, person.id)) throw new RelayError("not_found", "Unknown question.");
           return send("ChatAsk", priorAsk);
         }
         if (
@@ -4805,6 +4925,36 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ).length >= 5
         )
           throw new RelayError("rate_limited", "Answer or cancel an open question first.");
+        // Nobody asks, or is asked, about what they could not read. The asking side comes first and gets the same
+        // words, whether or not the work exists. A review's pull request keeps its own rules.
+        if (ask && to) {
+          const homeTask = root && taskLines.get(root.id);
+          const named = {
+            taskRef: ask.taskRef,
+            pr: ask.kind === "review" ? undefined : ask.pr,
+          };
+          const unseen = "The person asked cannot see what this question is about.";
+          const origin = [...messages.values()].find((m) => m.ask?.id === ask.parentAskId)?.ask
+            ?.onBehalfOf.id;
+          const refusal = ![person.id, ...(origin ? [origin] : [])].every((id) =>
+            maySeeNamed(id, named),
+          )
+            ? unseen
+            : homeTask && !maySee(to.id, homeTask)
+              ? "Choose a thread the person asked can see."
+              : maySeeNamed(to.id, named)
+                ? undefined
+                : unseen;
+          if (refusal) {
+            if (boardPartial)
+              throw new RelayError("unavailable", "The board was not read whole. Try again later.");
+            throw new RelayError("not_found", refusal, {
+              account: account(person),
+              asHandle: h.id,
+              owner: personRef(person),
+            });
+          }
+        }
         let row: ChatAsk | undefined;
         if (ask && to) {
           if (ask.receipt && ask.receipt.handle !== h.id)
@@ -4843,9 +4993,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             pair.filter((r) => activeAsk(r.ask)).length >= askLimits.pairOpen ||
             pair.filter((r) => Date.now() - Date.parse(r.ask.createdAt) < 86400000).length >=
               askLimits.pairPerDay;
+          // The repeated-question checks count only asks the caller may read, so they tell of no hidden one.
           const declinedRecently = () =>
             pair.some(
               (r) =>
+                !hidden(r.m, person.id) &&
                 r.ask.state === "declined" &&
                 r.ask.question === ask.question &&
                 Date.now() - Date.parse(r.ask.closedAt!) < askLimits.declineCooloffSeconds * 1000,
@@ -4893,6 +5045,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (
               all.filter(
                 (r) =>
+                  !hidden(r.m, person.id) &&
                   r.m.threadRootId === root?.id &&
                   r.ask.to.kind === "agent" &&
                   r.ask.to.handle === target.id &&
@@ -4968,6 +5121,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (
               all.filter(
                 (r) =>
+                  !hidden(r.m, person.id) &&
                   r.m.conversationId === c.id &&
                   r.m.threadRootId === rootId &&
                   r.ask.to.kind === "person" &&
@@ -5085,6 +5239,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           const c = channels.get(m.conversationId)!;
           if (
             m.deleted ||
+            hidden(m, person.id) ||
             !canReadThread(c, m.threadRootId ?? m.id) ||
             m.kind === "progress" ||
             m.kind === "system"
@@ -5094,8 +5249,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           const indexed = new Set(tokenize(text));
           if ((words.length && !terms.length) || !terms.every((t) => indexed.has(t))) return [];
           const author = m.author;
-          const ref =
+          const chip =
             m.taskRef ?? (m.threadRootId ? messages.get(m.threadRootId)?.taskRef : undefined);
+          const ref = chip && maySee(person.id, chip) ? chip : undefined;
           const matches = filters.every((filter) => {
             const [key, value] = filter.split(":");
             switch (key) {
@@ -5232,7 +5388,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           (row) =>
             row.value.seq > Number(after) &&
             (!row.person || row.person === person.id) &&
-            visible(row.channel, person.id),
+            visible(row.channel, person.id) &&
+            !("messageId" in row.value && hidden(messages.get(row.value.messageId)!, person.id)),
         );
         const items = rows.slice(0, limit).map(({ value }) =>
           "messageId" in value
@@ -5602,7 +5759,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         }
         if (action === "messages" && method === "GET") {
           let rows = [...messages.values()]
-            .filter((m) => m.conversationId === id && !m.threadRootId)
+            .filter((m) => m.conversationId === id && !m.threadRootId && !hidden(m, person.id))
             .reverse();
           if (reader) rows.reverse();
           const anchors = ["before", "after", "around"].filter((key) => query.has(key));
@@ -5623,7 +5780,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       }
       if (resource === "threads" && id && !action && method === "GET") {
         const root = messages.get(id);
-        if (!root || !canReadThread(channels.get(root.conversationId)!, id))
+        if (
+          !root ||
+          hidden(root, person.id) ||
+          !canReadThread(channels.get(root.conversationId)!, id)
+        )
           throw new RelayError("not_found", "Unknown thread.");
         if (root.threadRootId)
           throw new RelayError("malformed", "A reply cannot be a thread root.");
@@ -5631,7 +5792,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           root: messageView(root, person.id),
           ...paged(
             [...messages.values()]
-              .filter((m) => m.threadRootId === id)
+              .filter((m) => m.threadRootId === id && !hidden(m, person.id))
               .map((m) => messageView(m, person.id)),
           ),
         });
@@ -5653,7 +5814,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (!channel.members.has(person.id) || channel.archived)
             throw new RelayError("forbidden", "Join an open channel to link a task.");
         }
-        const linked = root && [...taskThreads].find(([, messageId]) => messageId === id)?.[0];
+        const linked = root && [...taskThreads].find(([, link]) => link.root === id)?.[0];
         if (method === "DELETE") {
           if (linked && root) {
             taskThreads.delete(linked);
@@ -5675,7 +5836,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           throw new RelayError("unavailable", "The board was not read whole. Try again later.");
         if (!task || !taskAllowed(person, task))
           throw new RelayError("not_found", "Unknown board task.");
-        const existing = taskThreads.get(taskId);
+        const link = taskThreads.get(taskId);
+        const linkedRoot = messages.get(link?.root ?? "");
+        // A remap: the channel holding the thread is no longer the one the link's own board names. The next open or
+        // link then makes a new thread. A card shown only elsewhere does not choose a new place while its old board
+        // still names a channel. The old thread stays as history, and a refusal below leaves the link as it was.
+        const mapped = chatConfig?.boards?.find((b) => b.board === link?.board)?.channel;
+        const remapped =
+          !!link &&
+          !!linkedRoot &&
+          channels.get(linkedRoot.conversationId)?.name !== mapped &&
+          !(mapped && task.board !== link.board);
+        const existing = remapped ? undefined : linkedRoot?.id;
         let destination = existing ? messageFor(existing) : root;
         const channel = taskChannel(task);
         if (typeof channel === "string") throw noTaskThread(channel);
@@ -5695,9 +5867,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             });
           } else {
             if (!visible(channel, person.id)) throw new RelayError("not_found", "Unknown channel.");
-            destination = systemMessage(channel, taskId, "task_linked", task.title);
+            destination = systemMessage(
+              channel,
+              taskId,
+              "task_linked",
+              task.title,
+              undefined,
+              taskId,
+            );
           }
-          taskThreads.set(taskId, destination!.id);
+          taskThreads.set(taskId, { root: destination!.id, board: task.board });
+          waitingLines.delete(taskId);
         }
         return send("ChatThreadLocation", {
           conversationId: destination!.conversationId,
@@ -5779,10 +5959,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           const existing = messages.get(previous)!;
           if (existing.conversationId !== c.id)
             throw new RelayError("malformed", "Post key belongs to another channel.");
-          return send("ChatMessage", existing);
+          return send("ChatMessage", redact(existing, person.id));
         }
         const root = post.threadRootId ? messages.get(post.threadRootId) : undefined;
-        if (post.threadRootId && !root) throw new RelayError("not_found", "Unknown thread.");
+        if (post.threadRootId && (!root || hidden(root, person.id)))
+          throw new RelayError("not_found", "Unknown thread.");
         if (root && (root.threadRootId || root.conversationId !== c.id))
           throw new RelayError("malformed", "Choose a root in this channel.");
         const mentions = messageMentions(post.text, post.card);
@@ -5856,7 +6037,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               question.ask?.state !== "open" ||
               question.ask.to.kind !== "person" ||
               question.ask.to.person.id !== person.id ||
-              (question.threadRootId ?? question.id) !== root.id
+              (question.threadRootId ?? question.id) !== root.id ||
+              hidden(question, person.id)
             )
               continue;
             const updated = {
@@ -5953,7 +6135,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           chatChange(c, { kind: "message.edited", seq: ++chatSeq, message: updated });
         return explicitAnswer
           ? send("ChatAsk", messages.get(question!.id)!.ask)
-          : send("ChatMessage", m);
+          : send("ChatMessage", redact(m, person.id));
       }
       if (resource === "messages" && id && !action && (method === "PATCH" || method === "DELETE")) {
         const m = messageFor(id);
@@ -5965,7 +6147,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (m.deleted) throw new RelayError("malformed", "This message has been deleted.");
         const input = method === "PATCH" ? (parseJson(body, "ChatEdit") as ChatEdit) : undefined;
         if (input?.asHandle) throw new RelayError("forbidden", "Unknown agent handle.");
-        const { card: _card, ...base } = m;
+        const { card: _card, taskRef: _chip, ...base } = m;
         const edited = input
           ? {
               ...m,
@@ -5989,7 +6171,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ...(last && { lastReplyAt: last.createdAt }),
             });
           }
-          if (m.taskRef && taskThreads.get(m.taskRef) === id) taskThreads.delete(m.taskRef);
+          if (m.taskRef && taskThreads.get(m.taskRef)?.root === id) taskThreads.delete(m.taskRef);
         }
         messages.set(id, edited);
         chatChange(channelFor(m.conversationId), {
@@ -6024,6 +6206,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (
           !m ||
           !c ||
+          hidden(m, person.id) ||
           !(canRead(c) || (reader && follows.get(m.threadRootId ?? m.id)?.has(reader.view.id)))
         )
           throw new RelayError("not_found", "Unknown message.");

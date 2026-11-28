@@ -1057,6 +1057,24 @@ describe("Enterprise board", () => {
   });
 });
 
+forEachViewport("a card whose board posts to a private channel says so", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openBoard(stack, "/board", null);
+  await using _screen = screen;
+  stack.use(vi.spyOn(chatRpc, "run")).mockResolvedValue({ items: [], nextCursor: null });
+  await emit({
+    ...state(["board", "chat"], boardRead(boardOf(CARDS()), { leases: false })),
+    chatFlags: ["channels"],
+    boardChannels: { platform: null },
+  });
+  await page.getByRole("button", { name: "Actions for Guild invites" }).click();
+  const off = page.getByRole("menuitem", { name: /Open chat/ });
+  await expect.element(off).toHaveAttribute("aria-disabled", "true");
+  await expect.element(off.getByText("A private channel")).toBeVisible();
+  expectUnclipped(off.element(), "the Open chat item");
+  await at.screenshot();
+});
+
 forEachViewport("the Board lays out its columns", async (at) => {
   using stack = new DisposableStack();
   const { emit, screen } = await openBoard(stack, "/board", null);

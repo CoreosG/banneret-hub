@@ -79,8 +79,10 @@ export const makeAnswerRuns = Effect.gen(function* () {
           receipt: run && (yield* runReceipt(threads, run, row.handle)),
         })
         .pipe(
+          // Either way nothing is left to end, so the row goes. `not_found`: the ask names work
+          // this person can no longer see.
           Effect.catchIf(
-            (e) => e.code === "ask_closed",
+            (e) => e.code === "ask_closed" || e.code === "not_found",
             () => Effect.void,
           ),
         );

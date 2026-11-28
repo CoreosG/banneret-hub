@@ -71,9 +71,15 @@ removal, an unread task holder, a board that was not read whole, the asks and ha
 config. The tests named "pending relay slice" wait for CR6, "agent reads + progress" (owner-DM reads, progress, search,
 promotion).
 
+An ask's pull request is hidden from a limited person unless a board task that person may see lists its number in
+`prs`, with `pr.repo` `example-org/example-app`, which is how the fake finds it for a review.
+
 For the task thread cases, the relay under test maps one board to a channel in `chat.boards` and leaves another board
 unmapped. The fake maps `platform` to `task-talk`. The suite creates that channel as a private one, so each case controls
-who reads it. Do not map the board to a channel that every member reads, such as `general`. The suite enrols people who
+who reads it. Because a private channel's name is hidden from non-members, the suite cannot learn it from
+capabilities. It expects `task-talk`; set `BANNERET_RELAY_TASK_CHANNEL` for a relay that maps another name. The remap
+case renames that channel and makes a new one with the same name, so the mapping points at another channel without a
+config change. The channel-name case makes the channel public for a moment and then restores it. Do not map the board to a channel that every member reads, such as `general`. The suite enrols people who
 may not see a task, so the relay rightly refuses the thread there and these cases fail. A relay that maps no board has
 task threads off: it must not advertise `task_links`, and the cases that need a thread skip.
 

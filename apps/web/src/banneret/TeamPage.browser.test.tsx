@@ -386,6 +386,22 @@ const ALL = ["today", "board", "team"];
 const sidebar = () => page.getByRole("navigation", { name: "Sidebar" });
 const personRow = (login: string) =>
   document.querySelector<HTMLElement>(`[data-person="${login}"]`);
+forEachViewport("a team room whose board posts to a private channel says so", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team", null);
+  await using _screen = screen;
+  stack.use(vi.spyOn(chatRpc, "run")).mockResolvedValue({ items: [], nextCursor: null });
+  await emit({
+    ...state([...ALL, "chat"], teamRead(TEAM())),
+    chatFlags: ["channels"],
+    boardChannels: { platform: null },
+  });
+  const note = page.getByText("A private channel").first();
+  await expect.element(note).toBeVisible();
+  expectUnclipped(note.element(), "the private channel note");
+  await at.screenshot();
+});
+
 forEachViewport("the Team office lays out its map", async (at) => {
   using stack = new DisposableStack();
   const { emit, screen } = await openTeam(stack, "/team?view=office", null);
@@ -944,6 +960,10 @@ describe("Team page", () => {
     await expect.element(link).toHaveAttribute("href", "/channels/c_platform");
     await emit({ ...base, chatFlags: ["channels"], boardChannels: { platform: "releases" } });
     await expect.element(link).toHaveAttribute("href", "/channels/c_releases");
+    // A mapped channel this person cannot find gets no link, and none guessed from the room's name.
+    await emit({ ...base, chatFlags: ["channels"], boardChannels: { platform: null } });
+    await expect.element(page.getByText("A private channel").first()).toBeVisible();
+    await expect.element(link).not.toBeInTheDocument();
     await emit({ ...base, chatFlags: ["dms"] });
     await expect.element(link).not.toBeInTheDocument();
     const me = items[0]!.me;
@@ -1197,7 +1217,10 @@ it("explores desks with the keyboard and restores focus after closing the card",
     .not.toBeInTheDocument();
   await expect.element(card.getByText("Nothing shared")).toBeVisible();
   await card.getByRole("button", { name: /Profile blocks/ }).click();
-  await expect.element(page.getByRole("dialog", { name: "Task" })).toBeVisible();
+  const task = page.getByRole("dialog", { name: "Task" });
+  await expect.element(task).toBeVisible();
+  // Escape before the dialog takes the focus would close the card under it.
+  await vi.waitFor(() => expect(task.element().contains(document.activeElement)).toBe(true));
   await userEvent.keyboard("{Escape}");
   await card.getByRole("button", { name: "Close" }).click();
   expect(document.activeElement).toBe(robot.element());

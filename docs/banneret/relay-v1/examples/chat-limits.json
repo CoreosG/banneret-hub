@@ -1,4 +1,15 @@
 {
+  "boards": [
+    {
+      "board": "platform",
+      "channel": "platform"
+    },
+    {
+      "board": "ops",
+      "channel": "",
+      "private": true
+    }
+  ],
   "maxTextBytes": 1,
   "editWindowSeconds": 1,
   "rate": {

@@ -166,6 +166,8 @@ async function setupChannel(
   let revision = 0;
   const access = {
     limited: scenario === "messages",
+    /** The relay hides a task from this reader: its thread and a link into it answer 404. */
+    hiddenTask: false,
     rights: "normal" as "normal" | "reply" | "readonly" | "hidden",
   };
   const emit = (sections: string[]) =>
@@ -188,6 +190,7 @@ async function setupChannel(
             "agent_dms",
             "others_agents",
             "agent_owner_dm_read",
+            ...(access.hiddenTask ? ["task_links"] : []),
           ],
       chatRevision: ++revision,
       revision: 1,
@@ -202,6 +205,8 @@ async function setupChannel(
       team: { value: { people }, fetchedAt: null },
     } as BanneretFeedState);
   const rpc = resources.use(vi.spyOn(chatRpc, "run")).mockImplementation(async (target, action) => {
+    if (access.hiddenTask && (action.kind === "thread" || action.kind === "around"))
+      throw Object.assign(new Error("Unknown thread."), { code: "not_found" });
     const result = await commands.companyChat(
       target.environmentId === "manager" ? `${scenario}:leo` : `${scenario}:call`,
       action,
@@ -242,6 +247,10 @@ async function setupChannel(
         ),
       };
     }
+    if (access.hiddenTask && action.kind === "messages") {
+      const page = decodeMessages(result.value);
+      return { ...page, items: page.items.map((m) => ({ ...m, taskRef: "t_unlisted" })) };
+    }
     if (access.limited && action.kind === "messages") {
       const page = decodeMessages(result.value);
       return {
@@ -274,11 +283,12 @@ async function setupChannel(
     getParentRoute: () => shell,
     path: "/channels/$channelId",
     component: () => {
-      const search = route.useSearch() as { thread?: string };
+      const search = route.useSearch() as { thread?: string; message?: string };
       return (
         <ChannelPage
           id={(route.useParams() as { channelId: string }).channelId}
           root={search.thread}
+          focus={search.message}
         />
       );
     },
@@ -359,6 +369,52 @@ forEachViewport("the channel keeps a centred reading column", async (at) => {
     screen.getByRole("textbox", { name: "Thread reply" }).element(),
     "the reply input",
   );
+});
+
+forEachViewport("a task the reader cannot see reads cleanly in a channel", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const { router, message, access, show, asLeo } = await setupChannel(resources, "messages", null);
+  access.limited = false;
+  access.hiddenTask = true;
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await show(["chat"]);
+  const channels = await asLeo({ kind: "list" });
+  if (!channels.ok) throw new Error(channels.message);
+  const platform = decodeConversations(channels.value).items.find(
+    (c) => c.kind === "channel" && c.name === "platform",
+  )!;
+  // A link to a message this reader may no longer see still opens the channel.
+  await router.navigate({ href: "/channels/" + platform.id + "?message=m_hidden" });
+  // A chip the Hub cannot name is still a task this person may see; it never prints the id.
+  const unnamed = screen.getByText("Task", { exact: true }).first();
+  await expect.element(unnamed).toBeVisible();
+  await expect
+    .element(screen.getByRole("textbox", { name: "Channel message" }))
+    .toBeInTheDocument();
+  expect(screen.getByText("t_unlisted").elements()).toHaveLength(0);
+  expect(screen.getByText("This channel is no longer available to you.").elements()).toHaveLength(
+    0,
+  );
+
+  // A thread under a hidden task line answers like one that does not exist.
+  await router.navigate({ href: "/channels/" + platform.id + "?thread=" + message });
+  const gone = screen.getByText(
+    "This thread isn't available. It may belong to a task you can't see.",
+  );
+  await expect.element(gone).toBeVisible();
+  // The channel beside it loads on its own.
+  await expect.element(unnamed).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Thread reply" }).elements()).toHaveLength(0);
+  const column = screen.container.querySelector("[data-chat-column]")!;
+  const thread = screen.container.querySelector("[data-chat-thread]")!;
+  await vi.waitFor(() => {
+    expectNoOverlap({ "the channel": column, "the thread pane": thread });
+    expectReadableLines(thread, "the thread pane");
+  });
+  expectUnclipped(gone.element(), "the unavailable thread note");
+  // The list scrolls vertically, so only its sides may not cut the chip.
+  expectUnclipped(unnamed.element(), "the unnamed task chip", "x");
+  await at.screenshot();
 });
 
 it("opens only when offered, reads the channel, posts, replies, edits and deletes through the fake relay", async () => {

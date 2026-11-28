@@ -3,6 +3,7 @@ import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
 import { pushedCheckout } from "../chat/pushedCheckout.testkit.ts";
 import { handleId } from "../chat/AgentChat.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
+import { RelayCallError } from "../relay/RelayClient.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { answerPolicy } from "../chat/turnPolicy.ts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1801,6 +1802,51 @@ describe("agent lease tools against the fake relay", () => {
             expect((yield* device.signedChat("GET", "deliveries")).body).toMatchObject({
               items: [{ reason: "ask_result" }],
             });
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
+  );
+
+  it.live("drops an answer turn when its ask is no longer there for this person", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const saved = yield* makeAnswerRuns;
+            yield* saved.remember(
+              device,
+              "a_hidden",
+              handleId(COMPANY_THREAD),
+              "2999-01-01T00:00:00Z",
+              { id: RunId.make("lost-run"), threadId: COMPANY_THREAD },
+              ProjectId.make("project-company"),
+              { maxTokens: 200000, maxSeconds: 900 },
+            );
+            // A relay answers 404 for an ask that names work this person can no longer see. The local
+            // pass reads no ask list, so this answer is how it learns.
+            let answers = 0;
+            const hidden: typeof device = {
+              ...device,
+              signedChat: () => {
+                answers++;
+                return Effect.fail(
+                  new RelayCallError({
+                    status: 404,
+                    code: "not_found",
+                    retryable: false,
+                    message: "Unknown question.",
+                  }),
+                );
+              },
+            };
+            yield* saved.reconcile(hidden, false);
+            yield* saved.reconcile(hidden, false);
+            expect(yield* saved.rows(hidden)).toEqual([]);
+            expect(answers).toBe(1);
           }),
         ),
       { chat: { agentAsks: { enabled: true } } },

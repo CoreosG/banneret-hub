@@ -651,7 +651,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // Never reset, so a client can tell any two states apart.
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;
-  let boardChannels: Record<string, string> = {};
+  let boardChannels: Record<string, string | null> = {};
   let chatRevision = 0;
   let revision = 0;
   let needsCount: number | null = null;
@@ -873,11 +873,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           );
           boardChannels = Object.fromEntries(
             list(hidden.has("chat") ? [] : fields(fields(reply.body)?.chat)?.boards, 50).flatMap(
-              (entry) => {
+              (entry): Array<[string, string | null]> => {
                 const row = fields(entry);
                 const board = text(row?.board, 128);
+                if (!board) return [];
+                // Null: the board posts to a channel this person cannot find.
+                if (row?.private === true) return [[board, null]];
                 const channel = text(row?.channel, 128);
-                return board && channel ? [[board, channel]] : [];
+                return channel ? [[board, channel]] : [];
               },
             ),
           );

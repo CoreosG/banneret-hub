@@ -3,8 +3,13 @@ import { EnvironmentId, type ChatAsk } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, commands, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { taskRpc } from "../taskStore";
+import { keepBrowserStorage } from "../test/browserStorage";
+import { expectUnclipped, forEachViewport } from "../test/viewports";
+import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { AskCard, WaitingAsks } from "./AgentAskCards";
 import { chatRpc } from "./client";
+import { HandoffCards } from "./HandoffCards";
 
 it("lets the owner allow a question, posts its receipt and auto-accepts the next question", async () => {
   await commands.companyChat("h1:start");
@@ -157,4 +162,70 @@ it("says in plain words that a review ended because its pull request left the bo
     )
     .toBeVisible();
   expect(card.getByText("pr_gone").elements()).toHaveLength(0);
+});
+
+forEachViewport("an ask and a hand-off never print a task's bare id", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const environmentId = EnvironmentId.make("local"),
+    target = { environmentId, relayOrigin: "https://asks.test" };
+  stack
+    .use(vi.spyOn(taskRpc, "read"))
+    .mockResolvedValue({ joined: true, fetchedAt: null, value: null, notFound: true });
+  const person = { id: "leo", login: "leo" };
+  stack.use(vi.spyOn(chatRpc, "run")).mockResolvedValue({
+    nextCursor: null,
+    items: [
+      {
+        id: "h1",
+        fromMachineId: "desk",
+        receipts: [],
+        taskId: "t_unlisted",
+        state: "offered",
+        from: person,
+        to: { id: "ana", login: "ana" },
+        note: { goal: "Fix invites", done: "Unit tests pass", next: "Integration test" },
+        createdAt: "2026-11-28T00:00:00Z",
+        expiresAt: "2026-11-29T00:00:00Z",
+      },
+    ],
+  });
+  const ask = {
+    id: "task-ask",
+    kind: "question" as const,
+    from: { owner: person, handle: "ana/builder" },
+    to: { kind: "agent" as const, owner: person, handle: "leo/reviewer" },
+    onBehalfOf: person,
+    question: "Which file?",
+    taskRef: "t_unlisted",
+    choices: [],
+    depth: 1,
+    receipts: [],
+    createdAt: "2026-11-28T00:00:00Z",
+    expiresAt: "2026-11-28T04:00:00Z",
+    state: "open" as const,
+  };
+  await using screen = await render(
+    <main className="mx-auto grid max-w-3xl gap-3 p-4">
+      <style>{appCss}</style>
+      <AskCard ask={ask} />
+      <AskCard ask={{ ...ask, id: "named" }} taskTitle="Upload retries" />
+      <HandoffCards
+        id="h1"
+        enterprise={
+          { target, environmentId, enrolment: { me: { id: "ana" } }, feed: {} } as EnterpriseFeed
+        }
+      />
+    </main>,
+  );
+  const heading = screen.getByRole("heading", { name: "A task you can't see" });
+  await expect.element(heading).toBeVisible();
+  // The relay sends an ask only to who may see its task, so the row claims nothing about rights.
+  const row = screen.getByRole("definition").filter({ hasText: "Not on your boards" });
+  await expect.element(row).toBeVisible();
+  await expect.element(screen.getByText("Upload retries")).toBeVisible();
+  expect(screen.getByText("t_unlisted").elements()).toHaveLength(0);
+  expectUnclipped(row.element(), "the ask's task row");
+  expectUnclipped(heading.element(), "the hand-off heading");
+  await at.screenshot();
 });

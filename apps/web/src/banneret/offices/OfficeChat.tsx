@@ -7,14 +7,17 @@ import { conversations, offersConversation, chatRpc, useChatRead } from "../chat
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import type { RelayTarget } from "../enrolmentStore";
 type Person = { id: string; login: string };
-/** Null while chat is off or not read yet; an empty object when this board has no readable channel. */
-type BoardChat = { channelId?: string | undefined } | null;
+/**
+ * Null while chat is off or not read yet. With no `channelId` this board has no channel the person can
+ * open; `private` says it has one they cannot find.
+ */
+type BoardChat = { channelId?: string | undefined; private?: boolean } | null;
 const Chat = createContext<{
   boardChat: BoardChat;
   dms: boolean;
   viewer?: string | undefined;
   channels: Map<string, string>;
-  mapping?: Readonly<Record<string, string>> | undefined;
+  mapping?: Readonly<Record<string, string | null>> | undefined;
 } | null>(null);
 export function OfficeChat({
   enterprise,
@@ -39,18 +42,19 @@ export function OfficeChat({
         channels.set(c.name.toLowerCase(), c.id);
         channels.set(c.id, c.id);
       }
+  const mapped =
+    board && feed.boardChannels && Object.hasOwn(feed.boardChannels, board)
+      ? feed.boardChannels[board]
+      : undefined;
   return (
     <Chat.Provider
       value={{
         channels,
         boardChat:
           enabled && rows.value
-            ? {
-                channelId:
-                  board && feed.boardChannels && Object.hasOwn(feed.boardChannels, board)
-                    ? channels.get(feed.boardChannels[board]!)
-                    : undefined,
-              }
+            ? mapped === null
+              ? { private: true }
+              : { channelId: mapped ? channels.get(mapped) : undefined }
             : null,
         dms:
           flags.includes("dms") &&
@@ -72,6 +76,9 @@ export function RoomChannel({ board, title }: { board: string; title: string }) 
   const chat = useContext(Chat);
   const configured =
     chat?.mapping && Object.hasOwn(chat.mapping, board) ? chat.mapping[board] : undefined;
+  // Mapped to a channel this person cannot find: no link, and no guess by the room's name.
+  if (configured === null)
+    return <span className="text-xs text-muted-foreground">A private channel</span>;
   const id = configured
     ? chat?.channels.get(configured)
     : (chat?.channels.get(board.toLowerCase()) ?? chat?.channels.get(title.toLowerCase()));

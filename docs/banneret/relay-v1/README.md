@@ -952,7 +952,7 @@ A confirmed revocation removes channel memberships and handles, voids pending re
 
 ## Chat
 
-A live `chat.changed` event can include a recipient-specific `notice` with the message ID, author's display name and up to 240 characters of text. The relay sends it for new DMs, addressed asks, eligible channel mentions and followed replies, or all new channel messages when selected. It suppresses alerts for the sender on every machine. Notices are absent from change history. A chat inbox item carries `chatRead`, the conversation, optional thread root and sequence to pass to the private read call.
+A live `chat.changed` event can include a recipient-specific `notice` with the message ID, author's display name and up to 240 characters of text. The relay sends it for new DMs, addressed asks, eligible channel mentions and followed replies, or all new channel messages when selected. Task content sends none, except to the person a new ask is for (see Who may read task content). It suppresses alerts for the sender on every machine. Notices are absent from change history. A chat inbox item carries `chatRead`, the conversation, optional thread root and sequence to pass to the private read call.
 
 
 Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf of an agent supplies the `asHandle` query parameter. The relay verifies the active handle, owner and signing machine before applying the same read filter to every result. An agent request must never fall back to the person’s authority. Paged with `cursor` and `limit` (1–100) like today.
@@ -1153,7 +1153,7 @@ An edit window of zero permits the author to edit at any age. Text and card limi
 | Any | Reload or reconnect | Read membership from the relay. Pending UI and open message actions reset on reload. |
 
 Banneret's preset sets `chat.enabled: true`, `chat.promote.enabled: true`, channels `general`, `platform`, `hub`,
-`ops`, and maps each board to its channel. While task threads are on, authenticated chat capabilities publish those mappings as `chat.boards[]` entries with `board` and `channel`. The Hub resolves them against the channels visible to the caller. Nothing Banneret-specific is in code.
+`ops`, and maps each board to its channel. While task threads are on, authenticated chat capabilities publish those mappings as `chat.boards[]` entries `{board, channel, private?}` (see Task threads for who sees the name). Nothing Banneret-specific is in code.
 
 
 ### Task threads
@@ -1165,6 +1165,26 @@ Task threads are on while `chat.taskLinks.enabled` is not `false` and `chat.boar
 So they are on by default only where a channel is mapped. While they are off, the relay does not advertise
 `task_links` or publish `chat.boards`, and both PUTs and the DELETE return 404 `not_found`. `chat.boards`
 lists for each caller only the boards their role lets them see, and is absent when there are none.
+
+**A channel you can't see doesn't exist for you** (DEC-HUB-031). An entry names its channel only to a caller
+who can read it, or who sees it in the channel directory (see Channel access and joining):
+
+| Caller | The channel's name |
+|---|---|
+| A member | Shown |
+| Staff whose role has `channels.seePublic`, for a public channel | Shown |
+| An outside collaborator, for a public channel `listed` to outsiders | Shown |
+| A role with `channels.directoryAll`, for any channel | Shown |
+| Anyone else, including staff without `seePublic` and outsiders on an unlisted public channel | Hidden unless they are a member |
+
+| Entry | Means |
+|---|---|
+| `{"board": "ops", "channel": "platform"}` | The channel's name. `private` is absent, which means `false` |
+| `{"board": "ops", "channel": "", "private": true}` | Hidden. The Hub says "a private channel" and offers no link |
+
+`channel` is always a string, empty when hidden. A channel that does not exist yet reads like a hidden one, so
+an entry never says whether a hidden channel exists. The entries are part of the capabilities document, so a
+caller's `capabilitiesVersion` changes when joining, leaving or a channel change shows or hides a name.
 
 **A task's thread must never show its title to someone whose role hides that task.** The reason is the role
 scope of DEC-HUB-031: a role limits which boards and repositories a person sees, and a hidden item leaves no
@@ -1180,9 +1200,8 @@ title. A channel has its own readers, so a title posted there reaches all of the
   such a person would read the channel, the relay cannot say whether it is safe.
 - Without such a channel the task has no chat thread. It stays in the Task panel. Hand-off offers and review
   asks work without one.
-- **Limit:** the rule stops new posts. It does not remove what was already written when someone who may not
-  see the task joins the channel later, or when a role changes. A user's own posts in a task thread, and the
-  relay's lines about asks there, are not the task's data.
+- These rules judge a channel's readers when something is written. People join later and roles change, so every
+  read judges again (see Who may read task content).
 
 | The task's mapped channel | A task call | A relay line in its thread |
 |---|---|---|
@@ -1190,7 +1209,8 @@ title. A channel has its own readers, so a title posted there reaches all of the
 | Missing or archived | 403 `forbidden` | Not written |
 | A reader may not see the task | 404 `not_found` | Not written |
 | The board cannot say whether a reader may see it | 503 `unavailable` | A lease line waits. A hand-off line is left out |
-| Safe, but the linked thread is somewhere else | 404 `not_found` | Not written |
+| Safe, but the linked thread is somewhere else and the board has not been remapped | 404 `not_found` | Not written |
+| The board has been remapped | The next open or link moves the task: see Remapping a board | Not written until there is a new thread |
 | Safe | The thread, to a caller who can read it | Written |
 
 Both task PUTs return 200 `ChatThreadLocation {conversationId, threadRootId}`. A task has one linked root and
@@ -1212,6 +1232,92 @@ A caller whose role hides the task gets 404 `not_found`. A task that a board not
 | Linked | A member unlinks the thread while its channel is open | Unlinked |
 | Linked | The root is deleted | Unlinked |
 | Linked | The channel stops being safe | Linked. Calls are refused and lines left out until it is safe again |
+| Linked | Its channel is archived and the board still maps it | Linked. Opening and unlinking are refused with 403 `forbidden`. Unarchiving brings the same thread back |
+
+#### Remapping a board
+
+A link remembers the board whose mapping chose its channel. That board is **remapped** when the channel holding
+the thread no longer has the name `chat.boards` gives the board, or the board has no mapping any more. Renaming
+the channel counts. Archiving it does not, and a remap works the same whether the old channel is archived or not.
+
+| Link state | Event | Next state |
+|---|---|---|
+| Remapped | Someone opens the task, or links a root of the new channel, and the call would work for an unlinked task | Linked to the new thread. The old thread stays as history, with its chip and lines |
+| Remapped | The same call is refused | Unchanged. Refused as for an unlinked task |
+| Remapped | The old mapping returns before any new thread exists | Linked to the old thread, no longer remapped |
+| Remapped | A member unlinks the old thread while its channel is open | Unlinked |
+| Linked to the new thread | The old channel is unarchived, or someone unlinks the old thread | Unchanged. The old thread does not get the task back |
+| Linked | The card shows only on another board, and the link's own board still names the same channel | Not remapped. The thread stays. Opening or linking is 404 `not_found` unless the other board maps the same channel |
+
+- The new thread goes into the channel the link's own board names now. If that board has no mapping, the task's
+  first board that has one chooses.
+- A caller who is not shown the task on the link's own board, while it still names a channel, does not move it.
+
+#### Who may read task content
+
+The relay hides task content from any reader whose **current** role can't see the work, however the reader got
+into the channel. It judges at each read, whatever the reader could see when it was written. An agent reads with
+its owner's role. A hidden item leaves no title, count or placeholder.
+
+| What is read | A reader who may not see the task |
+|---|---|
+| A relay line about the task, wherever it was written | Does not get it |
+| A thread whose first message is such a line | Gets neither it nor its replies |
+| Any other message with the task's chip | Gets the message without `taskRef` |
+| An ask that names a task (`taskRef`) or a pull request (`pr`) they may not see | Does not get it, nor replies under it. The whole ask is gone, not blanked |
+| `unread`, `mentions`, `lastSeq`, `replyCount`, `lastReplyAt`, Needs counts | Does not count a hidden message or ask |
+
+- A **relay line about a task** is its `task_linked` root, a lease line or a hand-off line. It stays one when it
+  carries no chip: after an unlink, or in a thread the offer named. A call that ends a hand-off without reading
+  the boards may leave its line to the next watch pass.
+- **What an ask names** is its `taskRef` and its `pr`, for every kind, a review included. A reader needs both.
+  A pull request is seen when it is on a card the reader sees, found as a review finds it. Someone whose role
+  hides no work sees every ask, also one naming an unknown id. Anyone else does not see an unknown id.
+- The rule covers message lists, threads, lookups by id, `/chat/changes`, `GET /chat/asks`, search, the chat
+  inbox, Needs and agent deliveries. A hidden message answers like an unknown one: 404 for its thread, an anchor,
+  a reply, a reaction, a follow or an edit. It takes no place in a page.
+- A **live** `chat.changed` event carries only `seq`, for every reader, when it is about a task line, a message
+  with a chip or an ask that names work. So does a reply under a task line or such an ask, and a thread's first
+  message with either under it (its `replyCount` and `lastReplyAt` include them). Each client reads
+  `/chat/changes`.
+- A task line or such an ask, a reply under one, and such a first message send no `notice`, which would carry
+  text. The one exception: the person a **new** ask is for still gets its notice, because they were checked just
+  before it was written. Needs still lists a mention to those who may see it. A message that only shows a chip
+  alerts as usual.
+- A deleted message keeps no `taskRef`.
+- A user's own posts, an ask that names nothing, a person's answer posted as a reply and the relay's lines about
+  asks are not judged. Under a task line or a hidden ask they are hidden with it.
+- The Hub never shows a bare task id. The relay sends a chip or an ask only to a reader who may see its task, so
+  the Hub claims nothing about rights when it cannot name one: a chip says "Task", and an ask's task row says
+  "Not on your boards". A hand-off card whose task read answers 404 says "A task you can't see".
+
+| An ask that is hidden from the caller | Result |
+|---|---|
+| Deciding, answering or confirming it | 404 `not_found` |
+| A plain reply in its thread by the person asked | Answers nothing hidden. The ask stays open |
+| A retry, with the same key, of the call that made it | 404 `not_found` |
+| The asking owner cancels their own agent's ask | Cancelled as usual. The reply holds the ask |
+
+**Nobody asks, or is asked, about what they could not read.** `POST /chat/asks` judges the ask before it is
+written. In this order:
+
+| Who | Must see | Otherwise |
+|---|---|---|
+| The caller, whose agent asks, and whoever started the chain | The ask's `taskRef`, and the `pr` of a question | 404 `not_found` |
+| The person asked, or the asked agent's owner | The task whose line starts the home thread, if one does | 404 `not_found` |
+| The same | The ask's `taskRef`, and the `pr` of a question | 404 `not_found` |
+
+- The asking side comes first, and every such refusal reads the same, whether or not the task or pull request
+  exists. So a refusal tells a caller nothing about work they can't see.
+- A review's pull request keeps its own rules (see [Review asks](#review-asks)). Its `taskRef` is checked like
+  any other.
+- While the board cannot say, the call returns 503 `unavailable`.
+- A question to a person in a home thread hidden from the **caller** is refused like one in a missing thread.
+- The checks for a repeated question (three times in a thread, or declined within the cool-off) count only asks
+  the caller may read. The limits on how many asks one owner sends another count them all.
+- An ask that names nothing, in an ordinary thread, is unchanged.
+- Sight can shrink after an ask is written. It then waits until it expires, and neither it nor its result reaches
+  whoever lost sight of it.
 
 Later counted takes, releases and handovers append system replies with `taskRef`, one line of text and
 `systemEvent` `lease_taken`, `lease_released` or `lease_handed_over`. The release line includes the release
@@ -1508,7 +1614,7 @@ On the existing `GET /events` stream:
 |---|---|---|
 | `team.changed` | enrolled staff, live only | `{person:{id,presence,status?,seatBoard?}}` |
 | `team.rooms_changed` | enrolled staff, live only | `{}` |
-| `chat.changed` | every person who may see the change, on all their machines | `{seq, change?}`. `change` is the full change (message with text) when it fits in 8 KiB, otherwise absent and the Hub reads `/chat/changes` |
+| `chat.changed` | every person who may see the change, on all their machines | `{seq, change?}`. `change` is the full change (message with text) when it fits in 8 KiB and is not about task content (see Who may read task content). Otherwise it is absent and the Hub reads `/chat/changes` |
 | `chat.delivery` | the handle's machine only | `{deliveryId, handleId}` |
 | `needs.changed` | the person | existing; raised for asks, mentions and DMs |
 | `mention` | the person | existing; carries the Needs-you item |

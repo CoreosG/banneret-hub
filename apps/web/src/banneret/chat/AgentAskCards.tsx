@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import {
   ChatAsks,
+  allBoardCards,
   type BanneretBoardCard,
   ChatSettings,
   type ChatAsk,
@@ -14,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { RelayTarget } from "../enrolmentStore";
+import { useEnvironmentFeed } from "../relayFeedStore";
 import { chatRpc, conversations, handles, members, pageItems, useChatRead } from "./client";
 
 const decode = Schema.decodeUnknownSync(ChatAsks);
@@ -39,8 +41,11 @@ export function AskCard({
   currentHead,
   viewer,
   postReview,
+  taskTitle,
 }: {
   ask: ChatAsk;
+  /** The ask's task as this person's boards name it, when they show it. */
+  taskTitle?: string | undefined;
   names?: ReadonlyMap<string, string>;
   children?: ReactNode;
   currentHead?: string | undefined;
@@ -90,7 +95,8 @@ export function AskCard({
         {ask.taskRef && (
           <>
             <dt>Task</dt>
-            <dd>{ask.taskRef}</dd>
+            {/* Never the bare id, and no claim about rights: the relay sends an ask only to who may see it. */}
+            <dd>{taskTitle ?? "Not on your boards"}</dd>
           </>
         )}
       </dl>
@@ -169,12 +175,15 @@ export function TaskReviews({
       ).filter((a) => a.kind === "review" && card.prs.some((p) => matchesReview(p, a.pr))),
     [card.task.id, card.prs.map((p) => p.number).join(","), revision].join(":"),
   );
+  const feed = useEnvironmentFeed(target);
+  const cards = [card, ...allBoardCards(feed.board?.value)];
   if (reviews.error) return <small role="alert">{reviews.error}</small>;
   return reviews.value?.map((ask) => (
     <AskCard
       key={ask.id}
       ask={ask}
       currentHead={card.prs.find((p) => matchesReview(p, ask.pr))?.headSha}
+      taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
       viewer={owner}
       postReview={() => chatRpc.run(target, { kind: "postReview", id: ask.id })}
     />
@@ -296,6 +305,7 @@ export function WaitingAsks({
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const cards = allBoardCards(useEnvironmentFeed(target).board?.value);
 
   const data = useChatRead(async () => {
     const load = (state: "waiting_owner" | "draft") =>
@@ -364,7 +374,12 @@ export function WaitingAsks({
           : item.owner?.login + "'s agents: " + item.count + " waiting"}
       </strong>
       {data.value?.asks.map((ask) => (
-        <AskCard key={ask.id} ask={ask} names={data.value!.names}>
+        <AskCard
+          key={ask.id}
+          ask={ask}
+          names={data.value!.names}
+          taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
+        >
           <p>
             Answer shows in{" "}
             {homes?.get(ask.id) ? (

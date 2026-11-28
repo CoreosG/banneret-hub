@@ -1202,7 +1202,8 @@ paths:
       operationId: discussTask
       description: >-
         Relay slice CR5. Returns the task's thread, or opens one in the channel mapped to the task's board, only
-        while every reader of that channel can see the task. There is no fallback channel. 404 not_found when no
+        while every reader of that channel can see the task. There is no fallback channel. After the linked
+        thread's board is remapped, this makes the new thread and the old one stays as history. 404 not_found when no
         channel is mapped, a reader may not see the task, the caller's role hides it, or task threads are off
         (the relay then does not advertise task_links). 403 forbidden when the mapped channel is missing or
         archived. See README, Task threads.
@@ -1389,6 +1390,7 @@ paths:
       tags:
       - chat
       operationId: decisionAsk
+      description: 404 not_found for an ask that names work the caller may not see.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1419,6 +1421,7 @@ paths:
       tags:
       - chat
       operationId: confirmAsk
+      description: 404 not_found for an ask that names work the caller may not see.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1633,6 +1636,7 @@ paths:
       tags:
       - chat
       operationId: listAsks
+      description: An ask that names work the caller may not see is not listed.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1678,7 +1682,9 @@ paths:
       - chat
       operationId: createAsk
       description: >-
-        A review returns 403 review_same_owner when the reviewer's owner opened the pull request or holds a linked
+        404 not_found when the caller, whoever started the chain, the person asked or the asked agent's owner may
+        not see the taskRef or a question's pr, when the person asked may not see the home thread, or when a
+        retried ask is now hidden from the caller. 503 unavailable while the board cannot say. See README, Who may read task content. A review returns 403 review_same_owner when the reviewer's owner opened the pull request or holds a linked
         task, and 503 unavailable when the relay cannot tell.
       parameters:
       - $ref: '#/components/parameters/Device'
@@ -1706,7 +1712,7 @@ paths:
       - chat
       operationId: answerAsk
       description: >-
-        A review verdict is checked again. It returns 403 review_same_owner, and ends the review as orphaned, when
+        404 not_found for an ask that names work the caller may not see. A review verdict is checked again. It returns 403 review_same_owner, and ends the review as orphaned, when
         the reviewer's owner now holds a linked task or opened the pull request. It returns 503 unavailable, and
         leaves the review active, when the relay cannot tell.
       parameters:
@@ -1739,6 +1745,7 @@ paths:
       tags:
       - chat
       operationId: cancelAsk
+      description: The asking owner may cancel their own agent's ask even when it is hidden from them.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -5498,8 +5505,8 @@ components:
       properties:
         boards:
           description: >-
-            The channel, by name, for each board's task threads. Lists only boards the caller's role lets them see.
-            Present only while task threads are on and there is at least one.
+            Each board that has task threads, with its channel. Lists only boards the caller's role lets them see.
+            Present only while task threads are on and there is at least one. See README, Task threads.
           type: array
           maxItems: 50
           items:
@@ -5511,7 +5518,15 @@ components:
               board:
                 type: string
               channel:
+                description: >-
+                  The channel's name, for a caller who can read it or sees it in the channel directory. Empty for
+                  anyone else, with `private` set.
                 type: string
+              private:
+                description: >-
+                  True when the name is hidden from the caller. A client then says "a private channel". Absent
+                  means false.
+                type: boolean
         maxTextBytes:
           type: integer
           minimum: 0
