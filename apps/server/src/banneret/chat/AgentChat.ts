@@ -21,6 +21,26 @@ const decodeConversations = Schema.decodeUnknownEffect(ChatConversations);
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
 const decodeInbox = Schema.decodeUnknownEffect(ChatDeliveries);
 const decodeThread = Schema.decodeUnknownEffect(ChatThread);
+
+/** The reads a relay serves as an agent. */
+type AgentRead =
+  | "search"
+  | "conversations"
+  | `conversations/${string}/messages`
+  | `threads/${string}`;
+
+/**
+ * The only lookups an agent's turn makes as its owner, without `asHandle`: the relay refuses it on them
+ * with 403 (README, "Agent calls and asHandle"). The Hub uses what they answer and never hands it to
+ * the agent. Add nothing here that returns message text.
+ */
+type OwnerLookup = "me/settings" | `handles?${string}` | `asks?role=answerer&state=open&${string}`;
+
+/**
+ * An agent's chat calls. A relay call without `asHandle` has all of its owner's rights, among them
+ * reading their DMs, so calls leave only through `read` and `send`, which add it, `ownerLookup` and
+ * `ensure`.
+ */
 export function chatClient(
   relay: Pick<RelayEnrolment, "signedChat">,
   thread: string,
@@ -49,10 +69,18 @@ export function chatClient(
         ),
       ),
     );
-  const read = (path: string, params: Record<string, string> = {}) =>
+  const read = (path: AgentRead, params: Record<string, string> = {}) =>
     request("GET", path + "?" + new URLSearchParams({ ...params, asHandle }));
+  const send = (
+    method: "PUT" | "POST",
+    path: string,
+    body: object,
+    handle = asHandle,
+    askedOwner?: string,
+  ) => request(method, path, { ...body, asHandle: handle }, askedOwner);
+  const ownerLookup = (path: OwnerLookup) => request("GET", path);
   const root = (id: string) =>
-    read("threads/" + id, { limit: "1" }).pipe(
+    read(`threads/${id}`, { limit: "1" }).pipe(
       Effect.flatMap(decodeThread),
       Effect.mapError(() => invalid("Cannot read this thread.")),
       Effect.map((r) => r.root),
@@ -61,10 +89,10 @@ export function chatClient(
     review: Effect.fn(function* (id: string) {
       let cursor: string | null = null;
       do {
-        const page: ChatAsks = yield* request(
-          "GET",
-          "asks?role=answerer&state=open&limit=100" +
-            (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+        const page: ChatAsks = yield* ownerLookup(
+          `asks?role=answerer&state=open&limit=100${
+            cursor ? "&cursor=" + encodeURIComponent(cursor) : ""
+          }`,
         ).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(ChatAsks)),
           Effect.mapError(() => invalid("Cannot read the review request.")),
@@ -99,7 +127,7 @@ export function chatClient(
       } while (cursor);
       return yield* invalid("Ask your owner to add you both to a channel.");
     }),
-    policy: request("GET", "me/settings").pipe(
+    policy: ownerLookup("me/settings").pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(ChatSettings)),
       Effect.map((s) => s.agentAsks),
       Effect.mapError(() => invalid("Cannot read the owner’s ask policy.")),
@@ -107,9 +135,8 @@ export function chatClient(
     resolveHandle: Effect.fn(function* (to: string) {
       let cursor: string | null = null;
       do {
-        const page: ChatHandles = yield* request(
-          "GET",
-          "handles?limit=100" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+        const page: ChatHandles = yield* ownerLookup(
+          `handles?limit=100${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`,
         ).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(ChatHandles)),
           Effect.mapError(() => invalid("Cannot read agent handles.")),
@@ -123,7 +150,7 @@ export function chatClient(
       return yield* invalid("Unknown agent. Ask your owner to add you both to a channel.");
     }),
     ensure: request("PUT", "handles/" + asHandle, { threadRef: thread, provider, machineId }),
-    consumeInbox: request("POST", "inbox", { asHandle }).pipe(
+    consumeInbox: send("POST", "inbox", {}).pipe(
       Effect.flatMap((body) =>
         decodeInbox(body).pipe(Effect.mapError(() => invalid("Invalid inbox response."))),
       ),
@@ -138,7 +165,7 @@ export function chatClient(
       handle = asHandle,
       askedOwner?: string,
     ) =>
-      request(method, path, { ...body, asHandle: handle }, askedOwner).pipe(
+      send(method, path, body, handle, askedOwner).pipe(
         Effect.flatMap((value) =>
           decodeId(value).pipe(
             Effect.mapError(() => invalid("The relay returned no id for this message.")),

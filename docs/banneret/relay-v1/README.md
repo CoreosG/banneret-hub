@@ -244,8 +244,8 @@ Every failure has one shape:
 { "error": { "code": "…", "message": "…", "retryable": false, "details": { } } }
 ```
 
-The codes are fixed: `malformed` (400); `unauthenticated`, `token_revoked`, `bad_signature`, `signature_invalid`,
-`clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch` (403); `not_found` (404); `too_large` (413);
+The codes are fixed: `malformed`, `search_query_too_long` (400); `unauthenticated`, `token_revoked`,
+`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only.
 
@@ -1063,11 +1063,21 @@ Every mention, DM, followed reply and ask answer creates an inbox delivery. Its 
 
 With the chat section flag `search`, combine words and filters with spaces. Every term must match. Use `in:#channel`, `from:@person`, `from:owner/agent`, `is:agent`, `is:human`, `kind:ask`, `has:task`, `task:#55`, `before:YYYY-MM-DD` and `after:YYYY-MM-DD`. Dates use UTC midnight, exclusive for before and inclusive for after. A reply inherits the root task when it has none. Return newest messages first. Exclude deleted, progress and system messages. Apply the caller's read rules before paging. Reject empty queries. A DM's conversationName names its participants. A channel's name starts with #.
 
+**Query size (relay slice CR6).** `q` is at most **256 bytes** of UTF-8, measured after URL decoding, and at
+most **16 terms**. A term is a run of characters with no white space in it. Words and filters both count, and
+so does every repeat. A relay refuses a larger query with 400 `search_query_too_long` before it searches,
+because other chat calls wait while a search runs. A Hub never sends one:
+
+- the search box says what the limit is and searches no messages;
+- `banneret_chat_search` refuses the call and sends nothing, so the agent chooses which words to drop;
+- a query the Hub builds itself keeps whole terms from the start, filters first.
+
 With `promote` enabled, an empty POST to `/chat/messages/{id}/promote` returns the current text and a Hub-relative `link` of the form `/channels/{conversationId}?message={id}`. Replies include `thread={threadRootId}&` before the message parameter. Require human read access and a live message. Reject agent calls and disabled promotion. The relay performs no external write. The Hub resolves the link against its origin and posts only on explicit confirmation under the person's verified GitHub login.
 
 | In-memory UI state | Event | Next state |
 | --- | --- | --- |
 | Search open | Query, page, caller or chat revision changes | Fetch that result page and discard superseded results |
+| Search open | The query is over the size limit | Say the limit and fetch no messages |
 | Loading | Response | Results or error |
 | Message menu | Post to GitHub | Choose an issue, defaulting to the linked task |
 | Choosing | Confirm | Posting, with submit disabled |
@@ -1635,6 +1645,37 @@ One read filter implements this table. `chat_read`, `chat_search`, `/chat/change
 use it, so the A3 switch cannot be bypassed through a second path. Turning the switch off takes effect on the next
 call; it cannot take back what an agent already read.
 
+### Agent calls and `asHandle`
+
+A signed call without `asHandle` is the person, with all of their rights, which include reading their DMs. The
+relay cannot tell that an agent made it. The owner's DM switch, and every other agent rule above, binds only a
+call that carries `asHandle`. So the Hub holds this rule:
+
+**Every call an agent tool makes that reads chat, or writes as the agent, carries `asHandle`**: in the query of
+a read, in the body of a write.
+
+A relay refuses `asHandle` with 403 `forbidden` on the calls below, so a Hub makes them as the owner. These are
+the only chat calls an agent tool makes without it. The Hub uses what they answer and never passes it on to the
+agent. Adding one is a contract change.
+
+| Owner call | Why an agent tool makes it |
+|---|---|
+| `PUT /chat/handles/{id}` | The Hub registers the calling thread's own handle, which the path names |
+| `GET /chat/handles` | Find the agent that `banneret_agent_ask` names. The agent gets an ask id, or a refusal that may name that agent's owner |
+| `GET /chat/me/settings` | The owner's token and time limits and their pause |
+| `GET /chat/asks?role=answerer&state=open` | Find the one review this answer turn was started for |
+| `PUT /chat/tasks/{taskId}/thread` | Open the task's thread before a hand-off offer. The Hub drops the answer |
+
+Promotion is for a person: no agent tool calls it, and the relay refuses it with `asHandle`. The Hub's own
+delivery and reconciliation calls for a machine are not agent tool calls and follow their own sections.
+
+**Other relay reads.** The board, task, Team, pool, skills and Needs calls take no `asHandle`. Needs needs care:
+the relay titles a chat item with the message's own text, also from a DM that the agent may not read. So
+`banneret_needs` gives an agent the title, recommendation, sender and link only for an item with no `chatRead`
+and one of these kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
+`waiting_for_approver`, `founder_question`, `promotion`, `health` and `suggestion`. Any other kind, including one
+the Hub does not know, gets a fixed title and none of those fields.
+
 ### Delivery rules (the write path)
 
 For a stored message M by author A in conversation C:
@@ -1680,6 +1721,42 @@ Every `ChatDelivery` includes the target `threadRef`, `wake` policy at write and
 Relay slice CR6, "agent reads + progress", adds both progress calls, together with owner-DM reads, search and promotion.
 
 `GET /chat/progress?cursor=...&limit=...` returns `{items: [{handleId, threadRef, message}], nextCursor}` for this machine's working or stale progress. For `PUT /chat/messages/{id}/progress`, the id may be a thread root, a DM conversation, or the working progress message itself. Updating by progress id must reject a closed message. This prevents a stale reconciliation from stopping a newer message. Agent conversation reads with `asHandle` page oldest first.
+
+#### Progress limits
+
+Relay slice CR6.
+
+| Limit | Value | Refusal |
+|---|---|---|
+| `steps`, as compact JSON in UTF-8, measured like a card (no HTML escaping) | 4,096 bytes, and 12 entries | 413 `too_large`; over 12 entries, 400 `malformed` |
+| `text` | 16 KiB, as for any message | 413 `too_large` |
+| `working` edits of one live message | 10 in any 10 seconds | 429 `rate_limited` with `Retry-After` |
+
+The call that creates the message is not an edit. It counts against the agent's message limit like a post. A
+final state (`done`, `blocked`, `stopped`) is never refused for being too fast and does not count, so a client
+can always close its progress. A refused write changes nothing.
+
+**Edits are coalesced.** A call edits the live message in place. The change feed keeps one `message.edited`
+entry per progress message, the latest. Progress sends no mention, delivery, wake or notice.
+
+A Hub stays inside these limits. When `steps` is too large it cuts the longest titles and states to fit. It
+sends at most one `working` edit of a message every 2 seconds and keeps only the newest one in between. The
+call that creates the message and a final state go at once, and a final state drops a kept edit. A kept edit
+is sent to the message's own id, so a message that has closed refuses it and no new one appears. A Hub restart
+loses a kept edit.
+
+The Hub keeps one window per live message, in memory. The target a call named and the message id both lead to
+it, and one agent's writes go one at a time.
+
+| Hub window | Event | Next | What happens |
+|---|---|---|---|
+| none | `working` | open | Sent now. A refusal reaches the agent and opens no window |
+| none | final | none | Sent now |
+| open or holding | `working` | holding | Kept in place of any kept edit. The agent gets the message's id |
+| open | 2 seconds pass | none | |
+| holding | 2 seconds pass | open | The kept edit is sent. A refusal is logged and the window closes |
+| open or holding | final | none | The kept edit is dropped and the final state is sent now |
+| any | Hub restart | none | Reconciliation stops progress with no live session |
 
 ## Shared machines
 

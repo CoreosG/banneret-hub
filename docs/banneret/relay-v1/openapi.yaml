@@ -1102,7 +1102,11 @@ paths:
       tags:
       - chat
       operationId: setProgress
-      description: Relay slice CR6, "agent reads + progress".
+      description: |
+        Relay slice CR6, "agent reads + progress". `steps` is at most 4,096 bytes as compact JSON in UTF-8,
+        measured like a card; more is 413 too_large. At most 10 working edits of one live message are
+        accepted in any 10 seconds; more is 429 rate_limited with Retry-After. A final state is never refused
+        for rate and does not count, and neither does the call that creates the message.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1359,6 +1363,10 @@ paths:
       tags:
       - chat
       operationId: searchMessages
+      description: |
+        `q` is at most 256 bytes of UTF-8 after URL decoding, and at most 16 terms: runs without white space,
+        counting filters and every repeat. A larger query is refused with 400 search_query_too_long before
+        any search runs. The byte limit is not a schema maxLength, which counts characters. Relay slice CR6.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1374,6 +1382,7 @@ paths:
       - in: query
         name: q
         required: true
+        description: At most 256 bytes of UTF-8 and 16 terms.
         schema:
           type: string
       responses:
@@ -1383,6 +1392,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatSearch'
+        '400':
+          description: search_query_too_long for a query over either limit; malformed for an empty one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /chat/asks/{id}/decision:
@@ -2829,7 +2844,7 @@ components:
   responses:
     Error:
       description: |
-        Any failure. 400 malformed; 401 unauthenticated, token_revoked, bad_signature, signature_invalid,
+        Any failure. 400 malformed, search_query_too_long; 401 unauthenticated, token_revoked, bad_signature, signature_invalid,
         clock_skew, counter_reused; 403 forbidden, network_identity_mismatch; 404 not_found; 413 too_large; 429 rate_limited,
         capacity (with `Retry-After`); 503 unavailable (with `Retry-After`); 500 internal.
       headers:
@@ -5351,6 +5366,7 @@ components:
           - stopped
         steps:
           type: array
+          description: At most 4,096 bytes as compact JSON in UTF-8.
           items:
             type: object
             additionalProperties: false
@@ -5727,7 +5743,7 @@ components:
           properties:
             code:
               description: |
-                Open set. Known values: `malformed`, `too_large`, `unauthenticated`, `token_revoked`,
+                Open set. Known values: `malformed`, `search_query_too_long`, `too_large`, `unauthenticated`, `token_revoked`,
                 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused`, `forbidden`,
                 `network_identity_mismatch`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
                 Role and chat codes: role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,

@@ -344,6 +344,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "alarm.json": "Alarm",
   "today.json": "Today",
   "error.json": "Error",
+  "error-search-query-too-long.json": "Error",
   "event-needs-changed.json": "NeedsChangedEvent",
   "event-mention.json": "MentionEvent",
   "event-bundle-changed.json": "BundleChangedEvent",

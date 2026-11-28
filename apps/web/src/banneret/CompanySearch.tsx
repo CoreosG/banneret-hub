@@ -1,7 +1,12 @@
 // Banneret Hub: the `/` search over the active workspace's company (board cards, map items, feed entries,
 // people) and chat through the relay. Enter opens the result: a card in the Task
 // dialog, a map item in its Map neighbourhood, a feed entry in its task or at its link, a person on Team.
-import { ChatSearch, type BanneretBoardTask } from "@t3tools/contracts";
+import {
+  CHAT_SEARCH_TOO_LONG,
+  ChatSearch,
+  chatSearchFits,
+  type BanneretBoardTask,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { chatHref } from "./chat/ChannelRows";
 import { chatRpc, useChatRead } from "./chat/client";
@@ -166,8 +171,9 @@ function SearchBody(props: { readonly enterprise: EnterpriseFeed }) {
   const cursor = cursors.at(-1);
   const enabled = props.enterprise.feed.chatFlags?.includes("search") === true;
   const searchKey = JSON.stringify([enabled, query, cursor, props.enterprise.feed.chatRevision]);
+  const tooLong = enabled && !chatSearchFits(query);
   const result = useChatRead(async () => {
-    if (!enabled || !query.trim()) return { searchKey, page: null };
+    if (!enabled || tooLong || !query.trim()) return { searchKey, page: null };
     const page = decodeSearch(
       await chatRpc.run(target, { kind: "search", query, ...(cursor ? { cursor } : {}) }),
     );
@@ -279,6 +285,11 @@ function SearchBody(props: { readonly enterprise: EnterpriseFeed }) {
         </div>
       )}
       {enabled && result.error && <p role="alert">{result.error}</p>}
+      {tooLong && (
+        <p role="status" className="px-4 py-2 text-muted-foreground text-xs">
+          {CHAT_SEARCH_TOO_LONG} Messages are not searched.
+        </p>
+      )}
       <div
         id="company-search-results"
         role="listbox"
@@ -290,9 +301,13 @@ function SearchBody(props: { readonly enterprise: EnterpriseFeed }) {
             {full ? "Enter words or choose a filter." : "Type to search the company."}
           </p>
         ) : list.length === 0 ? (
-          <p className="px-2 py-3 text-muted-foreground text-sm">
-            {enabled && !page && !result.error ? "Searching messages..." : "Nothing matches."}
-          </p>
+          tooLong && full ? null : (
+            <p className="px-2 py-3 text-muted-foreground text-sm">
+              {enabled && !tooLong && !page && !result.error
+                ? "Searching messages..."
+                : "Nothing matches."}
+            </p>
+          )
         ) : (
           groups.map((group) => (
             <div key={group} role="group" aria-label={group} className="flex flex-col">

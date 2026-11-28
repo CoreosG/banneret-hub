@@ -5200,6 +5200,80 @@ describe("chat contract", () => {
     },
   );
 
+  // Pending relay slice CR6, "agent reads + progress".
+  it.skipIf(external)(
+    "refuses a search over 256 bytes or 16 terms (pending relay slice CR6, agent reads + progress)",
+    async () => {
+      const owner = await enrol();
+      const search = (q: string) =>
+        call(owner, "GET", "/relay/v1/chat/search?q=" + encodeURIComponent(q));
+      const terms = (count: number) => Array.from({ length: count }, (_, i) => "w" + i).join(" ");
+      // Bytes, not characters: é takes two.
+      const longest = "é".repeat(128);
+      for (const q of [terms(16), longest]) {
+        const reply = await search(q);
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        expectSchema("ChatSearch", reply.body);
+      }
+      for (const q of [
+        terms(17),
+        terms(15) + " is:human has:task",
+        "same ".repeat(17).trim(),
+        longest + "a",
+      ])
+        expectError(await search(q), 400, "search_query_too_long");
+    },
+  );
+
+  // Pending relay slice CR6, "agent reads + progress".
+  it.skipIf(external)(
+    "caps progress steps and working edits, and always takes a final state (pending relay slice CR6, agent reads + progress)",
+    async () => {
+      const { owner, prefix, asHandle, conversationId } = await agentDm();
+      const progress = (text: string, state = "working", steps?: unknown[]) =>
+        call(owner, "PUT", prefix + "messages/" + conversationId + "/progress", {
+          asHandle,
+          text,
+          state,
+          ...(steps && { steps }),
+        });
+      /** One step whose compact JSON is exactly `size` bytes. */
+      const stepsOf = (size: number) => {
+        const empty = JSON.stringify([{ title: "", state: "done" }]).length;
+        return [{ title: "a".repeat(size - empty), state: "done" }];
+      };
+      const first = await progress("Started", "working", stepsOf(4096));
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      const id = (first.body as { id: string }).id;
+      expectError(await progress("Too large", "working", stepsOf(4097)), 413, "too_large");
+      // Neither the first call nor a refused one counts as an edit.
+      for (let edit = 1; edit <= 10; edit++)
+        expect((await progress("Edit " + edit)).status).toBe(200);
+      const refused = await progress("Edit 11");
+      expectError(refused, 429, "rate_limited");
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect((await progress("Finished", "done")).body).toMatchObject({
+        id,
+        text: "Finished",
+        progress: { state: "done" },
+      });
+    },
+  );
+
+  // Pending relay slice CR6, "agent reads + progress".
+  it.skipIf(external)(
+    "refuses asHandle on the owner lookups an agent tool makes (pending relay slice CR6, agent reads + progress)",
+    async () => {
+      const { owner, prefix, asHandle } = await agentDm();
+      for (const path of ["handles?", "me/settings?", "asks?role=answerer&state=open&"])
+        expectError(
+          await call(owner, "GET", prefix + path + "asHandle=" + asHandle),
+          403,
+          "forbidden",
+        );
+    },
+  );
+
   /** An agent and its helper, and a colleague whose channel mentions the agent. */
   async function namedAskThread() {
     const owner = await enrol(),

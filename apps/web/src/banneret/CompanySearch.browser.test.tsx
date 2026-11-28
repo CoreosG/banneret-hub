@@ -24,7 +24,7 @@ import { getRouter, type AppRouter } from "~/router";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 import { chatRpc } from "./chat/client";
-import { useCompanySearchStore } from "./companySearchStore";
+import { openCompanySearch, useCompanySearchStore } from "./companySearchStore";
 import { storeEnrolmentView } from "./enrolmentStore";
 import { feedRpc } from "./relayFeedStore";
 import { TABS_STORAGE_KEY } from "./tabs/tabs.logic";
@@ -261,5 +261,31 @@ describe("company search in the app", () => {
     await messages.getByRole("option").click();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/channels/c_search"));
     expect(router.state.location.search).toMatchObject({ thread: "m_root", message: "m_reply" });
+  });
+  it("says the limit on a search over it, and sends only one within it", async () => {
+    using rpc = vi
+      .spyOn(chatRpc, "run")
+      .mockImplementation(async () => ({ items: [], nextCursor: null }));
+    const searches = () => rpc.mock.calls.filter(([, action]) => action.kind === "search");
+    await act(() => {
+      for (const listener of listeners)
+        listener({ ...FEED, sections: [...FEED.sections, "chat"], chatFlags: ["search"] });
+    });
+    await act(() => openCompanySearch());
+    const box = page.getByRole("combobox", { name: "Search Example Company" });
+    await box.fill(Array(17).fill("upload").join(" "));
+    const notice = page.getByText(
+      "Search takes up to 16 words and filters, and 256 bytes. Shorten your search. Messages are not searched.",
+    );
+    await expect.element(notice).toBeVisible();
+    expect(searches()).toEqual([]);
+    await box.fill("upload finished");
+    await expect.element(notice).not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(searches().map(([, action]) => action)).toEqual([
+        { kind: "search", query: "upload finished" },
+      ]),
+    );
+    await userEvent.keyboard("{Escape}");
   });
 });

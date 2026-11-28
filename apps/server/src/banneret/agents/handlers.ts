@@ -25,8 +25,11 @@ import type { NoteStore } from "../memory/store.ts";
 // and the account and triage checks are the ones the Take and Release buttons get.
 import {
   allBoardCards,
+  CHAT_SEARCH_TOO_LONG,
+  chatSearchFits,
   type SandboxAction,
   type BanneretBoardCard,
+  type BanneretFeedNeedsItem,
   type BanneretFeedState,
   type IssueRef,
   OrchestratorMcpFailure,
@@ -51,6 +54,7 @@ import { verifyPushedWork } from "../chat/pushedWork.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { handoffNote } from "../chat/handoffNote.ts";
 import { chatClient, invalid } from "../chat/AgentChat.ts";
+import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 
 const maskTokens = (value: string) =>
@@ -62,6 +66,37 @@ const maskTokens = (value: string) =>
 const DEFAULT_BOARD_LIMIT = 50;
 /** The release reasons that leave a task free to continue unless the agent says otherwise, as in the dialog. */
 const FREE_TO_CONTINUE_BY_DEFAULT = new Set(["blocked", "handing_over", "out_of_usage"]);
+
+/**
+ * Needs kinds whose titles are fixed words or board content. The relay reads Needs only as the person,
+ * and titles a chat item with the message's own text, also from a DM an agent may not read. Kinds are an
+ * open set, so an agent gets the title of a listed kind only.
+ */
+const AGENT_NEEDS_KINDS = new Set([
+  "thread_question",
+  "thread_approval",
+  "pull_request",
+  "pr_approval",
+  "waiting_for_approver",
+  "founder_question",
+  "promotion",
+  "health",
+  "suggestion",
+]);
+const HIDDEN_NEED = "Not shown to agents. Your person can open it in Needs you.";
+
+const needView = (item: BanneretFeedNeedsItem) => {
+  const shown = AGENT_NEEDS_KINDS.has(item.kind) && item.chatRead === undefined;
+  return {
+    id: item.id,
+    kind: item.kind,
+    title: shown ? item.title : HIDDEN_NEED,
+    ...(shown && item.recommendation !== undefined && { recommendation: item.recommendation }),
+    ...(shown && item.from !== undefined && { from: item.from.login }),
+    ...(shown && item.url !== undefined && { url: item.url }),
+    createdAt: item.createdAt,
+  };
+};
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -249,6 +284,7 @@ const make = Effect.gen(function* () {
     return client;
   });
   const chat = getChat(true);
+  const writeProgress = yield* makeProgressWriter<OrchestratorMcpFailure>();
   const watchContext = yield* Effect.context<Effect.Services<ReturnType<typeof follow>>>();
   const poolFailure = (error: { message: string }) =>
     new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
@@ -403,13 +439,16 @@ const make = Effect.gen(function* () {
         if (!!conversation === !!thread)
           return yield* invalid("Choose one conversation or one thread.");
         return yield* (yield* chat).read(
-          thread ? "threads/" + thread : "conversations/" + conversation + "/messages",
+          thread ? `threads/${thread}` : `conversations/${conversation!}/messages`,
           { limit: String(limit ?? 50), ...(after ? { cursor: after } : {}) },
         );
       }),
     ),
     banneret_chat_search: McpToolAccess.readsAsCaller(({ query, limit }) =>
       Effect.gen(function* () {
+        // All words must match, so cutting words would change what is found. The agent chooses.
+        if (!chatSearchFits(query))
+          return yield* invalid(CHAT_SEARCH_TOO_LONG + " Nothing was sent.");
         return yield* (yield* chat).read("search", { q: query, limit: String(limit ?? 50) });
       }),
     ),
@@ -442,12 +481,15 @@ const make = Effect.gen(function* () {
     banneret_chat_progress: McpToolAccess.actsAsCaller(({ thread, conversation, ...progress }) =>
       Effect.gen(function* () {
         if (!!conversation === !!thread) return yield* invalid("Choose one thread or DM.");
-        const result = yield* (yield* chat).write(
-          "PUT",
-          "messages/" + (thread ?? conversation) + "/progress",
+        const client = yield* chat;
+        const { relay } = yield* requireRelay;
+        const messageId = yield* writeProgress(
+          relay.relayOrigin + " " + client.asHandle,
+          (thread ?? conversation)!,
           progress,
+          (target, update) => client.write("PUT", "messages/" + target + "/progress", update),
         );
-        return { messageId: result.id };
+        return { messageId };
       }),
     ),
     banneret_agent_ask: McpToolAccess.actsAsCaller(({ to, thread, ...ask }) =>
@@ -727,15 +769,7 @@ const make = Effect.gen(function* () {
           ...companyOf(relay),
           fetchedAt: read.fetchedAt,
           ...problemOf(read),
-          items: (read.value?.items ?? []).map((item) => ({
-            id: item.id,
-            kind: item.kind,
-            title: item.title,
-            ...(item.recommendation === undefined ? {} : { recommendation: item.recommendation }),
-            ...(item.from === undefined ? {} : { from: item.from.login }),
-            ...(item.url === undefined ? {} : { url: item.url }),
-            createdAt: item.createdAt,
-          })),
+          items: (read.value?.items ?? []).map(needView),
           nextCursor: read.value?.nextCursor ?? null,
         };
       }),

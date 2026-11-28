@@ -624,6 +624,34 @@ export const ChatEdit = Schema.Struct({
 });
 export type ChatEdit = typeof ChatEdit.Type;
 
+/** The relay measures progress `steps` like a card: compact JSON, in UTF-8 bytes. */
+export const CHAT_PROGRESS_STEPS_MAX_BYTES = 4096;
+
+/** A relay refuses a larger search with 400 `search_query_too_long`. */
+const CHAT_SEARCH_MAX_BYTES = 256;
+const CHAT_SEARCH_MAX_TERMS = 16;
+export const CHAT_SEARCH_TOO_LONG =
+  "Search takes up to 16 words and filters, and 256 bytes. Shorten your search.";
+
+// U+0085 is a space to the relay and not to `\s`.
+const searchTerms = (query: string) => query.split(/[\s\u0085]+/u).filter(Boolean);
+
+/** Whether `query`, sent as it is, is within both search limits. A repeated term counts each time. */
+export const chatSearchFits = (query: string): boolean =>
+  new TextEncoder().encode(query).length <= CHAT_SEARCH_MAX_BYTES &&
+  searchTerms(query).length <= CHAT_SEARCH_MAX_TERMS;
+
+/** Keeps whole terms from the start while they fit. For a query the Hub builds, filters first. */
+export function trimChatSearch(query: string): string {
+  let kept = "";
+  for (const term of searchTerms(query)) {
+    const next = kept ? kept + " " + term : term;
+    if (!chatSearchFits(next)) break;
+    kept = next;
+  }
+  return kept;
+}
+
 export const ChatWriteProgress = Schema.Struct({
   text: Schema.String,
   state: Schema.Literals(["working", "done", "blocked", "stopped"]),

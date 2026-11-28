@@ -1,4 +1,10 @@
-import { ChatThread, ChatSearch, type ChatAsk, type ChatConversation } from "@t3tools/contracts";
+import {
+  ChatThread,
+  ChatSearch,
+  trimChatSearch,
+  type ChatAsk,
+  type ChatConversation,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { RelayTarget } from "../enrolmentStore";
 import { chatRpc } from "./client";
@@ -11,14 +17,16 @@ export async function askHome(
   ask: ChatAsk,
   channels: readonly ChatConversation[],
 ) {
-  const query =
+  // Filters first: a long word is then the part left out of a search over the relay's limit.
+  const query = trimChatSearch(
     "kind:ask after:" +
-    ask.createdAt.slice(0, 10) +
-    " " +
-    (ask.question
-      .match(/[\p{L}\p{N}]+/gu)
-      ?.slice(0, 4)
-      .join(" ") ?? "");
+      ask.createdAt.slice(0, 10) +
+      " " +
+      (ask.question
+        .match(/[\p{L}\p{N}]+/gu)
+        ?.slice(0, 4)
+        .join(" ") ?? ""),
+  );
   let cursor: string | null = null;
   do {
     const page: ChatSearch = decodeSearch(

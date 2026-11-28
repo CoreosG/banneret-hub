@@ -28,6 +28,7 @@ import { makeThreadRelay } from "../agents/AgentRelays.ts";
 import { makePauseStore, admission } from "../PauseStore.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { makeAnswerRuns } from "./AnswerRuns.ts";
+import { fitProgressSteps } from "./ProgressWriter.ts";
 import { reviewCheckout } from "./ReviewCheckout.ts";
 import { reviewThreadId, answerMessageId } from "./AnswerTurn.ts";
 import { handleId, invalid } from "./AgentChat.ts";
@@ -426,7 +427,8 @@ export const makeDeliveries = Effect.gen(function* () {
         asHandle: agent,
         state: "stopped",
         text: message.text,
-        steps: message.progress?.steps ?? [],
+        // Cut to the relay's cap: a refused write would leave this progress live.
+        steps: fitProgressSteps(message.progress?.steps ?? []),
       });
     }
     if ((yield* answers.rows(relay)).length) {
