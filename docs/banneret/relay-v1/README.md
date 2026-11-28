@@ -1252,8 +1252,9 @@ count or placeholder.
 - **Not covered:** asks. They are what people and agents wrote, so an ask's `taskRef` and pull request follow the
   ask rules. A user's own posts, and the relay's lines about asks, are not the task's data. They are hidden only
   under a task line.
-- Because an ask keeps its `taskRef`, the Hub shows the words "A task you can't see" for a task it cannot
-  name, never the bare id.
+- The Hub never shows a bare task id. An ask keeps its `taskRef`, so for an ask's task that the loaded boards
+  don't show, the Hub says "A task you can't see". A chip that reaches the Hub is one the reader may see, so the
+  Hub says only "Task" when it cannot name it.
 
 Later counted takes, releases and handovers append system replies with `taskRef`, one line of text and
 `systemEvent` `lease_taken`, `lease_released` or `lease_handed_over`. The release line includes the release

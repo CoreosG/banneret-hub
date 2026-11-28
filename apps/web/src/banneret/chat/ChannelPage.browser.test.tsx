@@ -385,8 +385,9 @@ forEachViewport("a task the reader cannot see reads cleanly in a channel", async
   )!;
   // A link to a message this reader may no longer see still opens the channel.
   await router.navigate({ href: "/channels/" + platform.id + "?message=m_hidden" });
-  const unseen = screen.getByText("A task you can't see").first();
-  await expect.element(unseen).toBeVisible();
+  // A chip the Hub cannot name is still a task this person may see; it never prints the id.
+  const unnamed = screen.getByText("Task", { exact: true }).first();
+  await expect.element(unnamed).toBeVisible();
   await expect
     .element(screen.getByRole("textbox", { name: "Channel message" }))
     .toBeInTheDocument();
@@ -402,7 +403,7 @@ forEachViewport("a task the reader cannot see reads cleanly in a channel", async
   );
   await expect.element(gone).toBeVisible();
   // The channel beside it loads on its own.
-  await expect.element(unseen).toBeVisible();
+  await expect.element(unnamed).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Thread reply" }).elements()).toHaveLength(0);
   const column = screen.container.querySelector("[data-chat-column]")!;
   const thread = screen.container.querySelector("[data-chat-thread]")!;
@@ -412,7 +413,7 @@ forEachViewport("a task the reader cannot see reads cleanly in a channel", async
   });
   expectUnclipped(gone.element(), "the unavailable thread note");
   // The list scrolls vertically, so only its sides may not cut the chip.
-  expectUnclipped(unseen.element(), "the unnamed task chip", "x");
+  expectUnclipped(unnamed.element(), "the unnamed task chip", "x");
   await at.screenshot();
 });
 

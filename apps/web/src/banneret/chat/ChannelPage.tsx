@@ -1,6 +1,6 @@
 import { countLabel } from "../countLabel";
 import { matchesReview } from "./reviewPr";
-import { AskCard } from "./AgentAskCards";
+import { AskCard, askTaskTitle } from "./AgentAskCards";
 import { HandoffCards } from "./HandoffCards";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { ChannelMembers } from "./ChannelMembers";
@@ -657,7 +657,7 @@ function Timeline({
                               : undefined
                           }
                           names={new Map(people.map((person) => [person.id, person.login]))}
-                          taskTitle={tasks.get(m.ask.taskRef ?? "")?.task.title}
+                          taskTitle={askTaskTitle(enterprise.feed.board?.value, m.ask.taskRef)}
                         />
                       ) : (
                         <Markdown text={m.text} />
@@ -673,7 +673,8 @@ function Timeline({
                               {task.task.title}
                             </button>
                           ) : (
-                            "A task you can't see"
+                            // The relay keeps a chip only for a task this person may see.
+                            "Task"
                           )}
                           {task && task.lease && (
                             <LeaseChip

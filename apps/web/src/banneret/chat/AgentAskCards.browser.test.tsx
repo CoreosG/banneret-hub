@@ -3,8 +3,13 @@ import { EnvironmentId, type ChatAsk } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, commands, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { AskCard, WaitingAsks } from "./AgentAskCards";
+import { taskRpc } from "../taskStore";
+import { keepBrowserStorage } from "../test/browserStorage";
+import { expectUnclipped, forEachViewport } from "../test/viewports";
+import type { EnterpriseFeed } from "../useEnterpriseFeed";
+import { AskCard, askTaskTitle, WaitingAsks } from "./AgentAskCards";
 import { chatRpc } from "./client";
+import { HandoffCards } from "./HandoffCards";
 
 it("lets the owner allow a question, posts its receipt and auto-accepts the next question", async () => {
   await commands.companyChat("h1:start");
@@ -159,8 +164,32 @@ it("says in plain words that a review ended because its pull request left the bo
   expect(card.getByText("pr_gone").elements()).toHaveLength(0);
 });
 
-it("names an ask's task, and never prints the bare id of one it cannot name", async () => {
+forEachViewport("an ask and a hand-off never print a task's bare id", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const environmentId = EnvironmentId.make("local"),
+    target = { environmentId, relayOrigin: "https://asks.test" };
+  stack
+    .use(vi.spyOn(taskRpc, "read"))
+    .mockResolvedValue({ joined: true, fetchedAt: null, value: null, notFound: true });
   const person = { id: "leo", login: "leo" };
+  stack.use(vi.spyOn(chatRpc, "run")).mockResolvedValue({
+    nextCursor: null,
+    items: [
+      {
+        id: "h1",
+        fromMachineId: "desk",
+        receipts: [],
+        taskId: "t_unlisted",
+        state: "offered",
+        from: person,
+        to: { id: "ana", login: "ana" },
+        note: { goal: "Fix invites", done: "Unit tests pass", next: "Integration test" },
+        createdAt: "2026-11-28T00:00:00Z",
+        expiresAt: "2026-11-29T00:00:00Z",
+      },
+    ],
+  });
   const ask = {
     id: "task-ask",
     kind: "question" as const,
@@ -176,9 +205,28 @@ it("names an ask's task, and never prints the bare id of one it cannot name", as
     expiresAt: "2026-11-28T04:00:00Z",
     state: "open" as const,
   };
-  await using card = await render(<AskCard ask={ask} />);
-  await expect.element(card.getByText("A task you can't see")).toBeVisible();
-  expect(card.getByText("t_unlisted").elements()).toHaveLength(0);
-  await using named = await render(<AskCard ask={ask} taskTitle="Upload retries" />);
-  await expect.element(named.getByText("Upload retries")).toBeVisible();
+  // No board loaded says nothing about what the person may see.
+  expect(askTaskTitle(undefined, ask.taskRef)).toBeUndefined();
+  await using screen = await render(
+    <main className="mx-auto grid max-w-3xl gap-3 p-4">
+      <style>{appCss}</style>
+      <AskCard ask={ask} taskTitle={askTaskTitle({ boards: [] }, ask.taskRef)} />
+      <AskCard ask={{ ...ask, id: "named" }} taskTitle="Upload retries" />
+      <HandoffCards
+        id="h1"
+        enterprise={
+          { target, environmentId, enrolment: { me: { id: "ana" } }, feed: {} } as EnterpriseFeed
+        }
+      />
+    </main>,
+  );
+  const heading = screen.getByRole("heading", { name: "A task you can't see" });
+  await expect.element(heading).toBeVisible();
+  const row = screen.getByRole("definition").filter({ hasText: "A task you can't see" });
+  await expect.element(row).toBeVisible();
+  await expect.element(screen.getByText("Upload retries")).toBeVisible();
+  expect(screen.getByText("t_unlisted").elements()).toHaveLength(0);
+  expectUnclipped(row.element(), "the ask's task row");
+  expectUnclipped(heading.element(), "the hand-off heading");
+  await at.screenshot();
 });
