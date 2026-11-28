@@ -218,6 +218,10 @@ export function NeedsRow(props: {
             {" · "}
             <RelativeTime at={item.createdAt} />
           </span>
+          {/* A chat title holds no message text, so the question comes from the ask. */}
+          {item.ask === undefined || item.ask.question === item.title ? null : (
+            <span className="whitespace-pre-wrap break-words text-sm">{item.ask.question}</span>
+          )}
           {props.asks &&
             item.ask?.state === "open" &&
             (answered ? (

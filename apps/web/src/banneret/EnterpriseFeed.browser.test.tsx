@@ -303,6 +303,64 @@ forEachViewport("Today lays out its two columns", async (at) => {
   await at.screenshot();
 });
 
+/** Chat items as a relay serves them: neutral titles, and a question's text only in its ask. */
+const CHAT_NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
+  item("c1", "chat_ask", "Question from ada-example/release-builder", {
+    chatRead: { conversationId: "c_1", threadRootId: "m_1", seq: 3 },
+    ask: {
+      id: "a_1",
+      from: { handle: "h_1", owner: { id: "p_me", login: "ada-example" } },
+      onBehalfOf: { id: "p_me", login: "ada-example" },
+      to: { kind: "person", person: { id: "p_me", login: "ada-example" } },
+      kind: "question",
+      question:
+        "The migration check passed on the second run only. Should I ship the release now, or wait until the first failure is explained and the check has passed twice in a row?",
+      choices: ["Ship now", "Wait"],
+      depth: 1,
+      receipts: [],
+      state: "open",
+      createdAt: "2026-11-26T09:00:00Z",
+      expiresAt: "2026-11-26T13:00:00Z",
+    },
+  }),
+  item("c2", "mention", "New message in #release-room", {
+    chatRead: { conversationId: "c_1", seq: 4 },
+  }),
+  item("c3", "agent_message", "New direct message from bo-example/reviewer", {
+    chatRead: { conversationId: "c_2", seq: 1 },
+  }),
+];
+
+forEachViewport("Needs you shows chat items with neutral titles", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  const { server, emit } = setup();
+  server.needs = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    value: { items: CHAT_NEEDS, nextCursor: null },
+  };
+  const router = createFeedRouter("/needs");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit({ ...snapshot(["today", "needs"]), chatFlags: ["asks"] });
+  // The title says who asks; the question itself comes from the ask.
+  await expect.element(screen.getByText("Question from ada-example/release-builder")).toBeVisible();
+  await expect
+    .element(screen.getByText("Should I ship the release now", { exact: false }))
+    .toBeVisible();
+  const rows = [...screen.getByRole("list", { name: "Needs you items" }).element().children];
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
+    await expect
+      .element(page.elementLocator(row).getByRole("button", { name: "Open conversation" }))
+      .toBeVisible();
+  }
+  const content = document.querySelector('[role="main"] [data-layout="page"]')!;
+  expectCentred(content, document.querySelector('[role="main"]')!, "Needs you");
+  await at.screenshot();
+});
+
 describe("Enterprise Today and Needs you", () => {
   it("presents live chat notices through the desktop renderer", async () => {
     using stack = new DisposableStack();

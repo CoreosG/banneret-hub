@@ -290,6 +290,27 @@ class. [Orchestrator]
 
 `kind` is an open set. A client shows an unknown kind as a generic item and never fails on it.
 
+### Chat items have neutral titles
+
+An item with `chatRead` comes from chat. Its `title` holds no message text, and it has no `recommendation`:
+
+| Kind | Title | The name in it |
+|---|---|---|
+| `mention` | `New message in #<channel>` | The channel's `name`, also for a mention in a thread |
+| `agent_message` | `New direct message from <login>` | The author of the message in the DM: a person's `login`, or an agent's `handle` as `ChatAuthor` shows it (`owner/name`) |
+| `chat_ask` | `Question from <agent>` | The asking agent's handle, as `ChatAuthor.handle` shows it (`owner/name`) |
+
+An `agent_inbox` item counts waiting deliveries. Its title may name the agent, and holds no message text.
+
+**Why:** `GET /needs` takes no `asHandle`. A relay reads it as the person, so it cannot apply an agent's read rules.
+Text in a title reached an agent even from a DM that the agent may not read. The same title is in Today's needs-you
+block, the `needs` snapshot file and the `mention` event.
+
+To show the text, a client reads it through the chat reads that `chatRead` points to. There the scope and `asHandle`
+rules apply. A `chat_ask` item also keeps its required `ask`, so that the person can answer from Needs. `ask` is chat
+text too (question, choices, context): a client shows it to the person and never passes it, or any part of it, to an
+agent.
+
 Error `code` is an open set too. A client treats an unknown error code by its HTTP status.
 
 ## Snapshot
@@ -952,7 +973,7 @@ A confirmed revocation removes channel memberships and handles, voids pending re
 
 ## Chat
 
-A live `chat.changed` event can include a recipient-specific `notice` with the message ID, author's display name and up to 240 characters of text. The relay sends it for new DMs, addressed asks, eligible channel mentions and followed replies, or all new channel messages when selected. Task content sends none, except to the person a new ask is for (see Who may read task content). It suppresses alerts for the sender on every machine. Notices are absent from change history. A chat inbox item carries `chatRead`, the conversation, optional thread root and sequence to pass to the private read call.
+A live `chat.changed` event can include a recipient-specific `notice` with the message ID, author's display name and up to 240 characters of text. The relay sends it for new DMs, addressed asks, eligible channel mentions and followed replies, or all new channel messages when selected. Task content sends none, except to the person a new ask is for (see Who may read task content). It suppresses alerts for the sender on every machine. Notices are absent from change history. A chat inbox item carries `chatRead`, the conversation, optional thread root and sequence to pass to the private read call. Its title holds no message text (see Chat items have neutral titles).
 
 
 Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf of an agent supplies the `asHandle` query parameter. The relay verifies the active handle, owner and signing machine before applying the same read filter to every result. An agent request must never fall back to the person’s authority. Paged with `cursor` and `limit` (1–100) like today.
@@ -1669,8 +1690,9 @@ agent. Adding one is a contract change.
 Promotion is for a person: no agent tool calls it, and the relay refuses it with `asHandle`. The Hub's own
 delivery and reconciliation calls for a machine are not agent tool calls and follow their own sections.
 
-**Other relay reads.** The board, task, Team, pool, skills and Needs calls take no `asHandle`. Needs needs care:
-the relay titles a chat item with the message's own text, also from a DM that the agent may not read. So
+**Other relay reads.** The board, task, Team, pool, skills and Needs calls take no `asHandle`. Needs needs care.
+Items with `chatRead` have neutral titles (see Chat items have neutral titles), but `ask` holds chat text, and a
+`review_request` or hand-off title holds the review question or the hand-off goal. So, as a second guard,
 `banneret_needs` gives an agent the title, recommendation, sender and link only for an item with no `chatRead`
 and one of these kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
 `waiting_for_approver`, `founder_question`, `promotion`, `health` and `suggestion`. Any other kind, including one

@@ -3659,6 +3659,100 @@ describe("chat contract", () => {
   const threadText = async (t: AskThread) =>
     JSON.stringify((await call(t.asker, "GET", t.chat + "threads/" + t.threadRootId)).body);
 
+  // Until a relay serves neutral titles it titles chat items with the message text, so these run
+  // against the fake.
+  const NEUTRAL = "(pending relay #444, neutral Needs titles)";
+  type TitledNeed = { kind: string; title: string; recommendation?: string };
+  /** The one item of a kind in GET /needs, with Today's copy of it, and `secret` in neither title. */
+  const titled = async (machine: Enrolled, kind: string, secret: string) => {
+    const page = await call(machine, "GET", "/relay/v1/needs?limit=100");
+    expectSchema("NeedsPage", page.body);
+    const today = await call(machine, "GET", "/relay/v1/today");
+    const found = [
+      (page.body as { items: TitledNeed[] }).items,
+      (today.body as { needsYou: { items: TitledNeed[] } }).needsYou.items,
+    ].map((items) => {
+      const matches = items.filter((item) => item.kind === kind);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]!.title).not.toContain(secret);
+      expect(matches[0]!.recommendation).toBeUndefined();
+      return matches[0]!;
+    });
+    expect(found[1]!.title).toBe(found[0]!.title);
+    return found[0]!;
+  };
+
+  it.skipIf(external)(`titles a mention by its channel, never by its text ${NEUTRAL}`, async () => {
+    const t = await sharedAskThread();
+    const { name } = (await allConversations(t.asker)).find((c) => c.id === t.conversationId)!;
+    const stream = await openEvents(t.answerer);
+    const secret = "secret-" + randomText(8);
+    // In a thread: the title still names the channel.
+    await call(t.asker, "POST", t.chat + "messages", {
+      conversationId: t.conversationId,
+      threadRootId: t.threadRootId,
+      text: `@${t.answerer.login} ${secret}`,
+      key: "mention",
+    });
+    let event = await nextEvent(stream);
+    while (event.event !== "mention") event = await nextEvent(stream);
+    await stream.cancel();
+    const { item } = event.data as { item: TitledNeed };
+    expect(item.title).toBe(`New message in #${name}`);
+    expect((await titled(t.answerer, "mention", secret)).title).toBe(item.title);
+  });
+
+  it.skipIf(external)(`titles a DM by its author, never by its text ${NEUTRAL}`, async () => {
+    for (const author of ["person", "agent"] as const) {
+      const t = await sharedAskThread();
+      // A person's own agent writes to them in the DM they have with it.
+      const recipient = author === "person" ? t.answerer : t.asker;
+      const dm = await call(t.asker, "POST", t.chat + "conversations", {
+        kind: "dm",
+        members: [author === "person" ? t.to.owner.id : t.from.id],
+      });
+      expectSchema("ChatConversation", dm.body);
+      const secret = "secret-" + randomText(8);
+      const sent = await call(t.asker, "POST", t.chat + "messages", {
+        conversationId: (dm.body as { id: string }).id,
+        text: secret,
+        key: "dm",
+        ...(author === "agent" && { asHandle: t.from.id }),
+      });
+      expectSchema("ChatMessage", sent.body);
+      expect((await titled(recipient, "agent_message", secret)).title).toBe(
+        `New direct message from ${t.asker.login}${author === "agent" ? "/builder" : ""}`,
+      );
+    }
+  });
+
+  it.skipIf(external)(`titles a question by its agent, never by its text ${NEUTRAL}`, async () => {
+    const t = await sharedAskThread();
+    const secret = "secret-" + randomText(8);
+    const ask = await call(t.asker, "POST", t.chat + "asks", {
+      ...t.newAsk,
+      to: { kind: "person", person: t.to.owner.id },
+      question: secret,
+    });
+    expectSchema("ChatAsk", ask.body);
+    expect((await titled(t.answerer, "chat_ask", secret)).title).toBe(
+      `Question from ${t.asker.login}/builder`,
+    );
+  });
+
+  it.skipIf(external)(`keeps message text out of an agent_inbox title ${NEUTRAL}`, async () => {
+    const t = await sharedAskThread();
+    const secret = "secret-" + randomText(8);
+    await call(t.asker, "POST", t.chat + "messages", {
+      conversationId: t.conversationId,
+      threadRootId: t.threadRootId,
+      text: `@${t.answerer.login}/reader ${secret}`,
+      asHandle: t.from.id,
+      key: "inbox",
+    });
+    await titled(t.answerer, "agent_inbox", secret);
+  });
+
   it("serves an ask to a person in the tagged shape, in a thread or a DM", async () => {
     const t = await sharedAskThread();
     const to = { kind: "person", person: t.to.owner.id };
@@ -6356,8 +6450,8 @@ describe("chat contract", () => {
 
       const needs = await call(reader, "GET", "/relay/v1/needs?limit=100");
       tellsNothing(needs, tasks);
-      expect(JSON.stringify(needs.body)).toContain("outside it");
-      expect(JSON.stringify(needs.body)).not.toContain("inside the task thread");
+      expect(JSON.stringify(needs.body)).toContain(outside);
+      expect(JSON.stringify(needs.body)).not.toContain(inside);
 
       const deliveries = await call(
         reader,
