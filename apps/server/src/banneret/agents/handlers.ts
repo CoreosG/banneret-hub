@@ -69,8 +69,9 @@ const FREE_TO_CONTINUE_BY_DEFAULT = new Set(["blocked", "handing_over", "out_of_
 
 /**
  * Needs kinds whose titles are fixed words or board content. The relay reads Needs only as the person, so
- * no agent read rule applies to it. The contract keeps message text out of chat titles, and this list is a
- * second guard. Kinds are an open set, so an agent gets the title of a listed kind only.
+ * no agent read rule applies to it. The contract keeps message text, review questions and hand-off goals out
+ * of titles, and this list is a second guard. Kinds are an open set, so an agent gets the title of a listed
+ * kind only. `needView` names each field it passes on, so `ask` and `goal` never reach an agent.
  */
 const AGENT_NEEDS_KINDS = new Set([
   "thread_question",

@@ -3662,7 +3662,15 @@ describe("chat contract", () => {
   // Until a relay serves neutral titles it titles chat items with the message text, so these run
   // against the fake.
   const NEUTRAL = "(pending relay #444, neutral Needs titles)";
-  type TitledNeed = { kind: string; title: string; recommendation?: string };
+  const NEUTRAL_WORK = "(pending relay change, neutral review and hand-off Needs titles)";
+  type TitledNeed = {
+    kind: string;
+    title: string;
+    recommendation?: string;
+    ask?: { question: string };
+    goal?: string;
+    step?: string;
+  };
   /** The one item of a kind in GET /needs, with Today's copy of it, and `secret` in neither title. */
   const titled = async (machine: Enrolled, kind: string, secret: string) => {
     const page = await call(machine, "GET", "/relay/v1/needs?limit=100");
@@ -3678,7 +3686,7 @@ describe("chat contract", () => {
       expect(matches[0]!.recommendation).toBeUndefined();
       return matches[0]!;
     });
-    expect(found[1]!.title).toBe(found[0]!.title);
+    expect(found[1]).toEqual(found[0]);
     return found[0]!;
   };
 
@@ -3752,6 +3760,64 @@ describe("chat contract", () => {
     });
     await titled(t.answerer, "agent_inbox", secret);
   });
+
+  it.skipIf(external)(
+    `titles a waiting review by its agent, never by its question ${NEUTRAL_WORK}`,
+    async () => {
+      const t = await reviewWorld();
+      await t.seed(oldHead);
+      const secret = "secret-" + randomText(8);
+      await t.request(secret, oldHead);
+      const item = await titled(t.answerer, "review_request", secret);
+      expect(item.title).toBe(`Review requested by ${t.asker.login}/builder`);
+      expect(item.ask?.question).toBe(secret);
+    },
+  );
+
+  /** A hand-off note with `secret` in every part, so any note text in a title shows. */
+  const secretNote = (secret: string) => ({
+    goal: secret + " goal",
+    done: secret + " done",
+    next: secret + " next",
+    risks: secret + " risks",
+  });
+
+  it.skipIf(external)(
+    `titles a hand-off offer by its giver, never by its note ${NEUTRAL_WORK}`,
+    async () => {
+      const secret = "secret-" + randomText(8);
+      const { t } = await trackedOffer(secretNote(secret));
+      const item = await titled(t.answerer, "handoff_offer", secret);
+      expect(item.title).toBe(`Hand-off offered by ${t.asker.login}`);
+      expect(item.goal).toBe(secret + " goal");
+    },
+  );
+
+  it.skipIf(external)(
+    `titles a stalled hand-off by who it waits on, never by its note ${NEUTRAL_WORK}`,
+    async () => {
+      const secret = "secret-" + randomText(8);
+      const { t, tracker, id } = await trackedOffer(secretNote(secret));
+      await call(t.answerer, "POST", t.chat + "handoffs/" + id + "/accept", {
+        machineId: t.answerer.machineId,
+      });
+      // First the giver must release, then the receiver must take.
+      for (const [step, waiting] of [
+        ["waiting_release", t.asker],
+        ["waiting_take", t.answerer],
+      ] as const) {
+        if (step === "waiting_take") await tracker([t.asker, "release: handing_over", 2]);
+        await expect
+          .poll(async () => needs(waiting), { timeout: 5000 })
+          .toEqual(
+            expect.arrayContaining([expect.objectContaining({ kind: "handoff_stalled", step })]),
+          );
+        const item = await titled(waiting, "handoff_stalled", secret);
+        expect(item.title).toBe(`Hand-off waiting on ${waiting.login}`);
+        expect(item.goal).toBe(secret + " goal");
+      }
+    },
+  );
 
   it("serves an ask to a person in the tagged shape, in a thread or a DM", async () => {
     const t = await sharedAskThread();
@@ -4645,7 +4711,13 @@ describe("chat contract", () => {
   });
 
   /** A task the asker holds, as the tracker shows it, and an offer of it to the answerer. */
-  const trackedOffer = async () => {
+  const trackedOffer = async (
+    note: { goal: string; done: string; next: string; risks?: string } = {
+      goal: "Release",
+      done: "Built",
+      next: "Review",
+    },
+  ) => {
     const t = await sharedAskThread();
     const taskId = "task_" + randomText(5);
     // Fixed past times, in order. All are older than the minute a take is given to finish.
@@ -4672,12 +4744,7 @@ describe("chat contract", () => {
         assignees: holder ? [holder.login] : [],
         labels: holder ? ["claimed"] : [],
       });
-    const offer = {
-      taskId,
-      to: t.to.owner,
-      note: { goal: "Release", done: "Built", next: "Review" },
-      key: "offer",
-    };
+    const offer = { taskId, to: t.to.owner, note, key: "offer" };
     const created = await call(t.asker, "POST", t.chat + "handoffs", offer);
     expectSchema("Handoff", created.body);
     const id = (created.body as { id: string }).id;
