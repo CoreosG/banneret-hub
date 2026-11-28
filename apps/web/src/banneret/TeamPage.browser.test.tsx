@@ -1217,7 +1217,10 @@ it("explores desks with the keyboard and restores focus after closing the card",
     .not.toBeInTheDocument();
   await expect.element(card.getByText("Nothing shared")).toBeVisible();
   await card.getByRole("button", { name: /Profile blocks/ }).click();
-  await expect.element(page.getByRole("dialog", { name: "Task" })).toBeVisible();
+  const task = page.getByRole("dialog", { name: "Task" });
+  await expect.element(task).toBeVisible();
+  // Escape before the dialog takes the focus would close the card under it.
+  await vi.waitFor(() => expect(task.element().contains(document.activeElement)).toBe(true));
   await userEvent.keyboard("{Escape}");
   await card.getByRole("button", { name: "Close" }).click();
   expect(document.activeElement).toBe(robot.element());
