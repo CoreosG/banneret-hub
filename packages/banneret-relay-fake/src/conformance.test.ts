@@ -3662,7 +3662,6 @@ describe("chat contract", () => {
   // Until a relay serves neutral titles it titles chat items with the message text, so these run
   // against the fake.
   const NEUTRAL = "(pending relay #444, neutral Needs titles)";
-  const NEUTRAL_WORK = "(pending relay change, neutral review and hand-off Needs titles)";
   type TitledNeed = {
     kind: string;
     title: string;
@@ -3762,7 +3761,7 @@ describe("chat contract", () => {
   });
 
   it.skipIf(external)(
-    `titles a waiting review by its agent, never by its question ${NEUTRAL_WORK}`,
+    `titles a waiting review by its agent, never by its question ${NEUTRAL}`,
     async () => {
       const t = await reviewWorld();
       await t.seed(oldHead);
@@ -3783,7 +3782,7 @@ describe("chat contract", () => {
   });
 
   it.skipIf(external)(
-    `titles a hand-off offer by its giver, never by its note ${NEUTRAL_WORK}`,
+    `titles a hand-off offer by its giver, never by its note ${NEUTRAL}`,
     async () => {
       const secret = "secret-" + randomText(8);
       const { t } = await trackedOffer(secretNote(secret));
@@ -3794,7 +3793,7 @@ describe("chat contract", () => {
   );
 
   it.skipIf(external)(
-    `titles a stalled hand-off by who it waits on, never by its note ${NEUTRAL_WORK}`,
+    `titles a stalled hand-off by who it waits on, never by its note ${NEUTRAL}`,
     async () => {
       const secret = "secret-" + randomText(8);
       const { t, tracker, id } = await trackedOffer(secretNote(secret));
