@@ -2646,6 +2646,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const label = (h: ChatHandle) => h.owner.login + "/" + (h.shortName ?? h.claimName);
   const handleRef = (h: ChatHandle) => ({ id: h.id, handle: label(h), ownerLogin: h.owner.login });
   const retiredHandles = new Map<string, ChatHandle>();
+  const handleName = (id: string) => {
+    const h = handles.get(id)?.view ?? retiredHandles.get(id);
+    return h ? label(h) : "an agent";
+  };
   const member = (id: string): ChatMember => {
     const h = handles.get(id)?.view ?? retiredHandles.get(id);
     return h
@@ -3596,7 +3600,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ask: m.ask,
             seq: m.seq,
             createdAt: m.createdAt,
-            title: m.text.slice(0, 300),
+            // A chat item's title never holds message text: Needs takes no asHandle.
+            title: `Question from ${handleName(m.ask.from.handle)}`,
             kind: "chat_ask",
             chatRead: {
               conversationId: m.conversationId,
@@ -3623,7 +3628,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           seq: m.seq,
           id: m.id,
           createdAt: m.createdAt,
-          title: m.text.slice(0, 300),
+          title: c.dmKey
+            ? `New direct message from ${m.author.kind === "person" ? m.author.login : m.author.handle}`
+            : `New message in #${c.name}`,
           kind: c.dmKey ? "agent_message" : "mention",
           chatRead: {
             conversationId: c.id,

@@ -2536,6 +2536,9 @@ paths:
           4. a dispatcher suggestion: `suggestion`;
           5. any kind not listed here, including `other`, the explicit catch-all.
         Today's needs-you block uses the same order, so its `nextCursor` continues it here.
+
+        An item with `chatRead` has a neutral title with no message text, because this call takes no `asHandle`
+        and so cannot apply an agent's read rules. See `NeedsItem.title`.
       parameters:
         - $ref: "#/components/parameters/Device"
         - $ref: "#/components/parameters/Counter"
@@ -6424,9 +6427,17 @@ components:
           type: string
           pattern: ^[a-z][a-z0-9_]{0,63}$
         title:
+          description: |
+            One line that says what waits. For an item with `chatRead` it holds no message text, because
+            `GET /needs` takes no `asHandle`: `mention` is `New message in #<channel>`, `agent_message` is
+            `New direct message from <login>` and `chat_ask` is `Question from <agent>`. An `agent_inbox` title
+            may name the agent and holds no message text. A client reads the text through the chat reads that
+            `chatRead` points to. The required `ask` of a `chat_ask` item is chat text too: a client never
+            passes it to an agent. See "Chat items have neutral titles" in the README.
           type: string
           maxLength: 300
         recommendation:
+          description: Absent on an item with `chatRead`.
           type: string
           maxLength: 500
         conversationId:

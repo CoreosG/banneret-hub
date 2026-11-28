@@ -3,7 +3,12 @@
     {
       "id": "n_question",
       "kind": "chat_ask",
-      "title": "Proceed with the release?",
+      "title": "Question from ada/builder",
+      "chatRead": {
+        "conversationId": "c_5Rt2Wm",
+        "threadRootId": "m_8Hs4Kd",
+        "seq": 21
+      },
       "ask": {
         "id": "a_question",
         "to": {

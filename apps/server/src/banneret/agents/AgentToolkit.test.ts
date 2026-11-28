@@ -2180,7 +2180,24 @@ describe("agent lease tools against the fake relay", () => {
                 items: [
                   item("n_dm", "agent_message", { chatRead }),
                   item("n_mention", "mention"),
-                  item("n_ask", "chat_ask", { chatRead }),
+                  // The person's own ask rides on the item; its text never reaches an agent either.
+                  item("n_ask", "chat_ask", {
+                    chatRead,
+                    ask: {
+                      id: "a_2",
+                      from: { handle: "h_1", owner: { id: "p_bo", login: "bo-secret" } },
+                      onBehalfOf: { id: "p_bo", login: "bo-secret" },
+                      to: { kind: "person", person: { id: "p_me", login: "ada-example" } },
+                      kind: "question",
+                      question: "SECRET question",
+                      choices: ["SECRET choice"],
+                      depth: 1,
+                      receipts: [],
+                      state: "open",
+                      createdAt: at,
+                      expiresAt: at,
+                    },
+                  }),
                   item("n_review", "review_request", { askId: "a_1" }),
                   item("n_new", "kind_from_a_newer_relay"),
                   // A listed kind that points at a chat message is chat all the same.

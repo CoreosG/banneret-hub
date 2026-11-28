@@ -68,9 +68,9 @@ const DEFAULT_BOARD_LIMIT = 50;
 const FREE_TO_CONTINUE_BY_DEFAULT = new Set(["blocked", "handing_over", "out_of_usage"]);
 
 /**
- * Needs kinds whose titles are fixed words or board content. The relay reads Needs only as the person,
- * and titles a chat item with the message's own text, also from a DM an agent may not read. Kinds are an
- * open set, so an agent gets the title of a listed kind only.
+ * Needs kinds whose titles are fixed words or board content. The relay reads Needs only as the person, so
+ * no agent read rule applies to it. The contract keeps message text out of chat titles, and this list is a
+ * second guard. Kinds are an open set, so an agent gets the title of a listed kind only.
  */
 const AGENT_NEEDS_KINDS = new Set([
   "thread_question",
