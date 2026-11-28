@@ -6284,8 +6284,23 @@ describe("chat contract", () => {
       ).body,
     );
     const unlisted = await enrol({ role: roleId });
-    await seedTask(mapping.board);
-    const outsider = await enrol({ admission: "outside", repoKeys: [taskRepo] });
+    // An outsider is shown the board by a task of a repository granted to them, named by its project key.
+    const appKey =
+      "sha256:" +
+      NodeCrypto.createHash("sha256")
+        .update("github.com/" + taskRepo)
+        .digest("hex");
+    await client.control("/board/seed", {
+      tasks: [
+        {
+          id: "t_" + randomText(6),
+          title: "Granted work",
+          board: mapping.board,
+          projectKey: appKey,
+        },
+      ],
+    });
+    const outsider = await enrol({ admission: "outside", repoKeys: [appKey] });
     const rooms = (await allConversations(room.owner)) as {
       id: string;
       access?: Record<string, unknown>;
