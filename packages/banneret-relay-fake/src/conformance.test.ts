@@ -6015,17 +6015,94 @@ describe("chat contract", () => {
     }
   });
 
-  // Pending relay slice CR6: until then a relay takes `asHandle` on deliveries, not on thread reads.
+  it("keeps a task line hidden after it loses its chip, and keeps no chip on a deleted message", async (context) => {
+    const world = await taskDiscussion(await boardChannel(context));
+    const { room, member, taskId, title, path, say, threadRootId, tracker } = world;
+    const receiver = await enrol();
+    await seat(room, receiver);
+    await tracker("claim: " + member.login + "/hub", true);
+    // A thread the offer names gets the hand-off's lines with no chip.
+    const named = await say(room.id);
+    const offer = await call(member, "POST", path + "handoffs", {
+      taskId,
+      to: { id: (await meOf(receiver)).me.id, login: receiver.login },
+      note: { goal: "Upload", done: "Built", next: "Review" },
+      threadRootId: named,
+      key: "named",
+    });
+    expectSchema("Handoff", offer.body);
+    const line = await call(member, "GET", path + "threads/" + named);
+    expect(line.body).toMatchObject({ items: [{ systemEvent: "handoff_offered" }] });
+    expect((line.body as { items: object[] }).items[0]).not.toHaveProperty("taskRef");
+
+    const chipped = await call(member, "POST", path + "messages", {
+      conversationId: room.id,
+      text: "Soon gone",
+      taskRef: taskId,
+      key: randomText(6),
+    });
+    expectSchema("ChatMessage", chipped.body);
+    const deleted = await call(
+      member,
+      "DELETE",
+      path + "messages/" + (chipped.body as { id: string }).id,
+    );
+    expect(deleted.body).toMatchObject({ deleted: true });
+    expect(deleted.body).not.toHaveProperty("taskRef");
+    // Unlinking takes the chip off the task's first message, which still holds its title.
+    expect((await call(member, "DELETE", path + "threads/" + threadRootId + "/task")).status).toBe(
+      204,
+    );
+    expect((await call(member, "GET", path + "threads/" + threadRootId)).body).toMatchObject({
+      root: { text: title },
+    });
+
+    const reader = await restricted();
+    await seat(room, reader);
+    try {
+      expectError(await call(reader, "GET", path + "threads/" + threadRootId), 404, "not_found");
+      expect(await lines(reader, named)).toEqual([]);
+      const listed = await call(
+        reader,
+        "GET",
+        path + "conversations/" + room.id + "/messages?limit=100",
+      );
+      tellsNothing(listed, [{ taskId, title }]);
+      expect(
+        (listed.body as { items: { id: string; replyCount: number }[] }).items.find(
+          (m) => m.id === named,
+        ),
+      ).toMatchObject({ replyCount: 0 });
+    } finally {
+      await seat(room, reader, "DELETE");
+    }
+  });
+
+  // Pending relay slice CR6: until then a relay takes `asHandle` on deliveries, not on thread reads,
+  // and has no search.
   it.skipIf(external)(
-    "gives an agent its owner's sight of a task thread (pending relay slice CR6, agent reads + progress)",
+    "gives an agent its owner's sight of a task thread, and search none of it (pending relay slice CR6, agent reads + progress)",
     async (context) => {
-      const { room, taskId, threadRootId, path } = await taskDiscussion(
+      const { room, member, taskId, threadRootId, path } = await taskDiscussion(
         await boardChannel(context),
       );
+      const needle = "needle" + randomText(6);
+      await call(member, "POST", path + "messages", {
+        conversationId: room.id,
+        threadRootId,
+        text: needle,
+        key: needle,
+      });
+      expect((await call(member, "GET", path + "search?q=" + needle)).body).toMatchObject({
+        items: [{ threadRootId }],
+      });
       const reader = await restricted(),
         handle = "h_" + randomText(8);
       await seat(room, reader);
       try {
+        expect((await call(reader, "GET", path + "search?q=" + needle)).body).toMatchObject({
+          items: [],
+        });
         expectSchema(
           "ChatHandle",
           (
