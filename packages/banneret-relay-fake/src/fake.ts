@@ -2660,30 +2660,50 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const changes: { channel: Channel; person?: string; value: StoredChange }[] = [];
   const follows = new Map<string, Set<string>>();
   const reactions = new Map<string, Map<string, Set<string>>>();
-  // README, "Who may read task content": every read judges by the reader's current role; asks are not covered.
-  // A hidden task line, and any reply under it, is gone. A chip and the counts leave no trace of it.
+  // README, "Who may read task content": every read judges by the reader's current role. A hidden task line or
+  // ask, and any reply under it, is gone. A chip and the counts leave no trace of it.
   // Which task each relay line is about, also when it shows no chip. Relay only, never on the wire.
   const taskLines = new Map<string, string>();
   const maySee = (personId: string, taskId: string) => {
     const p = people.get(personId);
     return !!p && recordAllowed(p, taskId);
   };
-  const hiddenLine = (id: string, personId: string) => {
-    const about = taskLines.get(id);
-    return about !== undefined && !maySee(personId, about);
+  /** A pull request is seen on a card the person sees, found as a review finds it. */
+  const maySeePr = (personId: string, pr: NonNullable<ChatAsk["pr"]>) => {
+    const p = people.get(personId);
+    return !!p && (unrestricted(p) || reviewFacts(pr).tasks.some((t) => taskAllowed(p, t)));
   };
-  const hidden = (m: ChatMessage, personId: string) =>
-    hiddenLine(m.id, personId) || (!!m.threadRootId && hiddenLine(m.threadRootId, personId));
-  /** A relay line about a task, a reply under one, or a first message whose reply count includes such lines. */
-  const taskContent = (m: ChatMessage) =>
-    taskLines.has(m.id) ||
-    (m.threadRootId
-      ? taskLines.has(m.threadRootId)
-      : [...messages.values()].some((r) => r.threadRootId === m.id && taskLines.has(r.id)));
+  const maySeeNamed = (
+    personId: string,
+    named: { readonly taskRef?: string | undefined; readonly pr?: ChatAsk["pr"] | undefined },
+  ) =>
+    (!named.taskRef || maySee(personId, named.taskRef)) &&
+    (!named.pr || maySeePr(personId, named.pr));
+  /** The message is itself a task line, or an ask naming work, that the person may not see. */
+  const hiddenOwn = (m: ChatMessage, personId: string) => {
+    const about = taskLines.get(m.id);
+    return (
+      (about !== undefined && !maySee(personId, about)) ||
+      (!!m.ask && !maySeeNamed(personId, m.ask))
+    );
+  };
+  const hidden = (m: ChatMessage, personId: string) => {
+    const root = messages.get(m.threadRootId ?? "");
+    return hiddenOwn(m, personId) || (!!root && hiddenOwn(root, personId));
+  };
+  const namesWork = (m: ChatMessage) => taskLines.has(m.id) || !!m.ask?.taskRef || !!m.ask?.pr;
+  /** One that names work, a reply under one, or a first message whose reply count includes such replies. */
+  const taskContent = (m: ChatMessage) => {
+    if (namesWork(m)) return true;
+    if (!m.threadRootId)
+      return [...messages.values()].some((r) => r.threadRootId === m.id && namesWork(r));
+    const root = messages.get(m.threadRootId);
+    return !!root && namesWork(root);
+  };
   /** Takes out of a message the reader may get what still tells of a task they may not see. */
   const redact = (m: ChatMessage, personId: string): ChatMessage => {
     let out = m;
-    if (m.kind !== "ask" && m.taskRef && !maySee(personId, m.taskRef)) {
+    if (m.taskRef && !maySee(personId, m.taskRef)) {
       const { taskRef: _task, ...rest } = m;
       out = rest;
     }
@@ -2919,9 +2939,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           "message" in value
             ? { ...value, message: messageView(value.message, stream.personId) }
             : value;
-        // Task content sends no alert either: a task line's, or a reply's under one, would carry its text.
+        // Task content sends no alert either, since it would carry the text. The person a new ask is for is the
+        // exception: they were checked to see what it names before it was written.
         const m =
-          !content && value.kind === "message.created" && "message" in value
+          value.kind === "message.created" &&
+          "message" in value &&
+          (!content || askOwner(value.message.ask) === stream.personId)
             ? value.message
             : undefined;
         const prefs = preferences.get(cursorKey(stream.personId, channel.id));
@@ -3439,8 +3462,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   function workNeeds(person: Person): NeedsItem[] {
     const items: NeedsItem[] = [];
     const groups = new Map<string, { first: ChatAsk; count: number }>();
-    for (const { ask, conversationId } of messages.values()) {
+    for (const message of messages.values()) {
+      const { ask, conversationId } = message;
       if (
+        hidden(message, person.id) ||
         ask?.to.kind !== "agent" ||
         ask.to.owner.id !== person.id ||
         !["draft", "waiting_owner"].includes(ask.state) ||
@@ -3499,6 +3524,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (
         c &&
         visible(c, person.id) &&
+        !hidden(m, person.id) &&
         !m.deleted &&
         m.ask?.state === "open" &&
         m.ask.to.kind === "person" &&
@@ -4214,7 +4240,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         throw new RelayError("forbidden", "This call is unavailable to agents.");
       if (resource === "asks") {
         const all = [...messages.values()].filter(
-          (m) => m.ask && visible(channels.get(m.conversationId)!, person.id),
+          (m) =>
+            m.ask && visible(channels.get(m.conversationId)!, person.id) && !hidden(m, person.id),
         );
         if (method === "GET" && !id) {
           const role = query.get("role"),
@@ -4237,7 +4264,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return send("ChatAsks", paged(rows));
         }
         if (id && method === "POST") {
-          const m = all.find((m) => m.ask?.id === id);
+          // The asking owner may always end their own agent's ask, also one hidden from them.
+          const m =
+            all.find((m) => m.ask?.id === id) ??
+            (action === "cancel"
+              ? [...messages.values()].find(
+                  (m) => m.ask?.id === id && m.ask.from.owner.id === person.id,
+                )
+              : undefined);
           if (!m?.ask) throw new RelayError("not_found", "Unknown question.");
           const a = m.ask,
             target = a.to.kind === "agent" ? a.to : undefined;
@@ -4878,8 +4912,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           throw new RelayError("malformed", "This progress message is already closed.");
         const key = ask && JSON.stringify([h.id, ask.key]);
         if (key && postKeys.has(key)) {
-          const priorAsk = messages.get(postKeys.get(key)!)?.ask;
+          const prior = messages.get(postKeys.get(key)!);
+          const priorAsk = prior?.ask;
           if (!priorAsk) throw new RelayError("malformed", "This key already belongs to a post.");
+          if (hidden(prior, person.id)) throw new RelayError("not_found", "Unknown question.");
           return send("ChatAsk", priorAsk);
         }
         if (
@@ -4889,17 +4925,29 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ).length >= 5
         )
           throw new RelayError("rate_limited", "Answer or cancel an open question first.");
-        // A thread starting with a task line is hidden whole from who may not see the task: they could not open
-        // the question, and their agent would never get it.
-        const homeTask = ask && root ? taskLines.get(root.id) : undefined;
-        if (homeTask && to && !maySee(to.id, homeTask)) {
-          if (boardPartial)
-            throw new RelayError("unavailable", "The board was not read whole. Try again later.");
-          throw new RelayError("not_found", "Choose a thread the person asked can see.", {
-            account: account(person),
-            asHandle: h.id,
-            owner: personRef(person),
-          });
+        // Nobody is asked what they could not read: they would see nothing, and their agent would never get it.
+        // First the home thread, then what the ask names. A review's pull request keeps its own rules.
+        if (ask && to) {
+          const homeTask = root && taskLines.get(root.id);
+          const named = {
+            taskRef: ask.taskRef,
+            pr: ask.kind === "review" ? undefined : ask.pr,
+          };
+          const refusal =
+            homeTask && !maySee(to.id, homeTask)
+              ? "Choose a thread the person asked can see."
+              : maySeeNamed(to.id, named)
+                ? undefined
+                : "The person asked cannot see what this question is about.";
+          if (refusal) {
+            if (boardPartial)
+              throw new RelayError("unavailable", "The board was not read whole. Try again later.");
+            throw new RelayError("not_found", refusal, {
+              account: account(person),
+              asHandle: h.id,
+              owner: personRef(person),
+            });
+          }
         }
         let row: ChatAsk | undefined;
         if (ask && to) {
@@ -5979,7 +6027,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               question.ask?.state !== "open" ||
               question.ask.to.kind !== "person" ||
               question.ask.to.person.id !== person.id ||
-              (question.threadRootId ?? question.id) !== root.id
+              (question.threadRootId ?? question.id) !== root.id ||
+              hidden(question, person.id)
             )
               continue;
             const updated = {

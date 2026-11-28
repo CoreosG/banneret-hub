@@ -7,7 +7,7 @@ import { taskRpc } from "../taskStore";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { expectUnclipped, forEachViewport } from "../test/viewports";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
-import { AskCard, askTaskTitle, WaitingAsks } from "./AgentAskCards";
+import { AskCard, WaitingAsks } from "./AgentAskCards";
 import { chatRpc } from "./client";
 import { HandoffCards } from "./HandoffCards";
 
@@ -205,12 +205,10 @@ forEachViewport("an ask and a hand-off never print a task's bare id", async (at)
     expiresAt: "2026-11-28T04:00:00Z",
     state: "open" as const,
   };
-  // No board loaded says nothing about what the person may see.
-  expect(askTaskTitle(undefined, ask.taskRef)).toBeUndefined();
   await using screen = await render(
     <main className="mx-auto grid max-w-3xl gap-3 p-4">
       <style>{appCss}</style>
-      <AskCard ask={ask} taskTitle={askTaskTitle({ boards: [] }, ask.taskRef)} />
+      <AskCard ask={ask} />
       <AskCard ask={{ ...ask, id: "named" }} taskTitle="Upload retries" />
       <HandoffCards
         id="h1"
@@ -222,7 +220,8 @@ forEachViewport("an ask and a hand-off never print a task's bare id", async (at)
   );
   const heading = screen.getByRole("heading", { name: "A task you can't see" });
   await expect.element(heading).toBeVisible();
-  const row = screen.getByRole("definition").filter({ hasText: "A task you can't see" });
+  // The relay sends an ask only to who may see its task, so the row claims nothing about rights.
+  const row = screen.getByRole("definition").filter({ hasText: "Not on your boards" });
   await expect.element(row).toBeVisible();
   await expect.element(screen.getByText("Upload retries")).toBeVisible();
   expect(screen.getByText("t_unlisted").elements()).toHaveLength(0);

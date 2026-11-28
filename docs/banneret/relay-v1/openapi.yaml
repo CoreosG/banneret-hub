@@ -1390,6 +1390,7 @@ paths:
       tags:
       - chat
       operationId: decisionAsk
+      description: 404 not_found for an ask that names work the caller may not see.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1420,6 +1421,7 @@ paths:
       tags:
       - chat
       operationId: confirmAsk
+      description: 404 not_found for an ask that names work the caller may not see.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1634,6 +1636,7 @@ paths:
       tags:
       - chat
       operationId: listAsks
+      description: An ask that names work the caller may not see is not listed.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -1679,7 +1682,9 @@ paths:
       - chat
       operationId: createAsk
       description: >-
-        A review returns 403 review_same_owner when the reviewer's owner opened the pull request or holds a linked
+        404 not_found when the person asked, or the asked agent's owner, may not see the home thread, the taskRef
+        or a question's pr, or when a retried ask is now hidden from the caller. 503 unavailable while the board
+        cannot say. See README, Who may read task content. A review returns 403 review_same_owner when the reviewer's owner opened the pull request or holds a linked
         task, and 503 unavailable when the relay cannot tell.
       parameters:
       - $ref: '#/components/parameters/Device'
@@ -1707,7 +1712,7 @@ paths:
       - chat
       operationId: answerAsk
       description: >-
-        A review verdict is checked again. It returns 403 review_same_owner, and ends the review as orphaned, when
+        404 not_found for an ask that names work the caller may not see. A review verdict is checked again. It returns 403 review_same_owner, and ends the review as orphaned, when
         the reviewer's owner now holds a linked task or opened the pull request. It returns 503 unavailable, and
         leaves the review active, when the relay cannot tell.
       parameters:
@@ -1740,6 +1745,7 @@ paths:
       tags:
       - chat
       operationId: cancelAsk
+      description: The asking owner may cancel their own agent's ask even when it is hidden from them.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'

@@ -1,6 +1,6 @@
 import { countLabel } from "../countLabel";
 import { matchesReview } from "./reviewPr";
-import { AskCard, askTaskTitle } from "./AgentAskCards";
+import { AskCard } from "./AgentAskCards";
 import { HandoffCards } from "./HandoffCards";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { ChannelMembers } from "./ChannelMembers";
@@ -657,7 +657,7 @@ function Timeline({
                               : undefined
                           }
                           names={new Map(people.map((person) => [person.id, person.login]))}
-                          taskTitle={askTaskTitle(enterprise.feed.board?.value, m.ask.taskRef)}
+                          taskTitle={tasks.get(m.ask.taskRef ?? "")?.task.title}
                         />
                       ) : (
                         <Markdown text={m.text} />

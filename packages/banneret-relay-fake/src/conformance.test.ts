@@ -5801,6 +5801,8 @@ describe("chat contract", () => {
       name: "No boards",
       forOutside: false,
       permissions: {
+        // The person can still ask and answer, so a refusal is about the work and not the role.
+        "agents.ask": true,
         "channels.seePublic": true,
         "dm.start": "anyone",
         "agents.mention": true,
@@ -6488,6 +6490,306 @@ describe("chat contract", () => {
     } finally {
       await seat(room, reader, "DELETE");
       await seat(room, sighted, "DELETE");
+    }
+  });
+
+  type SharedThread = Awaited<ReturnType<typeof sharedAskThread>>;
+  /** One task with a pull request. A seed replaces the board, so both come from one call. */
+  async function askedWork(t: SharedThread) {
+    const taskId = "task_" + randomText(5),
+      headSha = "a".repeat(40);
+    await client.control("/board/seed", {
+      tasks: [
+        {
+          id: taskId,
+          title: "Secret upload",
+          projectKey: taskRepo,
+          prs: [{ number: 17, author: t.asker.login, headSha }],
+        },
+      ],
+    });
+    return { taskId, pr: { repo: taskRepo, number: 17, headSha } };
+  }
+  const askBody = (t: SharedThread, to: object, extra: object = {}) => ({
+    to,
+    question: "Question " + randomText(5),
+    asHandle: t.from.id,
+    threadRootId: t.threadRootId,
+    key: randomText(8),
+    ...extra,
+  });
+  const toPerson = async (machine: Enrolled) => ({
+    kind: "person",
+    person: (await meOf(machine)).me.id,
+  });
+  const toAgent = (t: SharedThread) => ({ kind: "agent", handle: t.to.id });
+  const asked = async (t: SharedThread, body: object) => {
+    const reply = await call(t.asker, "POST", t.chat + "asks", body);
+    expectSchema("ChatAsk", reply.body);
+    return reply.body as { id: string; question: string; state: string };
+  };
+  const listedAsks = async (machine: Enrolled, role: string) => {
+    const reply = await call(machine, "GET", "/relay/v1/chat/asks?limit=100&role=" + role);
+    expectSchema("ChatAsks", reply.body);
+    return (reply.body as { items: { id: string; state: string }[] }).items;
+  };
+  /** The sequence a change feed has reached, to read only what follows. */
+  const feedPosition = async (machine: Enrolled) => {
+    for (let after = 0; ;) {
+      const page = (await call(machine, "GET", "/relay/v1/chat/changes?limit=100&after=" + after))
+        .body as { items: unknown[]; nextSeq: number };
+      after = page.nextSeq;
+      if (page.items.length < 100) return after;
+    }
+  };
+
+  it("hides an ask that names work from whoever may not see that work now", async () => {
+    const t = await sharedAskThread();
+    const { taskId, pr } = await askedWork(t);
+    const bystander = await restricted(),
+      founder = await enrol();
+    await call(
+      bystander,
+      "PUT",
+      t.chat + "conversations/" + t.conversationId + "/members/" + (await meOf(bystander)).me.id,
+    );
+    const answererSince = await feedPosition(t.answerer),
+      bystanderSince = await feedPosition(bystander);
+    const person = await toPerson(t.answerer);
+    const named = await asked(t, askBody(t, person, { taskRef: taskId }));
+    const forAgent = await asked(
+      t,
+      askBody(t, toAgent(t), { taskRef: taskId, doneWhen: "Name it." }),
+    );
+    const aboutPr = await asked(t, askBody(t, person, { pr }));
+    const plain = await asked(t, askBody(t, person));
+    const allowed = await call(t.answerer, "POST", t.chat + "asks/" + forAgent.id + "/decision", {
+      allow: "once",
+    });
+    expectSchema("ChatAsk", allowed.body);
+    // With no thread, the ask starts one in a DM, and a reply stays under it.
+    const { threadRootId: _home, ...direct } = askBody(t, person, { taskRef: taskId });
+    const inDm = await asked(t, direct);
+    const dmRead = (
+      (await call(t.answerer, "GET", "/relay/v1/needs?limit=100")).body as {
+        items: { id: string; chatRead?: { conversationId: string; threadRootId: string } }[];
+      }
+    ).items.find((item) => item.id === inDm.id)!.chatRead!;
+    const under = "Under the ask " + randomText(5);
+    expectSchema(
+      "ChatMessage",
+      (
+        await call(t.answerer, "POST", t.chat + "messages", {
+          conversationId: dmRead.conversationId,
+          threadRootId: dmRead.threadRootId,
+          text: under,
+          key: randomText(8),
+        })
+      ).body,
+    );
+    const hidden = [named, forAgent, aboutPr, inDm].map((a) => a.question);
+    const secrets = [...hidden, under, taskId];
+    const saysNothing = (reply: Reply) => {
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      for (const secret of secrets) expect(JSON.stringify(reply.body)).not.toContain(secret);
+    };
+    const delivered = async () => {
+      const reply = await call(t.answerer, "GET", t.chat + "deliveries?limit=100");
+      expectSchema("ChatDeliveries", reply.body);
+      return reply;
+    };
+    expect(JSON.stringify((await delivered()).body)).toContain(forAgent.question);
+
+    await hideEveryBoard(founder, t.answerer);
+    for (const [reader, since] of [
+      [t.answerer, answererSince],
+      [bystander, bystanderSince],
+    ] as const) {
+      const thread = await call(reader, "GET", t.chat + "threads/" + t.threadRootId);
+      saysNothing(thread);
+      const read = thread.body as { root: { replyCount: number }; items: { text: string }[] };
+      expect(read.root.replyCount).toBe(read.items.length);
+      expect(read.items.map((m) => m.text)).toContain(plain.question);
+      saysNothing(
+        await call(
+          reader,
+          "GET",
+          t.chat + "conversations/" + t.conversationId + "/messages?limit=100",
+        ),
+      );
+      const changes = await call(reader, "GET", t.chat + "changes?limit=100&after=" + since);
+      saysNothing(changes);
+      expect(JSON.stringify(changes.body)).toContain(plain.question);
+      saysNothing(await call(reader, "GET", "/relay/v1/needs?limit=100"));
+    }
+    expect((await listedAsks(t.answerer, "answerer")).map((a) => a.id)).toEqual([plain.id]);
+    expect(
+      JSON.stringify((await call(t.answerer, "GET", "/relay/v1/needs?limit=100")).body),
+    ).toContain(plain.question);
+    saysNothing(await delivered());
+    saysNothing(await call(t.answerer, "POST", t.chat + "inbox", { asHandle: t.to.id }));
+    expectError(
+      await call(t.answerer, "GET", t.chat + "threads/" + dmRead.threadRootId),
+      404,
+      "not_found",
+    );
+  });
+
+  it("takes no answer to a hidden ask, and still lets its asking owner cancel it", async () => {
+    const t = await sharedAskThread();
+    const { taskId } = await askedWork(t);
+    const founder = await enrol();
+    const namedBody = askBody(t, await toPerson(t.answerer), { taskRef: taskId });
+    const named = await asked(t, namedBody);
+    const forAgent = (extra: object = {}) =>
+      asked(t, askBody(t, toAgent(t), { taskRef: taskId, doneWhen: "Name it.", ...extra }));
+    const waiting = await forAgent(),
+      drafted = await forAgent();
+    const path = t.chat + "asks/";
+    await call(t.answerer, "POST", path + drafted.id + "/decision", { allow: "draft" });
+    const draft = await call(t.answerer, "POST", path + drafted.id + "/answer", {
+      asHandle: t.to.id,
+      text: "A draft",
+    });
+    expect(draft.body).toMatchObject({ state: "draft" });
+
+    await hideEveryBoard(founder, t.answerer);
+    for (const [id, action, body] of [
+      [named.id, "answer", { text: "Yes" }],
+      [waiting.id, "decision", { allow: "once" }],
+      [drafted.id, "confirm", { post: true }],
+    ] as const)
+      expectError(await call(t.answerer, "POST", path + id + "/" + action, body), 404, "not_found");
+    // A plain reply answers nothing its author cannot see.
+    expectSchema(
+      "ChatMessage",
+      (
+        await call(t.answerer, "POST", t.chat + "messages", {
+          conversationId: t.conversationId,
+          threadRootId: t.threadRootId,
+          text: "Looking",
+          key: randomText(8),
+        })
+      ).body,
+    );
+    expect(await listedAsks(t.asker, "asker")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: named.id, state: "open" })]),
+    );
+
+    await hideEveryBoard(founder, t.asker);
+    expect((await listedAsks(t.asker, "asker")).map((a) => a.id)).toEqual([]);
+    expectError(await call(t.asker, "POST", t.chat + "asks", namedBody), 404, "not_found");
+    const cancelled = await call(t.asker, "POST", path + waiting.id + "/cancel", {});
+    expectSchema("ChatAsk", cancelled.body);
+    expect(cancelled.body).toMatchObject({ id: waiting.id, state: "cancelled" });
+  });
+
+  it("asks nobody about a task or a pull request they may not see", async () => {
+    const t = await sharedAskThread({
+      answerer: { role: "staff", repoKeys: ["example-org/other"] },
+    });
+    const { taskId, pr } = await askedWork(t);
+    const readerId = (await meOf(t.answerer)).me.id;
+    const send = (to: object, extra: object) =>
+      call(t.asker, "POST", t.chat + "asks", askBody(t, to, extra));
+    for (const person of [readerId, t.answerer.login])
+      expectError(await send({ kind: "person", person }, { taskRef: taskId }), 404, "not_found");
+    expectError(await send({ kind: "person", person: readerId }, { pr }), 404, "not_found");
+    for (const named of [{ taskRef: taskId }, { pr }])
+      expectError(await send(toAgent(t), { ...named, doneWhen: "Name it." }), 404, "not_found");
+    // An ask that names nothing is unchanged.
+    expectSchema("ChatAsk", (await send({ kind: "person", person: readerId }, {})).body);
+    const sighted = await enrol();
+    await call(
+      t.asker,
+      "PUT",
+      t.chat + "conversations/" + t.conversationId + "/members/" + (await meOf(sighted)).me.id,
+    );
+    expectSchema("ChatAsk", (await send(await toPerson(sighted), { taskRef: taskId, pr })).body);
+  });
+
+  it.skipIf(external)("makes an ask about work wait while the board cannot say", async () => {
+    const t = await sharedAskThread({
+      answerer: { role: "staff", repoKeys: ["example-org/other"] },
+    });
+    await client.control("/board/seed", { tasks: [], partial: true });
+    expectError(
+      await call(
+        t.asker,
+        "POST",
+        t.chat + "asks",
+        askBody(t, await toPerson(t.answerer), { taskRef: "task_unread" }),
+      ),
+      503,
+      "unavailable",
+    );
+    await client.control("/board/seed", { tasks: [] });
+  });
+
+  it("sends only the position of a live event about an ask that names work, alerting only who is asked", async () => {
+    const t = await sharedAskThread();
+    const { taskId, pr } = await askedWork(t);
+    const bystander = await enrol();
+    const room = t.chat + "conversations/" + t.conversationId;
+    await call(t.asker, "PUT", room + "/members/" + (await meOf(bystander)).me.id);
+    // Alerted for everything said here, so silence is the rule's doing.
+    expect(
+      (await call(bystander, "PUT", room + "/settings", { notify: "all", muted: false })).status,
+    ).toBe(200);
+    const overheard = await openEvents(bystander),
+      mine = await openEvents(t.answerer);
+    try {
+      const person = await toPerson(t.answerer);
+      const named = await asked(t, askBody(t, person, { taskRef: taskId }));
+      const aboutPr = await asked(t, askBody(t, person, { pr }));
+      const plain = await asked(t, askBody(t, person));
+      const marker = async () => {
+        const reply = await call(t.asker, "POST", t.chat + "messages", {
+          conversationId: t.conversationId,
+          text: "Marker",
+          key: randomText(8),
+        });
+        expectSchema("ChatMessage", reply.body);
+        return (reply.body as { seq: number }).seq;
+      };
+      type Heard = { seq: number; change?: unknown; notice?: unknown };
+      const upTo = async (reader: SseReader, seq: number) => {
+        const heard: Heard[] = [];
+        for (;;) {
+          const event = await nextEvent(reader);
+          if (event.event !== "chat.changed") continue;
+          heard.push(event.data as Heard);
+          if ((event.data as Heard).seq === seq) return heard;
+        }
+      };
+      const first = await marker();
+      const thread = (await call(t.asker, "GET", t.chat + "threads/" + t.threadRootId)).body as {
+        items: { seq: number; ask?: { id: string } }[];
+      };
+      const seqOf = (id: string) => thread.items.find((m) => m.ask?.id === id)!.seq;
+      const theirs = await upTo(overheard, first),
+        own = await upTo(mine, first);
+      const at = (heard: Heard[], id: string) => heard.find((e) => e.seq === seqOf(id))!;
+      for (const ask of [named, aboutPr]) {
+        expect(at(theirs, ask.id)).toEqual({ seq: seqOf(ask.id) });
+        expect(Object.keys(at(own, ask.id)).toSorted()).toEqual(["notice", "seq"]);
+      }
+      expect(at(theirs, plain.id)).toHaveProperty("change");
+      expect(theirs.at(-1)).toHaveProperty("notice");
+      // The thread's first message now counts asks some readers may not see.
+      expectSchema(
+        "ChatMessage",
+        (
+          await call(t.asker, "PATCH", t.chat + "messages/" + t.threadRootId, {
+            text: "Release question, edited",
+          })
+        ).body,
+      );
+      const edited = (await upTo(overheard, await marker())).slice(0, -1);
+      expect(edited).toEqual([{ seq: edited[0]?.seq }]);
+    } finally {
+      await overheard.cancel();
+      await mine.cancel();
     }
   });
 

@@ -8,7 +8,6 @@ import {
   ChatAsks,
   allBoardCards,
   type BanneretBoardCard,
-  type BanneretBoards,
   ChatSettings,
   type ChatAsk,
   type ChannelAction,
@@ -35,20 +34,6 @@ function CommitSha({ sha }: { sha: string }) {
     </Tooltip>
   );
 }
-/**
- * The relay hides a chip from a reader who cannot see its task, but an ask keeps its task id. So a
- * task that the loaded boards don't show may be one this person cannot see.
- */
-export function askTaskTitle(
-  boards: BanneretBoards | null | undefined,
-  taskRef: string | undefined,
-) {
-  if (!boards) return undefined;
-  return (
-    allBoardCards(boards).find((card) => card.task.id === taskRef)?.task.title ??
-    "A task you can't see"
-  );
-}
 export function AskCard({
   ask,
   names = new Map(),
@@ -59,7 +44,7 @@ export function AskCard({
   taskTitle,
 }: {
   ask: ChatAsk;
-  /** What to call the ask's task (`askTaskTitle`); unset while no board is loaded. */
+  /** The ask's task as this person's boards name it, when they show it. */
   taskTitle?: string | undefined;
   names?: ReadonlyMap<string, string>;
   children?: ReactNode;
@@ -110,7 +95,8 @@ export function AskCard({
         {ask.taskRef && (
           <>
             <dt>Task</dt>
-            <dd>{taskTitle ?? "Task"}</dd>
+            {/* Never the bare id, and no claim about rights: the relay sends an ask only to who may see it. */}
+            <dd>{taskTitle ?? "Not on your boards"}</dd>
           </>
         )}
       </dl>
@@ -190,17 +176,14 @@ export function TaskReviews({
     [card.task.id, card.prs.map((p) => p.number).join(","), revision].join(":"),
   );
   const feed = useEnvironmentFeed(target);
+  const cards = [card, ...allBoardCards(feed.board?.value)];
   if (reviews.error) return <small role="alert">{reviews.error}</small>;
   return reviews.value?.map((ask) => (
     <AskCard
       key={ask.id}
       ask={ask}
       currentHead={card.prs.find((p) => matchesReview(p, ask.pr))?.headSha}
-      taskTitle={
-        ask.taskRef === card.task.id
-          ? card.task.title
-          : askTaskTitle(feed.board?.value, ask.taskRef)
-      }
+      taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
       viewer={owner}
       postReview={() => chatRpc.run(target, { kind: "postReview", id: ask.id })}
     />
@@ -322,7 +305,7 @@ export function WaitingAsks({
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const feed = useEnvironmentFeed(target);
+  const cards = allBoardCards(useEnvironmentFeed(target).board?.value);
 
   const data = useChatRead(async () => {
     const load = (state: "waiting_owner" | "draft") =>
@@ -395,7 +378,7 @@ export function WaitingAsks({
           key={ask.id}
           ask={ask}
           names={data.value!.names}
-          taskTitle={askTaskTitle(feed.board?.value, ask.taskRef)}
+          taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
         >
           <p>
             Answer shows in{" "}

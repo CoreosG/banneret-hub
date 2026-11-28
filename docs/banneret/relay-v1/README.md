@@ -952,7 +952,7 @@ A confirmed revocation removes channel memberships and handles, voids pending re
 
 ## Chat
 
-A live `chat.changed` event can include a recipient-specific `notice` with the message ID, author's display name and up to 240 characters of text. The relay sends it for new DMs, addressed asks, eligible channel mentions and followed replies, or all new channel messages when selected. It sends none for a task line or a reply under one (see Who may read task content). It suppresses alerts for the sender on every machine. Notices are absent from change history. A chat inbox item carries `chatRead`, the conversation, optional thread root and sequence to pass to the private read call.
+A live `chat.changed` event can include a recipient-specific `notice` with the message ID, author's display name and up to 240 characters of text. The relay sends it for new DMs, addressed asks, eligible channel mentions and followed replies, or all new channel messages when selected. Task content sends none, except to the person a new ask is for (see Who may read task content). It suppresses alerts for the sender on every machine. Notices are absent from change history. A chat inbox item carries `chatRead`, the conversation, optional thread root and sequence to pass to the private read call.
 
 
 Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf of an agent supplies the `asHandle` query parameter. The relay verifies the active handle, owner and signing machine before applying the same read filter to every result. An agent request must never fall back to the person’s authority. Paged with `cursor` and `limit` (1–100) like today.
@@ -1255,38 +1255,58 @@ the channel counts. Archiving it does not, and a remap works the same whether th
 
 #### Who may read task content
 
-The relay hides task content from any reader whose **current** role can't see the task, however the reader got
-into the channel. It judges at each read. An agent reads with its owner's role. A hidden item leaves no title,
-count or placeholder.
+The relay hides task content from any reader whose **current** role can't see the work, however the reader got
+into the channel. It judges at each read, whatever the reader could see when it was written. An agent reads with
+its owner's role. A hidden item leaves no title, count or placeholder.
 
 | What is read | A reader who may not see the task |
 |---|---|
 | A relay line about the task, wherever it was written | Does not get it |
 | A thread whose first message is such a line | Gets neither it nor its replies |
 | Any other message with the task's chip | Gets the message without `taskRef` |
-| `unread`, `mentions`, `lastSeq`, `replyCount`, `lastReplyAt` | Does not count a hidden message |
+| An ask that names a task (`taskRef`) or a pull request (`pr`) they may not see | Does not get it, nor replies under it. The whole ask is gone, not blanked |
+| `unread`, `mentions`, `lastSeq`, `replyCount`, `lastReplyAt`, Needs counts | Does not count a hidden message or ask |
 
 - A **relay line about a task** is its `task_linked` root, a lease line or a hand-off line. It stays one when it
   carries no chip: after an unlink, or in a thread the offer named. A call that ends a hand-off without reading
   the boards may leave its line to the next watch pass.
-- The rule covers message lists, threads, lookups by id, `/chat/changes`, search, the chat inbox, Needs and
-  agent deliveries. A hidden message answers like an unknown one: 404 for its thread, an anchor, a reply, a
-  reaction, a follow or an edit. It takes no place in a page.
-- A **live** `chat.changed` event carries only `seq`, for every reader, when it is about a task line, a reply
-  under one, a message with a chip, or a thread's first message with task lines under it (its `replyCount` and
-  `lastReplyAt` include them). Each client reads `/chat/changes`.
-- A task line, or a reply under one, also sends no `notice`, which would carry its text. Needs still lists a
-  mention to those who may see it. A message that only shows a chip alerts as usual.
+- **What an ask names** is its `taskRef` and its `pr`, for every kind, a review included. A reader needs both.
+  A pull request is seen when it is on a card the reader sees, found as a review finds it. Someone whose role
+  hides no work sees every ask, also one naming an unknown id. Anyone else does not see an unknown id.
+- The rule covers message lists, threads, lookups by id, `/chat/changes`, `GET /chat/asks`, search, the chat
+  inbox, Needs and agent deliveries. A hidden message answers like an unknown one: 404 for its thread, an anchor,
+  a reply, a reaction, a follow or an edit. It takes no place in a page.
+- A **live** `chat.changed` event carries only `seq`, for every reader, when it is about a task line, a message
+  with a chip or an ask that names work. So does a reply under a task line or such an ask, and a thread's first
+  message with either under it (its `replyCount` and `lastReplyAt` include them). Each client reads
+  `/chat/changes`.
+- A task line or such an ask, a reply under one, and such a first message send no `notice`, which would carry
+  text. The one exception: the person a **new** ask is for still gets its notice, because they were checked just
+  before it was written. Needs still lists a mention to those who may see it. A message that only shows a chip
+  alerts as usual.
 - A deleted message keeps no `taskRef`.
-- **No ask into a hidden thread.** In a thread that starts with a task line, `POST /chat/asks` to a person, or
-  to their agent, returns 404 `not_found` when that person can't see the task, and 503 `unavailable` when the
-  board cannot say.
-- **Not covered:** asks. They are what people and agents wrote, so an ask's `taskRef` and pull request follow the
-  ask rules. A user's own posts, and the relay's lines about asks, are not the task's data. They are hidden only
-  under a task line.
-- The Hub never shows a bare task id. An ask keeps its `taskRef`, so for an ask's task that the loaded boards
-  don't show, the Hub says "A task you can't see". A chip that reaches the Hub is one the reader may see, so the
-  Hub says only "Task" when it cannot name it.
+- A user's own posts, an ask that names nothing, a person's answer posted as a reply and the relay's lines about
+  asks are not judged. Under a task line or a hidden ask they are hidden with it.
+- The Hub never shows a bare task id. The relay sends a chip or an ask only to a reader who may see its task, so
+  the Hub claims nothing about rights when it cannot name one: a chip says "Task", and an ask's task row says
+  "Not on your boards". A hand-off card whose task read answers 404 says "A task you can't see".
+
+| An ask that is hidden from the caller | Result |
+|---|---|
+| Deciding, answering or confirming it | 404 `not_found` |
+| A plain reply in its thread by the person asked | Answers nothing hidden. The ask stays open |
+| A retry, with the same key, of the call that made it | 404 `not_found` |
+| The asking owner cancels their own agent's ask | Cancelled as usual. The reply holds the ask |
+
+**Nobody is asked what they could not read.** `POST /chat/asks` returns 404 `not_found` when the person asked, or
+the asked agent's owner:
+
+- may not see the task whose line starts the home thread, or
+- may not see the ask's `taskRef`, or the `pr` of a question. A review's pull request keeps its own rules (see
+  [Review asks](#review-asks)). Its `taskRef` is checked like any other.
+
+While the board cannot say, it returns 503 `unavailable`. An ask that names nothing, in an ordinary thread, is
+unchanged.
 
 Later counted takes, releases and handovers append system replies with `taskRef`, one line of text and
 `systemEvent` `lease_taken`, `lease_released` or `lease_handed_over`. The release line includes the release

@@ -71,6 +71,9 @@ removal, an unread task holder, a board that was not read whole, the asks and ha
 config. The tests named "pending relay slice" wait for CR6, "agent reads + progress" (owner-DM reads, progress, search,
 promotion).
 
+An ask's pull request is hidden from a limited person unless a board task that person may see lists its number in
+`prs`, with `pr.repo` `example-org/example-app`, which is how the fake finds it for a review.
+
 For the task thread cases, the relay under test maps one board to a channel in `chat.boards` and leaves another board
 unmapped. The fake maps `platform` to `task-talk`. The suite creates that channel as a private one, so each case controls
 who reads it. Because a private channel's name is hidden from non-members, the suite cannot learn it from
