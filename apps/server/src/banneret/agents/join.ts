@@ -19,7 +19,12 @@ interface JoinInput {
   readonly elsewhere?: ElsewhereOwners | null;
   /** The relay tools this thread is offered, so the page never names a missing relay view. */
   readonly offered?: ReadonlySet<string>;
+  /** By source id, the company servers this chat has under another name than `co-<source>`. */
+  readonly renamed?: ReadonlyMap<string, string> | undefined;
 }
+
+const serverName = (input: JoinInput, source: string) =>
+  input.renamed?.get(source) ?? `co-${source}`;
 
 /** The owner lines for what agents would otherwise ask Banneret for. Health has no agent tools. */
 const ownerLines = (input: JoinInput) => {
@@ -40,7 +45,7 @@ const ownerLines = (input: JoinInput) => {
     if (owner.owner === "off") return [`${label}: not used at ${input.company}.`];
     const names = tools.map((tool) => owner.prefix + tool).join(", ");
     return [
-      `${label}: ${owner.title} owns ${pronoun}. Use the co-${owner.source} tools${names && ": " + names}.`,
+      `${label}: ${owner.title} owns ${pronoun}. Use the ${serverName(input, owner.source)} tools${names && ": " + names}.`,
     ];
   });
 };
@@ -63,7 +68,7 @@ const externalTasks = (input: JoinInput) => {
     input.offered?.has("banneret_needs") && `banneret_needs for what waits on ${input.login}`,
   ].filter(Boolean);
   return [
-    `Tasks and claims: ${owner.title} owns them. Use the co-${owner.source} tools: ${tool("tasks_list_boards")} and then ${tool("tasks_list_tasks")} to find work, ${tool("tasks_read")} to read a task, ${tool("tasks_claim")} before you change anything, and ${tool("tasks_release")} with a reason when you stop.`,
+    `Tasks and claims: ${owner.title} owns them. Use the ${serverName(input, owner.source)} tools: ${tool("tasks_list_boards")} and then ${tool("tasks_list_tasks")} to find work, ${tool("tasks_read")} to read a task, ${tool("tasks_claim")} before you change anything, and ${tool("tasks_release")} with a reason when you stop.`,
     views.length ? `Before you claim, check ${views.join(", and ")}.` : "",
     `Tell ${input.login} which task you are about to claim, unless ${input.login} already asked for it. If the task owner is unreachable, stop and tell ${input.login}. Do not edit without a claim.`,
   ]

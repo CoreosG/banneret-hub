@@ -22,6 +22,7 @@ import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
+import { renamedServersOf } from "../sources/ownCopies.ts";
 import { JOIN_URI, joinText, skillRules } from "./join.ts";
 import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
@@ -239,7 +240,14 @@ const joinResource = Layer.effectDiscard(
             message: "No join resource for this thread.",
           });
         return [
-          relay && joinText({ company: relay.company, login: relay.me.login, elsewhere, offered }),
+          relay &&
+            joinText({
+              company: relay.company,
+              login: relay.me.login,
+              elsewhere,
+              offered,
+              renamed: renamedServersOf(id),
+            }),
           !relay && skillsOffered && skillRules,
           index,
         ]

@@ -2,6 +2,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { Button } from "../../components/ui/button";
 import { matchesReview } from "./reviewPr";
 import { askHome } from "./askHome";
+import { askEnding, stateLabels } from "./askEnding";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import {
@@ -19,10 +20,6 @@ import { useEnvironmentFeed } from "../relayFeedStore";
 import { chatRpc, conversations, handles, members, pageItems, useChatRead } from "./client";
 
 const decode = Schema.decodeUnknownSync(ChatAsks);
-const plainReasons: Readonly<Record<string, string>> = {
-  pr_gone:
-    "The pull request is no longer on the board, so this review has ended. It may have been merged or closed.",
-};
 const settings = Schema.decodeUnknownSync(ChatSettings);
 function CommitSha({ sha }: { sha: string }) {
   return (
@@ -31,6 +28,18 @@ function CommitSha({ sha }: { sha: string }) {
         <code>{sha.slice(0, 7)}</code>
       </TooltipTrigger>
       <TooltipPopup>{sha}</TooltipPopup>
+    </Tooltip>
+  );
+}
+/** How the ask ended. A reason code stays in the tooltip and the accessible description. */
+function Ending({ text, code }: { text: string; code?: string }) {
+  if (!code) return <p>{text}</p>;
+  return (
+    <Tooltip>
+      <TooltipTrigger className="text-left" aria-description={code}>
+        {text}
+      </TooltipTrigger>
+      <TooltipPopup>{code}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -58,6 +67,7 @@ export function AskCard({
   if (ask.to.kind !== "agent") return null;
   const label = (id: string) => names.get(id) ?? id;
   const answer = ask.answer;
+  const ending = askEnding(ask);
   return (
     <section className="my-2 grid gap-2 rounded-md border bg-card p-3">
       <header className="flex flex-wrap items-center gap-2">
@@ -65,7 +75,7 @@ export function AskCard({
           {label(ask.from.handle)} {ask.kind === "review" ? "requests a review from" : "asks"}{" "}
           {label(ask.to.handle)}
         </strong>
-        <span className="ml-auto text-xs">{ask.state.replace("_", " ")}</span>
+        <span className="ml-auto text-xs">{stateLabels[ask.state]}</span>
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         {ask.pr && (
@@ -104,9 +114,7 @@ export function AskCard({
         Expires <time dateTime={ask.expiresAt}>{new Date(ask.expiresAt).toLocaleString()}</time>
       </small>
       {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
-      {ask.reason && ask.reason !== "auto_accepted" && (
-        <p>{plainReasons[ask.reason] ?? ask.reason}</p>
-      )}
+      {ending && <Ending {...ending} />}
       {ask.state === "answered" && answer && (
         <section className="grid justify-items-start gap-1.5 border-t pt-2 text-sm">
           <strong>

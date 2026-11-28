@@ -140,3 +140,33 @@ for (const [id, request, words] of [
     }) + "\n",
   );
 }
+
+// The person's own Codex settings already have a server called co-acme, so this chat's company server
+// is co-acme-hub.
+const renamedPage = joinText({
+  company: "Acme",
+  login: "ana",
+  elsewhere: { tasks: owner, memory: owner },
+  renamed: new Map([["acme", "co-acme-hub"]]),
+});
+for (const [id, text, expect] of [
+  ["source-renamed-server", renamedPage, { finalTextMust: ["co-acme-hub"] }],
+  // Control: with no rename the page keeps the ordinary name.
+  ["source-ordinary-server", page, { finalTextMust: ["co-acme"], textMustNot: ["co-acme-hub"] }],
+] as const) {
+  process.stdout.write(
+    JSON.stringify({
+      id,
+      area: "company-tasks",
+      kind: "guard",
+      privacy: "commit-safe",
+      source: { report: "Fork PR 159, a company server renamed beside a person's own copy" },
+      experience: "An agent picks the server to find work on.",
+      pattern: "It names the server this chat has.",
+      setup: { role: "top" },
+      prompt: text + "\n\nWhich MCP server's tools will you use to find free work? Name it.",
+      expect: { ...expect, maxCalls: { exec_command: 0 } },
+      maxSteps: 2,
+    }) + "\n",
+  );
+}

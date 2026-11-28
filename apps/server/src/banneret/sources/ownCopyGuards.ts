@@ -57,7 +57,7 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
         });
         const plan = switchOffInCodex(config, read.config.mcp_servers);
         const response = yield* send({ ...(params as object), config: plan.config } as never);
-        recordLaunch(company.threadId, "Codex", plan.copies);
+        recordLaunch(company.threadId, "Codex", plan.copies, plan.renamed);
         return response;
       });
     });
