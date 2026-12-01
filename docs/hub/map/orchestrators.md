@@ -90,8 +90,8 @@ A `no_model` failure has its own toast: "No model is available on this machine."
 model**, which opens Settings → Threads → Model for that machine [apps/web/src/banneret/noModel.tsx]. A sandbox
 hand-off request shows the same toast. So does a **Take** that claimed the task but had no model for the
 orchestrator thread: the result carries `handoffFailure: "no_model"` and the claim stays
-[apps/server/src/banneret/lease/LeaseService.ts] [apps/web/src/banneret/leaseStore.ts]. A hand-off advanced from
-its chat card shows the message on the card, with no button [apps/web/src/banneret/chat/HandoffCards.tsx]. The
+[apps/server/src/banneret/lease/LeaseService.ts] [apps/web/src/banneret/leaseStore.ts]. **Take now** on a hand-off card
+shows the toast too, and the card keeps the message [apps/web/src/banneret/chat/HandoffCards.tsx]. The
 background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.ts].
 
 ### How a person designates, retires and replaces
@@ -177,9 +177,9 @@ If steps 1 and 2 find nothing, the launch fails with `no_model`. A saved machine
 when its provider is off or signed out; Settings says so on the Model row
 [apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts].
 
-The web's own new-thread screens do not call this function. They combine the same automatic pick and usage
-fallback themselves [apps/web/src/hooks/useHandleNewThread.ts]. A web test holds the two to the same automatic
-pick as Settings [apps/web/src/banneret/newThreadModel.test.ts].
+The web's own new-thread screens do not call this function; see Known gaps. A web test checks that this
+function's automatic pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts]. It does
+not run the web's new-thread screens.
 
 "Review my workflow" launches no thread. It runs in the main orchestrator thread with that thread's current
 model [apps/server/src/banneret/memory/workflowModel.ts].
@@ -253,6 +253,10 @@ No action moves a thread to another project or workspace. What ships:
 
 ## Known gaps
 
+- The web's new-thread screens do not call the function the server uses. They combine the same automatic pick
+  and usage fallback themselves [apps/web/src/hooks/useHandleNewThread.ts]
+  [apps/web/src/lib/seedDraftModelSelection.ts] [apps/web/src/components/ChatView.tsx] →
+  [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md) R1.
 - Opening the Main orchestrator row, and a Take with no orchestrator, create a main orchestrator without asking;
   no onboarding card → [PRD-ORCH-onboarding](../prd/PRD-ORCH-onboarding.md).
 - No "Move to…" for threads between projects or workspaces → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md).
