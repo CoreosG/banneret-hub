@@ -1,10 +1,10 @@
-// Banneret Hub: remembers, for each workspace tab, the last route shown in it, in both tab modes.
-// A thread or draft belongs to its project's workspace, whichever one is active, so a link to
-// another company's thread is never saved as this one's. Scratch chats and company pages belong to
-// the active workspace; Personal has no company pages.
+// Banneret Hub: remembers each workspace tab's last route, in both tab modes. A thread or draft
+// belongs to its project's workspace. A company page or scratch chat belongs to the workspace
+// active when its address came up (Personal has no company pages): a later switch saves nothing.
 import { useLocation, useParams } from "@tanstack/react-router";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
+import { isAppModalPage } from "../../components/sidebar/mainAppLocation";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { useRouteProject } from "../useRouteProject";
@@ -13,12 +13,18 @@ import { useWorkspaces, useWorkspacesLoaded, useWorkspacesStore } from "../works
 import { isCompanyPath, tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
 import { remember, useWorkspaceTabsStore } from "./workspaceTabsStore";
 
+interface Observed {
+  readonly href: string | null;
+  readonly ownerKey: string | null;
+  readonly chosenId: string | null;
+  readonly modal: boolean;
+}
+
 export function WorkspaceTabsFollower() {
   const workspaces = useWorkspaces();
-  const activeId = effectiveWorkspaceId(
-    useWorkspacesStore((state) => state.activeId),
-    workspaces,
-  );
+  // The device's choice, known before the workspaces that make it effective have loaded.
+  const chosenId = useWorkspacesStore((state) => state.activeId);
+  const activeId = effectiveWorkspaceId(chosenId, workspaces);
   const company = workspaces.some((w) => w.id === activeId && w.relay !== undefined);
   const selecting = useWorkspaceTabsStore((state) => state.selecting);
 
@@ -34,6 +40,7 @@ export function WorkspaceTabsFollower() {
     select: (location) =>
       isCompanyPath(location.pathname) ? location.pathname + location.searchStr : null,
   });
+  const modal = useLocation({ select: (location) => isAppModalPage(location.pathname) });
 
   const chatHref =
     target === null
@@ -42,6 +49,8 @@ export function WorkspaceTabsFollower() {
         ? `/draft/${target.draftId}`
         : `/${target.threadRef.environmentId}/${target.threadRef.threadId}`;
   const href = chatHref ?? page;
+  // A company page or a scratch chat takes its owner from the active workspace, not a project.
+  const followsActive = chatHref === null || project?.isScratch === true;
   const owner =
     chatHref === null
       ? company
@@ -54,18 +63,32 @@ export function WorkspaceTabsFollower() {
           : workspaceIdForProject(project, workspaces);
   const ownerKey = owner === undefined ? null : tabKeyOf(owner);
 
-  const observe = useEffectEvent((shownHref: string) => {
-    if (owner === undefined) return;
+  // Memory only: the address in front and the choice when it came up. Set when the address changes
+  // and no tab click is under way. Reset by a restart, and by an address that is neither a chat nor
+  // a company page, except Settings and Usage, which open over it.
+  const shown = useRef<{ href: string; chosenId: string | null } | null>(null);
+  const observe = useEffectEvent((now: Observed) => {
+    const front = now.href;
+    if (front === null) {
+      if (!now.modal) shown.current = null;
+      return;
+    }
+    if (shown.current?.href !== front) {
+      shown.current = { href: front, chosenId: now.chosenId };
+    }
+    const stale = followsActive && shown.current.chosenId !== now.chosenId;
+    if (now.ownerKey === null || owner === undefined || stale) return;
     const ref = target?.kind === "server" ? target.threadRef : draft;
     const route: WorkspaceRoute = {
-      href: shownHref,
+      href: front,
       threadRef: ref === null ? null : { environmentId: ref.environmentId, threadId: ref.threadId },
     };
     remember(owner, route);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the route the router shows, once it and its workspace are known
   useEffect(() => {
-    if (selecting === null && href !== null && ownerKey !== null) observe(href);
-  }, [selecting, href, ownerKey]);
+    // A new owner alone, as when its project loads, is looked at too.
+    if (selecting === null) observe({ href, ownerKey, chosenId, modal });
+  }, [selecting, href, ownerKey, chosenId, modal]);
   return null;
 }

@@ -50,7 +50,7 @@ import {
   RETIRED_WORKSPACE_TABS_STORAGE_KEY,
   WORKSPACE_TABS_STORAGE_KEY,
 } from "./workspaceTabs.logic";
-import { showChatTabs, showWorkspaceTabs } from "./workspaceTabsActions";
+import { selectWorkspaceTab, showChatTabs, showWorkspaceTabs } from "./workspaceTabsActions";
 import { __reloadWorkspaceTabsForTests, useWorkspaceTabsStore } from "./workspaceTabsStore";
 import { fakeArchive } from "./fakeArchive.testkit";
 import { PREVIOUS_RELEASE_WORKSPACE_TABS } from "./workspaceTabs.testkit";
@@ -357,6 +357,58 @@ describe("Workspaces tabs", () => {
     await selectTab("Banneret App", "/board");
     expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
     expect(lastRoute(null)).toBe(apiDraft);
+  });
+
+  it("keep each company's own chat when the switcher changes under an open page", async () => {
+    await selectTab("OSS Project", "/draft/draft-web");
+    await selectTab("Banneret App", "/board");
+    await go("/channels/abc");
+    await vi.waitFor(() => expect(lastRoute(APP.id)).toBe("/channels/abc"));
+    // Through Personal too, which has no company pages.
+    for (const name of ["Personal", "OSS Project"]) {
+      await pickInSwitcher(name);
+      await vi.waitFor(() => expect(activeTitle()).toBe(name));
+    }
+    expect(path()).toBe("/channels/abc");
+    expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
+    // Nor does closing Settings, which opens over the view.
+    await go("/settings/appearance");
+    await go("/channels/abc");
+    await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
+    await selectTab("Personal", apiDraft);
+    await selectTab("OSS Project", "/draft/draft-web");
+    await selectTab("Banneret App", "/channels/abc");
+    // A page opened under Personal does not become the next company's either.
+    await selectTab("Personal", apiDraft);
+    await go("/team");
+    await pickInSwitcher("OSS Project");
+    await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
+    expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
+    // Showing it again from elsewhere is a new route, and it is OSS Project's.
+    await go("/pull-requests");
+    await go("/team");
+    await vi.waitFor(() => expect(lastRoute(OSS.id)).toBe("/team"));
+    await go("/draft/draft-web");
+    await vi.waitFor(() => expect(lastRoute(OSS.id)).toBe("/draft/draft-web"));
+    await selectTab("Banneret App", "/channels/abc");
+    await go("/board");
+    await vi.waitFor(() => expect(lastRoute(APP.id)).toBe("/board"));
+  });
+
+  it("ignore a click for a workspace being deleted", async () => {
+    await selectTab("Personal", apiDraft);
+    const drafts = () => Object.keys(useComposerDraftStore.getState().draftThreadsByThreadKey);
+    const before = drafts();
+    await act(() =>
+      selectWorkspaceTab(router, "ws-gone", {
+        primary: ENVIRONMENT_ID,
+        connected: [ENVIRONMENT_ID],
+      }),
+    );
+    expect(useWorkspacesStore.getState().activeId).toBeNull();
+    expect(path()).toBe(apiDraft);
+    expect(drafts()).toEqual(before);
   });
 
   it("keep each workspace's route when tabs are clicked faster than they open", async () => {

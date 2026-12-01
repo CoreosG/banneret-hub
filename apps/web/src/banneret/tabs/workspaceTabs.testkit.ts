@@ -1,4 +1,4 @@
-// Banneret Hub: what release 0.1.1307 saved on a device, for the tests that load it.
+// Banneret Hub: saved state in release 0.1.1307's format, for the tests that load it.
 
 /** "Tabs show: Workspaces" with a tab per project, under `banneret.tabs.workspaces.v1`. */
 export const PREVIOUS_RELEASE_WORKSPACE_TABS =

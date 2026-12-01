@@ -57,6 +57,10 @@ function liveWorkspaces(): BanneretWorkspace[] {
   return resolveWorkspaces(local, ...Object.values(byEnvironment));
 }
 
+/** Personal, or a workspace that has not been deleted. */
+const isLive = (id: ActiveWorkspaceId) =>
+  id === null || liveWorkspaces().some((workspace) => workspace.id === id);
+
 /** Whether a chat of this project shows in this workspace without switching away from it. */
 function projectIsIn(environmentId: EnvironmentId, projectId: string, id: ActiveWorkspaceId) {
   const project = readProject(scopeProjectRef(environmentId, projectId as never));
@@ -193,6 +197,8 @@ export async function selectWorkspaceTab(
   id: ActiveWorkspaceId,
   machines: TabMachines,
 ) {
+  // A tab can still be on screen while its workspace is being deleted.
+  if (!isLive(id)) return;
   const selection = beginSelection();
   // Read before the switch changes anything.
   const last = useWorkspaceTabsStore.getState().lastRoutes[tabKeyOf(id)];
@@ -202,6 +208,7 @@ export async function selectWorkspaceTab(
     const resumable = last !== undefined && (await canResume(last, id, machines));
     const overtaken =
       !isLatestSelection(selection) ||
+      !isLive(id) ||
       useWorkspacesStore.getState().activeId !== id ||
       router.state.location.href !== from;
     if (overtaken) return;

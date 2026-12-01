@@ -42,8 +42,8 @@ export type WorkspaceRoute = typeof WorkspaceRoute.Type;
 const WorkspaceTabsState = Schema.Struct({
   // Changed only by the "Tabs show" setting.
   mode: Schema.Literals(["chats", "workspaces"]),
-  // By `tabKey`: the chat or company page shown last, set by WorkspaceTabsFollower and replaced by
-  // the next one. A deleted workspace's stays unused, since a company joined again gets the same
+  // By `tabKey`: the chat or company page shown last, set by WorkspaceTabsFollower when one comes
+  // up (a switch of workspace alone saves nothing) and replaced by the next one. A deleted workspace's stays unused, since a company joined again gets the same
   // id. It is checked when its tab is clicked, never before.
   lastRoutes: Schema.Record(Schema.String, WorkspaceRoute),
 });

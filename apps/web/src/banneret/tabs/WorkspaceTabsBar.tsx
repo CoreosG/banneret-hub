@@ -5,6 +5,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { useRef } from "react";
 
+import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { effectiveWorkspaceId } from "../workspaces.logic";
@@ -72,7 +73,14 @@ export function WorkspaceTabsBar() {
           tab={tab}
           active={tab.id === activeId}
           otherTitles={titles.toSpliced(position, 1)}
-          onSelect={() => void selectWorkspaceTab(router, tab.id, { primary, connected })}
+          onSelect={() =>
+            void selectWorkspaceTab(router, tab.id, { primary, connected }).catch(
+              (error: unknown) => {
+                console.error("Could not open a workspace tab", error);
+                toastManager.add({ type: "error", title: `Could not open ${tab.name}.` });
+              },
+            )
+          }
         />
       ))}
     </TabStrip>
