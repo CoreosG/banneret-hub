@@ -44,8 +44,9 @@ checkout, say so; do not reconstruct it from memory.
   both link to each other in the same pull request. Never rewrite an approved decision's meaning.
 - A new term goes into the glossary in the same pull request. A renamed term's old name goes into "Words to
   retire" and is replaced everywhere.
-- For every setting or rule, say which it is: a mechanism, a shipped default, or an example template. The product
-  ships mechanisms, off or empty by default. A rule a company would choose is never written as product behaviour.
+- For every setting or rule, say which kind it is, using "Kinds of rule" in `docs/hub/INDEX.md`. A mechanism holds
+  no policy value. The shipped default template pack is enabled out of the box, and a company may replace it or
+  switch any part off. A rule one company would choose is never written as product behaviour.
 - Name capabilities, not products: "the task tracker", "the change request". Name the shipped default provider
   only in a page's defaults table.
 - Community plugins are listed by reference. Do not document their internals here.

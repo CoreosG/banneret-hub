@@ -46,8 +46,9 @@ Skills for contributors are in `.agents/skills/`.
 
 ## Product principles
 
-- **Mechanisms, not policy.** The product ships mechanisms. Rules, numbers and role names are configuration or
-  optional example templates. Do not hard-code them.
+- **Mechanisms, not policy.** Product code holds no policy value. Rules, numbers and role names live in
+  configuration or in the default template pack, which is enabled out of the box and replaceable. Safety limits
+  ship on. "Kinds of rule" in `docs/hub/INDEX.md` has the full list.
 - **The shipped provider is a default.** Tasks, change requests, checks, identity and repository access go
   through the provider seam. No literal organisation, repository, branch or label names in product code.
 - **Plugins by reference.** The community listing holds a name, a publisher, a repository and a version. Never

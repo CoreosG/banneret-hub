@@ -34,11 +34,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      # Not `persist-credentials: false`: see the action.
+      - uses: ./.github/actions/drop-checkout-credentials
 
       - name: Shared skill copies match their lock
         run: python3 scripts/banneret/skill_copies_check.py
@@ -52,7 +54,9 @@ jobs:
           git diff --no-renames --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate > "$RUNNER_TEMP/reviews.json"
           # Approvers come from the base branch, so a pull request cannot add its own.
-          git show "$BASE:.github/CODEOWNERS" > "$RUNNER_TEMP/CODEOWNERS" || true
+          if git cat-file -e "$BASE:.github/CODEOWNERS" 2>/dev/null; then
+            git show "$BASE:.github/CODEOWNERS" > "$RUNNER_TEMP/CODEOWNERS"
+          fi
           python3 scripts/banneret/approval_check.py --changed "$RUNNER_TEMP/changed.txt" \
             --reviews "$RUNNER_TEMP/reviews.json" --head "$HEAD" --codeowners "$RUNNER_TEMP/CODEOWNERS" \
             --paths docs/hub/decisions docs/hub/prd
