@@ -9,6 +9,7 @@ import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
+import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
 export const handlers = Effect.fnUntraced(function* (
   currentSessionId: AuthSessionId,
@@ -21,6 +22,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretWorkspaces.rpcHandlers,
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
+    ...WorktreeJanitor.rpcHandlers,
     ...LeaseService.sessionHandlers(currentSessionId, serverAuth),
   };
 });
@@ -30,9 +32,11 @@ export const sessionServices = Effect.gen(function* () {
   const banneretEnrolment = yield* BanneretEnrolment.BanneretEnrolment;
   const banneretRelayFeed = yield* BanneretRelayFeed.BanneretRelayFeed;
   const leaseService = yield* LeaseService.LeaseService;
+  const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
     Layer.succeed(BanneretRelayFeed.BanneretRelayFeed, banneretRelayFeed),
     Layer.succeed(LeaseService.LeaseService, leaseService),
+    Layer.succeed(WorktreeJanitor.WorktreeJanitor, worktreeJanitor),
   );
 });

@@ -1,6 +1,8 @@
 import type { Resources, PoolWarnings } from "./banneretPool.ts";
 import * as S from "effect/Schema";
 
+export * from "./banneretWorktrees.ts";
+
 const nullableNumber = S.NullOr(S.Number);
 const meter = S.Struct({ used: S.Number, limit: nullableNumber, warn: S.Boolean });
 const avg = S.Struct({ avg10: S.Number, avg60: S.Number });

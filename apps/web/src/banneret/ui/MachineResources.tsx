@@ -9,7 +9,7 @@ import {
   useEnrolmentStore,
 } from "../enrolmentStore";
 
-function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
+export function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
   const [last, setLast] = useState<{ key: string; value: T | null } | null>(null);
   const readCurrent = useEffectEvent(read);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one current reading only while the machine is visible

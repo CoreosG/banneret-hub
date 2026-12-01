@@ -11,6 +11,8 @@ import {
   BANNERET_RELAY_WS_METHODS,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+  BANNERET_WORKTREES_WS_METHODS,
+  WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -128,4 +130,50 @@ it.live(
       expect(today.joined).toBe(true);
       expect(today.value?.needsYou.items).toEqual([]);
     }).pipe(Effect.scoped),
+);
+
+// The janitor is a reference too: without its provide line, calls answer "not running" and a
+// fresh install keeps cleanup off.
+it.live("a fresh server ships worktree cleanup on and measures its worktree disk", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootServer()),
+      (booted) => Effect.promise(() => stopServer(booted)),
+    );
+    const ticket = yield* Effect.promise(() => webSocketTicket(server));
+    const protocol = RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(
+        Socket.layerWebSocket(
+          `${server.origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
+        ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+      ),
+      Layer.provide(RpcSerialization.layerJson),
+    );
+    const outcome = yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      const disk = yield* client[BANNERET_WORKTREES_WS_METHODS.disk]({});
+      const needs = yield* client[BANNERET_WORKTREES_WS_METHODS.needs]({});
+      const rules = yield* client[WS_METHODS.serverGetSettings]({}).pipe(
+        Effect.map((settings) => settings.storageCleanup),
+        Effect.repeat({
+          until: (current) => current.worktreeAfterDays !== null,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the server is a subprocess; the rules are written once it has started.
+          schedule: Schedule.spaced("100 millis"),
+        }),
+        Effect.timeoutOrElse({
+          duration: "20 seconds",
+          orElse: () => Effect.die(new Error("cleanup was never turned on")),
+        }),
+      );
+      return { disk, needs, rules };
+    }).pipe(Effect.provide(protocol));
+    expect(outcome.rules).toMatchObject({
+      worktreeAfterDays: 7,
+      worktreeSettledAfterDays: 0,
+      worktreeOnMerge: true,
+      worktreeOnDelete: true,
+    });
+    expect(outcome.disk.freeBytes).toBeGreaterThan(0);
+    expect(outcome.needs).toEqual([]);
+  }).pipe(Effect.scoped),
 );

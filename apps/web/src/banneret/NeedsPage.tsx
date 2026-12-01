@@ -5,6 +5,7 @@ import { JoinRequests } from "./chat/JoinRequests";
 // Banneret Hub: Needs you for an Enterprise workspace, from the relay's GET /needs in the order the
 // relay returns it (most urgent first). Pages load on request.
 import { LocalCallApprovals } from "./CallApprovals";
+import { LocalWorktreeNeeds } from "./WorktreeNeeds";
 import { InboxIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -45,6 +46,7 @@ export function NeedsPage() {
         <>
           <WorkflowNeeds />
           <LocalCallApprovals />
+          <LocalWorktreeNeeds />
         </>
         <QuietLine
           fact="No company here yet."
@@ -61,6 +63,7 @@ export function NeedsPage() {
         <>
           <WorkflowNeeds />
           <LocalCallApprovals />
+          <LocalWorktreeNeeds />
         </>
         <QuietLine fact={`${workspace.name} does not offer Needs you.`} />
       </FeedFrame>
@@ -92,6 +95,7 @@ export function NeedsPage() {
           <LocalCallApprovals />
         </>
       )}
+      {filter === "All" && <LocalWorktreeNeeds />}
       <FeedStatus
         feed={feed}
         company={workspace.name}

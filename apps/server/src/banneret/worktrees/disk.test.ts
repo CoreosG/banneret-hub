@@ -1,0 +1,82 @@
+// @effect-diagnostics nodeBuiltinImport:off - real folders.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { expect, it } from "vite-plus/test";
+
+import { createDiskReader, folderBytes } from "./disk.ts";
+
+const temporary = async () => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worktree-disk-"));
+  return {
+    root,
+    [Symbol.asyncDispose]: () => NodeFSP.rm(root, { recursive: true, force: true }),
+  };
+};
+
+it("counts a hard-linked file once, skips links and counts nested folders once", async () => {
+  await using area = await temporary();
+  await using outside = await temporary();
+  const inner = NodePath.join(area.root, "inner");
+  await NodeFSP.mkdir(inner);
+  await NodeFSP.writeFile(NodePath.join(inner, "a"), Buffer.alloc(1 << 20, 1));
+  const one = await folderBytes([area.root]);
+  expect(one).toBeGreaterThanOrEqual(1 << 20);
+  await NodeFSP.link(NodePath.join(inner, "a"), NodePath.join(area.root, "b"));
+  await NodeFSP.writeFile(NodePath.join(outside.root, "big"), Buffer.alloc(4 << 20, 1));
+  await NodeFSP.symlink(outside.root, NodePath.join(area.root, "link"));
+  expect(await folderBytes([area.root, inner])).toBe(one);
+  expect(await folderBytes([`${area.root}/missing`])).toBe(0);
+});
+
+it("answers at once while one walk runs, reuses its total, then measures again", async () => {
+  await using area = await temporary();
+  let now = 0;
+  let walks = 0;
+  let gate = Promise.withResolvers<void>();
+  const reader = createDiskReader(
+    () => now,
+    async () => {
+      const walk = ++walks;
+      await gate.promise;
+      return walk * 100;
+    },
+  );
+  const folder = NodePath.join(area.root, "not-created-yet");
+  const first = await reader.read(folder, [folder]);
+  expect(first).toMatchObject({ worktreesBytes: null, measuring: true });
+  expect(first.freeBytes).toBeGreaterThan(0);
+  expect(await reader.read(folder, [folder])).toMatchObject({ measuring: true });
+  expect(walks).toBe(1);
+  gate.resolve();
+  await reader.settled();
+  expect(await reader.read(folder, [folder])).toMatchObject({
+    worktreesBytes: 100,
+    measuring: false,
+  });
+  now = 10 * 60_000;
+  gate = Promise.withResolvers<void>();
+  expect(await reader.read(folder, [folder])).toMatchObject({
+    worktreesBytes: 100,
+    measuring: true,
+  });
+  gate.resolve();
+  await reader.settled();
+  expect((await reader.read(folder, [folder])).worktreesBytes).toBe(200);
+});
+
+it("says not measured when a walk fails", async () => {
+  await using area = await temporary();
+  const reader = createDiskReader(
+    () => 0,
+    async () => {
+      throw new Error("too many files to measure");
+    },
+  );
+  await reader.read(area.root, [area.root]);
+  await reader.settled();
+  expect(await reader.read(area.root, [area.root])).toMatchObject({
+    worktreesBytes: null,
+    measuring: false,
+  });
+});
