@@ -18,6 +18,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { BANNERET_PANEL_KINDS, type BanneretPanelSurface } from "./banneret/panelSurfaces";
 import type { TaskSurface } from "./banneret/taskSurface";
 import type { ChatFileAttachment } from "./types";
 
@@ -33,9 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
-  // Banneret Hub: every listening port on the environment's host.
-  "ports",
-  "task", // Banneret Hub: a company relay task (banneret/TaskPanel.tsx).
+  ...BANNERET_PANEL_KINDS,
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -92,8 +91,7 @@ export type RightPanelSurface =
       detailTab?: PullRequestDetailTab;
     }
   | { id: "pull-requests"; kind: "pull-requests" }
-  | { id: "ports"; kind: "ports" }
-  | TaskSurface
+  | BanneretPanelSurface
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.

@@ -3,6 +3,7 @@ import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import { banneretEnglishOnlyScreens } from "./scripts/banneret/englishOnlyScreens.ts";
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -607,11 +608,7 @@ export default defineConfig({
           "**/{test-fixtures,*TestFixtures}.ts",
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
-          // Banneret fork screens are English-only (docs/banneret/maintaining.md).
-          "apps/web/src/banneret/**",
-          "apps/web/src/components/ports/**",
-          "apps/web/src/components/files/{useWorkspaceFileOperations.tsx,workspaceFileTransfers.ts}",
-          "apps/web/src/state/banneret*.ts",
+          ...banneretEnglishOnlyScreens,
         ],
         rules: { "t3code/no-untranslated-copy": "error" },
       },

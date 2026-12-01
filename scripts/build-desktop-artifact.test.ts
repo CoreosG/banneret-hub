@@ -542,8 +542,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",
-          owner: "CoreosG",
-          repo: "banneret-hub",
+          owner: "pingdotgg",
+          repo: "t3code",
           releaseType: "release",
         },
       ]);
@@ -568,11 +568,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
-      assert.nestedPropertyVal(
-        linux,
-        "linux.desktop.entry.StartupWMClass",
-        "com.coreosg.BanneretHub",
-      );
+      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "com.t3tools.T3Code");
     }),
   );
 
