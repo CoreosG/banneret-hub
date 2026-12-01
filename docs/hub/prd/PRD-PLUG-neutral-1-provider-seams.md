@@ -1,11 +1,13 @@
 # PRD-PLUG: Provider seams, company workflow document and named permissions
 
-**Status:** Approved PRD · 2026-12-01. Partly built.
-
 The Hub and relay must work for a company that does not use GitHub, and must hold no value that is only true for
 one company. GitHub stays the adapter the fork ships and enables. This PRD is the umbrella for that work.
 Other areas list their own instances; this PRD states the rule and lists the plugins and
 providers instances.
+
+## Status
+
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 

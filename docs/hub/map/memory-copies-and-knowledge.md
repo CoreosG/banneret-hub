@@ -1,5 +1,7 @@
 # Memory copies and knowledge search
 
+**Status:** Approved · 2026-12-01
+
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
 
 ## What it is

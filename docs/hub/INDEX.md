@@ -1,6 +1,8 @@
 # Banneret Hub: system map, decisions and requirements
 
-Approved · 2026-12-01. Describes fork `dc78f29f` (0.1.1307) and relay `1b83753c`.
+**Status:** Approved · 2026-12-01
+
+Describes fork `dc78f29f` (0.1.1307) and relay `1b83753c`.
 
 This folder describes Banneret Hub well enough to rebuild its code from scratch, and the running system from a
 relay database backup. It describes what exists and what is approved. It holds no tasks, plans, backlog, stage
@@ -25,14 +27,17 @@ Rules for keeping it true:
 - **The map moves with the code.** A pull request that changes behaviour updates the map in the same pull
   request; any other pull request states that behaviour did not change.
 - **A PRD is temporary.** A shipped PRD is folded into the map and archived.
-- **Approval works through pull requests.** A change to this folder lands as a pull request. Records are
-  approved when the pull request that adds or changes them merges after CI passes. Each decision and PRD carries
-  one status line, which then reads `Approved decision · <date>` or `Approved PRD · <date>` (a PRD adds its build
-  state, for example `Approved PRD · <date>. Not built.`). This page and the glossary use `Approved · <date>`.
+- **Approval works through pull requests.** A change to this folder lands as a pull request. While the company
+  has a single approver, merging after CI passes is the approval. Review-based approval applies once there are
+  other contributors. Each decision and PRD carries one status line: `Approved decision · <date>` for a
+  decision, or `Approved PRD · <date>` for a PRD, followed by its build state (for example
+  `Approved PRD · <date>. Not built.`). A PRD's line stands under its `## Status` heading. A decision's line
+  may instead start with `**Status:**`. Map pages, this page and the glossary carry
+  `**Status:** Approved · <date>`.
 - **Decision records are few.** A separate decision record is written only for an approved decision or a
   hard-to-reverse one. Any smaller choice is a one-line row with its reason in the PRD's settled points; a
   question with no answer stays in its open points. A choice that began as the writer's own proposal is named in
-  the pull request description, so the approver sees it. Merging approves it with the rest.
+  the pull request description, so the approver sees it. It is approved with the rest.
 - **Audits test rebuildability.** Audits include a rebuildability test: an agent reconstructs a module's
   behaviour and contracts from these docs alone and diffs that against the code; anything missing is a docs
   gap.

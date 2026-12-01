@@ -1,6 +1,8 @@
 # PRD-POOL: Company setting to require a sandbox for every session
 
-**Status:** Approved PRD · 2026-12-01. Not built.
+## Status
+
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 

@@ -1,6 +1,8 @@
 # PRD-PLUG: Integrations for the most popular agent providers
 
-**Status:** Approved PRD · 2026-12-01. Partly built.
+## Status
+
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 

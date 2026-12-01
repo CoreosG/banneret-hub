@@ -1,6 +1,8 @@
 # PRD-POOL: Seat warnings visible without a direct link
 
-**Status:** Approved PRD · 2026-12-01. Not built.
+## Status
+
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 

@@ -1,6 +1,8 @@
 # PRD-PLUG: Notice and integration prompt for an unsupported agent provider
 
-**Status:** Approved PRD · 2026-12-01. Partly built.
+## Status
+
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 

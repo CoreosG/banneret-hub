@@ -1,6 +1,8 @@
 # PRD-POOL: Removing a seat
 
-**Status:** Approved PRD · 2026-12-01. Not built.
+## Status
+
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
