@@ -3378,7 +3378,7 @@ describe("chat access and role administration", () => {
     }
   });
   it("offers the ask tool to the holder of a role saved with agents.ask", async (context) => {
-    const founder = await enrol(),
+    const admin = await enrol(),
       worker = await enrol({ role: "staff" });
     const offered = async () => {
       const capabilities = (await call(worker, "GET", base + "/capabilities")).body as {
@@ -3391,19 +3391,19 @@ describe("chat access and role administration", () => {
     if ((await offered()) === undefined) return context.skip();
     const id = "asks_" + randomText(6).toLowerCase();
     const save = (permissions: object) =>
-      call(founder, "PUT", base + "/roles/" + id, {
+      call(admin, "PUT", base + "/roles/" + id, {
         name: "Asks",
         forOutside: false,
         permissions,
       });
     expect((await save({})).status).toBe(200);
     const workerId = (await me(worker)).me.id;
-    await call(founder, "PUT", base + "/staff/" + workerId + "/role", { roleId: id });
+    await call(admin, "PUT", base + "/staff/" + workerId + "/role", { roleId: id });
     expect(await offered()).toBe(false);
     expect((await save({ "agents.ask": true })).status).toBe(200);
     expect(await offered()).toBe(true);
-    await call(founder, "PUT", base + "/staff/" + workerId + "/role", { roleId: "staff" });
-    expect((await call(founder, "DELETE", base + "/roles/" + id)).status).toBe(204);
+    await call(admin, "PUT", base + "/staff/" + workerId + "/role", { roleId: "staff" });
+    expect((await call(admin, "DELETE", base + "/roles/" + id)).status).toBe(204);
   });
   it("applies role edits to existing sessions and serves private metadata until a manager joins", async () => {
     const founder = await enrol(),
