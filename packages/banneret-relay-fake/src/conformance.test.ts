@@ -3622,16 +3622,13 @@ describe("chat contract", () => {
     });
   });
 
-  it.skipIf(external)(
-    "marks banneret_chat_ask as needing agents.ask (pending relay requires on banneret_chat_ask, hub PR #253)",
-    async () => {
-      expect((await call(await enrol(), "GET", "/relay/v1/capabilities")).body).toMatchObject({
-        mcpTools: expect.arrayContaining([
-          expect.objectContaining({ name: "banneret_chat_ask", requires: "agents.ask" }),
-        ]),
-      });
-    },
-  );
+  it("marks banneret_chat_ask as needing agents.ask", async () => {
+    expect((await call(await enrol(), "GET", "/relay/v1/capabilities")).body).toMatchObject({
+      mcpTools: expect.arrayContaining([
+        expect.objectContaining({ name: "banneret_chat_ask", requires: "agents.ask" }),
+      ]),
+    });
+  });
 
   it.skipIf(external)("leaves out the search tool with search off", async () => {
     await onOwnFake({ chat: true, search: false }, async () => {
@@ -4344,102 +4341,89 @@ describe("chat contract", () => {
     });
   });
 
-  const TARGET = "(pending relay ask-time check of the asked agent's owner, hub PR #253)";
+  it("refuses a new ask to an agent whose owner lacks agents.ask", async () => {
+    const t = await sharedAskThread({ asker: { role: "staff" }, answerer: { role: "staff" } });
+    const muted = await withoutAsks();
+    const ask = (extra: object = {}) =>
+      call(t.asker, "POST", t.chat + "asks", { ...t.newAsk, ...extra });
+    const stored = await postAsk(t, { question: "Before?", key: "stored" });
+    await muted.mute(t.to.owner.id, "staff");
+    const refused = await ask();
+    expectNeedsAsks(refused, {
+      asHandle: t.from.id,
+      owner: t.from.owner,
+      account: { id: t.from.owner.id },
+      targetHandle: t.to.id,
+      targetOwner: t.to.owner.login,
+    });
+    expect((await askList(t)).map((a) => a.id)).toEqual([stored.id]);
+    // A retry makes nothing new.
+    expect((await ask({ question: "Before?", key: "stored" })).body).toMatchObject({
+      id: stored.id,
+    });
+    // The request's input and the caller's own permission are judged first.
+    expectError(
+      await ask({ receipt: { handle: t.to.id, tokens: 1, seconds: 1, tools: [] } }),
+      400,
+      "malformed",
+    );
+    await muted.mute(t.from.owner.id, "staff");
+    const own = await ask();
+    expectNeedsAsks(own, { asHandle: t.from.id, owner: t.from.owner });
+    expect(own.body).not.toHaveProperty(["error", "details", "targetHandle"]);
+    expect(own.body).not.toHaveProperty(["error", "details", "targetOwner"]);
+    await muted.unmute(t.from.owner.id);
+    await muted.unmute(t.to.owner.id);
+    expect((await ask()).body).toMatchObject({ state: "waiting_owner" });
+  });
 
-  it.skipIf(external)(
-    `refuses a new ask to an agent whose owner lacks agents.ask ${TARGET}`,
-    async () => {
-      const t = await sharedAskThread({ asker: { role: "staff" }, answerer: { role: "staff" } });
-      const muted = await withoutAsks();
-      const ask = (extra: object = {}) =>
-        call(t.asker, "POST", t.chat + "asks", { ...t.newAsk, ...extra });
-      const stored = await postAsk(t, { question: "Before?", key: "stored" });
-      await muted.mute(t.to.owner.id, "staff");
-      const refused = await ask();
-      expectNeedsAsks(refused, {
-        asHandle: t.from.id,
-        owner: t.from.owner,
-        account: { id: t.from.owner.id },
-        targetHandle: t.to.id,
-        targetOwner: t.to.owner.login,
+  it("names no target fields to an ask with no shared thread, whatever the target owner holds", async () => {
+    const t = await sharedAskThread({ answerer: { role: "staff" } });
+    const muted = await withoutAsks();
+    const created = await call(t.asker, "POST", t.chat + "conversations", {
+      kind: "channel",
+      template: "private",
+      name: "apart-" + randomText(4),
+    });
+    const conversationId = (created.body as { id: string }).id;
+    const join = async (id: string) =>
+      expect(
+        (await call(t.asker, "PUT", t.chat + "conversations/" + conversationId + "/members/" + id))
+          .status,
+      ).toBe(200);
+    // Both owners and the asking agent are in. The asked agent is not, so it cannot reply there.
+    await join(t.to.owner.id);
+    await join(t.from.id);
+    const root = await call(t.asker, "POST", t.chat + "messages", {
+      conversationId,
+      text: "Apart",
+      key: randomText(8),
+    });
+    const ask = () =>
+      call(t.asker, "POST", t.chat + "asks", {
+        ...t.newAsk,
+        threadRootId: (root.body as { id: string }).id,
       });
-      expect((await askList(t)).map((a) => a.id)).toEqual([stored.id]);
-      // A retry makes nothing new.
-      expect((await ask({ question: "Before?", key: "stored" })).body).toMatchObject({
-        id: stored.id,
-      });
-      // The request's input and the caller's own permission are judged first.
-      expectError(
-        await ask({ receipt: { handle: t.to.id, tokens: 1, seconds: 1, tools: [] } }),
-        400,
-        "malformed",
-      );
-      await muted.mute(t.from.owner.id, "staff");
-      const own = await ask();
-      expectNeedsAsks(own, { asHandle: t.from.id, owner: t.from.owner });
-      expect(own.body).not.toHaveProperty(["error", "details", "targetHandle"]);
-      expect(own.body).not.toHaveProperty(["error", "details", "targetOwner"]);
-      await muted.unmute(t.from.owner.id);
-      await muted.unmute(t.to.owner.id);
-      expect((await ask()).body).toMatchObject({ state: "waiting_owner" });
-    },
-  );
-
-  it.skipIf(external)(
-    `names no target fields to an ask with no shared thread, whatever the target owner holds ${TARGET}`,
-    async () => {
-      const t = await sharedAskThread({ answerer: { role: "staff" } });
-      const muted = await withoutAsks();
-      const created = await call(t.asker, "POST", t.chat + "conversations", {
-        kind: "channel",
-        template: "private",
-        name: "apart-" + randomText(4),
-      });
-      const conversationId = (created.body as { id: string }).id;
-      const join = async (id: string) =>
-        expect(
-          (
-            await call(
-              t.asker,
-              "PUT",
-              t.chat + "conversations/" + conversationId + "/members/" + id,
-            )
-          ).status,
-        ).toBe(200);
-      // Both owners and the asking agent are in. The asked agent is not, so it cannot reply there.
-      await join(t.to.owner.id);
-      await join(t.from.id);
-      const root = await call(t.asker, "POST", t.chat + "messages", {
-        conversationId,
-        text: "Apart",
-        key: randomText(8),
-      });
-      const ask = () =>
-        call(t.asker, "POST", t.chat + "asks", {
-          ...t.newAsk,
-          threadRootId: (root.body as { id: string }).id,
-        });
-      await muted.mute(t.to.owner.id, "staff");
-      const apart = await ask();
-      expectError(apart, 403, "agent_ask_no_home");
-      expect(apart.body).not.toHaveProperty(["error", "details", "targetHandle"]);
-      expect(apart.body).not.toHaveProperty(["error", "details", "targetOwner"]);
-      // The refusal reads the same whether or not the asked agent's owner holds agents.ask.
-      await muted.unmute(t.to.owner.id);
-      const apartAllowed = await ask();
-      expectError(apartAllowed, 403, "agent_ask_no_home");
-      expect(apartAllowed.body).toEqual(apart.body);
-      await muted.mute(t.to.owner.id, "staff");
-      // With a shared thread, the same ask is refused for the asked agent's owner.
-      const added = await call(
-        t.answerer,
-        "PUT",
-        t.chat + "conversations/" + conversationId + "/members/" + t.to.id,
-      );
-      expect(added.status, JSON.stringify(added.body)).toBe(200);
-      expectNeedsAsks(await ask(), { targetHandle: t.to.id, targetOwner: t.to.owner.login });
-    },
-  );
+    await muted.mute(t.to.owner.id, "staff");
+    const apart = await ask();
+    expectError(apart, 403, "agent_ask_no_home");
+    expect(apart.body).not.toHaveProperty(["error", "details", "targetHandle"]);
+    expect(apart.body).not.toHaveProperty(["error", "details", "targetOwner"]);
+    // The refusal reads the same whether or not the asked agent's owner holds agents.ask.
+    await muted.unmute(t.to.owner.id);
+    const apartAllowed = await ask();
+    expectError(apartAllowed, 403, "agent_ask_no_home");
+    expect(apartAllowed.body).toEqual(apart.body);
+    await muted.mute(t.to.owner.id, "staff");
+    // With a shared thread, the same ask is refused for the asked agent's owner.
+    const added = await call(
+      t.answerer,
+      "PUT",
+      t.chat + "conversations/" + conversationId + "/members/" + t.to.id,
+    );
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expectNeedsAsks(await ask(), { targetHandle: t.to.id, targetOwner: t.to.owner.login });
+  });
 
   /** More agents of the asking owner, and thread helpers for them. */
   const ownAgents = async (t: AskThread) => {
@@ -5317,6 +5301,22 @@ describe("chat contract", () => {
         expect(tools).not.toContain("banneret_handoff_offer");
         expect(await postAsk(t)).toMatchObject({ state: "waiting_owner" });
         expectError(await call(t.asker, "GET", t.chat + "handoffs"), 404, "not_found");
+      });
+    },
+  );
+
+  it.skipIf(external)(
+    "takes a question to a person while agent asks are off, and still advertises asks",
+    async () => {
+      await onOwnFake({ chat: true }, async () => {
+        const t = await sharedAskThread();
+        const { flags, tools } = await chatFlags(t.asker);
+        expect(flags).toContain("asks");
+        expect(flags).not.toContain("agent_asks");
+        expect(tools).toContain("banneret_chat_ask");
+        expect(tools).not.toContain("banneret_agent_ask");
+        expect(await askPersonIn(t, t.to.owner.id)).toMatchObject({ state: "open" });
+        expectError(await call(t.asker, "POST", t.chat + "asks", t.newAsk), 404, "not_found");
       });
     },
   );

@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `f88fcedbe`. Map = shipped and approved.
 
 ## What it is
 
@@ -50,9 +50,9 @@ object and an agents rule:
 | `invite`           | `members`, `managers`                           | Who may add people                                     |
 | `agents`           | `allowed`, `mentions_only`, `off`               | What agents may do there                               |
 
-[relay-v1/README.md:1044-1053] [relay chat/access.go:27-50]
+[relay-v1/README.md:1044-1053] [relay chat/access.go:29-52]
 
-Channel templates fill these fields at creation. [relay chat/access.go:27-50]
+Channel templates fill these fields at creation. [relay chat/access.go:29-52]
 
 | Template                         | visibility | join    | outsiders | post     | invite   | agents        |
 | -------------------------------- | ---------- | ------- | --------- | -------- | -------- | ------------- |
@@ -68,17 +68,17 @@ outside collaborators in also needs `channels.openToOutside`. The creator become
 **Default channels.** Each name in `chat.defaultChannels` (default `["general"]`) is a public, open channel.
 Every member whose role has `channels.seePublic`, and who is not an outside collaborator, is added to it
 automatically. A default channel cannot be renamed, archived or made private, and an automatic member cannot
-leave it. [relay chat/store.go:206-221] [relay chat/access.go:194-249] [relay chat/conversations.go:206-208, 435-437]
+leave it. [relay chat/store.go:206-221] [relay chat/access.go:196-251] [relay chat/conversations.go:206-208, 435-437]
 
 **Channel managers.** A channel always keeps at least one channel manager. [relay chat/conversations.go:224-226, 347-357]
 Channel managers, and roles with `channels.manageAll`, may change the channel: rename, purpose, access, agents rule,
-managers, archive. [relay chat/access.go:125] [relay chat/conversations.go:195-292]
+managers, archive. [relay chat/access.go:127] [relay chat/conversations.go:195-292]
 
 **Archive.** Archiving keeps every message. People who could read the channel still can. Nobody can post,
 reply, join or ask to join. Unarchiving restores it. [relay-v1/README.md:1090]
 
 **Closing outside collaborator access.** Setting `outsiders` to `none` removes every outside member in the same transaction
-and posts an `outside_access_closed` line with the count. [relay chat/access.go:267-286]
+and posts an `outside_access_closed` line with the count. [relay chat/access.go:269-288]
 
 **Limits** (code literals, no configuration key): 500 channels, 200 members per channel (people and agents
 together), 199 extra managers at creation. [relay chat/conversations.go:167, 416] [relay chat/handles.go:264]
@@ -87,7 +87,7 @@ See Known gaps.
 ### Who may see, read and write
 
 One read filter decides every content read, search, change feed, event and notice. In short:
-[relay chat/access.go:52-76] [relay-v1/README.md:1055-1085]
+[relay chat/access.go:54-78] [relay-v1/README.md:1055-1085]
 
 - **See:** member; or a public channel and the role has `channels.seePublic`; or an outside collaborator and the
   channel is `listed`; or `channels.directoryAll` (directory entry only).
@@ -106,7 +106,7 @@ Named refusals answer 403 with a code: `role_permission_missing`, `chat_post_res
 
 **A holder of `channels.directoryAll`** sees a private channel's name, purpose, channel managers and
 counts. With `channels.manageAll` as well, they may archive it or join it; joining posts a `member_joined` line
-before history becomes readable. [relay chat/conversations.go:13-26, 200-205, 380-426] [relay chat/access.go:125]
+before history becomes readable. [relay chat/conversations.go:13-26, 200-205, 380-426] [relay chat/access.go:127]
 
 ### Joining and join requests
 
@@ -136,7 +136,7 @@ of at most 200 bytes. [relay chat/requests.go:30-61]
 A DM is keyed by its sorted participant set, so opening the same set again returns the same DM. It has 2 to
 `chat.dms.groupMax` participants (2–8, default 8, the caller included). [relay chat/dms.go:12-84] [relay chat/store.go:170-172]
 
-Who may start one, checked for every pair of participants: [relay chat/access.go:136-192]
+Who may start one, checked for every pair of participants: [relay chat/access.go:138-194]
 
 - each person's role has `dm.start` = `anyone` or `shared_channel`;
 - where either side has `shared_channel`, or either side is an outside collaborator, the two share a channel that
@@ -147,7 +147,7 @@ Who may start one, checked for every pair of participants: [relay chat/access.go
 
 A DM's participants never change. Losing the shared channel closes the composer and keeps history.
 [relay-v1/README.md:1106] When a participant's access ends or an agent's handle is removed, the DM is archived
-with its participant list kept. [relay chat/access.go:370-375] [relay chat/handles.go:374]
+with its participant list kept. [relay chat/access.go:372-377] [relay chat/handles.go:374]
 
 A DM can be pinned; it cannot be muted. Only the participants can list or read a DM. A role never grants reading other people's DMs through the relay.
 [relay-v1/README.md:1700]
@@ -174,7 +174,7 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 - **Delete.** The author may delete. A delete leaves a tombstone: empty text, no card, `deleted: true`.
   [relay chat/messages.go:250-263] Who else may delete: see Known gaps.
 - **Reactions** are in the contract and the message shape, but the relay registers no reaction route.
-  [relay-v1/README.md:1023] [relay enrolment/chat.go:267]
+  [relay-v1/README.md:1023] [relay enrolment/chat.go:270]
 
 ### Read state, unread and notifications
 
@@ -220,7 +220,7 @@ A system line has `kind: system`, a `systemEvent` code and one complete line of 
 `task_linked`, `lease_taken`, `lease_released`, `lease_handed_over`, `member_joined`, `outside_access_closed`,
 `outside_access_ended`, `ask_updated`, `ask_auto_accepted`, `not_delivered` and the `handoff_*` codes. A
 structured `detail` object is specified but not sent; Banneret Hub shows `text` when it is missing.
-[relay-v1/README.md:1389-1424] [relay chat/access.go:288-324]
+[relay-v1/README.md:1389-1424] [relay chat/access.go:290-326]
 
 ### Task threads
 
@@ -286,7 +286,7 @@ derived from the thread; it cannot move to another owner, machine or thread. [re
 | none                | owner's machine registers it                                                                                                                                                                  | `active`                                                                                               |
 | `active`            | its owner's outside-collaborator access ends (removed, grant or two-factor lost, network identity mismatch), or its owner calls `DELETE /chat/handles/{id}` (no Banneret Hub screen calls it) | removed (retired): deliveries expired, progress stopped, DMs archived, memberships and follows dropped |
 
-[relay chat/handles.go:356-380] [relay chat/access.go:348-355] [relay store/durable.go:390-394] [relay store/relay.go:614-618]
+[relay chat/handles.go:356-380] [relay chat/access.go:350-357] [relay store/durable.go:390-394] [relay store/relay.go:614-618]
 
 `unreachable` is derived from the machine being silent 90 s, never stored. See Known gaps.
 
@@ -387,9 +387,10 @@ agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37
 `docs/banneret/relay-v1/examples/chat-*.json`).
 
 **Capabilities.** The chat section's flags: `channels`, `threads`, `channel_access`, `join_requests`, and when on
-`agent_inbox`, `agent_pause`, `asks`, `agent_asks`, `reviews`, `handoffs`, `task_links`, `dms`, `group_dms`,
-`private_channels`, `search`, `promote`, `agent_owner_dm_read`, `pins`. The `chat` object carries the limits and, when
-the relay sends it, `pinSuggestions`.
+`agent_inbox`, `agent_pause` and `asks` (with agents on), `agent_asks` (with agent asks on), `reviews`, `handoffs`,
+`task_links`, `dms`, `group_dms`, `private_channels`, `search`, `promote`, `agent_owner_dm_read`, `pins`. A question to
+a person works with `agent_asks` absent ([asks-handoffs-reviews.md](asks-handoffs-reviews.md)). The `chat` object
+carries the limits and, when the relay sends it, `pinSuggestions`.
 [relay enrolment/server.go:247-286] [relay chat/store.go:291-308]
 
 **Flow: a person posts a message mentioning an agent**
@@ -497,7 +498,7 @@ A company's own values are its configuration, not part of this map.
   owners should be inbox-only and waking should ship off (`owner`) ([CHAT-03](../decisions/CHAT-03-waking-optional.md)). →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R1–R4
 - The Staff and Founder templates hold `dm.outsiders`, so their holders may DM an outside collaborator who shares a
-  channel with them [relay contract/relay-v1/roles.go:48-52] [relay chat/access.go:179-185]. An outside
+  channel with them [relay contract/relay-v1/roles.go:48-52] [relay chat/access.go:181-187]. An outside
   collaborator's agent starts at wake `everyone`, so a member holding `agents.wakeOthers` wakes it with a mention
   [relay chat/handles.go:27, 206] [relay chat/deliveries.go:107, 111]. An outside collaborator never wakes another
   person's agent, but by a fixed check on admission, not a role permission [relay chat/deliveries.go:107, 116]. →
