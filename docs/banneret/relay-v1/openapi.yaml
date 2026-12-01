@@ -3716,6 +3716,68 @@ components:
                   - channels.openToOutside
                 - required:
                   - channels.directoryAll
+    PermissionChoice:
+      type: object
+      additionalProperties: false
+      required:
+      - value
+      - label
+      properties:
+        value:
+          type: string
+          minLength: 1
+        label:
+          type: string
+          minLength: 1
+    PermissionKey:
+      type: object
+      additionalProperties: false
+      description: One permission a role may hold, as an editor shows it.
+      required:
+      - id
+      - type
+      - label
+      - group
+      - outsideAllowed
+      properties:
+        id:
+          type: string
+          minLength: 1
+          description: The key in RolePermissions.
+        type:
+          type: string
+          enum:
+          - flag
+          - choice
+          - boards
+          description: >-
+            flag holds true. choice holds one of values. boards holds all or a list of board ids. An absent
+            key is off.
+        label:
+          type: string
+          minLength: 1
+        group:
+          type: string
+          minLength: 1
+        outsideAllowed:
+          type: boolean
+          description: Whether a role for outside collaborators may hold this key.
+        values:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/PermissionChoice'
+      if:
+        properties:
+          type:
+            const: choice
+      then:
+        required:
+        - values
+      else:
+        not:
+          required:
+          - values
     Roles:
       type: object
       additionalProperties: false
@@ -3726,6 +3788,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RoleDetail'
+        catalog:
+          type: array
+          minItems: 1
+          description: >-
+            Every key a role on this relay may hold. Array order is the order of the groups and of the keys in
+            each group.
+          items:
+            $ref: '#/components/schemas/PermissionKey'
     RoleAssignment:
       type: object
       additionalProperties: false

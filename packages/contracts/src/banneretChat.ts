@@ -793,6 +793,23 @@ export const RoleDetail = Schema.Struct({
   template: Schema.optionalKey(RoleId),
 });
 export type RoleDetail = typeof RoleDetail.Type;
+/** One permission a role may hold, as the relay's catalog describes it. */
+export const PermissionKey = Schema.Struct({
+  id: Schema.NonEmptyString,
+  // Open on purpose: a type this Hub does not know gets no control and keeps its stored value.
+  type: Schema.String,
+  label: Schema.NonEmptyString,
+  group: Schema.NonEmptyString,
+  outsideAllowed: Schema.Boolean,
+  values: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ value: Schema.NonEmptyString, label: Schema.NonEmptyString })),
+  ),
+});
+export type PermissionKey = typeof PermissionKey.Type;
+export const RolesResponse = Schema.Struct({
+  items: Schema.Array(RoleDetail),
+  catalog: Schema.optionalKey(Schema.Array(PermissionKey)),
+});
 export const RoleAction = Schema.Union([
   Schema.Struct({ op: Schema.Literal("list") }),
   Schema.Struct({ op: Schema.Literals(["reset", "delete"]), id: RoleId }),

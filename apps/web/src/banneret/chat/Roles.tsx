@@ -1,50 +1,31 @@
 import { countLabel } from "../countLabel";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
-import { AuthEnvironmentMaintainScope, RoleDetail, type ChannelAction } from "@t3tools/contracts";
+import {
+  AuthEnvironmentMaintainScope,
+  RolesResponse,
+  type ChannelAction,
+  type PermissionKey,
+  type RoleDetail,
+} from "@t3tools/contracts";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnrolmentViews } from "../enrolmentStore";
-import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "../workspacesStore";
+import { effectiveWorkspaceId } from "../workspaces.logic";
+import {
+  openWorkspaceDialog,
+  setActiveWorkspace,
+  useWorkspaces,
+  useWorkspacesStore,
+} from "../workspacesStore";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnterpriseFeed, type EnterpriseFeed } from "../useEnterpriseFeed";
 import { chatRpc, useChatRead } from "./client";
+import { fallbackPermissionCatalog } from "./fallbackPermissionCatalog";
+import { PermissionControls, permissionValues } from "./PermissionControls";
 
-const decode = Schema.decodeUnknownSync(Schema.Struct({ items: Schema.Array(RoleDetail) }));
-const groups = {
-  Channels: {
-    "channels.seePublic": "Find public channels",
-    "channels.createPublic": "Create public channels",
-    "channels.createPrivate": "Create private channels",
-    "channels.invite": "Add people",
-    "channels.manageAll": "Manage every channel",
-    "channels.openToOutside": "Open channels to outsiders",
-    "channels.directoryAll": "See private channel listings",
-  },
-  "Direct messages": {
-    "dm.group": "Start group messages",
-    "dm.outsiders": "Message outside collaborators",
-  },
-  Agents: {
-    "agents.mention": "Mention other agents",
-    "agents.dm": "Message other agents",
-    "agents.wakeOthers": "Wake other agents",
-  },
-  "Hub pages": {
-    "hub.team": "Team",
-    "hub.health": "Health",
-    "hub.pool": "Pool",
-    "hub.machinesAll": "Colleagues' machines",
-  },
-  Relay: { "relay.admin": "Administer relay" },
-};
-const internal = new Set([
-  "channels.manageAll",
-  "channels.openToOutside",
-  "channels.directoryAll",
-  "relay.admin",
-]);
+const decode = Schema.decodeUnknownSync(RolesResponse);
 /** The relay contract's `RoleId` rule, said in words under the field. */
 const ROLE_ID_RULE =
   "Use lowercase letters, numbers and underscores (_). Start with a letter. 32 characters at most. No hyphens or spaces.";
@@ -63,22 +44,74 @@ export function WorkspaceRoles() {
     enterprise?.environmentId ?? null,
     AuthEnvironmentMaintainScope,
   );
-  if (!enterprise) return <JoinForRoles />;
-  if (
-    !maintain ||
-    !enterprise.enrolment.me?.permissions.includes("relay.admin") ||
-    !enterprise.feed.sections.includes("roles")
-  )
-    return null;
-  return <Roles key={enterprise.workspace.id} enterprise={enterprise} />;
+  // The company whose role list is open. It outlives a workspace switch, so the switch opens the list.
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  if (!enterprise) return <RolesElsewhere open={setOpenFor} />;
+  if (!enterprise.enrolment.me?.permissions.includes("relay.admin")) return <AdminsOnly />;
+  if (!maintain || !enterprise.feed.sections.includes("roles")) return null;
+  const { id } = enterprise.workspace;
+  return (
+    <section className="px-4 py-3">
+      {openFor === id ? (
+        <RoleList key={id} enterprise={enterprise} close={() => setOpenFor(null)} />
+      ) : (
+        <Button variant="outline" onClick={() => setOpenFor(id)}>
+          Roles
+        </Button>
+      )}
+    </section>
+  );
 }
-function JoinForRoles() {
+function AdminsOnly() {
+  return <p className="px-4 py-3 text-sm text-muted-foreground">Company admins manage roles.</p>;
+}
+/** What the section says while the active workspace has no roles to show. */
+function RolesElsewhere({ open }: { open: (workspaceId: string) => void }) {
   const environmentId = usePrimaryEnvironmentId();
+  const maintain = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const views = useEnrolmentViews(environmentId);
-  const companies = useWorkspaces().filter((workspace) => workspace.relay);
-  const activeId = useWorkspacesStore((state) => state.activeId);
+  const workspaces = useWorkspaces();
+  const companies = workspaces.filter((workspace) => workspace.relay);
+  const activeId = effectiveWorkspaceId(
+    useWorkspacesStore((state) => state.activeId),
+    workspaces,
+  );
   const active = companies.find((workspace) => workspace.id === activeId);
-  if (!active && views.some((view) => view.state === "configured")) return null;
+  if (!active && views.some((view) => view.state === "configured")) {
+    const joined = companies.flatMap((workspace) => {
+      const view = views.find(
+        (v) =>
+          v.state === "configured" &&
+          v.workspaceId === workspace.id &&
+          v.relayOrigin === workspace.relay?.origin,
+      );
+      return view ? [{ workspace, me: view.me }] : [];
+    });
+    const managed = joined.filter(({ me }) => me?.permissions.includes("relay.admin"));
+    if (!managed.length) return joined.length ? <AdminsOnly /> : null;
+    if (!maintain) return null;
+    return (
+      <ul className="grid gap-2 px-4 py-3 text-sm">
+        {managed.map(({ workspace }) => (
+          <li key={workspace.id} className="flex items-center gap-3">
+            <span className="min-w-0 max-w-prose wrap-anywhere">
+              Switch to {workspace.name} to manage roles
+            </span>
+            <Button
+              variant="outline"
+              aria-label={"Switch to " + workspace.name}
+              onClick={() => {
+                open(workspace.id);
+                setActiveWorkspace(workspace.id);
+              }}
+            >
+              Switch
+            </Button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
   const company = active ?? (companies.length === 1 ? companies[0] : undefined);
   return (
     <section className="flex items-center gap-3 px-4 py-3 text-sm">
@@ -99,30 +132,18 @@ function JoinForRoles() {
     </section>
   );
 }
-function Roles({ enterprise }: { enterprise: EnterpriseFeed }) {
-  const [opened, setOpened] = useState(false);
-  return (
-    <section className="px-4 py-3">
-      {opened ? (
-        <RoleList enterprise={enterprise} close={() => setOpened(false)} />
-      ) : (
-        <Button variant="outline" onClick={() => setOpened(true)}>
-          Roles
-        </Button>
-      )}
-    </section>
-  );
-}
 function RoleList({ enterprise, close }: { enterprise: EnterpriseFeed; close: () => void }) {
   const [rev, refresh] = useState(0);
-  const roles = useChatRead(
+  const list = useChatRead(
     async () =>
-      decode(await chatRpc.run(enterprise.target, { kind: "roles", action: { op: "list" } })).items,
+      decode(await chatRpc.run(enterprise.target, { kind: "roles", action: { op: "list" } })),
     rev + ":" + (enterprise.feed.chatRevision ?? 0),
   );
+  const roles = list.value?.items;
+  const catalog = list.value?.catalog ?? fallbackPermissionCatalog;
   const [selection, select] = useState<string | null>(null),
     [draft, newDraft] = useState<RoleDetail | null>(null);
-  const role = draft ?? roles.value?.find((r) => r.id === selection) ?? roles.value?.[0];
+  const role = draft ?? roles?.find((r) => r.id === selection) ?? roles?.[0];
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   async function run(action: Operation) {
@@ -143,7 +164,7 @@ function RoleList({ enterprise, close }: { enterprise: EnterpriseFeed; close: ()
       <header className="flex flex-wrap items-center gap-3">
         <h2 className="mr-auto text-xl font-semibold tracking-tight">Roles</h2>
         <Button
-          disabled={busy || !roles.value}
+          disabled={busy || !roles}
           onClick={() => {
             newDraft({ ...blank });
             setError("");
@@ -157,7 +178,7 @@ function RoleList({ enterprise, close }: { enterprise: EnterpriseFeed; close: ()
       </header>
       <div className="grid gap-4 md:grid-cols-[12rem_1fr]">
         <nav aria-label="Roles" className="grid content-start gap-1">
-          {roles.value?.map((r) => (
+          {roles?.map((r) => (
             <Button
               key={r.id}
               disabled={busy}
@@ -176,8 +197,9 @@ function RoleList({ enterprise, close }: { enterprise: EnterpriseFeed; close: ()
           <RoleEditor
             key={JSON.stringify([role, rev])}
             role={role}
+            catalog={catalog}
             creating={!!draft}
-            roles={roles.value ?? []}
+            roles={roles ?? []}
             enterprise={enterprise}
             busy={busy}
             run={run}
@@ -188,12 +210,13 @@ function RoleList({ enterprise, close }: { enterprise: EnterpriseFeed; close: ()
           />
         )}
       </div>
-      {(roles.error || error) && <p role="alert">{error || roles.error}</p>}
+      {(list.error || error) && <p role="alert">{error || list.error}</p>}
     </div>
   );
 }
 function RoleEditor({
   role,
+  catalog,
   creating,
   roles,
   enterprise,
@@ -202,6 +225,7 @@ function RoleEditor({
   duplicate,
 }: {
   role: RoleDetail;
+  catalog: readonly PermissionKey[];
   creating: boolean;
   roles: readonly RoleDetail[];
   enterprise: EnterpriseFeed;
@@ -213,11 +237,8 @@ function RoleEditor({
     [id, setId] = useState(role.id),
     [outside, setOutside] = useState(role.forOutside);
   const [permissions, setPermissions] = useState(role.permissions);
-  const [boards, setBoards] = useState(
-    Array.isArray(role.permissions["scope.boards"])
-      ? role.permissions["scope.boards"].join(", ")
-      : (role.permissions["scope.boards"] ?? ""),
-  );
+  // Board lists as typed; a key not typed in keeps its stored value.
+  const [boardText, setBoardText] = useState<Readonly<Record<string, string>>>({});
   const [person, setPerson] = useState("");
   const people = enterprise.feed.team?.value?.people ?? [];
   function set(key: string, value: true | string | undefined) {
@@ -234,21 +255,14 @@ function RoleEditor({
         className="grid gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          const values = { ...permissions };
-          const scope = String(boards).trim();
-          if (scope)
-            values["scope.boards"] =
-              scope === "all"
-                ? scope
-                : scope
-                    .split(",")
-                    .map((v) => v.trim())
-                    .filter(Boolean);
-          else delete values["scope.boards"];
           void run({
             op: "save",
             id,
-            role: { name: name.trim(), forOutside: outside, permissions: values },
+            role: {
+              name: name.trim(),
+              forOutside: outside,
+              permissions: permissionValues(permissions, boardText),
+            },
           });
         }}
       >
@@ -280,72 +294,26 @@ function RoleEditor({
             checked={outside}
             onChange={(e) => {
               setOutside(e.target.checked);
-              if (e.target.checked)
-                setPermissions(
-                  Object.fromEntries(
-                    Object.entries(permissions).filter(([key]) => !internal.has(key)),
-                  ),
-                );
+              if (!e.target.checked) return;
+              const refused = new Set(
+                catalog.filter((key) => !key.outsideAllowed).map((key) => key.id),
+              );
+              const allowed = <T,>(record: Readonly<Record<string, T>>) =>
+                Object.fromEntries(Object.entries(record).filter(([key]) => !refused.has(key)));
+              setPermissions(allowed(permissions));
+              setBoardText(allowed(boardText));
             }}
           />{" "}
           For outside collaborators
         </label>
-        {/* Columns follow the card's own width; a fieldset needs min-w-0 to shrink with it. */}
-        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] [&>fieldset]:min-w-0">
-          {Object.entries(groups).map(([group, entries]) => (
-            <fieldset key={group}>
-              <legend className="font-semibold">{group}</legend>
-              {Object.entries(entries).map(([key, label]) => (
-                <label className="block" key={key}>
-                  <input
-                    type="checkbox"
-                    disabled={outside && internal.has(key)}
-                    checked={permissions[key] === true}
-                    onChange={(e) => set(key, e.target.checked ? true : undefined)}
-                  />{" "}
-                  {label}
-                </label>
-              ))}
-              {group === "Direct messages" && (
-                <label>
-                  Start messages with{" "}
-                  <select
-                    className="max-w-full"
-                    value={String(permissions["dm.start"] ?? "")}
-                    onChange={(e) => set("dm.start", e.target.value || undefined)}
-                  >
-                    <option value="">Off</option>
-                    <option value="anyone">Anyone</option>
-                    <option value="shared_channel">People in shared channels</option>
-                    <option value="nobody">Nobody</option>
-                  </select>
-                </label>
-              )}
-            </fieldset>
-          ))}
-          <fieldset>
-            <legend className="font-semibold">Work and people</legend>
-            <label>
-              Board access
-              <Input
-                placeholder="all or comma-separated board IDs"
-                value={String(boards)}
-                onChange={(e) => setBoards(e.target.value)}
-              />
-            </label>
-            <label>
-              People{" "}
-              <select
-                value={String(permissions["scope.people"] ?? "")}
-                onChange={(e) => set("scope.people", e.target.value || undefined)}
-              >
-                <option value="">Off</option>
-                <option value="all">All</option>
-                <option value="shared_channels">Shared channels</option>
-              </select>
-            </label>
-          </fieldset>
-        </div>
+        <PermissionControls
+          catalog={catalog}
+          outside={outside}
+          permissions={permissions}
+          boardText={boardText}
+          set={set}
+          setBoards={(key, text) => setBoardText((current) => ({ ...current, [key]: text }))}
+        />
         {role.memberCount > 0 && (
           <p>
             Changes apply to{" "}

@@ -967,13 +967,26 @@ Admission is either `member` (org membership) or `outside` (an approved named gr
 | directoryAll | yes | no | no | no |
 | dm.start | anyone | anyone | anyone | shared_channel |
 | dm.group / dm.outsiders | yes / yes | yes / yes | yes / no | no / no |
-| agents.mention / dm / wakeOthers | yes / yes / yes | yes / yes / yes | yes / yes / yes | yes / no / no |
+| agents.mention / dm / ask / wakeOthers | yes / yes / yes / yes | yes / yes / yes / yes | yes / yes / yes / yes | yes / no / no / no |
 | scope.boards / scope.people | all / all | all / all | all / all | all / shared_channels |
 | hub.team / health / pool / machinesAll | yes | yes / yes / yes / no | yes / no / no / no | no |
 | relay.admin | yes | no | no | no |
 | For outside collaborators | no | no | no | yes |
 
 Channel permissions have the `channels.` prefix. The Hub reads enabled names from `me.permissions`. A valued permission includes its value after a colon, for example `dm.start:shared_channel` or one `scope.boards:<id>` per allowed board. Ignore unfamiliar permissions.
+
+**Permission catalog.** GET /roles may also return `catalog`, so that a Hub can show a control for every key the relay accepts without a new Hub release. It holds one entry for every key a role on this relay may hold, and no other. An absent permission is off, whatever the type.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The key in `permissions`. |
+| `type` | `flag`, `choice` or `boards` | `flag` holds `true`. `choice` holds one `values[].value`. `boards` holds `all` or a list of board ids. |
+| `label` | string | Plain words, shown as they are. |
+| `group` | string | The heading the key is shown under, shown as it is. |
+| `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys `RoleWrite` refuses on such a role. |
+| `values` | array of `{value, label}` | `choice` only, and required there: the allowed values, each with a plain label. |
+
+Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. The field is optional: while a relay sends none, Banneret Hub uses a built-in list.
 
 Only a holder of `relay.admin` receives the roles section and can use these calls. GET /roles returns role details and live member counts. PUT /roles/{id} creates or replaces a role using name, forOutside and permissions. DELETE removes an unused custom role. POST /roles/{id}/reset restores its built-in definition. PUT /staff/{personId}/role takes {roleId}. Each successful write sends `roles.changed` to enrolled clients to refetch capabilities.
 

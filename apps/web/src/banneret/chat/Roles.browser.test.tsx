@@ -1,9 +1,25 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ChannelAction, type PermissionKey } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { WorkspaceRoles } from "./Roles";
+import { WorkspacePageContainer } from "../../components/WorkspacePageContainer";
+import appCss from "../../index.css?inline";
+import { useEnrolmentStore } from "../enrolmentStore";
+import "../nativeSelect.css";
+import { keepBrowserStorage } from "../test/browserStorage";
+import {
+  expectClickable,
+  expectNoOverlap,
+  expectNoPageScroll,
+  expectReadableLines,
+  expectUnclipped,
+  forEachViewport,
+  numbered,
+} from "../test/viewports";
+import { useWorkspacesStore } from "../workspacesStore";
 import { chatRpc } from "./client";
+import { fallbackPermissionCatalog } from "./fallbackPermissionCatalog";
+import { WorkspaceRoles } from "./Roles";
 
 const { useEnterpriseFeed } = vi.hoisted(() => ({ useEnterpriseFeed: vi.fn() }));
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -16,6 +32,10 @@ vi.mock("../../state/session", async (load) => ({
   useEnvironmentScope: () => true,
 }));
 vi.mock("../useEnterpriseFeed", () => ({ useEnterpriseFeed }));
+vi.mock("../../state/environments", async (load) => ({
+  ...(await load<typeof import("../../state/environments")>()),
+  usePrimaryEnvironmentId: () => "desk",
+}));
 it("creates an outside role, assigns it, handles role_in_use, then deletes after reassignment", async () => {
   const { people } = await commands.companyChat("roles:start");
   await using cleanup = new AsyncDisposableStack();
@@ -32,6 +52,12 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
     feed: { sections: ["roles"], team: { value: { people } } },
   };
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterprise);
+  const listed = (await commands.companyChat("roles:call", {
+    kind: "roles",
+    action: { op: "list" },
+  })) as { value: { catalog: unknown } };
+  // The built-in list stands in for the relay's catalog, so the two must not drift.
+  expect(listed.value.catalog).toEqual(fallbackPermissionCatalog);
   await using screen = await render(<WorkspaceRoles />);
   const button = (name: string | RegExp) => screen.getByRole("button", { name });
   await button("Roles").click();
@@ -47,8 +73,10 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
   await screen.getByLabelText("Role name").fill("Reviewer");
   await screen.getByLabelText("For outside collaborators").click();
   await expect.element(screen.getByLabelText("Administer relay")).toBeDisabled();
+  await screen.getByLabelText("Ask other agents").click();
   await button("Save role").click();
   await button("Reviewer (0)").click();
+  await expect.element(screen.getByLabelText("Ask other agents")).toBeChecked();
   const member = people.find((p) => p.login === "leo")!;
   await screen.getByLabelText("Assign to person").fill(member.id);
   await button("Assign role").click();
@@ -72,4 +100,332 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
   await button("Reviewer (0)").click();
   await button("Delete role").click();
   await expect.element(button("Reviewer (0)")).not.toBeInTheDocument();
+});
+
+const role = (permissions: Record<string, true | string | string[]> = {}) => ({
+  id: "helper",
+  name: "Helper",
+  forOutside: false,
+  permissions,
+  memberCount: 0,
+});
+
+/** A relay that lists one role, with the given catalog or none, and records what is saved. */
+function mockedRelay(catalog?: readonly PermissionKey[], permissions?: Parameters<typeof role>[0]) {
+  const saved: Extract<ChannelAction, { kind: "roles" }>["action"][] = [];
+  const spy = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind !== "roles") return {};
+    if (action.action.op !== "list") saved.push(action.action);
+    return { items: [role(permissions)], ...(catalog && { catalog }) };
+  });
+  return { saved, [Symbol.dispose]: () => spy.mockRestore() };
+}
+
+const enterpriseFor = (workspaceId: string, permissions = ["relay.admin"]) => ({
+  target: { environmentId: EnvironmentId.make("desk"), relayOrigin: "https://chat.test" },
+  workspace: { id: workspaceId },
+  enrolment: { me: { permissions } },
+  feed: { sections: ["roles"], team: { value: { people: [] } } },
+});
+
+async function openEditor(screen: Awaited<ReturnType<typeof render>>) {
+  await screen.getByRole("button", { name: "Roles", exact: true }).click();
+  await expect.element(screen.getByLabelText("Role name")).toHaveValue("Helper");
+}
+
+/** The permission controls by the words next to them, and whether each is disabled. */
+const permissionControls = (container: Element) =>
+  [...container.querySelectorAll("fieldset fieldset label")].map((label) => {
+    const control = label.querySelector("input, select")!;
+    const words = [...label.childNodes]
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent)
+      .join("")
+      .trim();
+    return { words, disabled: control.matches(":disabled") };
+  });
+
+const groupNames = (container: Element) =>
+  [...container.querySelectorAll("fieldset fieldset legend")].map((node) => node.textContent);
+
+it("builds its controls from the relay's catalog, including keys this Hub never listed", async () => {
+  const catalog: PermissionKey[] = [
+    {
+      id: "tasks.archive",
+      type: "flag",
+      label: "Archive tasks",
+      group: "Tasks",
+      outsideAllowed: false,
+    },
+    {
+      id: "tasks.scope",
+      type: "choice",
+      label: "Task access",
+      group: "Tasks",
+      outsideAllowed: true,
+      values: [{ value: "own_tasks", label: "Own tasks" }],
+    },
+    {
+      id: "tasks.boards",
+      type: "boards",
+      label: "Task boards",
+      group: "Tasks",
+      outsideAllowed: true,
+    },
+    {
+      id: "tasks.later",
+      type: "number",
+      label: "Task limit",
+      group: "Limits",
+      outsideAllowed: true,
+    },
+  ];
+  using relay = mockedRelay(catalog, {
+    "tasks.later": "5",
+    "unlisted.key": true,
+    "tasks.boards": [],
+  });
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  expect(permissionControls(screen.container).map((control) => control.words)).toEqual([
+    "Archive tasks",
+    "Task access",
+    "Task boards",
+  ]);
+  // A type this Hub does not know gets no control, and its group no empty heading.
+  expect(groupNames(screen.container)).toEqual(["Tasks"]);
+  await screen.getByLabelText("Archive tasks").click();
+  await screen.getByRole("combobox", { name: /^Task access/ }).selectOptions("Own tasks");
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toMatchObject({
+    op: "save",
+    role: {
+      permissions: {
+        "tasks.archive": true,
+        "tasks.scope": "own_tasks",
+        // Untouched, hidden and unlisted keys go back as they were stored.
+        "tasks.boards": [],
+        "tasks.later": "5",
+        "unlisted.key": true,
+      },
+    },
+  });
+  await screen.getByRole("textbox", { name: "Task boards" }).fill(" platform, relay ,");
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(2);
+  expect(relay.saved[1]).toMatchObject({
+    role: { permissions: { "tasks.boards": ["platform", "relay"] } },
+  });
+});
+
+it("offers Ask other agents under Agents when the relay sends no catalog, and saves it", async () => {
+  using relay = mockedRelay();
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  expect(groupNames(screen.container)).toEqual([
+    "Channels",
+    "Direct messages",
+    "Agents",
+    "Hub pages",
+    "Relay",
+    "Work and people",
+  ]);
+  const ask = screen.getByRole("group", { name: "Agents" }).getByLabelText("Ask other agents");
+  await ask.click();
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toMatchObject({ role: { permissions: { "agents.ask": true } } });
+});
+
+it("disables and clears exactly the keys an outside role cannot hold", async () => {
+  using relay = mockedRelay(undefined, {
+    "relay.admin": true,
+    "channels.manageAll": true,
+    "agents.ask": true,
+  });
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  const disabled = () =>
+    permissionControls(screen.container).flatMap((c) => (c.disabled ? [c.words] : []));
+  expect(disabled()).toEqual([]);
+  await screen.getByLabelText("For outside collaborators").click();
+  await expect.element(screen.getByLabelText("Administer relay")).toBeDisabled();
+  expect(disabled()).toEqual([
+    "Manage every channel",
+    "Open channels to outsiders",
+    "See private channel listings",
+    "Administer relay",
+  ]);
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toMatchObject({
+    role: { forOutside: true, permissions: { "agents.ask": true } },
+  });
+  expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "relay.admin"]);
+  expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "channels.manageAll"]);
+});
+
+const company = (id: string, name: string) => ({
+  id,
+  name,
+  kind: "enterprise" as const,
+  relay: { origin: `https://${id}.test`, displayName: name },
+  projectKeys: [],
+  updatedAt: "2026-11-28T00:00:00Z",
+});
+
+/** This machine, in Personal, joined to each company with the permissions given for it. */
+function joinedFromPersonal(
+  joined: ReadonlyArray<readonly [ReturnType<typeof company>, readonly string[]]>,
+) {
+  const stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const workspaces = useWorkspacesStore.getState();
+  const enrolments = useEnrolmentStore.getState();
+  stack.defer(() => {
+    useWorkspacesStore.setState(workspaces, true);
+    useEnrolmentStore.setState(enrolments, true);
+  });
+  useWorkspacesStore.setState({ local: joined.map(([w]) => w), byEnvironment: {}, activeId: null });
+  useEnrolmentStore.setState({
+    views: {
+      [EnvironmentId.make("desk")]: joined.map(([workspace, permissions]) => ({
+        state: "configured" as const,
+        workspaceId: workspace.id,
+        relayOrigin: workspace.relay.origin,
+        label: "Desk",
+        me: {
+          id: "p_me",
+          login: "ada",
+          permissions: [...permissions],
+          role: { id: "helper", name: "Helper" },
+          admission: "member" as const,
+        },
+      })),
+    },
+  });
+  vi.mocked(useEnterpriseFeed).mockImplementation(function useActiveCompany() {
+    const activeId = useWorkspacesStore((state) => state.activeId);
+    const active = joined.find(([workspace]) => workspace.id === activeId);
+    return active ? enterpriseFor(active[0].id, [...active[1]]) : null;
+  });
+  stack.defer(() => void vi.mocked(useEnterpriseFeed).mockReset());
+  return stack;
+}
+
+it("switches from Personal to the company an admin manages, with its Roles screen open", async () => {
+  using _relay = mockedRelay();
+  using _joined = joinedFromPersonal([
+    [company("alpha", "Company A"), ["relay.admin"]],
+    [company("beta", "Company B"), []],
+  ]);
+  await using screen = await render(<WorkspaceRoles />);
+  await expect.element(screen.getByText("Switch to Company A to manage roles")).toBeVisible();
+  await expect.element(screen.getByText(/Company B/)).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Switch to Company A" }).click();
+  expect(useWorkspacesStore.getState().activeId).toBe("alpha");
+  await expect.element(screen.getByRole("heading", { name: "Roles" })).toBeVisible();
+  await expect.element(screen.getByLabelText("Role name")).toHaveValue("Helper");
+});
+
+it("says who manages roles instead of leaving the settings search target empty", async () => {
+  using _joined = joinedFromPersonal([[company("beta", "Company B"), []]]);
+  await using screen = await render(<WorkspaceRoles />);
+  await expect.element(screen.getByText("Company admins manage roles.")).toBeVisible();
+  await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+  useWorkspacesStore.setState({ activeId: "beta" });
+  await expect.element(screen.getByText("Company admins manage roles.")).toBeVisible();
+});
+
+// Layout tests stay last in this file.
+
+/** The app sidebar's default width. */
+const SIDEBAR = 256;
+
+function styles(): Disposable {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  document.documentElement.classList.add("dark");
+  document.body.style.background = "var(--background)";
+  document.body.style.color = "var(--foreground)";
+  return {
+    [Symbol.dispose]() {
+      style.remove();
+      document.documentElement.classList.remove("dark");
+      document.body.removeAttribute("style");
+    },
+  };
+}
+
+/** The settings page's own scroller and readable container. */
+const settingsPage = () => (
+  <div
+    data-settings-scroller
+    className="flex flex-col overflow-y-auto"
+    style={{ height: "100vh", marginLeft: SIDEBAR }}
+  >
+    <WorkspacePageContainer width="readable">
+      <WorkspaceRoles />
+    </WorkspacePageContainer>
+  </div>
+);
+
+forEachViewport("the roles editor shows an outside role", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  stack.use(styles());
+  stack.use(mockedRelay(undefined, { "agents.mention": true, "dm.start": "shared_channel" }));
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(settingsPage());
+  await openEditor(screen);
+  await screen.getByLabelText("For outside collaborators").click();
+  await expect.element(screen.getByLabelText("Administer relay")).toBeDisabled();
+  const labels = [...screen.container.querySelectorAll("fieldset fieldset label")];
+  expect(labels).toHaveLength(fallbackPermissionCatalog.length);
+  expectNoOverlap(numbered("permission", labels));
+  for (const [index, label] of labels.entries()) {
+    label.scrollIntoView({ block: "nearest" });
+    expectUnclipped(label, "permission " + index);
+  }
+  expectNoPageScroll();
+  screen.getByRole("group", { name: "Direct messages" }).element().scrollIntoView();
+  await at.screenshot();
+});
+
+forEachViewport("Personal points an admin to the company's roles", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(styles());
+  stack.use(
+    joinedFromPersonal([
+      [company("alpha", "Company A"), ["relay.admin"]],
+      // The longest likely name, with nowhere to break.
+      [company("beta", "W".repeat(60)), ["relay.admin"]],
+    ]),
+  );
+  await using screen = await render(settingsPage());
+  await expect.element(screen.getByText("Switch to Company A to manage roles")).toBeVisible();
+  const buttons = [...screen.container.querySelectorAll("button")];
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) expectClickable(button, "switch");
+  expectNoOverlap(numbered("switch row", screen.container.querySelectorAll("li > *")));
+  expectReadableLines(screen.container.querySelector("ul")!, "switch hint");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("roles says in one line who manages them", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(styles());
+  stack.use(joinedFromPersonal([[company("beta", "Company B"), []]]));
+  await using screen = await render(settingsPage());
+  const line = screen.getByText("Company admins manage roles.");
+  await expect.element(line).toBeVisible();
+  expectUnclipped(line.element(), "admins only");
+  expectNoPageScroll();
+  await at.screenshot();
 });

@@ -124,6 +124,16 @@ describe("relay v1 contract", () => {
     expect(spec.check(invalidExampleSchema(file), readExample(`invalid/${file}`))).not.toBeNull();
   });
 
+  it("has a catalog entry in the roles example for every role permission", () => {
+    const { schemas } = readOpenApi().components as {
+      schemas: { RolePermissions: { properties: Record<string, unknown> } };
+    };
+    const { catalog } = readExample("roles.json") as { catalog: { id: string }[] };
+    expect(catalog.map((key) => key.id).toSorted()).toEqual(
+      Object.keys(schemas.RolePermissions.properties).toSorted(),
+    );
+  });
+
   it("orders every stuck item's rules by the relay priority, without repeats", () => {
     const priority = [
       "dev_red",
