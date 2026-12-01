@@ -176,8 +176,11 @@ function HandoffCard({
       setProblem(null);
       refresh();
     } catch (e) {
-      setProblem(handoffProblem(e));
-      if ((e as { code?: unknown }).code === "no_model") showNoModelToast(device.environmentId);
+      // The toast says there is no model and links to the setting; the card keeps its status.
+      if ((e as { code?: unknown }).code === "no_model") {
+        setProblem(null);
+        showNoModelToast(device.environmentId);
+      } else setProblem(handoffProblem(e));
     }
     setBusy(false);
   }

@@ -60,34 +60,6 @@ function app(home: ReactNode = null) {
 // Toasts outlive the view: the manager is shared by the whole page.
 const closeToasts = (): Disposable => ({ [Symbol.dispose]: () => toastManager.close() });
 
-forEachViewport("no model for a new orchestrator", async (at) => {
-  using _storage = keepBrowserStorage();
-  using _toasts = closeToasts();
-  const { router, view } = app();
-  await using _screen = await render(view);
-  failWith(
-    new TaskLeaseError({ reason: "no_model", detail: "No model is available on this machine." }),
-  );
-
-  await selectOrchestrator(target, { action: "ensure", relayOrigin: target.relayOrigin });
-
-  const title = page.getByText("No model is available on this machine.");
-  const choose = page.getByRole("button", { name: "Choose a model" });
-  await expect.element(title).toBeVisible();
-  await expect.element(choose).toBeVisible();
-  expect(document.body.textContent).not.toContain("TaskLeaseError");
-  expect(document.body.textContent).not.toContain("Could not select the orchestrator");
-  await vi.waitFor(() => expectClickable(choose.element(), "Choose a model"));
-  expectNoPageScroll();
-  await at.screenshot();
-
-  await choose.click();
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/threads"));
-  expect(router.state.location.hash).toBe("default-model");
-  expect(router.state.location.search).toMatchObject({ machine: "build-server" });
-  await expect.element(title).not.toBeInTheDocument();
-});
-
 it("shows another failure's message without its class name", async () => {
   using _storage = keepBrowserStorage();
   using _toasts = closeToasts();
@@ -183,4 +155,37 @@ it("offers the same button when Take now on a hand-off card finds no model", asy
   await page.getByRole("button", { name: "Take now" }).click();
 
   await expect.element(page.getByRole("button", { name: "Choose a model" })).toBeVisible();
+  // The toast says it once; the card keeps only its status.
+  const card = page.getByRole("article");
+  await expect.element(card.getByText("Accepted. Waiting for ana to take the task.")).toBeVisible();
+  await expect.element(card.getByRole("button", { name: "Take now" })).toBeEnabled();
+  expect(card.element().textContent).not.toContain("No model is available");
+});
+
+forEachViewport("no model for a new orchestrator", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _toasts = closeToasts();
+  const { router, view } = app();
+  await using _screen = await render(view);
+  failWith(
+    new TaskLeaseError({ reason: "no_model", detail: "No model is available on this machine." }),
+  );
+
+  await selectOrchestrator(target, { action: "ensure", relayOrigin: target.relayOrigin });
+
+  const title = page.getByText("No model is available on this machine.");
+  const choose = page.getByRole("button", { name: "Choose a model" });
+  await expect.element(title).toBeVisible();
+  await expect.element(choose).toBeVisible();
+  expect(document.body.textContent).not.toContain("TaskLeaseError");
+  expect(document.body.textContent).not.toContain("Could not select the orchestrator");
+  await vi.waitFor(() => expectClickable(choose.element(), "Choose a model"));
+  expectNoPageScroll();
+  await at.screenshot();
+
+  await choose.click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/threads"));
+  expect(router.state.location.hash).toBe("default-model");
+  expect(router.state.location.search).toMatchObject({ machine: "build-server" });
+  await expect.element(title).not.toBeInTheDocument();
 });

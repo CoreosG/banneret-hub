@@ -60,6 +60,7 @@ it.effect(
     const created = ThreadId.make("created");
     const modelSelection = liveThreadShell(first).modelSelection;
     let savedDefault: ModelSelection | null = modelSelection;
+    let providers = [provider(modelSelection.instanceId, [modelSelection.model])];
     const { relayOrigin } = ref;
     const project = {
       id: projectId,
@@ -91,7 +92,7 @@ it.effect(
         ensureScratchProject: Effect.succeed({ projectId: scratch }),
         isScratchProject: (id) => Effect.succeed(id === scratch),
       }),
-      Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+      Layer.mock(ProviderRegistry)({ getProviders: Effect.sync(() => providers) }),
       Layer.mock(ServerSettingsService)({
         getSettings: Effect.sync(() => ({
           ...DEFAULT_SERVER_SETTINGS,
@@ -175,6 +176,7 @@ it.effect(
       yield* release();
       yield* clearThreadDesignations(created);
       savedDefault = null;
+      providers = [];
       const untargeted = yield* take(withHandoff);
       expect(untargeted).toMatchObject({
         outcome: "taken",
@@ -326,6 +328,31 @@ it.effect.each<{
     providers: codexExhausted,
   },
   {
+    name: "moves to the usable provider when the saved default's is signed out",
+    settings: { defaultModelSelection: model("codex", "codex-default") },
+    providers: [
+      provider("codex", ["codex-default"], {
+        status: "warning",
+        auth: { status: "unauthenticated" },
+      }),
+      provider("claudeAgent", ["claude-default"]),
+    ],
+  },
+  {
+    name: "keeps the saved default when the usage fallback's provider is signed out",
+    settings: {
+      defaultModelSelection: claudeDefault,
+      fallbackModelSelection: model("codex", "codex-default"),
+    },
+    providers: [
+      provider("claudeAgent", ["claude-default"], exhausted),
+      provider("codex", ["codex-default"], {
+        status: "error",
+        auth: { status: "unauthenticated" },
+      }),
+    ],
+  },
+  {
     name: "applies the fallback to the automatic pick too",
     settings: { fallbackModelSelection: claudeDefault },
     providers: codexExhausted,
@@ -340,8 +367,18 @@ it.effect.each<{
   );
 });
 
-it.effect("says no_model when no provider can be used, and designates nothing", () => {
+it.effect.each<{ readonly name: string; readonly settings: Partial<ServerSettings> }>([
+  { name: "nothing is saved", settings: {} },
+  {
+    name: "a default and a fallback are saved",
+    settings: {
+      defaultModelSelection: model("codex", "codex-default"),
+      fallbackModelSelection: model("codex", "codex-default"),
+    },
+  },
+])("says no_model when no provider can be used and $name", ({ settings }) => {
   const world = modelWorld({
+    settings,
     providers: [provider("codex", ["codex-default"], { status: "error" })],
   });
   return world.run(

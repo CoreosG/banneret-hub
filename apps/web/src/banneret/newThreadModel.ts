@@ -9,7 +9,32 @@ import {
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 import { sortModelsForProviderInstance } from "../modelOrdering.ts";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances.ts";
+import {
+  providerInstanceEntriesFor,
+  resolveProjectDefaultProviderModelSelection,
+  resolveSelectableProviderInstanceEntry,
+} from "../providerInstances.ts";
+
+/**
+ * The providers that can start a thread: those the automatic pick would take, minus signed-out ones.
+ * Some signed-out providers report only a warning, which that pick lets through.
+ */
+function usableProviders(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: ServerSettings,
+  projectId: ProjectId,
+): ReadonlyArray<ServerProvider> {
+  const usable = new Set(
+    providerInstanceEntriesFor(providers, settings, projectId)
+      .filter(
+        (entry) =>
+          entry.snapshot.auth.status !== "unauthenticated" &&
+          resolveSelectableProviderInstanceEntry([entry], undefined),
+      )
+      .map((entry) => entry.instanceId),
+  );
+  return providers.filter((provider) => usable.has(provider.instanceId));
+}
 
 /**
  * What Settings shows as "selected automatically": T3's pick, moved to a visible model when the
@@ -44,7 +69,8 @@ function automaticModel(
 
 /**
  * The saved default for the project or the machine, else the automatic pick; then the saved
- * fallback when that model's usage window is used up. Null when there is no model at all.
+ * fallback when that model's usage window is used up. A saved choice counts only while its
+ * provider can run. Null when no provider that can run has a model.
  */
 export function resolveNewThreadModel(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -54,11 +80,16 @@ export function resolveNewThreadModel(input: {
   readonly project?: LegacyProjectSettingsFields | undefined;
   readonly now: number;
 }): ModelSelection | null {
-  const { providers, projectId, now } = input;
+  const { projectId, now } = input;
   const { settings } = resolveProjectSettings(input.settings, projectId, input.project);
+  const providers = usableProviders(input.providers, settings, projectId);
+  const saved = providers.some(
+    (provider) => provider.instanceId === settings.defaultModelSelection?.instanceId,
+  )
+    ? settings.defaultModelSelection
+    : null;
   return resolveNewThreadModelSelection({
-    defaultSelection:
-      settings.defaultModelSelection ?? automaticModel(providers, settings, projectId),
+    defaultSelection: saved ?? automaticModel(providers, settings, projectId),
     fallbackSelection: settings.fallbackModelSelection,
     providers,
     settings,
