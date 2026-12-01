@@ -1,0 +1,324 @@
+# Pool and shared machines
+
+> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+
+## What it is
+
+A **shared machine** is a Linux server that a company offers for everyone's work and sandboxes. On it, each
+person gets a **seat**: their own OS account with its own home, disk quota, resource limits and Banneret Hub
+server. The person signs in to their providers (Claude, Codex, Git) and to Banneret Hub inside their own seat,
+so nobody else can use those sign-ins. A seat is also a **machine** of its own once it joins the company.
+
+A shared machine also runs **sandboxes**: throwaway containers booked for a limited time. People and their
+agents ask for one on the **Pool** page or through agent tools. Requests wait in a **queue**, first come, first
+served. The relay only records requests, the queue and the host's reports. The **pool service** on the host
+decides what may run there, starts and stops everything, and enforces every limit
+[relay-v1/README.md:1797-1865] [docs/banneret/enterprise.md:439-454].
+
+The Pool page shows each person their own quota, and shows everyone the host's pressure and free sandbox slots.
+It never shows human activity [relay-v1/README.md:1823-1825].
+
+## Parts
+
+| Part                                         | Where it lives                                         | What it does                                                                                                                                                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pool configuration                           | relay config block `pool` (`PoolConfig`)               | Hosts, their ceilings, warning thresholds, sandbox sizes, time limits, per-person caps, approved images [relay internal/hub/pool/config.go:14-29] [relay-v1/openapi.yaml:3114-3143]                                               |
+| Pool store                                   | relay SQLite, four tables                              | Host reports, seat quotas, seat requests, sandbox bookings [relay internal/hub/pool/schema.go:13-18]                                                                                                                              |
+| Pool routes                                  | relay, under `/relay/v1/pool`                          | Host enrolment, host facts and next-offer calls, Pool view, seat requests, bookings, admin view [relay internal/hub/enrolment/pool.go:104-176]                                                                                    |
+| Pool service (`banneret-pool.service`)       | host, `/opt/banneret-pool/banneret pool agent --apply` | Reads host pressure and seat quotas, posts facts every 30 s, pulls sandbox offers, runs bookings [scripts/banneret/pool/banneret-pool.service:8] [scripts/banneret/pool/banneret:84-130]                                          |
+| Host kit commands                            | host, `/opt/banneret-pool/banneret pool <cmd>`         | `filesystem`, `join`, `agent`, `seat`, `cleanup`; each previews unless `--apply` [scripts/banneret/pool/banneret:21-52]                                                                                                           |
+| Seat service (`banneret-seat-<uid>.service`) | host, in `user-<uid>.slice`                            | The person's own Banneret Hub on a loopback port [scripts/banneret/pool/provision.py:128-141]                                                                                                                                     |
+| Sandbox runner                               | host, `sandbox.py`                                     | Durable bookings; rootless Podman with the gVisor runtime under the person's user manager [scripts/banneret/pool/sandbox.py:28-81, 83-257]                                                                                        |
+| Pool page (`/pool`)                          | web                                                    | Host cards, seat request, own quota, sandbox launch and booking cards [apps/web/src/banneret/PoolPage.tsx:115-151] [apps/web/src/banneret/SandboxControls.tsx]                                                                    |
+| Offer a machine page (`/offer-machine`)      | web                                                    | For the **pool administrator** (whoever may use Offer a machine; see Known gaps): confirm host pairings, approve seat requests, show the seat command, set requested ceilings [apps/web/src/banneret/PoolFounderPage.tsx:177-306] |
+| Resource readings                            | web `MachineResources`, app server `OwnCgroup.ts`      | Host pressure chip, own memory, CPU, PIDs, disk and inode bars [apps/web/src/banneret/ui/MachineResources.tsx:95-339] [apps/server/src/banneret/resources/OwnCgroup.ts]                                                           |
+| Agent tools                                  | app server MCP                                         | `banneret_pool_status`, `banneret_sandbox_request`, `banneret_sandbox_status`, `banneret_sandbox_cancel` [apps/server/src/banneret/agents/tools.ts:603-638]                                                                       |
+| Sandbox hand-off watcher                     | app server                                             | Tells the requesting thread when a task's booking changes state [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148]                                                                                                        |
+
+## Behaviour
+
+### Turning the Pool on
+
+- The relay advertises the section `{id:"pool",kind:"pool",version:1,flags:[]}` only when `pool.enabled` is
+  true [relay internal/hub/enrolment/server.go:315-318].
+- A person sees the section, the Pool page and the agent tools only with permission `hub.pool`
+  [relay internal/hub/enrolment/machines.go:230-233, 271-272] [relay internal/hub/enrolment/pool.go:87].
+- A relay schema change of any pool table drops and recreates all four tables [relay internal/hub/pool/schema.go:21-50].
+- At start the relay ends bookings on hosts no longer configured (reason `host_removed`) and deletes their
+  reports, quotas and requests [relay internal/hub/pool/schema.go:62-71].
+
+### Offering a shared machine (joining a shared machine)
+
+1. The host administrator installs the kit under `/opt/banneret-pool` and writes `/etc/banneret-pool.json`
+   with the relay origin, host ID, Hub version, local ceilings, sizes and warnings [docs/banneret/pool-host.md:8-22].
+2. `banneret pool filesystem <N>G --apply` creates an XFS image on the ext4 data disk at
+   `/srv/banneret-data/member-homes.xfs` and mounts it at `/srv/banneret-homes` with `loop,prjquota,nodev,nosuid`.
+   It refuses a non-ext4 data disk, symlinks, a size mismatch or covering existing files
+   [scripts/banneret/pool/provision.py:10-12, 33-54].
+3. `banneret pool join --apply` makes an Ed25519 host key, calls `POST /pool/hosts/enroll/start` and prints a
+   pairing URL and code. It polls `enroll/poll` until approved, then saves the token in
+   `/var/lib/banneret-pool/credential.json`. An interrupted join resumes with the same key
+   [scripts/banneret/pool/relay.py:58-89].
+4. The relay accepts a pool pairing only for a configured host ID. Pool pairing IDs start with `pr_host_`
+   [relay internal/hub/enrolment/enrol.go:134-139] [relay internal/hub/store/relay.go:245].
+5. A pool administrator confirms or refuses the pairing on **Offer a machine** with the 8-character code
+   (`[A-Z2-7]{8}`) [apps/web/src/banneret/PoolFounderPage.tsx:214-247] [relay internal/hub/enrolment/pool.go:178-201].
+6. The host credential may make only host calls. Ordinary device tokens make the person calls
+   [relay-v1/README.md:1805-1808] [relay internal/hub/enrolment/signed.go:137-143].
+
+Every pool call is signed: `relay/v1\nPOST\n<target>\n<device>\n<counter>\n<sentAt>\n<body>`, Ed25519, with a
+microsecond counter. Pool calls have no query string, and a non-canonical target is refused as `malformed`
+[scripts/banneret/pool/relay.py:37-55] [relay internal/hub/enrolment/pool.go:17-21].
+
+### Host reports and policy
+
+- The pool service posts one full report every 30 s to `POST /pool/hosts/facts`. It replaces the previous one
+  [scripts/banneret/pool/banneret:105, 130] [relay internal/hub/pool/store.go:40-83].
+- The report holds limits, sizes, `contention`, the running sandbox IDs and one row per ready seat
+  [scripts/banneret/pool/facts.py:89-94].
+- The reply is the **effective policy**: for each value, the lower of the relay's requested ceiling and the
+  host's local ceiling, plus the configured warnings and pending directives
+  [relay internal/hub/pool/config.go:112-130] [relay internal/hub/pool/founder.go:31-38].
+- The host caches the reply in `/var/lib/banneret-pool/policy.json` [scripts/banneret/pool/banneret:105-106].
+- A host is `reporting` for 2 minutes after its last report. A host that never reported has null policy and
+  contention [relay internal/hub/pool/view.go:41] [relay-v1/README.md:1811-1814].
+- A host refuses a seat policy that names another host or level, or exceeds its own file
+  [scripts/banneret/pool/provision.py:57-75]. A hostile relay can lower limits but never raise them.
+
+### Seats
+
+A seat is created by hand by the host administrator. The relay never creates an account
+[relay-v1/README.md:1900-1904].
+
+1. A person with `hub.pool` presses **Request a workspace on a shared machine** on a host card. This calls
+   `POST /pool/workspaces` and stores a request in state `asked` [apps/web/src/banneret/PoolPage.tsx:94-109]
+   [relay internal/hub/pool/store.go:110-128].
+2. The request appears in Needs you for the pool administrator as `workspace_request`
+   [relay internal/hub/enrolment/needs.go:165-180].
+3. The pool administrator presses **Approve workspace**. The relay approves only while seats plus approved
+   requests stay below the effective `workspaces.max`, else `pool_limit_reached`
+   [relay internal/hub/pool/founder.go:66-104].
+4. The administrator enters login, UID and seat port; the page shows the exact command
+   `/opt/banneret-pool/banneret pool seat <person> <login> <uid> <port> --apply`
+   [apps/web/src/banneret/PoolFounderPage.tsx:140-173].
+5. The host runs it. `provision` checks the values, reserves the seat in `seats.json`, sets the XFS project
+   (project number = UID) and its hard disk limit, writes the slice drop-in, creates the account with
+   `useradd`, chowns the home and starts `banneret-seat-<uid>.service` [scripts/banneret/pool/provision.py:78-143].
+6. The next host report carries the seat as `ready_to_join`. The relay then deletes the request row
+   [scripts/banneret/pool/facts.py:86] [relay internal/hub/pool/store.go:53-64].
+7. The person forwards the seat port over SSH, runs `banneret pair` in the seat, and joins the seat to the
+   company as a machine. See [workspaces and enrolment](workspaces-and-enrolment.md)
+   [docs/banneret/enterprise.md:35-49].
+
+**Isolation of a seat.**
+
+| Limit                                                           | How it is enforced                                                                                 | Source                                            |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Own OS account, home `0700` under `/srv/banneret-homes/<login>` | `useradd -M`, `mkdir mode=0o700`, `chown`                                                          | [scripts/banneret/pool/provision.py:115, 125-127] |
+| Disk                                                            | XFS project quota `bhard=<disk>`                                                                   | [scripts/banneret/pool/provision.py:117-118]      |
+| CPU, memory floor, memory cap, tasks                            | `user-<uid>.slice.d/60-banneret.conf`: `CPUQuota=<cpu×100>%`, `MemoryLow`, `MemoryMax`, `TasksMax` | [scripts/banneret/pool/provision.py:119-124]      |
+| Ports                                                           | `SocketBindAllow=tcp:<port>`, `SocketBindDeny=tcp:20000-29999`                                     | [scripts/banneret/pool/provision.py:123]          |
+| Hub server                                                      | `User=<login>`, `Slice=user-<uid>.slice`, `UMask=0077`, binds `127.0.0.1:<port>`                   | [scripts/banneret/pool/provision.py:129-138]      |
+| Filesystem                                                      | `nodev,nosuid` on the homes image                                                                  | [scripts/banneret/pool/provision.py:52]           |
+
+The host administrator can read everything on the machine [docs/banneret/enterprise.md:441-442].
+
+**Seat request states (relay).**
+
+| State                 | Stored in                                     | Event                                             | Next                                  |
+| --------------------- | --------------------------------------------- | ------------------------------------------------- | ------------------------------------- |
+| (none)                | none                                          | Person requests on a host with workspaces offered | `asked`                               |
+| `asked`               | `pool_requests`                               | Pool administrator approves within capacity       | `approved`                            |
+| `asked` or `approved` | `pool_requests`                               | Host report contains the person's seat            | row deleted; seat row `ready_to_join` |
+| `ready_to_join`       | `pool_quotas`, rebuilt from every host report | Host stops reporting the seat                     | row gone at the next report           |
+
+Requests and approvals persist in the relay store. Seat rows are rebuilt from each report
+[relay internal/hub/pool/store.go:48-64]. Seat removal and suspension are not built; the Pool card keeps showing "Ready to join" (see Known gaps).
+
+### Sandboxes
+
+A person, or their agent, books a sandbox on a host with a size and an approved image digest.
+
+1. `POST /pool/sandboxes` with `{hostId,size,image,taskId?}`. The relay checks the host is configured and
+   has sent at least one report with a matching level (a host that has gone quiet still accepts requests; it is
+   offered nothing until it reports again [relay internal/hub/pool/queue.go:60-67, 170]), the image is listed, and the person's waiting count is below `per_person.waiting`. It stores the
+   signed request itself as proof [relay internal/hub/pool/queue.go:59-90] [relay internal/hub/enrolment/pool.go:151-158].
+2. When the host has a free slot of that size and is not busy, it calls `POST /pool/hosts/next`
+   [scripts/banneret/pool/banneret:108-115].
+3. The relay offers the oldest waiting booking of that size whose owner runs fewer than `per_person.running`
+   bookings. The offer carries the original signed body, the owner machine's public key, a fresh `offerId`
+   and a 60-second deadline [relay internal/hub/pool/queue.go:161-210].
+4. The host verifies the signature, host, size, digest against its local image map, slot count and size
+   ceilings. It runs the booking as the person's seat account, or an account in `runner.accounts`
+   [scripts/banneret/pool/sandbox.py:92-143].
+5. The container's Hub must be paired and joined by the owner within 180 s. The host then reports `running`
+   with the sandbox's machine ID [scripts/banneret/pool/sandbox.py:142, 212-225].
+6. The booking ends on cancel, time limit, idle limit, host reboot or failure. Cleanup removes the container
+   and verifies it is gone [scripts/banneret/pool/sandbox.py:202-257].
+
+**Sandbox runtime (shipped).** `podman run` through `systemd-run --user --machine <login>@.host` with
+`--runtime=runsc` (gVisor), `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pull=never`,
+`--image-volume=ignore`, `--cpus`, `--memory`, `--storage-opt size=`, and the Hub published on
+`127.0.0.1::3793`. Nothing from the host home is mounted [scripts/banneret/pool/sandbox.py:36-59]
+[docs/banneret/pool-host.md:76-88]. The host needs rootless Podman with `runsc`, subordinate ID ranges and
+a container store inside the seat's home [docs/banneret/pool-host.md:74-79].
+
+**Booking states.** Relay states are stored in `pool_bookings`; host phases in `/var/lib/banneret-pool/bookings.json`.
+
+| Relay state          | Event                                                                                                                | Next                                                  | Who                       | Source                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------- | ------------------------------------------ |
+| `waiting`            | Host with room pulls                                                                                                 | `offered`                                             | relay                     | [relay internal/hub/pool/queue.go:206-208] |
+| `waiting`            | Owner cancels                                                                                                        | `ended` (`cancelled`)                                 | relay                     | [relay internal/hub/pool/queue.go:222-223] |
+| `waiting`            | 2 hours since request                                                                                                | `ended` (`expired`)                                   | relay, on every pool call | [relay internal/hub/pool/queue.go:49]      |
+| `offered`            | Host reports `starting` with the offerId                                                                             | `starting`                                            | host                      | [relay internal/hub/pool/queue.go:263-264] |
+| `offered`            | 60 s deadline passes                                                                                                 | `waiting`, same place                                 | relay                     | [relay internal/hub/pool/queue.go:48]      |
+| `offered`            | Owner cancels                                                                                                        | `ended` (`cancelled`), slot freed, no directive       | relay                     | [relay internal/hub/pool/queue.go:222-223] |
+| `starting`           | Host reports `running` with machineId                                                                                | `running`, `endsAt = now + time_limit`                | host                      | [relay internal/hub/pool/queue.go:318-326] |
+| `starting`           | Start fails, or 180 s pass (`startup_timeout`, `startup_failed`)                                                     | `ending`                                              | host                      | [scripts/banneret/pool/sandbox.py:209-217] |
+| `starting`/`running` | Owner cancels                                                                                                        | `ending` with directive `cancel`                      | relay                     | [relay internal/hub/pool/queue.go:224-225] |
+| `running`            | Owner extends while nobody waits on that host                                                                        | `endsAt += extend`, directive `extend`                | relay                     | [relay internal/hub/pool/queue.go:233-254] |
+| `running`            | `endsAt` reached (`expired`), idle limit (`idle_limit`), reboot (`host_restarted`), runtime error (`runtime_failed`) | `ending`                                              | host                      | [scripts/banneret/pool/sandbox.py:203-233] |
+| `ending`             | Verified removal                                                                                                     | `ended`                                               | host                      | [scripts/banneret/pool/sandbox.py:235-254] |
+| `ending`             | Removal fails                                                                                                        | `cleanup_failed`; host keeps the slot (`quarantined`) | host                      | [scripts/banneret/pool/sandbox.py:239-256] |
+| `cleanup_failed`     | Admin runs `banneret pool cleanup <sandbox> <offer> --apply`                                                         | `ended`                                               | host admin                | [scripts/banneret/pool/sandbox.py:145-158] |
+| `ended`              | 7 days pass                                                                                                          | row deleted                                           | relay                     | [relay internal/hub/pool/queue.go:50]      |
+
+Rules that hold across states:
+
+- Host state updates must carry the current `offerId`. Otherwise 409 `stale_offer`; a forbidden move gets 403
+  `forbidden`. Both return `{error, current:{sandboxId,state,offerId?}}` [relay internal/hub/pool/queue.go:285-317]
+  [relay internal/hub/enrolment/pool.go:51-64].
+- `freeSlots` per size = local slots minus local bookings in any phase. The relay also stops offering when
+  held bookings reach the effective slot count [scripts/banneret/pool/sandbox.py:160-164]
+  [relay internal/hub/pool/queue.go:177-189].
+- Directives (`cancel`, `extend`) ride on facts and next replies, at most 100, oldest first, until confirmed
+  [relay internal/hub/pool/queue.go:126-147].
+- The host's idle timer only checks whether a sandbox turn is active. It sends no activity sample
+  [scripts/banneret/pool/sandbox.py:69-73, 226-234] [docs/banneret/pool-host.md:87-88].
+- A reboot is detected by a changed `boot_id`; the booking ends with `host_restarted`
+  [scripts/banneret/pool/banneret:78] [scripts/banneret/pool/sandbox.py:203-204].
+- Queue place counts waiting bookings on the host up to this one. The wait estimate is
+  `(place − 1) × time_limit` [relay internal/hub/pool/queue.go:108-115].
+
+### Quota and host pressure display
+
+| Reading                                                               | Who sees it                                           | Where it comes from                            | Source                                                                                                               |
+| --------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Host pressure: CPU some, I/O some, memory full, 60 s PSI; "Host busy" | everyone with `hub.pool`                              | host report `contention`                       | [apps/web/src/banneret/PoolPage.tsx:57-76] [scripts/banneret/pool/facts.py:49-55]                                    |
+| Free sandbox slots, capacity                                          | everyone with `hub.pool`                              | report and effective policy                    | [apps/web/src/banneret/PoolPage.tsx:52-61]                                                                           |
+| Storage quota and inode bars                                          | the seat's owner only                                 | host report seat row, filtered by person       | [apps/web/src/banneret/PoolPage.tsx:78-83] [relay internal/hub/pool/store.go:102-108]                                |
+| Memory, CPU throttling, PIDs, slice pressure                          | the seat's owner only, over a direct link to the seat | the seat's own Hub reads its cgroup every 15 s | [apps/web/src/banneret/ui/MachineResources.tsx:24, 289-339] [apps/server/src/banneret/resources/OwnCgroup.ts:71-140] |
+| Host memory available, pool memory used                               | the owner, beside their own machine                   | report `contention`                            | [apps/web/src/banneret/ui/MachineResources.tsx:174-195]                                                              |
+
+- Host "busy" is set when memory full, CPU some or I/O some `avg60` exceeds its threshold
+  [scripts/banneret/pool/facts.py:53-55].
+- Seat warning flags: disk or inodes at the quota threshold; memory at its threshold or a new OOM kill; PIDs at
+  threshold; CPU throttled share over 5 minutes above threshold; slice pressure above threshold
+  [scripts/banneret/pool/facts.py:57-85].
+- CPU throttling needs a 5-minute window. A counter reset, slice change or a gap over 5 minutes restarts it.
+  Samples live in memory only [relay-v1/README.md:1829-1837] [scripts/banneret/pool/facts.py:63-74].
+- A missing source shows "Not measured" (`notMeasured: missing_files`, `macos`, `windows`)
+  [relay-v1/README.md:1818-1820].
+
+## Interactions
+
+**Relay endpoints** (all under `/relay/v1/pool`) [relay internal/hub/enrolment/pool.go:114-175] [relay-v1/openapi.yaml:363-680]:
+
+| Method and path                                                                    | Caller              | Body / reply shape                                                                                    |
+| ---------------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `POST /hosts/enroll/start`, `/hosts/enroll/poll`                                   | host key            | enrolment start and poll                                                                              |
+| `POST /hosts/facts`                                                                | host                | `PoolHostFacts` → `PoolPolicy` + `directives`                                                         |
+| `POST /hosts/next`                                                                 | host                | `PoolNextRequest` → `{offer, directives}`                                                             |
+| `POST /sandboxes/{id}/state`                                                       | host                | `PoolStateUpdate`                                                                                     |
+| `GET /`                                                                            | person              | Pool view: `hosts`, `me.workspaces`, `sandboxes`, `bookings` [relay internal/hub/pool/view.go:28-101] |
+| `POST /workspaces`                                                                 | person              | `PoolWorkspaceRequest`                                                                                |
+| `POST /sandboxes`, `GET` / `DELETE /sandboxes/{id}`, `POST /sandboxes/{id}/extend` | person (owner only) | `PoolSandboxRequest` → `PoolSandbox`                                                                  |
+| `GET` / `POST /founder`                                                            | pool administrator  | `PoolFounderAction` → `PoolFounderView`                                                               |
+
+Errors: 403 `forbidden`, 403 `level_not_offered` ("This host, level or image is unavailable."), 404
+`not_found`, 409 `stale_offer`, 409 `pool_limit_reached`, 400 `malformed` [relay internal/hub/enrolment/pool.go:27-67].
+
+**Other parts.**
+
+- **Take, "A new sandbox".** Take opens a hand-off to the person's orchestrator before any claim. The sandbox
+  thread claims when the booking runs [docs/banneret/enterprise.md:154]. Lease rules are in
+  [tasks and leases](tasks-and-leases.md).
+- **Board card menu.** "Launch a sandbox" opens `/pool?taskId=…` [apps/web/src/banneret/BoardCardMenu.tsx:85-93].
+- **Agent tools.** A request with `taskId` records a watch in `sandbox-handoffs/`; every 10 s the requesting
+  thread gets a message on `starting`, `running`, near expiry (2 minutes) and closed. If the watch cannot be
+  written, the booking is cancelled [apps/server/src/banneret/agents/handlers.ts:674-691]
+  [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148].
+- **Machines.** A seat Hub with `BANNERET_POOL_HOST_ID` reports `poolHostId`, so the desktop matches the host's
+  pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1827].
+  See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
+- **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
+- **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
+- **Company personas** may launch sandboxes on shared machines; see [orchestrators](orchestrators.md).
+
+## Mechanism and shipped defaults
+
+The relay has no built-in pool defaults: every field of `PoolConfig` is required
+[relay-v1/openapi.yaml:3117, 3125]. The fork's default is the example `pool-config.json`, and the warning
+defaults also live in the app server [docs/banneret/relay-v1/examples/pool-config.json] [apps/server/src/banneret/resources/OwnCgroup.ts:11-18].
+
+| Setting or rule                                                                                        | Kind                                                      | Shipped value                                                                                                                      | Where it is set                                    | Source                                                                             |
+| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `pool.enabled`                                                                                         | mechanism                                                 | example `true`; section off unless set                                                                                             | relay config                                       | [relay-v1/README.md:1799-1800]                                                     |
+| Queue order: first come, first served per host and size                                                | mechanism                                                 | fixed                                                                                                                              | relay                                              | [relay internal/hub/pool/queue.go:192]                                             |
+| Host ceilings (`workspaces.max`, `each.{cpu,memory_floor,memory_max,disk,tasks}`, `sandbox_slots`)     | mechanism                                                 | example host: 4 seats; 4 CPU, 1G/16G, 60G, 4096 tasks; 3 small + 1 large                                                           | host file and relay config; effective = lower      | [examples/pool-config.json] [relay internal/hub/pool/config.go:112-130]            |
+| Sandbox sizes                                                                                          | mechanism; names fixed to `small` and `large` (Known gap) | small 2 CPU/4G/10G; large 4 CPU/8G/20G                                                                                             | relay config, host file caps                       | [examples/pool-config.json]                                                        |
+| `time_limit`                                                                                           | default (policy)                                          | `2h`                                                                                                                               | relay config, copied into host `runner.time_limit` | [examples/pool-config.json] [docs/banneret/pool-host.md:82-83]                     |
+| `idle_limit`                                                                                           | default (policy)                                          | `20m`                                                                                                                              | relay config, host `runner.idle_limit`             | same                                                                               |
+| `extend` step                                                                                          | default (policy)                                          | `1h` per extension, allowed only while nobody waits on that host                                                                   | relay config; the waiting check is relay code      | [examples/pool-config.json:54] [relay internal/hub/pool/queue.go:241-242]          |
+| `per_person.running` / `waiting`                                                                       | default (policy)                                          | 1 / 1                                                                                                                              | relay config                                       | [examples/pool-config.json]                                                        |
+| Approved images                                                                                        | mechanism                                                 | digest list; host keeps its own digest map                                                                                         | relay config, host `runner.images`                 | [docs/banneret/pool-host.md:81-82]                                                 |
+| Warning thresholds                                                                                     | default                                                   | quota 85 %, memory 80 %, CPU throttled 20 %, PIDs 80 %, pressure CPU 40 / memory 10 / I/O 10, busy memory-full 2 / I/O 20 / CPU 50 | relay config `warnings`                            | [examples/pool-config.json]                                                        |
+| Waiting request expiry                                                                                 | policy, hard-coded                                        | 2 h                                                                                                                                | relay code                                         | [relay internal/hub/pool/queue.go:49]                                              |
+| Offer deadline                                                                                         | mechanism timer                                           | 60 s                                                                                                                               | relay code                                         | [relay internal/hub/pool/queue.go:207]                                             |
+| Host reporting window                                                                                  | mechanism timer                                           | 2 min                                                                                                                              | relay code                                         | [relay internal/hub/pool/queue.go:170]                                             |
+| Ended booking kept                                                                                     | mechanism timer                                           | 7 days                                                                                                                             | relay code                                         | [relay internal/hub/pool/queue.go:50]                                              |
+| Startup window                                                                                         | mechanism timer                                           | 180 s                                                                                                                              | host code                                          | [scripts/banneret/pool/sandbox.py:142]                                             |
+| Report interval                                                                                        | mechanism timer                                           | 30 s                                                                                                                               | host code                                          | [scripts/banneret/pool/banneret:130]                                               |
+| Host verifies signature, host, size, image, ceilings before running                                    | safety                                                    | on                                                                                                                                 | host code                                          | [scripts/banneret/pool/sandbox.py:92-121]                                          |
+| Seat ceilings never above the host file                                                                | safety                                                    | on                                                                                                                                 | host code                                          | [scripts/banneret/pool/provision.py:57-75]                                         |
+| Sandbox: gVisor runtime, no capabilities, no host mounts, loopback port                                | safety                                                    | on                                                                                                                                 | host code                                          | [scripts/banneret/pool/sandbox.py:53-59]                                           |
+| No human activity in reports; quotas only to their owner                                               | fixed rule                                                | on                                                                                                                                 | host and relay code                                | [relay-v1/README.md:1823-1825] [relay internal/hub/pool/store.go:102-108]          |
+| Seat port range 20000–29999, UID 1000–59999, login `[a-z][a-z0-9_]{0,24}`                              | default, hard-coded (Known gap)                           | fixed                                                                                                                              | host code                                          | [scripts/banneret/pool/provision.py:79-87]                                         |
+| Paths `/srv/banneret-data`, `/srv/banneret-homes`, `/var/lib/banneret-pool`, `/etc/banneret-pool.json` | default, hard-coded (Known gap)                           | fixed                                                                                                                              | host code                                          | [scripts/banneret/pool/provision.py:10-12] [scripts/banneret/pool/banneret:55, 63] |
+
+Host-wide protection (system slices, oomd, protecting SSH and the relay under load) is not part of the
+product. The kit sets only per-seat and per-sandbox limits. A company's own host profile is its own choice.
+
+## Known gaps
+
+- Shared machine `level` (`staff` / `community`) gates seats and names →
+  [PRD-POOL-host-switches](../prd/PRD-POOL-host-switches.md).
+- Waiting expiry is hard-coded; time limit and extension cannot be switched off; the extension rule is fixed;
+  the example config allows a 1 h extension while nobody waits, where the shipped default in the PRD is no
+  extension → [PRD-POOL-configurable-queue-policy](../prd/PRD-POOL-configurable-queue-policy.md).
+- Sandboxes start without the person's provider sign-ins → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md).
+- No company setting to require a sandbox for every session →
+  [PRD-POOL-sandbox-required-setting](../prd/PRD-POOL-sandbox-required-setting.md).
+- Sandbox release accepts only two literal reasons, and the procedure is fixed text →
+  [PRD-POOL-sandbox-release-neutral](../prd/PRD-POOL-sandbox-release-neutral.md).
+- Seat memory, CPU and PID warnings reach the Pool page only through a direct link to the seat →
+  [PRD-POOL-quota-and-pressure-display](../prd/PRD-POOL-quota-and-pressure-display.md).
+- The pool administrator is whoever holds the Founder role template plus `hub.pool` on the relay
+  [relay internal/hub/enrolment/pool.go:87; relay internal/hub/enrolment/needs.go:165], and `relay.admin` in the
+  Hub [apps/web/src/banneret/PoolFounderPage.tsx:289]: a role name, not a named permission →
+  [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8 (`pool.manage`).
+- Seats cannot be removed; suspension and "active" are documented but not built →
+  [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
+- A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.
+- Sandbox size names are fixed to `small` and `large` in the contract, host kit and Pool page
+  [scripts/banneret/pool/sandbox.py:161; apps/web/src/banneret/PoolPage.tsx:54, 59] →
+  [PRD-POOL-host-switches](../prd/PRD-POOL-host-switches.md) R5.
+- Seat port range, UID range and host paths are fixed in the host kit → no PRD.
+- The example pool config sets `pool.enabled: true`; the Pool is opt-in and stays off on a new relay, including
+  one started from the configuration the fork ships →
+  [PRD-POOL-configurable-queue-policy](../prd/PRD-POOL-configurable-queue-policy.md) R9.
+
+## Decisions
+
+- [POOL-01 The relay records, the host enforces](../decisions/POOL-01-relay-records-host-enforces.md)
+- [POOL-02 Seats and on-request sandboxes on shared machines](../decisions/POOL-02-seats-and-sandboxes.md)

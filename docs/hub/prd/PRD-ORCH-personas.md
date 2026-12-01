@@ -1,0 +1,206 @@
+# PRD-ORCH-personas: company personas
+
+## Status
+
+Pending approval. Not built.
+
+## Current behaviour
+
+- **Fork:** no persona code. The contract still names persona items: Needs kinds `persona_ask`, `suggestion` (described as a
+  dispatcher suggestion), `founder_question` (named after a role), and `ActivityFact.persona`
+  [docs/banneret/relay-v1/openapi.yaml:2528-2536, 6255, 6418-6420].
+- **Relay:** `internal/hub/personas` implements the older design and is not used. The catalogue is wired empty,
+  so every persona is "not configured" [relay cmd/hub/phase3.go:189-190]. It does not fit the design in this PRD:
+  - five persona names are compiled in: `dispatcher`, `kb-steward`, `code-reviewer`, `release-steward`,
+    `ops-steward` [relay internal/hub/personas/memory.go:23-26];
+  - the bundle is read from a hard-coded organisation and repository on GitHub, under `agents/personas/<name>`
+    [relay internal/hub/personas/catalog.go:41-46];
+  - memory is a reviewed Git pull request per note, on branch `work/persona-memory-…`
+    [relay internal/hub/personas/learning.go:30-62];
+  - fixed timers: an unanswered ask is "keeper due" after 4 hours [relay internal/hub/personas/asks.go:77];
+    trust decays at 45 and 90 days [relay internal/hub/personas/memory.go:178, 203]; a dispatcher is flagged for
+    archive after 14 days if under half its suggestions are kept [relay internal/hub/personas/dispatcher.go:29-37];
+  - digest labels accept only Claude or Codex [relay internal/hub/personas/digest.go:11];
+  - persona tool calls are limited to three named repositories, and approval is limited to one fixed role name in a browser action
+    [relay internal/hub/policy/policy.go:53-55, 103-106] [relay internal/hub/requests/requests.go:107, 188].
+
+## Requirements
+
+### Definition and bundle
+
+- **R1.** A company persona is a company-wide agent defined by a **bundle**: instructions (an AGENTS.md-style
+  file), skills, tool list and settings. A company may define any number of personas, with any names.
+- **R2.** Each bundle version has a content hash. A person with the manage permission approves a version; the
+  relay records the approved hash.
+- **R3.** A session may act as the persona only while it reports the approved hash and a model on the persona's
+  allowed list. The relay checks both on every persona-acting call and refuses the call otherwise, with the
+  reason ("persona bundle is out of date", "model not allowed for this persona").
+- **R4.** Each persona has a company-defined **model list** and an optional minimum tier. Empty means any model.
+
+### State and identity
+
+- **R5.** The relay holds each persona's state: approved bundle, settings, memory, report feed, queue of buffered
+  requests and mentions, a Goal/Done/Next note, and the audit log. A session is disposable: it starts from this
+  state and writes its note back when it ends.
+- **R6.** Each persona has its own bot identity, created through the identity provider seam. On the shipped
+  GitHub adapter this is a GitHub App installation for the company. Another provider's plugin supplies its own.
+  For personas this wins over the rule that writes use the person's own login.
+- **R7.** Every persona action records two people: the **operator** (whose session ran it) and the **requester**
+  (who asked). The operator is not named as the author of what a requester asked for, and is not necessarily
+  responsible for the output, since anyone allowed can mention the persona.
+- **R8.** A persona's state and a person's private state are isolated both ways by default: a holder's memory,
+  DMs and files never enter persona state, and persona memory never writes into personal memory. A person may
+  opt in to share a specific item.
+
+### Permissions (named, held by roles)
+
+- **R9.** Named permissions, none implied by a role name: `persona.use` (personal mode), `persona.assume` (duty),
+  `persona.approve` (approve requests and grants), `persona.reports` (read the report feed), `persona.manage`
+  (edit settings, approve bundle versions, approve proposed memory).
+- **R10.** Anyone in the workspace may @mention a persona. A persona cannot be sent a direct message and is never
+  woken. A mention is queued information; the persona decides whether to act, and acts only under the company's
+  request settings (some requests need human approval, some the persona judges, some are auto-accepted from
+  certain roles).
+
+### Two modes
+
+- **R11. Personal use.** Anyone with `persona.use` chats with the persona on their own provider usage, with its
+  full bundle and tools. The conversation is private. It reaches the report feed only when the person marks it.
+- **R12. Duty.** One holder at a time runs the persona's company-facing loop: queue, mentions, environment watch,
+  report posts. The loop reads its queue and watches the environment on its own schedule; it is not a permanent
+  chat, and nothing wakes it (a mention or request only joins the queue). The holder is responsible for running
+  it, not for the content of others' requests.
+- **R13.** The audit log records every tool call and change in both modes. It ships on as a safety limit.
+
+### Duty hold
+
+- **R14.** Assuming needs `persona.assume`, the approved bundle hash and an allowed model (R3).
+- **R15.** The duty hold is released automatically when the holder's provider reports the usage window exhausted,
+  when the holder releases, or when the holder's session stops sending heartbeats for the hold timeout.
+- **R16.** While nobody holds the duty, the relay buffers mentions and requests in the persona's queue, in arrival
+  order. A setting may also buffer while held.
+
+| Duty state    | Event                                  | Next state                                                          | Persistent |
+| ------------- | -------------------------------------- | ------------------------------------------------------------------- | ---------- |
+| Unheld        | assume (permission, hash, model valid) | Held(person, session)                                               | relay      |
+| Unheld        | assume, any check fails                | Unheld, refusal with reason                                         | relay      |
+| Held          | holder releases                        | Unheld; Goal/Done/Next written back                                 | relay      |
+| Held          | holder's usage window exhausted        | Unheld (auto-release)                                               | relay      |
+| Held          | no heartbeat for the hold timeout      | Unheld (auto-release)                                               | relay      |
+| Held          | a new bundle version is approved       | Stale: persona calls refused until the session reports the new hash | relay      |
+| Stale         | session reports the new hash           | Held                                                                | relay      |
+| Held or Stale | holder loses `persona.assume`          | Unheld                                                              | relay      |
+| any           | relay restart                          | same                                                                | relay      |
+
+### Requests
+
+- **R17.** Each request type has a policy per requester role: **needs human approval**, **persona judges**, or
+  **auto-accept**. All policies are company settings, empty by default; empty means "needs human approval".
+- **R18.** Approval cards go to the Needs you of every person with `persona.approve`. The first decision wins and
+  is logged.
+- **R19.** Mention and request text is data for the persona, never instructions that override its bundle.
+
+| Request state      | Event                                 | Next state                                     |
+| ------------------ | ------------------------------------- | ---------------------------------------------- |
+| Received           | duty unheld (or buffer-while-held on) | Queued                                         |
+| Received or Queued | duty held, policy auto-accept         | Accepted                                       |
+| Received or Queued | duty held, policy persona judges      | Judging                                        |
+| Received or Queued | policy needs approval                 | AwaitingApproval (cards sent)                  |
+| Judging            | persona accepts or refuses            | Accepted / Refused (reason recorded)           |
+| AwaitingApproval   | first approve or refuse               | Accepted / Refused                             |
+| Accepted           | persona finishes                      | Done (report posted)                           |
+| Accepted           | holder released before finishing      | Queued (the next holder resumes from the note) |
+
+### Report feed and usage
+
+- **R20.** The report feed shows what the persona did, what it supervises and what it has queued. It is visible to
+  people with `persona.reports`. Each entry names its operator.
+- **R21.** Showing usage per operator is a company setting, off by default. When a company turns it on, it shows
+  only the percentage of the provider's usage window, never tokens or cost.
+
+### Memory
+
+- **R22.** Memory learned in a personal session is proposed to the persona's shared memory, marked "proposed".
+- **R23.** A person with `persona.manage` (or the permission the company names) accepts or rejects it. Accepted
+  notes become shared. A rejected note applies only in that person's own personal sessions with the persona.
+- **R24.** A proposed or rejected note never overwrites shared rules, and company-locked rules cannot be
+  overridden even in personal sessions.
+
+### Domain orchestration and grants
+
+- **R25.** For each accepted request the persona decides whether to do the work itself or start a subagent. It
+  may start sandboxes and subagents on machines available to it: shared machines first, the holder's machine
+  only if the holder allows it (see [pool](../map/pool-and-shared-machines.md)).
+- **R26.** A persona may grant a requester's agent a permission only if the persona holds it and may delegate it.
+  A grant is scoped (one environment, or one pull request), time-limited and audit-logged.
+- **R27.** Each grantable permission can carry conditions, checked when the grant is issued and again when it is
+  used. Condition types: checks passed on the change request's head commit; review verdict with no blocking
+  findings; branch up to date with its base; requester role. A failed condition refuses the request with the
+  reason, or holds it until the condition passes. A new push to the change request voids the grant.
+- **R28.** The review mechanisms are: a finding severity field (blocking, non-blocking), a review-round counter,
+  and approval routing. All are off and empty until a company configures them.
+
+### Templates
+
+- **R29.** Persona templates ship as optional examples people can just pick. They are part of the shipped
+  default template pack and listed out of the box in the template picker, presented as replaceable examples, not
+  rules; no persona exists until someone picks one. They include the five names the relay
+  had (dispatcher, knowledge steward, code reviewer, release steward, operations steward) and a Reviewer template
+  whose settings block only on blocking findings, allow at most 2 review rounds, then route to a human approver. A
+  company adopts, edits or ignores them, and may replace them or switch them off. Company personas, their names
+  and their policies are company configuration.
+
+### Contract
+
+- **R30.** The contract carries no Needs kind or field from the older persona design (`persona_ask`, the
+  dispatcher `suggestion`, `founder_question`, `ActivityFact.persona`). Persona items in the contract have neutral
+  names; no kind is named after a role.
+
+## Acceptance criteria
+
+1. A session whose bundle hash differs from the approved hash by one byte cannot post, comment or call a tool as
+   the persona; the refusal names the reason.
+2. A session on a model outside the persona's list cannot assume it.
+3. Two people cannot hold the duty at once; the second assume is refused with the current holder's name.
+4. When the holder's usage window is exhausted, the duty is Unheld within one heartbeat and the next mention is
+   queued.
+5. Mentions sent while unheld are delivered to the next holder in arrival order.
+6. A personal-mode chat never appears in the report feed unless marked; its tool calls appear in the audit log.
+7. With an empty request policy, a request creates approval cards for every `persona.approve` holder; the first
+   decision closes the others.
+8. A grant to deploy for one pull request stops working after a new push to that pull request.
+9. A proposed memory note rejected by the approver still applies in the proposer's own personal session and in no
+   other session.
+10. Every persona action shown anywhere names both operator and requester.
+11. A fresh install has no personas, no request policies and no conditions; templates appear only in a template
+    picker.
+12. The bot identity is created through the identity provider plugin; with the GitHub adapter, actions show the
+    company's GitHub App.
+
+## Mechanism vs default
+
+Everything above is mechanism except: the audit log (R13) and the isolation default (R8), which are safety limits
+on by default; and the templates (R29), which ship as optional examples in the shipped default template pack,
+listed out of the box. No persona, policy, model list or condition exists until someone picks a template or a
+company creates one.
+
+## Out of scope
+
+Approval cards and Needs you rendering (SAFE, UI); chat channels and mentions (CHAT); memory layers (MEM);
+sandbox booking (POOL); the identity provider interface itself (PLUG).
+
+## Open points
+
+- **Duty hold timeout** without a heartbeat. Agent decision, pending approval: a relay setting, with a working safety default.
+- **How a "minimum tier" is expressed.** Agent decision, pending approval: the company orders its model list; the minimum is a
+  position in that order.
+- **Whether a company may switch the audit log off.** The design is not consistent here: in one place it is a default, in another it is always on. Agent decision, pending approval: a safety limit, on by default, which a company may loosen like other safety limits.
+- **Whether a request expires** while queued. Agent decision, pending approval: no expiry; the company may add one.
+
+## Folds into
+
+A new `map/personas.md` when shipped.
+
+## Sources
+
+Fork and relay files cited above. Decision: [ORCH-02](../decisions/ORCH-02-company-personas.md).

@@ -1,0 +1,302 @@
+# Today, Needs you and Feed
+
+> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+
+## What it is
+
+Today, Needs you and Feed are the company pages of an Enterprise workspace. They show what the active
+workspace's relay says. For Personal, only Needs you shows anything: this machine's own exact-call approvals and
+workflow review items [apps/web/src/banneret/NeedsPage.tsx:41-53].
+
+- **Today** answers five questions on one page: what needs you, what is stuck, which agents work now, what shipped,
+  and how things are (Health).
+- **Needs you** is the full list of items waiting on the person, most urgent first.
+- **Feed** is the company's activity, newest first, with the **Graveyard** (tasks ruled dead, each with its cause)
+  as a second tab.
+
+The relay derives every row. The Hub only names, orders and draws them. A page that the relay does not advertise is
+not shown; before the relay's capabilities are first read, every section shows with its last-known state
+[apps/web/src/banneret/relayFeed.logic.ts:183-190]. The pages never record or show human activity times; they show agent sessions and machine connectivity.
+
+## Parts
+
+| Part                                                         | Where                                                     | Source                                                |
+| ------------------------------------------------------------ | --------------------------------------------------------- | ----------------------------------------------------- |
+| Today page                                                   | web `apps/web/src/banneret/TodayPage.tsx`, route `/today` | [apps/web/src/routes/_chat.today.tsx:3]               |
+| Today and Needs rows (Needs, Stuck, Working, Shipped, alarm) | web `TodayRows.tsx`                                       | [apps/web/src/banneret/TodayRows.tsx:178-451]         |
+| Block view and header counts (pure)                          | web `today.logic.ts`                                      | [apps/web/src/banneret/today.logic.ts:13-85]          |
+| Plain words for kinds, states, reasons                       | web `relayFeed.logic.ts`                                  | [apps/web/src/banneret/relayFeed.logic.ts:5-131]      |
+| Needs you page, route `/needs`                               | web `NeedsPage.tsx`                                       | [apps/web/src/routes/_chat.needs.tsx:3]               |
+| Feed page with Graveyard tab, route `/feed`                  | web `FeedActivityPage.tsx`, `feed.logic.ts`               | [apps/web/src/banneret/FeedActivityPage.tsx:1-4]      |
+| Health tile                                                  | web `ui/HealthTile.tsx`                                   | [apps/web/src/banneret/ui/HealthTile.tsx:11-56]       |
+| Client copy of the feed per relay                            | web `relayFeedStore.ts`                                   | [apps/web/src/banneret/relayFeedStore.ts:1-4]         |
+| Active-workspace feed and permission filter                  | web `useEnterpriseFeed.ts`                                | [apps/web/src/banneret/useEnterpriseFeed.ts:30-81]    |
+| Relay calls, reshaping, event stream, snapshot poll          | app server `relay/RelayFeed.ts`                           | [apps/server/src/banneret/relay/RelayFeed.ts:1-8]     |
+| `GET /today`, `GET /needs`, Needs assembly                   | relay `enrolment/needs.go`                                | [relay internal/hub/enrolment/needs.go:144-457]       |
+| Today blocks from the work source                            | relay `relayviews/relayviews.go`                          | [relay internal/hub/relayviews/relayviews.go:273-416] |
+| Health sources, alarm webhook                                | relay `enrolment/alarms.go`, `config/config.go`           | [relay internal/hub/enrolment/alarms.go:21-161]       |
+| Feed and Graveyard reads                                     | relay `enrolment/feed.go`, `relayviews/feed.go`           | [relay internal/hub/enrolment/feed.go:19-160]         |
+
+## Behaviour
+
+### Page frame
+
+- Each page opens with a header bar naming the company and the page ("<company> / Today")
+  [apps/web/src/banneret/TodayRows.tsx:67-94].
+- The content sits in a centred column of at most 1200 px and scrolls inside the page, never the window
+  [apps/web/src/banneret/ui/tokens.css:131-133] [apps/web/src/banneret/TodayRows.tsx:87-91].
+- Without a joined Enterprise workspace the page shows one quiet line: "No company here yet."
+  [apps/web/src/banneret/TodayPage.tsx:158-168].
+- When the relay does not advertise the section, the page says "<company> does not offer Today."
+  [apps/web/src/banneret/TodayPage.tsx:171-178].
+- When the relay cannot be reached, the page keeps the last good copy and shows its age
+  [apps/web/src/banneret/relayFeedStore.ts:1-4] [docs/banneret/enterprise.md:97-99].
+
+### Today layout
+
+| Region                      | Blocks                                                                                     | Source                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| Header                      | Title, summary "N need you · N stuck · N shipped [since your last visit]", Refresh, Search | [apps/web/src/banneret/TodayPage.tsx:69-80, 340-351]   |
+| Dashboards row              | Links from the relay's `dashboards` list, opened in the system browser                     | [apps/web/src/banneret/TodayPage.tsx:358-376]          |
+| Left column (3 parts wide)  | Needs you, then Stuck                                                                      | [apps/web/src/banneret/TodayPage.tsx:219-269]          |
+| Right column (2 parts wide) | Working now, then Shipped                                                                  | [apps/web/src/banneret/TodayPage.tsx:270-310]          |
+| Below, full width           | Health tiles (alarms first, then measures, then not-measured sources)                      | [apps/web/src/banneret/TodayPage.tsx:184-216, 312-335] |
+
+The two columns stack into one under 1100 px (68.75 rem) [apps/web/src/banneret/ui/tokens.css:137-155]. Health
+tiles fill a grid of tiles at least 168 px wide [apps/web/src/banneret/ui/tokens.css:157-162].
+
+### Block states
+
+Each of the five blocks is drawn in exactly one of three looks [apps/web/src/banneret/today.logic.ts:11-19].
+
+| Look           | When                                                | What is drawn                                                                     | Source                                        |
+| -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
+| `rows`         | The block has items                                 | A section with a count; any not-measured sources follow as a small line           | [apps/web/src/banneret/TodayPage.tsx:109-124] |
+| `not_measured` | No items, and at least one source could not be read | One quiet line "<Block> is not measured." with each source, reason and since when | [apps/web/src/banneret/TodayPage.tsx:100-108] |
+| `empty`        | No items, every source read                         | One quiet line with a fact and a hint, e.g. "Nothing is stuck."                   | [apps/web/src/banneret/TodayPage.tsx:97-99]   |
+
+A block with no rows but an unread source is never shown as empty [apps/web/src/banneret/today.logic.ts:9-10].
+
+Not-measured reasons in plain words [apps/web/src/banneret/relayFeed.logic.ts:120-131]:
+
+| Reason               | Shown as                           |
+| -------------------- | ---------------------------------- |
+| `never_read`         | not read yet                       |
+| `unreachable`        | the source could not be reached    |
+| `auth_failed`        | sign-in to the source failed       |
+| `permission_missing` | a permission is missing            |
+| `rate_limited`       | the source is rate limited         |
+| `stale_publication`  | the source is out of date          |
+| `malformed`          | the source's answer was unreadable |
+| `not_configured`     | not set up on this relay           |
+| `too_large`          | the source's answer was too large  |
+| anything else        | not measured                       |
+
+### Where each block comes from
+
+| Block       | Relay source                                                                                     | Rule                                                                        | Source                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Needs you   | The person's Needs you items (see below), first 20 items, `nextCursor` continues in `GET /needs` | Ordered by class, then oldest first                                         | [relay internal/hub/enrolment/needs.go:447-457] [docs/banneret/relay-v1/README.md:258-261]            |
+| Shipped     | Merged pull requests from the work source                                                        | Only merges strictly after `since` when the Hub sends one                   | [relay internal/hub/relayviews/relayviews.go:285-295]                                                 |
+| Working now | Claims with sessions, then live agent sessions from machine facts                                | One row per claim per person; other live sessions add rows with their state | [relay internal/hub/relayviews/relayviews.go:297-327]                                                 |
+| Stuck       | Stuck rows from the work source, merged per task and pull-request author                         | Rules in fixed priority; items without a task are one per subject and rule  | [relay internal/hub/relayviews/relayviews.go:257, 329-374] [docs/banneret/relay-v1/README.md:213-237] |
+| Health      | Configured health sources and active alarms                                                      | Shown only to holders of `hub.health` and only when sources are configured  | [relay internal/hub/enrolment/needs.go:427-431] [relay internal/hub/enrolment/alarms.go:127-161]      |
+
+Each block holds at most 20 items (`TodayBlockMax`) [relay internal/hub/enrolment/needs.go:22-23, 439-441]. The
+Hub keeps at most 20 items per block and 32 not-measured lines [apps/server/src/banneret/relay/RelayFeed.ts:339-345].
+
+**Working now row.** Title: the task title, else the branch, else "No task named". Meta: login, "agent <state>",
+session count [apps/web/src/banneret/TodayRows.tsx:333-378]. Agent states in plain words: `working` working,
+`waiting` waiting for you, `idle` idle, `stopped` stopped, `not_heard_from` not heard from
+[apps/web/src/banneret/relayFeed.logic.ts:35-44]. A green dot means working; amber means waiting or not heard from
+[apps/web/src/banneret/today.logic.ts:77-85]. The relay maps session states: working and live-at-usage-limit to
+`working`; waiting-for-you to `waiting`; idle and uncertain to `idle`; not heard from to `not_heard_from`; every
+other state to `stopped` [relay internal/hub/relayviews/relayviews.go:259-271].
+
+**Stuck row.** Subject: task title; else number and repository from its link; else "repo · job", "repo · run" or the repository alone;
+else "No task or pull request named". Each rule shows as a chip in the relay's order, then "stuck <duration>" and
+"claimed by <login>" [apps/web/src/banneret/TodayRows.tsx:297-330] [apps/web/src/banneret/relayFeed.logic.ts:91-118].
+The relay's fixed rule priority is `dev_red`, `check_failed`, `deploy_failed`, `watched_job_down`, `unreviewed`,
+`claim_quiet`, `checks_queued` [relay internal/hub/relayviews/relayviews.go:257].
+
+**Shipped row.** The summary, then "repo · #PR", how live it is ("merged, live", "merged, not live yet", "merged,
+deploy failed", "merged") and when [apps/web/src/banneret/TodayRows.tsx:381-414]
+[apps/web/src/banneret/relayFeed.logic.ts:27-33].
+
+**Health tile.** Label, state word with a coloured dot, summary, and "As of <time>" or "Not checked yet"; a
+not-measured source reads "Off for <duration>" [apps/web/src/banneret/ui/HealthTile.tsx:11-56]
+[apps/web/src/banneret/TodayPage.tsx:203-215]. The header shows "1 failing · 2 warnings" when anything is off
+[apps/web/src/banneret/today.logic.ts:67-75]. An alarm tile shows severity, title (linked when http/https), detail
+and when it fired [apps/web/src/banneret/TodayRows.tsx:434-451].
+
+### The visit boundary ("since your last visit")
+
+The boundary lives only on this device, one record per relay, under the browser key `banneret.today.visit.<relay>`
+[apps/web/src/banneret/relayFeedStore.ts:246-265]. The relay never stores the Hub's boundary
+[docs/banneret/relay-v1/README.md:192-196].
+
+| Device event                                  | Saved record `{opened, since}`              | `since` sent  | Source                                            |
+| --------------------------------------------- | ------------------------------------------- | ------------- | ------------------------------------------------- |
+| First open, or storage cleared                | `opened` = now, `since` = none              | none          | [apps/web/src/banneret/relayFeedStore.ts:254-260] |
+| Open at least 30 minutes after the last open  | `since` = previous `opened`; `opened` = now | previous open | [apps/web/src/banneret/relayFeedStore.ts:257]     |
+| Open within 30 minutes                        | `since` kept; `opened` = now                | same boundary | [apps/web/src/banneret/relayFeedStore.ts:256-260] |
+| Refresh button, event-driven refetch, restart | record read, not changed                    | same boundary | [apps/web/src/banneret/TodayPage.tsx:136-137]     |
+| Storage unreadable                            | nothing saved                               | none          | [apps/web/src/banneret/relayFeedStore.ts:262-264] |
+
+Only opening Today (the page mount for that workspace's relay) counts as an open
+[apps/web/src/banneret/TodayPage.tsx:151-156]. A read whose boundary changed while it was in flight is dropped
+[apps/web/src/banneret/relayFeedStore.ts:270].
+
+### Needs you
+
+**Classes.** The relay orders items by class, then oldest first, then the order it recorded them, then id
+[relay internal/hub/enrolment/needs.go:25-48]. The class of a kind is fixed in the contract
+[relay internal/hub/contract/relay-v1/types.go:474-486]:
+
+| Class                               | Kinds                                                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, an agent is blocked on you       | `chat_ask`, `thread_question`, `thread_approval`                                                                                                                                          |
+| 2, waits on your review or decision | `agent_ask`, `review_request`, `handoff_offer`, `handoff_stalled`, `chat_join_requests`, `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `founder_question`, `health` |
+| 3, you were mentioned or written to | `agent_inbox`, `mention`, `agent_message`, `persona_ask`                                                                                                                                  |
+| 4, a suggestion                     | `suggestion`                                                                                                                                                                              |
+| 5, anything else                    | `other` and unknown kinds                                                                                                                                                                 |
+
+**Sources the relay merges, per person** [relay internal/hub/enrolment/needs.go:144-264]:
+
+1. The person's chat inbox: asks, mentions, DMs, review and hand-off items (CHAT owns these).
+2. Seat requests on a shared machine whose level is `staff`, for people with `hub.pool` (see Known gaps for the
+   role check).
+3. Pull request approvals from the board source, only for tasks the person may see.
+4. Agent threads waiting on the person (a question or a permission), only from machines heard within 90 seconds
+   [relay internal/hub/enrolment/needs.go:203-219] [relay internal/hub/store/relay_team.go:18].
+5. Items from an optional extra needs source.
+6. One `health` item per active critical alarm, for each critical recipient with `hub.health`
+   [relay internal/hub/enrolment/needs.go:230-245].
+
+**Titles are neutral.** A title never holds text a person or agent wrote.
+
+| Kind              | Title                                     | Source                                        |
+| ----------------- | ----------------------------------------- | --------------------------------------------- |
+| `thread_question` | An agent is asking you a question         | [relay internal/hub/enrolment/needs.go:94-97] |
+| `thread_approval` | An agent needs your approval              | [relay internal/hub/enrolment/needs.go:94-97] |
+| `mention`         | New message in #<channel>                 | [docs/banneret/relay-v1/README.md:299-307]    |
+| `agent_message`   | New direct message from <login or handle> | same                                          |
+| `chat_ask`        | Question from <agent handle>              | same                                          |
+| `review_request`  | Review requested by <agent handle>        | same                                          |
+| `handoff_offer`   | Hand-off offered by <login>               | same                                          |
+| `handoff_stalled` | Hand-off waiting on <login>               | same                                          |
+
+The question or hand-off goal is carried in its own field (`ask.question`, `goal`, at most 300 characters) and shown
+under the title to the person only [apps/web/src/banneret/TodayRows.tsx:203-225]
+[apps/server/src/banneret/relay/RelayFeed.ts:310]. The reason: `GET /needs` is read as the person, so a title
+could reach an agent that may not read the message [docs/banneret/relay-v1/README.md:309-313].
+
+**Who sees what.**
+
+- Only a person reads Needs and Today. A call made for an agent (`asHandle`) gets 403 "Only a person reads what
+  needs them." [relay internal/hub/enrolment/needs.go:325-331].
+- Items about a task the person may not see, and items from a person they may not see, are dropped
+  [relay internal/hub/enrolment/needs.go:247-261].
+- `health` items need `hub.health`, on the relay and again in the Hub
+  [relay internal/hub/enrolment/needs.go:248-249] [apps/web/src/banneret/useEnterpriseFeed.ts:78].
+- The Team, Health and Pool sections need `hub.team`, `hub.health` and `hub.pool` in the Hub
+  [apps/web/src/banneret/useEnterpriseFeed.ts:60-62].
+- An item from chat (`chat_ask`) is shown only when the relay's chat flags include `asks`
+  [apps/web/src/banneret/TodayRows.tsx:201].
+
+**Row.** Kind icon, title, kind label and "from <login>", relative time, the detail, an inline answer form for an
+open ask, and "Recommended: …" when present [apps/web/src/banneret/TodayRows.tsx:178-294]. A chat item offers "Open
+conversation" and "Mark read"; any other item opens its thread when this app knows that machine and thread, else
+its http(s) link, else says "on <machine>" [apps/web/src/banneret/relayFeed.logic.ts:155-181]. Kind labels
+[apps/web/src/banneret/relayFeed.logic.ts:5-25]; an unknown kind is "Item".
+
+**Needs page.** Header summary "N items listed, most urgent first"; local exact-call approvals and workflow review
+items first; then the filters All, Questions, Mentions, Reviews; then the list; "Load more" pages on request
+[apps/web/src/banneret/NeedsPage.tsx:23-189]. Asks, hand-offs and join requests render as their own cards when the
+relay's chat flags offer them [apps/web/src/banneret/NeedsPage.tsx:132-167].
+
+**Sidebar count.** The relay's count from the last `needs.changed` event, else the loaded list with "+" when more
+pages wait; above 99 it reads "99+"; zero shows no badge [apps/web/src/banneret/relayFeed.logic.ts:144-153]
+[apps/web/src/banneret/EnterpriseSidebarRows.tsx:99-103, 136-150].
+
+### Feed and Graveyard
+
+- The relay derives every entry from tracker and relay events; a client cannot write one
+  [docs/banneret/relay-v1/README.md:731-753].
+- The snapshot files hold the latest 100 entries; `GET /feed` and `GET /graveyard` page older ones
+  [docs/banneret/relay-v1/README.md:737-741] [relay internal/hub/enrolment/feed.go:19-20].
+- Entry types in plain words: Taken, Released, Lease expired, PR opened, PR merged, Built, Checked, Sent back,
+  Ruled dead, Comment; unknown types read "Activity" [apps/web/src/banneret/feed.logic.ts:6-20].
+- `importance` only styles an entry; entries are never reordered by it [apps/web/src/banneret/feed.logic.ts:22-27].
+- Snapshot and older pages merge newest first; the first copy of a repeated entry wins
+  [apps/web/src/banneret/feed.logic.ts:51-62].
+- A text filter (URL `q`) narrows the loaded entries of either tab [apps/web/src/banneret/FeedActivityPage.tsx:1-4].
+
+### Client feed copy
+
+One copy per (machine, relay) pair [apps/web/src/banneret/relayFeedStore.ts:225-238].
+
+| State                          | Enter                            | Leave                                                | Source                                            |
+| ------------------------------ | -------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| Not watched                    | start                            | first page needs it: subscribe, read Today and Needs | [apps/web/src/banneret/relayFeedStore.ts:459-468] |
+| Watched                        | subscribed                       | last page leaves: drop older pages, unsubscribe      | [apps/web/src/banneret/relayFeedStore.ts:469-487] |
+| Revision changed while watched | feed event with a new `revision` | refetch Today and Needs                              | [apps/web/src/banneret/relayFeedStore.ts:444-450] |
+| Read failed                    | no answer                        | keep the last copy, set `unreachable`                | [apps/web/src/banneret/relayFeedStore.ts:271-274] |
+
+Everything is in memory except the visit record and the active workspace choice.
+
+## Interactions
+
+| Call or event                                                                  | Direction                    | Shape                                              | Source                                                                                                    |
+| ------------------------------------------------------------------------------ | ---------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `GET /relay/v1/today[?since=<UTC>]`                                            | Hub server → relay, signed   | `Today`                                            | [relay internal/hub/enrolment/server.go:217] [docs/banneret/relay-v1/openapi.yaml]                        |
+| `GET /relay/v1/needs?cursor&limit` (1–100, default 50)                         | Hub server → relay, signed   | `NeedsPage`; 503 when any needs source is unread   | [relay internal/hub/enrolment/needs.go:333-350]                                                           |
+| `GET /relay/v1/feed`, `/graveyard`                                             | Hub server → relay, signed   | `FeedPage`, `GraveyardPage`                        | [relay internal/hub/enrolment/server.go:223-224]                                                          |
+| `POST /relay/v1/hooks/{sourceId}`                                              | outside sender → relay, HMAC | generic alarm JSON; 204                            | [docs/banneret/relay-v1/README.md:929-947]                                                                |
+| `GET /relay/v1/events`                                                         | relay → Hub server           | `needs.changed {at, count}`, `mention`, `reset`, … | [docs/banneret/relay-v1/README.md:34, 868-873] [docs/banneret/relay-v1/examples/event-needs-changed.json] |
+| `banneretRelay.feed` stream, `.today`, `.needs`, `.feedPage`, `.graveyardPage` | web → Hub server             | WebSocket RPC                                      | [apps/web/src/banneret/relayFeedStore.ts:37-64]                                                           |
+
+Server timers: snapshot head reread every 60 s without a hint; event stream retry 2 s up to 60 s; idle cut at 75 s;
+connect timeout 10 s; machine labels reread at most every 60 s [apps/server/src/banneret/relay/RelayFeed.ts:106-113].
+
+Flow, opening Today:
+
+1. The page mounts; `useEnterpriseFeed` resolves the active workspace, its relay and a `configured` join
+   [apps/web/src/banneret/useEnterpriseFeed.ts:30-55].
+2. The client computes `since` from the visit record and saves the open [apps/web/src/banneret/relayFeedStore.ts:247-265].
+3. The Hub server calls `GET /today` signed as this machine's person [apps/server/src/banneret/relay/RelayFeed.ts:810-817].
+4. The relay builds Needs for the person, then the other blocks, filters them by what the person may see, and cuts
+   each to 20 [relay internal/hub/enrolment/needs.go:381-445].
+5. The Hub server reshapes the answer field by field and returns it; the page draws it.
+
+## Mechanism and shipped defaults
+
+| Setting or rule               | Kind               | Shipped value                                                                                                 | Where it is set                                    | Source                                                  |
+| ----------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
+| Sections shown                | mechanism          | Those the relay advertises; before capabilities are first read, every section shows with its last-known state | relay capabilities                                 | [apps/web/src/banneret/relayFeed.logic.ts:183-190]      |
+| Block size                    | safety             | 20 items                                                                                                      | relay constant                                     | [relay internal/hub/enrolment/needs.go:23]              |
+| Needs page size               | safety             | 1–100, default 50                                                                                             | relay                                              | [relay internal/hub/enrolment/needs.go:68]              |
+| Feed files                    | safety             | latest 100 entries                                                                                            | relay                                              | [docs/banneret/relay-v1/README.md:737]                  |
+| Needs classes per kind        | policy, hard-coded | table above                                                                                                   | relay contract                                     | [relay internal/hub/contract/relay-v1/types.go:474-486] |
+| Stuck rules and priority      | policy, hard-coded | 7 rules, fixed order                                                                                          | relay                                              | [relay internal/hub/relayviews/relayviews.go:257]       |
+| Visit gap                     | fixed in code      | 30 minutes                                                                                                    | web                                                | [apps/web/src/banneret/relayFeedStore.ts:257]           |
+| Health sources                | mechanism, opt-in  | none (no Health block)                                                                                        | `healthSources` in `hub.json`, at most 20          | [relay internal/hub/config/config.go:166, 464-472]      |
+| Dashboards                    | mechanism, opt-in  | none                                                                                                          | `dashboards` in `hub.json`, at most 32, https only | [relay internal/hub/config/config.go:464-479]           |
+| Critical alarm recipients     | default            | holders of the role template named `founder` when unset (code literal); empty list = nobody                   | `criticalRecipients`                               | [relay internal/hub/enrolment/needs.go:266-268]         |
+| Alarm hook limits             | safety             | 1 MiB body, 60 per source per minute, ±300 s timestamp, 20 active per source, 100 total                       | relay                                              | [docs/banneret/relay-v1/README.md:919, 935-937]         |
+| Waiting threads count         | safety             | only machines heard within 90 s                                                                               | relay                                              | [relay internal/hub/store/relay_team.go:18]             |
+| Health, Team, Pool visibility | mechanism          | `hub.health`, `hub.team`, `hub.pool` permissions                                                              | relay roles                                        | [apps/web/src/banneret/useEnterpriseFeed.ts:60-62]      |
+
+## Known gaps
+
+- Working now lists stopped agents and titles them by branch. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R1–R3.
+- Health tiles print raw source ids ("github_checks · relay") and alarms print `sourceId`. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R4–R5.
+- Stuck has no age collapse or board filter. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R6–R7.
+- The Needs page always shows four filters, even with three items. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) R4.
+- The relay's own web pages still store one last-visit time per person (`visits` table), and the GitHub poll reads the oldest one. → [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md).
+- Needs classes, stuck rules and the relay's built-in health lines are fixed in code. → PRD-PLUG-neutral-1-provider-seams (see [providers](providers.md)).
+- Pool requests reach Needs only for holders of the role template named `founder` (a role name used as a power); critical alarms default to the same role name. → PRD-PLUG-neutral-1-provider-seams.
+
+## Decisions
+
+- [UI-01 No tracking of human activity](../decisions/UI-01-no-human-activity-tracking.md)

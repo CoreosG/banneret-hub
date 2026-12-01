@@ -1,0 +1,377 @@
+# Plugins and capabilities
+
+> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+
+## What it is
+
+A company workspace is made of six **capabilities**: tasks, skills, memory, chat, search and health. Each
+capability has exactly one **capability owner**: built-in (config value `banneret`), a company's own server
+(`external`, naming a **source**), or `off`. A relay may publish the owners in its capabilities document
+[docs/banneret/relay-v1/README.md:1917-1954]. The Hub reads them, offers agents only what is built-in, and
+connects them straight to the company's server for the rest, with each person's own sign-in. The shipped relay
+cannot be configured with owners, so against it everything is built-in. The fake relay serves owners for tests
+[packages/banneret-relay-fake/src/bin.ts:31, 42] (see Known gaps).
+
+A **plugin** is a separate MCP server plus a JSON manifest. Anyone can write one, in any language. The Hub never
+loads plugin code. The fork ships a plugin kit, a conformance checker and a public template repository. In a
+Solo workspace (no relay), a person adds plugins by URL. In a company workspace whose relay names plugin
+sources, every thread gets one `co-<source>` MCP server per source.
+
+The relay's own agent gateway (`/mcp`) exists in the relay code but serves nothing. Agents reach every tool
+through the Hub on their own machine.
+
+## Parts
+
+| Part                                    | Where                                                                                                                          | What it does                                                                                                                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Capability owners and sources, contract | relay contract `README.md` "Capability owners and plugin sources"; `openapi.yaml`; `examples/capabilities-external.json`       | Shape of `owners` and `sources` in the joined machine's capabilities response [docs/banneret/relay-v1/README.md:1917-1954]                                                     |
+| Owner parsing                           | web/server shared contracts `packages/contracts/src/banneretCapabilityOwners.ts`                                               | Reads `owners`/`sources` into "owned elsewhere" records; maps Banneret tool names to capabilities [packages/contracts/src/banneretCapabilityOwners.ts:50-129]                  |
+| Saved owners                            | app server `apps/server/src/banneret/sources/ownership.ts`                                                                     | Saves the last owners per relay in `capability-owners/<relay hash>.json` [apps/server/src/banneret/sources/ownership.ts:108-115]                                               |
+| Thread sources                          | app server `sources/ThreadSources.ts`, `sources/proxyGate.ts`, `sources/filters.ts`                                            | One `co-<source>` server per thread and source; per-thread connection state; tool filtering [apps/server/src/banneret/sources/ThreadSources.ts:1-109]                          |
+| Sign-ins to company sources             | app server `sources/oauth.ts`, `sources/tokens.ts`, `sources/signInHandlers.ts`; web `apps/web/src/banneret/SourceSignIns.tsx` | MCP OAuth client, bearer tokens, refresh, sign-out [docs/banneret/agents.md:160-224]                                                                                           |
+| Own-copy guard                          | app server `sources/ownCopies.ts`, `sources/ownCopyGuards.ts`                                                                  | Turns off a person's own copy of a company server in Claude and Codex sessions [apps/server/src/banneret/sources/ownCopyGuards.ts:1-2]                                         |
+| Plugin proxy                            | app server `apps/server/src/banneret/plugins/proxy.ts`, `transport.ts`, `catalog.ts`                                           | Route `/banneret/plugins/:source` that forwards MCP calls with levels and approvals [apps/server/src/banneret/plugins/proxy.ts:212]                                            |
+| Solo plugins                            | app server `plugins/registry.ts`; web `apps/web/src/banneret/SoloPlugins.tsx`                                                  | Add, list and remove plugins for a Solo workspace [apps/server/src/banneret/plugins/registry.ts:105-151]                                                                       |
+| Thread MCP server list                  | app server `plugins/session.ts`                                                                                                | Adds plugin and source servers to Claude and Codex session config [apps/server/src/banneret/plugins/session.ts:61-101]                                                         |
+| Plugin kit                              | `packages/banneret-plugin-kit` (`private` workspace package)                                                                   | Zod schemas for the manifest and the twelve tools, a fake Hub, provider profiles [packages/banneret-plugin-kit/src/index.ts:1-66; packages/banneret-plugin-kit/package.json:3] |
+| Conformance checker                     | `packages/banneret-plugin-kit/checker/*.mjs`; release asset `banneret-plugin-check.mjs`                                        | Runs a plugin through discovery, reads, errors, claims, idempotency [docs/banneret/plugins.md:176-189]                                                                         |
+| Template repository                     | public repo `CoreosG/banneret-plugin-template`                                                                                 | Runnable TypeScript server with task, skills and memory providers; `examples/linear-tasks`, `examples/markdown-memory` [docs/banneret/plugins.md:7]                            |
+| Relay source check                      | relay contract only, not built                                                                                                 | See Behaviour                                                                                                                                                                  |
+| Relay MCP gateway                       | relay `internal/hub/gateway/*`, wired in `cmd/hub/phase3.go:237`                                                               | Built, but registered with no authorizer, so `/mcp` answers 503 [relay internal/hub/gateway/sdk.go:19-20; relay cmd/hub/phase3.go:237]                                         |
+
+Tool levels, exact-call approvals and Pause are SAFE's: see [safety](safety.md). Memory and skill layers are
+MEM's: see [memory](memory.md) and [skills and instructions](skills-and-instructions.md). Take and Release
+semantics are TASK's: see [tasks and leases](tasks-and-leases.md).
+
+## Behaviour
+
+### The six capabilities and their owners
+
+| Capability | Built-in means                                                                                       | `external` means                                                                                       | `off` means             |
+| ---------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------- |
+| `tasks`    | Board, task and lease tools, task prompts, hand-offs, built-in Take and Release (`leases: banneret`) | The source's `tasks_*` tools; Take and Release call the source (`leases: provider`)                    | No board, no task tools |
+| `skills`   | `banneret_skills_*` tools, `skill://` resources, default and company skills                          | The source's `skills_list`, `skills_get`                                                               | No skill tools          |
+| `memory`   | `banneret_memory_*` tools, memory index, reminders, weekly review                                    | The source's five memory tools                                                                         | No memory tools         |
+| `chat`     | Chat tools, channels, DMs, agent deliveries                                                          | Hub hides chat tools (contract: chat section omitted, chat routes 404; not built in the shipped relay) | Same as external        |
+| `search`   | `banneret_kb_search`                                                                                 | The source's `search_query`                                                                            | No search tool          |
+| `health`   | Health tiles                                                                                         | A source may still send alarms to the relay                                                            | No health tiles         |
+
+Sources: [docs/banneret/agents.md:40-47; docs/banneret/relay-v1/README.md:1922-1938; apps/server/src/banneret/sources/filters.ts:42-55].
+
+Rules (the relay side is contract only; the shipped relay publishes no owners, see Known gaps):
+
+- A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1919; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
+- An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1923-1924; relay internal/hub/contract/relay-v1/sources.go:84-88].
+- An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
+- External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
+- The contract has the relay filter `mcpTools` by owner. A tool listed for a capability that is not built-in fails the relay's contract validation [relay internal/hub/contract/relay-v1/sources.go:89-106].
+- Tools are mapped to capabilities by name prefix: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search [packages/contracts/src/banneretCapabilityOwners.ts:50-57].
+- `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
+- A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:29-51].
+- The built-in memory and skills switches under Settings → Chat do not hide a company's memory or skills [docs/banneret/agents.md:90-91].
+
+### Saved owners (per relay, persistent file)
+
+The Hub saves the owners and the sources they name in `banneret/capability-owners/<hash of relay origin>.json`
+in its state folder. The file holds no secret [docs/banneret/agents.md:53-56; apps/server/src/banneret/sources/ownership.ts:20-40].
+
+| State                     | Event                               | Next state                  | What the Hub offers                                         |
+| ------------------------- | ----------------------------------- | --------------------------- | ----------------------------------------------------------- |
+| Not read                  | Capabilities read, with `owners`    | Owners known, file written  | Only what is built-in                                       |
+| Not read                  | Capabilities read, without `owners` | No owners, nothing saved    | Everything                                                  |
+| Not read                  | Read fails                          | Not read                    | Relay tools hidden; local memory, skills and search stay on |
+| Owners known or no owners | Capabilities read again             | From the new document       | Running threads list tools again                            |
+| Owners known or no owners | Read fails                          | Unchanged                   | Unchanged                                                   |
+| Owners known              | Hub restarts                        | Owners known, from the file | Only what is built-in; relay tools wait for the relay       |
+| No owners                 | Hub restarts                        | Not read                    | As Not read                                                 |
+| Any                       | Machine leaves or is revoked        | Not read, file removed      | As Not read                                                 |
+| Any                       | Machine joins under a new id        | Not read, old file removed  | As Not read                                                 |
+
+A damaged file counts as no file [docs/banneret/agents.md:58-70]. Before the file changes, the Hub signs the
+person out of every source the new owners no longer name, or name at another address. A stop between the two
+steps leaves a sign-out, never a hidden token [apps/server/src/banneret/sources/ownership.ts:130-161].
+
+### A company source in a thread (per thread and source, in memory)
+
+Each company thread gets one MCP server named `co-<source>` per source that owns something there. Shared and
+linked threads get none [docs/banneret/agents.md:72-76; apps/server/src/banneret/plugins/session.ts:30-31].
+
+| State                   | Event                                                 | Next state                        |
+| ----------------------- | ----------------------------------------------------- | --------------------------------- |
+| None                    | A request in a thread whose source owns something     | Configured                        |
+| Configured              | Sign-in present, or none needed                       | Connecting                        |
+| Configured              | Sign-in needed and missing, expired or refused        | Sign-in needed                    |
+| Configured              | Token ended and the sign-in service does not answer   | Failed (`unreachable`)            |
+| Connecting or connected | Sign-out, or the sign-in goes away                    | Sign-in needed, at once           |
+| Connecting              | Tools listed, every required tool present             | Connected                         |
+| Connecting or connected | Tools listed, a required tool missing                 | Failed (`shape_missing: <names>`) |
+| Connecting or connected | Server answers 401, or 403 to the first handshake     | Sign-in needed                    |
+| Connecting              | Unreachable, or more than 10 seconds                  | Failed (`unreachable`)            |
+| Any                     | New turn, or new address or owner list for the source | Configured                        |
+| Any                     | Source owns nothing here any more                     | Gone                              |
+| Any                     | Hub restarts                                          | None                              |
+
+Sources: [docs/banneret/agents.md:100-119; apps/server/src/banneret/sources/ThreadSources.ts:26-45;
+apps/server/src/banneret/sources/proxyGate.ts:25]. In Sign-in needed and Failed the Hub does not contact the
+server again in that turn. It never falls back to a built-in tool [docs/banneret/agents.md:117-119].
+
+Messages an agent receives:
+
+| State                       | Message                                                                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in needed, auth `none` | "`<title>` did not accept this machine on your company network. Tell your person."                                                        |
+| Sign-in needed, other auth  | "`<title>` needs your person to sign in. … under Settings, Chat, Company servers. Try again in your next turn. …"                         |
+| Failed                      | "`<title>` is unavailable in this chat (`<reason>`). A new chat tries again. Tell your person, and do not use another tool in its place." |
+
+Source: [apps/server/src/banneret/sources/ThreadSources.ts:47-55].
+
+**Required tools per owned capability** (with the source's prefix): tasks `tasks_list_boards`,
+`tasks_list_tasks`, `tasks_read`, `tasks_claim`, `tasks_release`; skills `skills_list`, `skills_get`; memory
+`banneret_memory_search`, `_read`, `_use`, `_propose`, `_flag`; search `search_query`; chat and health none
+[apps/server/src/banneret/sources/filters.ts:42-55].
+
+**Tool filtering.** A tool is named `<prefix><capability>_<verb>`. A tool of a capability the source provides
+but does not own here is hidden. A tool of no capability passes through. No agent ever sees a tool whose name
+contains `memory_person_` [apps/server/src/banneret/sources/filters.ts:17-38].
+
+### A person's own copy of a company server
+
+A person's Claude or Codex settings may list the same company server. Hub tool levels and approvals would not
+cover that copy, so a Claude or Codex chat in the Hub turns it off for its own session. The Hub only reads the
+person's settings and never changes them [docs/banneret/agents.md:121-127].
+
+A server counts as a copy when its address equals the source's address (ignoring query, trailing slash and host
+case), when it is a command with that address as an argument, or when it is named `co-<source>`
+[docs/banneret/agents.md:128-134].
+
+| Agent  | How the copy is turned off                                                                                                                                                                                                                                                                |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex  | The Hub asks Codex which servers it loads at each start, resume and fork, and sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. A Hub server that collides with a Codex server named `co-<source>` is renamed `co-<source>-hub`, then numbered. |
+| Claude | The session's settings deny the company address (`deniedMcpServers`). The Hub reads `.claude.json` and the folder's `.mcp.json` for the card.                                                                                                                                             |
+
+Sources: [docs/banneret/agents.md:136-147; apps/server/src/banneret/sources/ownCopyGuards.ts:33-38, 149-169].
+Other agent providers are not checked [docs/banneret/agents.md:147]. A **Company servers** card shows what the
+latest session did. Card states are in memory only [docs/banneret/agents.md:149-158].
+
+### Signing in to a company source
+
+The relay names one auth kind per source. Each person signs in on their own machine
+[docs/banneret/agents.md:160-176].
+
+| Auth kind           | What the person does                                            | What the server must do                                                                                                                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauth`             | Sign in in the browser                                          | MCP authorization: 401 with `WWW-Authenticate: Bearer resource_metadata=…`, protected-resource and authorization-server metadata, dynamic client registration, PKCE `S256`, loopback redirect `http://127.0.0.1:<port>/banneret/sources/oauth/callback` |
+| `bearer_per_person` | Paste a personal token; the Hub checks it with one `initialize` | Answer 401 or 403 for a bad token                                                                                                                                                                                                                       |
+| `none`              | Nothing                                                         | Know the caller from the company network                                                                                                                                                                                                                |
+
+Sources: [docs/banneret/plugins.md:71-87; docs/banneret/agents.md:166-176].
+
+Rules for where a sign-in goes:
+
+- It is saved only in the Hub's secret store on that machine [docs/banneret/agents.md:180].
+- Agents never get it. They call the Hub with the thread token; the Hub adds the sign-in on the way out [docs/banneret/agents.md:181-183].
+- It goes only to the source's address or its sign-in service, over HTTPS, a private network or a `.ts.net` name. It never goes to the relay's own address [apps/server/src/banneret/sources/addresses.ts:13-37].
+- The Hub never asks for the `memory.person` scope for a thread's calls [docs/banneret/plugins.md:86-87].
+
+Saved sign-in per relay and source (persistent):
+
+| Saved state                  | Event                                                                       | Next state |
+| ---------------------------- | --------------------------------------------------------------------------- | ---------- |
+| Signed out, Expired, Refused | Sign-in finishes, or the server takes the token                             | Signed in  |
+| Signed out, Expired, Refused | Registration, consent or token refused                                      | Refused    |
+| Signed in                    | A refresh works, a new attempt is refused, or the sign-in service is silent | Signed in  |
+| Signed in                    | Refresh refused, or token ends with nothing to renew                        | Expired    |
+| Signed in                    | Server answers 401 (no retry, no refresh)                                   | Expired    |
+| Signed in                    | Server answers 403 to the first handshake                                   | Refused    |
+| Signed in                    | Server answers 403 to one call                                              | Signed in  |
+| Any                          | Sign out, new address, source dropped, or leaving the relay                 | Signed out |
+| Any                          | Hub restarts                                                                | Unchanged  |
+
+Expired and Refused delete the tokens. An answer about a replaced token changes nothing
+[docs/banneret/agents.md:196-213].
+
+Timers: refresh about a minute before expiry, one at a time, 5-second wait; 30-second quiet period after a
+silent sign-in service (in memory); an OAuth attempt lives 10 minutes; each OAuth step times out after 10
+seconds [docs/banneret/agents.md:188-192, 217-224; apps/server/src/banneret/sources/tokens.ts:218-219;
+apps/server/src/banneret/sources/oauth.ts:37-38].
+
+### Relay source check
+
+The contract describes a relay-side check of each source's tool shape (states `unchecked`, `checking`, `ok`,
+`shape_missing`, `degraded`, `auth_failed`, `reachable`, `down`) [docs/banneret/relay-v1/README.md:1940-1953].
+Neither the shipped relay nor the fake relay runs it. It is specified in
+[PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R1.
+
+### Solo plugins
+
+A Solo workspace has no relay. Under **Manage workspaces → Solo plugins**, a person enters an MCP endpoint, an
+optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/banneret/SoloPlugins.tsx:113].
+
+- The manifest defaults to `plugin.json` beside the endpoint. It is fetched anonymously, with redirects refused,
+  an 8-second timeout and a 64 KiB cap [apps/server/src/banneret/plugins/registry.ts:41-42, 124-129].
+- Endpoint and manifest URLs must be HTTPS or loopback HTTP, without credentials, query or fragment [apps/server/src/banneret/plugins/registry.ts:50-61].
+- One plugin per capability per workspace. Adding a plugin whose source id or any capability is already taken fails with "Remove the existing capability owner first." [apps/server/src/banneret/plugins/registry.ts:137-147, 96].
+- A `per-user-token` plugin needs a token. The list, with tokens, is kept in the machine's secret store under `solo-plugins-<sha256 of workspace id>` [apps/server/src/banneret/plugins/registry.ts:46-47, 98-100, 135-136].
+- Removing a plugin restores the built-in capability for new chats [docs/banneret/plugins.md:13].
+- A Solo skills plugin's skills are merged with the provider's local skills; the plugin wins on a name clash [docs/banneret/plugins.md:13; apps/server/src/banneret/plugins/proxy.ts:189-193].
+- Settings → Chat has **Use Banneret memory** and **Banneret skills** switches per machine. Skills start on [docs/banneret/agents.md:288-292].
+
+### The plugin contract
+
+**Manifest** (`plugin.json`) [docs/banneret/plugins.md:44-61; packages/banneret-plugin-kit/src/index.ts:7-21]:
+
+| Field          | Rule                                                                          |
+| -------------- | ----------------------------------------------------------------------------- |
+| `source`       | 1–64 of `A-Z a-z 0-9 _ -`                                                     |
+| `description`  | non-empty                                                                     |
+| `capabilities` | one or more of the six                                                        |
+| `auth`         | `per-user-token` or `service`                                                 |
+| `toolPrefix`   | optional, `A-Z a-z 0-9 _ -`; prepended verbatim to tool names                 |
+| `atomicClaim`  | required when `tasks` is listed; true only if the store guarantees one winner |
+
+**Tools** [docs/banneret/plugins.md:89-149; packages/banneret-plugin-kit/src/index.ts:29-62]:
+
+| Tool                                               | Input                                                      | Output                                                                        |
+| -------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `tasks_list_boards`                                | `{}`                                                       | `{boards:[{id,title}]}`                                                       |
+| `tasks_list_tasks`                                 | `{boardId}`                                                | `{tasks:[BoardCard]}`                                                         |
+| `tasks_read`                                       | `{taskId}`                                                 | `TaskRead`                                                                    |
+| `tasks_claim`                                      | `{taskId, idempotencyKey?}`                                | `{status: claimed \| conflict}`                                               |
+| `tasks_release`                                    | `{taskId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: released \| not_holder}`                                            |
+| `skills_list`                                      | `{}`                                                       | `{skills:[{name,description}]}`                                               |
+| `skills_get`                                       | `{name}`                                                   | `{name,description,text}`; also resource `skill://<name>/` as `text/markdown` |
+| `banneret_memory_search/_read/_use/_propose/_flag` | see plugins.md                                             | `{data: string}` (serialized JSON)                                            |
+
+Rules:
+
+- **Versionless by shape.** Both sides ignore unknown fields, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md:69].
+- Outputs go in MCP `structuredContent`; failures are MCP tool errors [docs/banneret/plugins.md:67].
+- **`idempotencyKey`**: 1–128 characters, optional. A repeat with the same key, caller and tool is the same call. Servers remember each successful output for at least 10 minutes; the Hub reuses a key for up to 10 minutes [docs/banneret/plugins.md:105-127; apps/server/src/banneret/sources/providerLeases.ts:119].
+- Release reasons are a fixed list in the kit: `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised`, `other` [packages/banneret-plugin-kit/src/index.ts:43-52]. See Known gaps.
+
+Idempotency key states (server side):
+
+| Key state | Event                           | Next                                           |
+| --------- | ------------------------------- | ---------------------------------------------- |
+| Unknown   | Call with this key              | Running                                        |
+| Running   | Same key again                  | Running; the repeat waits for the first result |
+| Running   | First call returns a status     | Answered                                       |
+| Running   | First call ends in a tool error | Unknown; a repeat runs again                   |
+| Answered  | Same key again                  | Answered; saved result, no change              |
+| Answered  | 10 minutes or more passed       | May become Unknown                             |
+
+Source: [docs/banneret/plugins.md:120-127].
+
+**Conformance checker.** `node banneret-plugin-check.mjs --manifest plugin.json -- <command>` or `--url <mcp url>`.
+Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. It exits 1 on failure; `--json`
+gives `{passed, checks}`. Capabilities without a published contract are skipped. A pass needs at least one tested
+contract [docs/banneret/plugins.md:176-189; packages/banneret-plugin-kit/checker/checks.mjs:269].
+
+### The Hub's agent toolkit (the one tool address)
+
+Every agent in a Hub thread reaches its tools at one address: the Hub's own MCP server on the same machine. It
+serves the Banneret toolkit and `banneret://join`, and forwards plugin and source calls at
+`/banneret/plugins/<source>` [apps/server/src/banneret/agents/mcp.ts:1-30; apps/server/src/banneret/plugins/proxy.ts:212].
+A tool is listed only when the thread is offered it; any failure in that check reads as hidden
+[apps/server/src/banneret/agents/mcp.ts:83-153].
+
+| Tool                                                                                                                                                       | Capability         | Offered when                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
+| `banneret_board`, `banneret_task`, `banneret_lease_check`, `_take`, `_release`, `_withdraw`                                                                | tasks              | the relay lists it in `mcpTools` for the person's permissions, and tasks are built-in |
+| `banneret_needs`, `banneret_team`                                                                                                                          | none (relay views) | the relay lists it in `mcpTools`                                                      |
+| `banneret_chat_read`, `_search`, `_post`, `_reply`, `_progress`, `_ask`, `_inbox`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` | chat               | the relay lists it in `mcpTools`, and chat is built-in                                |
+| `banneret_skills_list`, `_get`, `_propose`; `skill://` resources                                                                                           | skills             | the Hub serves skills for this thread (built-in owner, or Solo switch on)             |
+| `banneret_memory_search`, `_read`, `_use`, `_propose`, `_flag`                                                                                             | memory             | the built-in memory switch is on and the Hub serves memory here                       |
+| `banneret_kb_search`                                                                                                                                       | search             | the Hub serves search here and a knowledge folder exists                              |
+| `banneret_pause`                                                                                                                                           | none               | the thread may pause this machine                                                     |
+| `banneret_pool_status`, `banneret_sandbox_request`, `_status`, `_cancel`                                                                                   | none               | the relay lists it in `mcpTools`                                                      |
+| prompts `banneret_start_task` and others                                                                                                                   | tasks              | `banneret_lease_take` is offered                                                      |
+
+Sources: [apps/server/src/banneret/agents/tools.ts:99-640; apps/server/src/banneret/agents/mcp.ts:98-153;
+packages/contracts/src/banneretCapabilityOwners.ts:50-57]. Tool levels and approvals on these tools are SAFE's:
+see [safety](safety.md). The relay never sees an agent's call to a company source.
+
+The relay has a second, older gateway (`/mcp`, tools `hub_status`, `hub_board`, `hub_agent_inbox`, `hub_note`,
+`gh.read` and others). It is registered with no authorizer and answers 503
+[relay internal/hub/contract/phase3_tools.go:6-18; relay internal/hub/gateway/sdk.go:19-20]. It is not part of
+the product: see Known gaps.
+
+### What a plugin cannot do
+
+- Load code into the app or the relay. The app is extended only by the capabilities document, data-only cards
+  inside fixed sections, agent tools over MCP, and links out [docs/banneret/enterprise.md:411-417].
+- See a person's credential in its manifest or tool arguments [docs/banneret/plugins.md:61].
+- Reach agents of providers other than Claude and Codex: plugin and source servers are added to Claude and Codex
+  sessions only [apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2930;
+  apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:1734]. See [providers](providers.md).
+
+## Interactions
+
+**Capabilities read.** `GET /relay/v1/capabilities` (signed, joined) may carry `owners` and `sources`. A change
+bumps `capabilitiesVersion`; the Hub rereads on `capabilities.changed` or when a heartbeat shows a new version
+[docs/banneret/relay-v1/README.md:891-893, 1919-1920; docs/banneret/agents.md:331-333]. Running threads get
+`notifications/tools/list_changed` within about 5 seconds [docs/banneret/agents.md:335-339].
+
+**Source entry shape:** `{id, title, url, prefix?, provides[], auth{kind, help?}, check{state, checkedAt?, shape?}}`
+[packages/contracts/src/banneretCapabilityOwners.ts:13-41]. Rules: id unique, not `t3-code`, `t3-code-direct`
+or starting with `banneret`; URL HTTPS, or HTTP to a private, Tailscale (`100.64.0.0/10`) or `.ts.net` address;
+prefix 1–32 of `a-z 0-9 _` ending in `_` [docs/banneret/relay-v1/README.md:1928-1933;
+relay internal/hub/contract/relay-v1/sources.go:42-60]. The Hub accepts source ids of at most 48 characters
+with no dots [apps/server/src/banneret/sources/ownership.ts:60-61].
+
+**Agent call to a company source, step by step:**
+
+1. The thread's session starts. The Hub adds `co-<source>` at `/banneret/plugins/co-<source>` on its own
+   server, with the thread's bearer token [apps/server/src/banneret/plugins/session.ts:73-98].
+2. The agent calls a tool. The proxy resolves the thread from the token, finds the source, and applies the
+   source gate [apps/server/src/banneret/plugins/proxy.ts:41-55].
+3. Hidden or person-only tools are refused with a reason [apps/server/src/banneret/plugins/proxy.ts:139-144].
+4. The tool level is checked. Writes go to the exact-call approval queue (SAFE) [apps/server/src/banneret/plugins/proxy.ts:149-181].
+5. Reads and approved writes go to the source with the person's sign-in. The relay is never in the middle
+   [docs/banneret/agents.md:74-76].
+
+**Take and Release on an external tracker:** the Hub calls the source's `tasks_claim` and `tasks_release` with
+the reading machine's sign-in, an `idempotencyKey`, one retry after 15 seconds of silence, and an "Unsure" state.
+Full table in [tasks and leases](tasks-and-leases.md) [docs/banneret/agents.md:226-262;
+apps/server/src/banneret/sources/sourceClient.ts:29].
+
+**Thread-to-task link from a source claim:** only answers of `tasks_claim` and `tasks_release` link or unlink
+the thread [docs/banneret/agents.md:264-286].
+
+## Mechanism and shipped defaults
+
+| Setting or rule                                                | Kind       | Shipped value                        | Where it is set    | Source                                                   |
+| -------------------------------------------------------------- | ---------- | ------------------------------------ | ------------------ | -------------------------------------------------------- |
+| One owner per capability: built-in, external source, or off    | mechanism  | six capabilities                     | relay capabilities | [README.md:1922-1926]                                    |
+| No `owners` published                                          | mechanism  | everything built-in                  | Hub                | [banneretCapabilityOwners.ts:100-103]                    |
+| `leases: provider` required for external Take and Release      | mechanism  | required                             | relay capabilities | [banneretCapabilityOwners.ts:123-125]                    |
+| Source auth kind                                               | mechanism  | `oauth`, `bearer_per_person`, `none` | relay config       | [plugins.md:77-84]                                       |
+| Sign-in never sent to the relay; HTTPS or private network only | fixed rule | on                                   | Hub code           | [addresses.ts:28-37]                                     |
+| `memory_person_*` tools hidden from agents                     | safety     | on                                   | Hub code           | [filters.ts:17]                                          |
+| Own copy of a company server turned off in Hub chats           | safety     | on (Claude, Codex)                   | Hub code           | [agents.md:121-127]                                      |
+| Source connection timeout                                      | safety     | 10 s                                 | Hub code           | [proxyGate.ts:25]                                        |
+| OAuth attempt lifetime                                         | safety     | 10 min                               | Hub code           | [oauth.ts:37]                                            |
+| Refresh wait; quiet period after silence                       | safety     | 5 s; 30 s                            | Hub code           | [tokens.ts:218-219]                                      |
+| Provider claim retry key reuse                                 | mechanism  | 10 min                               | Hub code           | [providerLeases.ts:119]                                  |
+| Solo: one plugin per capability                                | mechanism  | on                                   | Hub code           | [registry.ts:137-147]                                    |
+| Solo manifest fetch                                            | safety     | 8 s, 64 KiB, no redirects            | Hub code           | [registry.ts:41-42, 127]                                 |
+| Plugin catalog size cap                                        | safety     | 4 MiB                                | Hub code           | [catalog.ts:6]                                           |
+| Built-in memory switch (Solo)                                  | default    | off (per machine)                    | Settings → Chat    | [agents.md:288-292; docs/banneret/enterprise.md:458-460] |
+| Built-in skills switch (Solo)                                  | default    | on                                   | Settings → Chat    | [agents.md:290-291]                                      |
+
+## Known gaps
+
+- The shipped relay cannot be configured with owners or sources, publishes neither, and runs no source check. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R1.
+- The capability list lacks change requests with checks, identity with directory, and repository access. → same PRD R2.
+- Release reasons in the plugin contract are a fixed list. → same PRD R6 (the list becomes company configuration; the kit carries an open token).
+- Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
+- The contract text names one company's own configuration. → same PRD R9.
+- The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
+- No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
+- Plugin and source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- The relay `/mcp` gateway is dead code with one company's repository names. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8.
+
+## Decisions
+
+- [PLUG-01 Capability owners, and agents connect directly](../decisions/PLUG-01-capability-owners-direct-connection.md)
+- [PLUG-02 Plugins are separate servers, referenced and never hosted](../decisions/PLUG-02-plugins-referenced-never-hosted.md)
