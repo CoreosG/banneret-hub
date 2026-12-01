@@ -11,7 +11,7 @@ Approved PRD · 2026-12-01. Partly built.
   - plugin and company source servers [apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2930; apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:1734];
   - the own-copy guard [apps/server/src/banneret/sources/ownCopyGuards.ts:165-169];
   - answer turns for asks and reviews; any other driver ends the ask with `provider_supervision_unavailable` [apps/server/src/banneret/chat/Deliveries.ts:148-150];
-  - activity facts to the relay; `ActivityFact.provider` is the closed enum `claude | codex` and other sessions are not reported [docs/banneret/relay-v1/openapi.yaml:6252; apps/server/src/banneret/relay/Facts.ts:217-218, 289-292];
+  - activity facts to the relay; `ActivityFact.provider` is the closed enum `claude | codex` and other sessions are not reported [docs/banneret/relay-v1/openapi.yaml:6269; apps/server/src/banneret/relay/Facts.ts:217-218, 289-292];
   - provider profiles exist for `claudeAgent` and `codex` only [packages/banneret-plugin-kit/src/providerProfile/builtIn.ts:8].
 - There is no hook translation: profiles hold hook maps, but no guard runs through them [docs/banneret/provider-profiles.md:112-115].
 - Instruction and memory files are read from fixed `~/.claude` and `~/.codex` paths, not from profiles [apps/server/src/banneret/memory/providerRules.ts:8-31] (MEM area).

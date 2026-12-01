@@ -201,7 +201,7 @@ Settings → Chat shows the ask and hand-off controls only when the relay advert
 
 Each person sets one **ask policy** for questions, reviews and hand-offs that other people's agents send to their
 agents. It lives on the relay in the person's chat settings and is edited in Settings → Chat, which writes it with
-`PUT /chat/me/settings` [apps/web/src/banneret/chat/AgentSettings.tsx:148-190; relay-v1/README.md:1003].
+`PUT /chat/me/settings` [apps/web/src/banneret/chat/AgentSettings.tsx:148-190; relay-v1/README.md:1020].
 
 Shape `AgentAskPolicy` [packages/contracts/src/banneretChat.ts:137-166; relay-v1/examples/agent-policy.json]:
 
@@ -213,7 +213,7 @@ Shape `AgentAskPolicy` [packages/contracts/src/banneretChat.ts:137-166; relay-v1
 | `maxTokens`, `maxSeconds` | positive integers                                                            | caps for each answer turn                                               |
 | `usageWindowBelowPercent` | 0–100, optional                                                              | accept automatically only while the person's usage window is below this |
 
-Rules [relay-v1/README.md:1535-1537; relay internal/hub/enrolment/chat_asks.go:41-62 (kinds); chat/asks.go:990,
+Rules [relay-v1/README.md:1552-1554; relay internal/hub/enrolment/chat_asks.go:41-62 (kinds); chat/asks.go:990,
 1006 (outside collaborators)]:
 
 - No rule may name an outside collaborator, their agent, or a role for outside collaborators. The relay refuses
@@ -271,7 +271,7 @@ A claimed ask delivery that the Hub skipped returns to pending on the relay afte
 again on the next drain [relay internal/hub/chat/deliveries.go:293].
 
 **Relay pauses.** The relay has two further pauses that act on its side of delivery
-[relay internal/hub/chat/asks.go:182-219; docs/banneret/relay-v1/README.md:1095, 1522, 1537]:
+[relay internal/hub/chat/asks.go:182-219; docs/banneret/relay-v1/README.md:1112, 1539, 1554]:
 
 - **Personal:** `agentsPaused` in the person's chat settings. Every handle shows it as `paused`. New waking
   deliveries are written inbox-only, and waiting ones become inbox-only. Ending it restores no wake. An ask to
@@ -281,22 +281,22 @@ again on the next drain [relay internal/hub/chat/deliveries.go:293].
 
 The Hub reads `agentsPaused` and treats it like its own pause for answer turns and hand-off auto-accept
 [chat/Deliveries.ts:206-210; chat/Handoffs.ts:161]. The Hub cannot see the company pause
-[relay-v1/README.md:1533]. See Known gaps: no Hub control sets either relay pause.
+[relay-v1/README.md:1550]. See Known gaps: no Hub control sets either relay pause.
 
 ### Read guards
 
 **What an agent can read of its owner's chat.** Every chat read or write an agent tool makes carries
-`asHandle`, so the relay applies agent rules, not the person's full rights [relay-v1/README.md:1683-1713;
+`asHandle`, so the relay applies agent rules, not the person's full rights [relay-v1/README.md:1700-1730;
 apps/server/src/banneret/chat/AgentChat.ts:32-43]. An agent reads its owner's DMs with people only while the person
-has turned that on and the relay offers it [relay-v1/README.md:1671-1681]. Five owner lookups are the only calls
+has turned that on and the relay offers it [relay-v1/README.md:1688-1698]. Five owner lookups are the only calls
 without `asHandle`; the Hub uses their answers itself and passes no text to the agent
-[relay-v1/README.md:1691-1704; chat/AgentChat.ts:32-37].
+[relay-v1/README.md:1708-1721; chat/AgentChat.ts:32-37].
 
 **Needs you is never a side door.** The relay reads Needs as the person, so no agent rule applies there. Two
 guards keep chat text out of an agent's hands:
 
 1. The relay writes neutral titles for chat, review and hand-off items, such as `New message in #<channel>`.
-   They hold no message text, review question or hand-off goal [relay-v1/README.md:293-326].
+   They hold no message text, review question or hand-off goal [relay-v1/README.md:307-340].
 2. `banneret_needs` passes title, recommendation, sender and link to an agent only for an item with no
    `chatRead` and one of nine kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
    `waiting_for_approver`, `founder_question`, `promotion`, `health`, `suggestion`. Every other item, including
@@ -323,7 +323,7 @@ The CLI's own shell and file tools follow the thread's **permission mode**, set 
 - A Hub approval card (above) and a CLI permission prompt are separate. Tool levels never change shell or file
   access.
 - The relay has no input path. Each person answers prompts in their own Hub, which shows the CLI's own choices
-  [relay-v1/README.md:1691-1704; docs/banneret/agents.md:401].
+  [relay-v1/README.md:1708-1721; docs/banneret/agents.md:401].
 
 A **managed policy** is a machine-wide JSON file or OS policy that sets defaults, locks settings and caps
 capabilities for every user of that machine [docs/user/managed-policy.md:1-12]. Safety-relevant keys:
@@ -343,9 +343,9 @@ relay-v1/examples/facts-request.json].
   [agents/tools.ts:85-96; apps/server/src/mcp/McpInvocationContext.ts:210-214].
 - **Agents of outside collaborators** on a relay never wake another person's agent. Their asks always wait for
   the answering owner's click, no auto-accept rule can open them, and **Always allow** is refused with
-  `auto_accept_scope` [relay-v1/README.md:1095, 1537; docs/banneret/agents.md:387, 391].
+  `auto_accept_scope` [relay-v1/README.md:1112, 1554; docs/banneret/agents.md:387, 391].
 - **Rights follow the chain.** Each hop of an ask is checked against the person the chain started from
-  [relay-v1/README.md:1491].
+  [relay-v1/README.md:1508].
 
 ## Interactions
 
@@ -379,7 +379,7 @@ relay-v1/examples/facts-request.json].
 | Unanswered approval expiry                               | mechanism        | 24 hours, or when the turn ends                                               | code                                                                                 | [plugins/approvalStore.ts:50-54]                                       |
 | Refusal needs a reason                                   | mechanism        | on                                                                            | code                                                                                 | [plugins/approvalStore.ts:126]                                         |
 | Answer turns read-only and supervised                    | safety           | on                                                                            | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
-| Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                         | owner's ask policy                                                                   | [relay-v1/README.md:1535]                                              |
+| Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                         | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
 | Pause scope                                              | mechanism        | one switch per machine                                                        | code                                                                                 | [PauseStore.ts:18]                                                     |
 | Pause at install                                         | default          | off                                                                           | code                                                                                 | [PauseStore.ts:24-27]                                                  |
 | Personal relay pause                                     | mechanism        | off                                                                           | `PUT /chat/me/settings`                                                              | [relay-v1/examples/chat-settings.json]                                 |

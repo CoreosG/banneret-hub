@@ -13,9 +13,9 @@ Approved PRD · 2026-12-01. Partly built.
 
 What is a seam already:
 
-- Capability owners (`banneret`, `external`, `off`) exist in the contract, the fake relay and the Hub [docs/banneret/relay-v1/README.md:1917-1954; apps/server/src/banneret/sources/ownership.ts].
+- Capability owners (`banneret`, `external`, `off`) exist in the contract, the fake relay and the Hub [docs/banneret/relay-v1/README.md:1934-1971; apps/server/src/banneret/sources/ownership.ts].
 - A company's own tasks server can own tasks with `leases: provider` [docs/banneret/agents.md:226-262].
-- Task refs, people and projects are opaque on the wire [docs/banneret/relay-v1/README.md:901-906].
+- Task refs, people and projects are opaque on the wire [docs/banneret/relay-v1/README.md:915-920].
 - Upstream T3 has neutral `IssueTrackerApi` and `PullRequestProviderApi` interfaces with eight host drivers and Linear [packages/source-control-core/src/server/IssueTracker.ts; apps/server/src/sourceControl/sourceControlDefinitions.ts:15-24].
 
 What is GitHub-literal or company-literal (plugins and providers area):
@@ -164,7 +164,7 @@ an external source can own today.
    Product identity names are allowed: `CoreosG/banneret-hub`, `CoreosG/banneret-plugin-template`,
    `banneret_*` tool names, `banneret://join`, the reserved `banneret*` source-id prefix and the config value
    `banneret`.
-5. The relay's `TestExtractionGuards` [docs/banneret/relay-v1/README.md:908-911] is extended to the whole of
+5. The relay's `TestExtractionGuards` [docs/banneret/relay-v1/README.md:922-925] is extended to the whole of
    `internal/hub` and `cmd/hub` with the list in criterion 4, and fails on a planted literal.
 6. With the Founder role template renamed and given the same permissions, every power it held still
    works. A role without `enrolment.approve` cannot approve a new person.
@@ -196,7 +196,7 @@ an external source can own today.
 ## Settled points
 
 1. A relay-side external adapter reads through the source's MCP tools with a service identity, as the contract
-   already allows [docs/banneret/relay-v1/README.md:1932-1933].
+   already allows [docs/banneret/relay-v1/README.md:1949-1950].
 
 ## Open points
 

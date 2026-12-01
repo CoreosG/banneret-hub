@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built: the Hub side ships and is in the map; the relay side is not built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour (the known gap)
 
@@ -52,7 +52,7 @@ The Hub and the contract are built ([map/today-and-needs-you.md](../map/today-an
 ## Settled points
 
 - "Waiting" means waiting on anyone, as the relay state `waiting` means today
-  [docs/banneret/relay-v1/README.md:803].
+  [docs/banneret/relay-v1/README.md:817].
 - Agent decision: the Hub folds Stuck itself from the relay's cutoff, carried as `foldAfterSeconds` in the stuck
   block and set by the relay setting `stuckFoldSeconds`. Basis: the Hub already holds the clock and the expand state,
   and an absent field means no rule (mechanism holds no value).

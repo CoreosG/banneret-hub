@@ -327,7 +327,7 @@ RPCs (web → app server) [apps/server/src/banneret/lease/LeaseService.ts]:
 
 Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
-1. In a company workspace, the relay's capability owners decide [docs/banneret/relay-v1/README.md:1922-1937]:
+1. In a company workspace, the relay's capability owners decide [docs/banneret/relay-v1/README.md:1939-1954]:
    if `memory` is owned elsewhere or off, the built-in memory is not offered to agents. A relay that publishes no
    owners leaves everything to the built-in memory [apps/server/src/banneret/memory/access.ts:43-48, 71]. Relay
    `1b83753c` publishes no `owners` [relay internal/hub/contract/relay-v1/types.go:87-99], so against it the Hub

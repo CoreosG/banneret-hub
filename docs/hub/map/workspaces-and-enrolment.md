@@ -78,7 +78,7 @@ Rules:
 - Any project can be put in an Enterprise workspace. The join wizard pre-ticks the projects whose git remote
   matches the relay's repository list; the person may change the selection [EnterpriseWizard.tsx:414-442;
   WorkspaceDialog.tsx:171-186]. The relay is never told which projects a workspace holds. It hears only the
-  hashed `projectKey` of a thread's repository in activity facts [relay-v1/README.md:185-188, 273-276].
+  hashed `projectKey` of a thread's repository in activity facts [relay-v1/README.md:185-188, 287-290].
 
 ### Joining: the relay's pairing record
 
@@ -204,7 +204,7 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   one the caller may not revoke gets 403 [enrolment/machines.go:148-179].
 - Revoking closes the machine's event streams, rebuilds snapshot heads and drops its activity facts
   [enrolment/events.go:357-371].
-- "Connected" means heard within 90 s [enrolment/machines.go:92; relay-v1/README.md:357].
+- "Connected" means heard within 90 s [enrolment/machines.go:92; relay-v1/README.md:371].
 
 ### Removing a person
 

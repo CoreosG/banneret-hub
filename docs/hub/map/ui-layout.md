@@ -62,7 +62,7 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   [apps/web/src/banneret/tabs/TabsFrame.tsx:23]. Hiding it never remounts the page
   [apps/web/src/banneret/tabs/TabsFrame.tsx:1-3].
 - **Page area:** every company page is `h-dvh` with `overflow-hidden`; only its inner region scrolls
-  [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamPage.tsx:13-16].
+  [apps/web/src/banneret/TodayRows.tsx:72, 86] [apps/web/src/banneret/TeamPage.tsx:13-16].
 - **Right panel:** T3's tabbed panel. The fork adds two surfaces: **Ports** and **Task** (one task with its
   thread) [apps/web/src/banneret/rightPanelSurfaces.tsx:1-20] [apps/web/src/banneret/rightPanelContent.tsx:9-19].
 
@@ -216,7 +216,7 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
 - CI runs the matrix as its own step and uploads the `layout-screenshots` artifact; a PR that changes layout shows
   them [docs/banneret/maintaining.md:39-45].
 - About 40 layout cases exist, covering Today, Needs, Board, Map, Team office, Task dialog, channels, tabs, the
-  sidebar and settings [apps/web/src/banneret/EnterpriseFeed.browser.test.tsx:280]
+  sidebar and settings [apps/web/src/banneret/EnterpriseFeed.browser.test.tsx:285]
   [apps/web/src/banneret/TeamPage.browser.test.tsx:405] [apps/web/src/banneret/tabs/TabsLayout.browser.test.tsx:447].
 
 The mobile app has its own layered layout rule (router, workspace shell, feature screens, design system, native;

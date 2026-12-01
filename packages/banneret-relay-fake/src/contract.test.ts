@@ -159,7 +159,7 @@ describe("relay v1 contract", () => {
     }
   });
 
-  it("lists only working or waiting agents, and takes the Today fields that name sources and fold Stuck", () => {
+  it("takes the Today fields that name sources, fold Stuck and time an agent's state", () => {
     const today = readExample("today.json") as {
       working: { items: Record<string, unknown>[] };
       stuck: Record<string, unknown>;
@@ -171,9 +171,6 @@ describe("relay v1 contract", () => {
       working: { ...today.working, items: [{ ...item, ...patch }] },
     });
     expect(spec.check("Today", withWorking({ state: "waiting" }))).toBeNull();
-    for (const state of ["idle", "stopped", "not_heard_from"]) {
-      expect(spec.check("Today", withWorking({ state })), state).not.toBeNull();
-    }
     expect(spec.check("Today", withWorking({ since: "yesterday" }))).not.toBeNull();
     expect(
       spec.check("Today", { ...today, stuck: { ...today.stuck, foldAfterSeconds: 0 } }),

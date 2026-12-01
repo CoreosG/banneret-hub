@@ -39,4 +39,4 @@ reach one system under the identity of the person who asked.
 
 ## Sources
 
-docs/banneret/agents.md:34-224; docs/banneret/relay-v1/README.md:1917-1954; relay internal/hub/gateway/sdk.go:19-20.
+docs/banneret/agents.md:34-224; docs/banneret/relay-v1/README.md:1934-1971; relay internal/hub/gateway/sdk.go:19-20.

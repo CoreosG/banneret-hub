@@ -138,10 +138,10 @@ The relay checks in this order; the first failure decides the answer [enrolment/
 ### Errors, limits and sizes
 
 - One error shape: `{error: {code, message, retryable, details}}`. Codes and statuses are fixed in the contract
-  [relay-v1/README.md:239-252]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:344-349].
+  [relay-v1/README.md:253-266]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:344-349].
 - Retryable codes: `rate_limited`, `capacity`, `unavailable`, `internal`, `clock_skew` [enrolment/server.go:337].
 - Every answer sends `Cache-Control: no-store`, except snapshot files and heads [enrolment/server.go:330-335;
-  relay-v1/README.md:349-351].
+  relay-v1/README.md:363-365].
 
 | Limit                     | Value                                                                    | Kind   | Source                                   |
 | ------------------------- | ------------------------------------------------------------------------ | ------ | ---------------------------------------- |
@@ -152,7 +152,7 @@ The relay checks in this order; the first failure decides the answer [enrolment/
 | Pending pairings          | 3 per source, 1000 in all (429 `capacity`)                               | safety | enrolment/server.go:96; enrol.go:141-145 |
 | Clock window              | 2 min                                                                    | safety | enrolment/server.go:31                   |
 | Open event streams        | 2 per machine (a new one closes the oldest), 256 in all (429 `capacity`) | safety | enrolment/events.go:27-30                |
-| Alarm hooks               | 60 a minute per source, 1 MiB, 300 s timestamp window                    | safety | relay-v1/README.md:928-935               |
+| Alarm hooks               | 60 a minute per source, 1 MiB, 300 s timestamp window                    | safety | relay-v1/README.md:945-952               |
 | Cache file                | 500 MiB                                                                  | safety | cmd/hub/main.go:57                       |
 | Hub reply cap and timeout | 1 MiB, 10 s; redirects refused                                           | safety | RelayClient.ts:7-8, 168-170              |
 
@@ -164,7 +164,7 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 
 | Rule                                 | Value                                                     | Source                                      |
 | ------------------------------------ | --------------------------------------------------------- | ------------------------------------------- |
-| Without `Last-Event-ID`              | live only                                                 | relay-v1/README.md:870                      |
+| Without `Last-Event-ID`              | live only                                                 | relay-v1/README.md:884                      |
 | Replay window                        | the smaller of the last 1000 events and 24 h              | enrolment/events.go:17-20                   |
 | Event ids                            | `<boot prefix>-<n>`; a new prefix every start             | enrolment/events.go:61-78, 100              |
 | Unknown or too old id                | one `reset` event, then live                              | enrolment/events.go:166-174, 261-266        |
@@ -175,7 +175,7 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 | Over the relay-wide stream cap (256) | 429 `capacity`                                            | enrolment/events.go:156-158, 234-237        |
 
 - The log lives in memory. A restart always ends in `reset` for a resuming client [enrolment/events.go:61-62].
-- On `reset` the client refetches `GET /today`, `GET /needs` and `GET /capabilities` [relay-v1/README.md:870-873].
+- On `reset` the client refetches `GET /today`, `GET /needs` and `GET /capabilities` [relay-v1/README.md:884-887].
 - `chat.changed`, `chat.delivery`, `team.changed` and `team.rooms_changed` carry no id and are not replayed
   [enrolment/events.go:101-104].
 - Events this page owns: `capabilities.changed` (per machine, with the new `capabilitiesVersion`),
@@ -200,9 +200,9 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
   shorten the list: a tool's `requires` names the permission, and the machine reading the list applies it
   [enrolment/agent_tools.go:37-89; cmd/hub/relay_config_test.go:10-22].
 - `capabilitiesVersion` is `c-` + 16 hex of a hash of the caller's document; the `ETag` is the same value in
-  quotes. Each facts reply carries it, and `capabilities.changed` announces a new one [enrolment/machines.go:253-273, 286; relay-v1/README.md:891-893].
+  quotes. Each facts reply carries it, and `capabilities.changed` announces a new one [enrolment/machines.go:253-273, 286; relay-v1/README.md:905-907].
 - The Hub shows only sections it receives and knows; unknown kinds are skipped [enterprise.logic.ts:364-367;
-  relay-v1/README.md:885, 895-899].
+  relay-v1/README.md:899, 909-913].
 - Display name defaults to the `org` value; a test relay adds " (test)" [cmd/hub/main.go:560-565].
 
 The relay serves no `owners` or `sources` today; capability owners are in
@@ -222,9 +222,9 @@ The relay serves no `owners` or `sources` today; capability owners are in
   change moves the relay, the Hub, the fake and the spec together, with no compatibility kept
   ([RELAY-02](../decisions/RELAY-02-no-backwards-compatibility-before-launch.md)).
 - Clients ignore unknown response fields and enum values; `kind`, section kinds, adapter kinds, role ids and error
-  codes are open strings. Request bodies are closed [relay-v1/README.md:895-899].
-- Ids are opaque, `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC ending in `Z` [relay-v1/README.md:901-906].
-- The contract names no organisation; examples use `example-org` [relay-v1/README.md:908-911].
+  codes are open strings. Request bodies are closed [relay-v1/README.md:909-913].
+- Ids are opaque, `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC ending in `Z` [relay-v1/README.md:915-920].
+- The contract names no organisation; examples use `example-org` [relay-v1/README.md:922-925].
 
 ### The fake relay and the conformance suite
 
@@ -245,11 +245,11 @@ The relay serves no `owners` or `sources` today; capability owners are in
 1. **Join:** see [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
 2. **Heartbeat:** the Hub posts `POST /facts` every 30 s. The reply carries `capabilitiesVersion` and
    `snapshotEtag`; the Hub refetches capabilities or the snapshot head when they change
-   [Enrolment.ts:1175-1210; relay-v1/README.md:359-364].
+   [Enrolment.ts:1175-1210; relay-v1/README.md:373-378].
 3. **Live updates:** the Hub keeps one `GET /events` stream per relay and resumes with `Last-Event-ID`
-   [apps/server/src/banneret/relay/RelayFeed.ts:1018; relay-v1/README.md:870-873].
-4. **Reads** go through the same signing ([apps/server/src/banneret/relay/RelayFeed.ts:1018]; snapshot in
-   relay-v1/README.md:330-387).
+   [apps/server/src/banneret/relay/RelayFeed.ts:1031; relay-v1/README.md:884-887].
+4. **Reads** go through the same signing ([apps/server/src/banneret/relay/RelayFeed.ts:1031]; snapshot in
+   relay-v1/README.md:344-401).
 5. **Status:** the relay serves `status.json` over the socket to the `--watchdog-uid` user
    [status/status.go:1-3; cmd/hub/main.go:108]. No shipped command reads it (see Known gaps).
 

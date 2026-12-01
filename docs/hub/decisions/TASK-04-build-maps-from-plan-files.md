@@ -33,5 +33,5 @@ live progress without a second status store.
 
 ## Sources
 
-[docs/banneret/relay-v1/README.md:635-729]; [relay internal/hub/enrolment/map.go:20-31];
+[docs/banneret/relay-v1/README.md:649-743]; [relay internal/hub/enrolment/map.go:20-31];
 [prd/PRD-TASK-build-maps.md](../prd/PRD-TASK-build-maps.md).

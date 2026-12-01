@@ -35,4 +35,4 @@ one person's agent spending another's usage or writing on another's machine.
 
 ## Sources
 
-relay `chat/asks.go`, `chat/handoffs.go`; relay-v1/README.md:1481-1557.
+relay `chat/asks.go`, `chat/handoffs.go`; relay-v1/README.md:1498-1574.

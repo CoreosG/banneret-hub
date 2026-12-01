@@ -15,10 +15,10 @@ A shared machine also runs **sandboxes**: throwaway containers booked for a limi
 agents ask for one on the **Pool** page or through agent tools. Requests wait in a **queue**, first come, first
 served. The relay only records requests, the queue and the host's reports. The **pool service** on the host
 decides what may run there, starts and stops everything, and enforces every limit
-[relay-v1/README.md:1797-1865] [docs/banneret/enterprise.md:439-454].
+[relay-v1/README.md:1814-1882] [docs/banneret/enterprise.md:439-454].
 
 The Pool page shows each person their own quota, and shows everyone the host's pressure and free sandbox slots.
-It never shows human activity [relay-v1/README.md:1823-1825].
+It never shows human activity [relay-v1/README.md:1840-1842].
 
 ## Parts
 
@@ -66,7 +66,7 @@ It never shows human activity [relay-v1/README.md:1823-1825].
 5. A pool administrator confirms or refuses the pairing on **Offer a machine** with the 8-character code
    (`[A-Z2-7]{8}`) [apps/web/src/banneret/PoolFounderPage.tsx:214-247] [relay internal/hub/enrolment/pool.go:178-201].
 6. The host credential may make only host calls. Ordinary device tokens make the person calls
-   [relay-v1/README.md:1805-1808] [relay internal/hub/enrolment/signed.go:137-143].
+   [relay-v1/README.md:1822-1825] [relay internal/hub/enrolment/signed.go:137-143].
 
 Every pool call is signed: `relay/v1\nPOST\n<target>\n<device>\n<counter>\n<sentAt>\n<body>`, Ed25519, with a
 microsecond counter. Pool calls have no query string, and a non-canonical target is refused as `malformed`
@@ -83,14 +83,14 @@ microsecond counter. Pool calls have no query string, and a non-canonical target
   [relay internal/hub/pool/config.go:112-130] [relay internal/hub/pool/founder.go:31-38].
 - The host caches the reply in `/var/lib/banneret-pool/policy.json` [scripts/banneret/pool/banneret:105-106].
 - A host is `reporting` for 2 minutes after its last report. A host that never reported has null policy and
-  contention [relay internal/hub/pool/view.go:41] [relay-v1/README.md:1811-1814].
+  contention [relay internal/hub/pool/view.go:41] [relay-v1/README.md:1828-1831].
 - A host refuses a seat policy that names another host or level, or exceeds its own file
   [scripts/banneret/pool/provision.py:57-75]. A hostile relay can lower limits but never raise them.
 
 ### Seats
 
 A seat is created by hand by the host administrator. The relay never creates an account
-[relay-v1/README.md:1900-1904].
+[relay-v1/README.md:1917-1921].
 
 1. A person with `hub.pool` presses **Request a workspace on a shared machine** on a host card. This calls
    `POST /pool/workspaces` and stores a request in state `asked` [apps/web/src/banneret/PoolPage.tsx:94-109]
@@ -218,9 +218,9 @@ Rules that hold across states:
   threshold; CPU throttled share over 5 minutes above threshold; slice pressure above threshold
   [scripts/banneret/pool/facts.py:57-85].
 - CPU throttling needs a 5-minute window. A counter reset, slice change or a gap over 5 minutes restarts it.
-  Samples live in memory only [relay-v1/README.md:1829-1837] [scripts/banneret/pool/facts.py:63-74].
+  Samples live in memory only [relay-v1/README.md:1846-1854] [scripts/banneret/pool/facts.py:63-74].
 - A missing source shows "Not measured" (`notMeasured: missing_files`, `macos`, `windows`)
-  [relay-v1/README.md:1818-1820].
+  [relay-v1/README.md:1835-1837].
 
 ## Interactions
 
@@ -251,7 +251,7 @@ Errors: 403 `forbidden`, 403 `level_not_offered` ("This host, level or image is 
   written, the booking is cancelled [apps/server/src/banneret/agents/handlers.ts:674-691]
   [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148].
 - **Machines.** A seat Hub with `BANNERET_POOL_HOST_ID` reports `poolHostId`, so the desktop matches the host's
-  pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1827].
+  pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
@@ -265,7 +265,7 @@ defaults also live in the app server [docs/banneret/relay-v1/examples/pool-confi
 
 | Setting or rule                                                                                        | Kind                                                      | Shipped value                                                                                                                      | Where it is set                                    | Source                                                                             |
 | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `pool.enabled`                                                                                         | mechanism                                                 | example `true`; section off unless set                                                                                             | relay config                                       | [relay-v1/README.md:1799-1800]                                                     |
+| `pool.enabled`                                                                                         | mechanism                                                 | example `true`; section off unless set                                                                                             | relay config                                       | [relay-v1/README.md:1816-1817]                                                     |
 | Queue order: first come, first served per host and size                                                | mechanism                                                 | fixed                                                                                                                              | relay                                              | [relay internal/hub/pool/queue.go:192]                                             |
 | Host ceilings (`workspaces.max`, `each.{cpu,memory_floor,memory_max,disk,tasks}`, `sandbox_slots`)     | mechanism                                                 | example host: 4 seats; 4 CPU, 1G/16G, 60G, 4096 tasks; 3 small + 1 large                                                           | host file and relay config; effective = lower      | [examples/pool-config.json] [relay internal/hub/pool/config.go:112-130]            |
 | Sandbox sizes                                                                                          | mechanism; names fixed to `small` and `large` (Known gap) | small 2 CPU/4G/10G; large 4 CPU/8G/20G                                                                                             | relay config, host file caps                       | [examples/pool-config.json]                                                        |
@@ -284,7 +284,7 @@ defaults also live in the app server [docs/banneret/relay-v1/examples/pool-confi
 | Host verifies signature, host, size, image, ceilings before running                                    | safety                                                    | on                                                                                                                                 | host code                                          | [scripts/banneret/pool/sandbox.py:92-121]                                          |
 | Seat ceilings never above the host file                                                                | safety                                                    | on                                                                                                                                 | host code                                          | [scripts/banneret/pool/provision.py:57-75]                                         |
 | Sandbox: gVisor runtime, no capabilities, no host mounts, loopback port                                | safety                                                    | on                                                                                                                                 | host code                                          | [scripts/banneret/pool/sandbox.py:53-59]                                           |
-| No human activity in reports; quotas only to their owner                                               | fixed rule                                                | on                                                                                                                                 | host and relay code                                | [relay-v1/README.md:1823-1825] [relay internal/hub/pool/store.go:102-108]          |
+| No human activity in reports; quotas only to their owner                                               | fixed rule                                                | on                                                                                                                                 | host and relay code                                | [relay-v1/README.md:1840-1842] [relay internal/hub/pool/store.go:102-108]          |
 | Seat port range 20000–29999, UID 1000–59999, login `[a-z][a-z0-9_]{0,24}`                              | default, hard-coded (Known gap)                           | fixed                                                                                                                              | host code                                          | [scripts/banneret/pool/provision.py:79-87]                                         |
 | Paths `/srv/banneret-data`, `/srv/banneret-homes`, `/var/lib/banneret-pool`, `/etc/banneret-pool.json` | default, hard-coded (Known gap)                           | fixed                                                                                                                              | host code                                          | [scripts/banneret/pool/provision.py:10-12] [scripts/banneret/pool/banneret:55, 63] |
 

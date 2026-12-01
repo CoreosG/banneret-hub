@@ -10,7 +10,7 @@ This PRD holds the chat requirements; [PRD-PLUG-neutral-1-provider-seams](PRD-PL
 the umbrella for neutral defaults.
 
 - **Waking.** A new person's wake default and every new handle start at `everyone`. [relay chat/handles.go:27, 206]
-  [apps/web/src/banneret/chat/AgentSettings.tsx:58, 202, 327] [relay-v1/README.md:1003, 1753] A person's plain
+  [apps/web/src/banneret/chat/AgentSettings.tsx:58, 202, 327] [relay-v1/README.md:1020, 1770] A person's plain
   mention of another owner's agent wakes it when the handle is `everyone` and the person holds `agents.wakeOthers`.
   A mention also makes the agent follow the thread, so later replies by people wake it as `follow`.
   [relay chat/deliveries.go:101-112] There is no company-level wake default. [relay config/config.go:142-147]
@@ -179,4 +179,4 @@ None.
 
 ## Sources
 
-relay `chat/deliveries.go`, `chat/handles.go`, `chat/reviews.go`, `chat/messages.go`, `chat/access.go`, `store/relay_roles.go`, `config/config.go`; fork `apps/web/src/banneret/chat/AgentSettings.tsx`; relay-v1/README.md:958, 1003, 1008, 1597-1639.
+relay `chat/deliveries.go`, `chat/handles.go`, `chat/reviews.go`, `chat/messages.go`, `chat/access.go`, `store/relay_roles.go`, `config/config.go`; fork `apps/web/src/banneret/chat/AgentSettings.tsx`; relay-v1/README.md:975, 1020, 1025, 1614-1656.

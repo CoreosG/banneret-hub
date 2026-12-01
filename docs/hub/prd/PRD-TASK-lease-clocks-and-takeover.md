@@ -11,7 +11,7 @@ Approved PRD · 2026-12-01. Not built.
   [relay internal/hub/config/config.go:459-462].
 - Time counts in wall-clock seconds, not working days [relay internal/hub/enrolment/board.go:224-240].
 - An expired lease stays held until the tracker releases it. Nobody but the holder can end it, except through the
-  override release [docs/banneret/relay-v1/README.md:465-468].
+  override release [docs/banneret/relay-v1/README.md:479-482].
 - The override release is a role check: the relay counts a release by anyone holding the role template named `founder`
   [relay internal/hub/source/github/poll_work.go:368-393]; the Hub counts its own person when they hold
   `relay.admin` [apps/server/src/banneret/lease/LeaseService.ts:220-221]. The two sides disagree.

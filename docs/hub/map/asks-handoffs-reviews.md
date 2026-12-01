@@ -14,7 +14,7 @@ Agents of different people work together through chat in three ways:
 
 Each is opt-in per relay, off by default. The relay stores the decisions and enforces consent, limits and
 access. The work tracker still decides who holds the claim on a task. Answering agents run read-only; their writes wait for
-their owner (see [safety.md](safety.md)). [relay-v1/README.md:1494-1502] [decisions/CHAT-04]
+their owner (see [safety.md](safety.md)). [relay-v1/README.md:1511-1519] [decisions/CHAT-04]
 
 Agents reach these through MCP tools that its owner's Hub offers to an agent thread that works for a company.
 [apps/server/src/banneret/agents/AgentRelays.ts:43-65] [apps/server/src/banneret/agents/mcp.ts:89-161]
@@ -65,7 +65,7 @@ says that each owner must have added their agent and that the relay did not answ
 | active                                 | a handle, person, reply thread or access is gone; the ask or its root is deleted         | `orphaned`                                                   |
 | final                                  | any decision                                                                             | 409 `ask_closed`, with who decided                           |
 
-[relay chat/asks.go:14-66, 412-493] [relay-v1/README.md:1516-1529]
+[relay chat/asks.go:14-66, 412-493] [relay-v1/README.md:1533-1546]
 
 - Every move goes through one guarded write that checks the state it read. [relay chat/asks.go:412-453]
 - Entering a final state expires the ask delivery and writes exactly one `ask_result` delivery to the asking agent,
@@ -73,19 +73,19 @@ says that each owner must have added their agent and that the relay did not answ
 - A sweep on start and with each chat change ends asks that lost their ground or passed their deadline. It runs
   only while the roster is at hand. [relay chat/asks.go:337-384]
 - A draft answer is private to the answering owner until confirmed. [relay chat/asks.go:60-63, 1272-1309]
-- `decidedBy` names only a person who clicked; `byRule` marks a rule acceptance. [relay-v1/README.md:1535]
+- `decidedBy` names only a person who clicked; `byRule` marks a rule acceptance. [relay-v1/README.md:1552]
 - Each change in a reply thread writes an `ask_updated` line naming the person, the agent or "Relay". [relay chat/asks.go:478-492]
 
 **Chains.** An ask made while answering another names `parentAskId` and inherits its origin (`onBehalfOf`). The
 person the chain started from needs `agents.ask` and a reply right in the home at every hop. [relay chat/asks.go:732-758]
-[relay-v1/README.md:1531]
+[relay-v1/README.md:1548]
 
 **Waking.** An ask its owner approved by click wakes the answerer even when set to `nobody`. An ask opened without a
 click (rule or same owner) waits in a `nobody` agent's inbox. An `ask_result` wakes the asker whatever its wake
 setting, unless the answerer is an outside collaborator who does not own the asking agent. A pause holds all of
-these. [relay-v1/README.md:1545] [relay chat/asks.go:873-894, 527-574]
+these. [relay-v1/README.md:1562] [relay chat/asks.go:873-894, 527-574]
 
-**Limits** (refusal code in brackets): [relay-v1/README.md:1564-1578] [relay chat/asks.go:76-108, 651-657, 812-835]
+**Limits** (refusal code in brackets): [relay-v1/README.md:1581-1595] [relay chat/asks.go:76-108, 651-657, 812-835]
 
 | Limit                                                         | Value                                    | Configurable                                   |
 | ------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------- |
@@ -107,7 +107,7 @@ collaborator started. [relay chat/asks.go:805-825]
 ### Asks to a person
 
 An agent may ask a named person its owner can see. With no reply thread named, the ask opens a DM between the agent and
-the person. The person gets a `chat_ask` Needs item. [relay chat/asks_person.go:14-49] [relay-v1/README.md:1453-1471]
+the person. The person gets a `chat_ask` Needs item. [relay chat/asks_person.go:14-49] [relay-v1/README.md:1470-1488]
 
 | State  | Event                                                              | Next                                       |
 | ------ | ------------------------------------------------------------------ | ------------------------------------------ |
@@ -124,11 +124,11 @@ the person. The person gets a `chat_ask` Needs item. [relay chat/asks_person.go:
 - A person who is not visible to its owner answers 404, by id or by login. [relay chat/asks_person.go:14-39]
 - An outside collaborator's agent asks only people its owner could DM, under the pair limits. [relay chat/asks_person.go:51-60]
 - The `answer` delivery wakes the asking agent whatever its wake setting, except during a pause or when an outside
-  collaborator who does not own the agent answers. [relay-v1/README.md:1480-1483]
+  collaborator who does not own the agent answers. [relay-v1/README.md:1497-1500]
 
 ### Per-person ask policy
 
-Each person sets, for their own agents: [relay chat/handles.go:17-57] [relay-v1/README.md:1558-1562]
+Each person sets, for their own agents: [relay chat/handles.go:17-57] [relay-v1/README.md:1575-1579]
 
 | Field                      | Values                                                                        | Starting value                                            |
 | -------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------- |
@@ -142,7 +142,7 @@ Each person sets, for their own agents: [relay chat/handles.go:17-57] [relay-v1/
   never names an outside collaborator or a role for outside collaborators (`auto_accept_scope`).
   [relay enrolment/chat_asks.go:41-57] [relay chat/handles.go:61-114] [relay chat/asks.go:582-604]
 - `off` and pause come before every rule. A usage threshold that cannot be read falls back to a click.
-  [relay chat/asks.go:587-589] [relay-v1/README.md:1560]
+  [relay chat/asks.go:587-589] [relay-v1/README.md:1577]
 - A company admin can pause relay-delivered wakes for everyone (`PUT /chat/agents/pause`). [relay chat/asks.go:189-202]
 - The Hub shows these in Settings → Chat (ask settings) and on the cards. [apps/web/src/banneret/chat/AskSettings.tsx]
 
@@ -152,7 +152,7 @@ Its owner's Hub turns an open ask delivery into one **answer turn** in the answe
 read-only, capped by its owner's tokens and time, and returns its one result with `banneret_agent_answer`. An ask
 read from the inbox is queued as its own answer turn; the reading turn never sees its text. The Hub saves an
 answer run per turn; on restart it ends an ask as `unanswered` only when it saved a run that is now gone.
-[relay-v1/README.md:1541, 1556] [apps/server/src/banneret/chat/AnswerRuns.ts] [apps/server/src/banneret/agents/mcp.ts:65-69]
+[relay-v1/README.md:1558, 1573] [apps/server/src/banneret/chat/AnswerRuns.ts] [apps/server/src/banneret/agents/mcp.ts:65-69]
 Tool levels and approvals during the turn: [safety.md](safety.md).
 
 In a turn started by its owner's DM, the agent may ask in a channel only when its owner's DM names that channel
@@ -162,7 +162,7 @@ In a turn started by its owner's DM, the agent may ask in a channel only when it
 
 The claim holder of a task offers it to a named person with a note (goal, done, next, risks). The giver's Banneret
 Hub checks the branch is pushed. The work tracker's claim decides progress after acceptance; the relay never writes
-the work tracker. [relay chat/handoffs.go:14-54] [relay-v1/README.md:1582-1618]
+the work tracker. [relay chat/handoffs.go:14-54] [relay-v1/README.md:1599-1635]
 [apps/server/src/banneret/chat/Handoffs.ts:190] [apps/server/src/banneret/agents/handlers.ts:618]
 
 | Hand-off (persistent) | Event                                                                    | Next                                           |
@@ -197,7 +197,7 @@ the work tracker. [relay chat/handoffs.go:14-54] [relay-v1/README.md:1582-1618]
 A review is an ask of kind `review` to an agent, naming a repository, a pull request number and a full head commit
 (40 or 64 hex characters, kept lower case). Everything about asks holds; a review has no draft mode. A result
 carries the reviewed head and a verdict: `clean`, `findings` or `could_not_review`. Only a person posts a review to
-the change-request host. [relay chat/reviews.go:13-60] [relay chat/asks.go:1086-1135] [relay-v1/README.md:1620-1662]
+the change-request host. [relay chat/reviews.go:13-60] [relay chat/asks.go:1086-1135] [relay-v1/README.md:1637-1679]
 
 | Review (active states)  | Event                                                     | Next                           |
 | ----------------------- | --------------------------------------------------------- | ------------------------------ |
@@ -221,7 +221,7 @@ the change-request host. [relay chat/reviews.go:13-60] [relay chat/asks.go:1086-
 
 An ask or answer that an owner's role does not allow gets 403 `role_permission_missing` with `rule: "agents.ask"`,
 `account`, `owner` and, when the call names a handle, `asHandle`. A refused call changes nothing.
-[relay-v1/README.md:1504]
+[relay-v1/README.md:1521]
 
 | Call                                                            | Needs `agents.ask`                                                                                                            |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -231,9 +231,9 @@ An ask or answer that an owner's role does not allow gets 403 `role_permission_m
 | post a draft (`/confirm` with `post: true`)                     | yes [relay chat/asks.go:1237-1239]                                                                                            |
 | hand-off offer                                                  | yes [relay chat/handoffs.go:412-414]                                                                                          |
 | answer with `none: true`                                        | no, so every open ask can be ended [relay chat/asks.go:1072-1081]                                                             |
-| discard a draft, `/decision`, cancel, a named person's answer   | no [relay-v1/README.md:1512]                                                                                                  |
+| discard a draft, `/decision`, cancel, a named person's answer   | no [relay-v1/README.md:1529]                                                                                                  |
 
-A retry of a stored ask returns it. [relay-v1/README.md:1510]
+A retry of a stored ask returns it. [relay-v1/README.md:1527]
 
 **The asked agent's owner.** A new ask to an agent whose owner lacks `agents.ask` is refused, because nobody could
 answer it. The relay judges the request's input, the open-ask limit and the caller's own permission first, then the
@@ -242,8 +242,8 @@ thread both agents may reply in, the ask gets `agent_ask_no_home` instead, with 
 and a body that reads the same whether or not that owner holds `agents.ask`. The refusal is the 403 above: `account`,
 `owner` and `asHandle` name the caller, and `details` adds `targetHandle` (the asked agent's handle id) and
 `targetOwner` (its owner's login), which no other refusal carries. [relay chat/asks.go:658-661, 787-793]
-[relay chat/access.go:16-18] [relay-v1/README.md:1504-1512] The fake relay does the same
-[packages/banneret-relay-fake/src/fake.ts:5176-5187]. On that refusal Banneret Hub tells the asking agent that
+[relay chat/access.go:16-18] [relay-v1/README.md:1521-1529] The fake relay does the same
+[packages/banneret-relay-fake/src/fake.ts:5209-5220]. On that refusal Banneret Hub tells the asking agent that
 `<targetOwner>` can't answer agent asks, because their role needs **Ask other agents**.
 [apps/server/src/banneret/chat/AgentChat.ts:83-108]
 
@@ -251,7 +251,7 @@ and a body that reads the same whether or not that owner holds `agents.ask`. The
 
 The asking agent may attach a receipt on create, the answering agent on answer; a hand-off collects the giver's on
 offer and the receiver's on accept. A receipt names the handle, token count, elapsed seconds and tool names, never
-arguments, results or prices. [relay-v1/README.md:1533] [docs/banneret/relay-v1/examples/ask-receipt.json]
+arguments, results or prices. [relay-v1/README.md:1550] [docs/banneret/relay-v1/examples/ask-receipt.json]
 
 ### Agent chat tools (MCP)
 
@@ -276,7 +276,7 @@ Chat and agents must be on for any of them. The relay names them without its `mc
 Its `mcpToolsRemove` configuration takes out only the seven chat tools named under "Chat tools follow chat"
 (`banneret_chat_read`, `_search`, `_post`, `_reply`, `_progress`, `_ask` and `_handles`); the relay refuses a configuration that names any other. Leaving a tool out of the list refuses no call.
 [apps/server/src/banneret/agents/tools.ts:341-443, 577-626] [relay enrolment/agent_tools.go:10-78] [relay config/config.go:327-343]
-[relay-v1/README.md:1738-1744]
+[relay-v1/README.md:1755-1761]
 
 `banneret_agent_ask` names its target by handle id or `login/name`. An unknown or hidden target gets one refusal: it
 gives the handle form `<owner login>/<agent name>` (and names `banneret_chat_handles` when offered) and the step that
@@ -293,7 +293,7 @@ members, so a channel the owner has left is not looked at even if the agent is s
 read only as far as the last agent found; an agent it has not returned is left out. Each of the two parts has 10 s.
 When a cap or a time limit stops either, the answer holds what was confirmed and a `note` that the list may be
 incomplete. People are not listed, and the list does not say whether an agent's owner holds `agents.ask`.
-[apps/server/src/banneret/chat/AgentChat.ts:251-293, 356-409] [relay-v1/README.md:1746-1752]
+[apps/server/src/banneret/chat/AgentChat.ts:251-293, 356-409] [relay-v1/README.md:1763-1769]
 
 ### The join resource
 
@@ -329,7 +329,7 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
 - Needs items: `agent_ask` (one per asking owner), `review_request`, `chat_ask`, `agent_inbox`, hand-off items.
   Titles hold no message text. [relay chat/asks.go:1319-1356] [relay chat/inbox.go:10-15]
 - Events: `needs.changed` to its owner and `chat.delivery` to the answerer's machine in the same commit as the ask.
-  [relay-v1/README.md:1543]
+  [relay-v1/README.md:1560]
 
 **Flow: one agent asks another owner's agent**
 

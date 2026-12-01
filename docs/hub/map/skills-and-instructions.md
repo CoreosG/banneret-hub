@@ -145,7 +145,7 @@ Known gap below.
 - `GET /relay/v1/capabilities` then `GET /relay/v1/skills`, both signed, for the company layer
   [apps/server/src/banneret/skills/catalog.ts:79-83], [docs/banneret/relay-v1/README.md:32].
 - `GET /events` carries `bundle.changed {at, bundleSha}`; activity facts may carry `bundleSha`
-  [docs/banneret/relay-v1/README.md:34, 177], [docs/banneret/relay-v1/openapi.yaml:6276, 7576-7582].
+  [docs/banneret/relay-v1/README.md:34, 177], [docs/banneret/relay-v1/openapi.yaml:6293, 7615-7621].
 - `memory.skills` RPC lists the effective catalog in orchestrator threads [apps/server/src/banneret/lease/LeaseService.ts:906-916].
 - `skills.getSetting` / `skills.setSetting` RPCs for the Solo switch [apps/server/src/banneret/memory/settings.ts:34-53].
 - When the catalog inputs change (relay offer, memory or skills switch), the Hub sends MCP `list_changed`
@@ -170,7 +170,7 @@ Known gap below.
   against it (relay `1b83753c`: no skills code in `internal/hub/enrolment`, `config` or `cmd/hub`). See
   [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - No instructions are served from the relay, the Hub ignores `bundle.changed`, and it never reports
-  `bundleSha` [apps/server/src/banneret/relay/RelayFeed.ts:1004-1006]. Local setup, automatic updates between
+  `bundleSha` [apps/server/src/banneret/relay/RelayFeed.ts:1017-1019]. Local setup, automatic updates between
   turns and drift reports do not exist. See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - Defaults are not presented as replaceable examples, share the `trusted` word, are listed where their tools
   are missing, and cannot be removed one by one. See

@@ -195,6 +195,13 @@ pull requests merged strictly after that time. Without a filter it returns recen
 The relay must never persist the timestamp, including in request logs. It stores no visit history.
 The working block reports agent sessions and their owners. It has no human activity times.
 
+| Device event | Local visit state | Filter |
+|---|---|---|
+| First open or cleared browser storage | Save the current open time | None |
+| Open after a gap of at least 30 minutes | Use the previous open as the boundary and save the current open time | Previous open |
+| Open within 30 minutes | Keep the boundary and update the open time | Same boundary |
+| Refresh or restart | Read the saved record for this workspace | Same boundary |
+
 ### Working
 
 The working block lists only agents that are working or waiting on someone (`state` is `working` or `waiting`). Idle,
@@ -202,13 +209,6 @@ stopped and not-heard-from sessions are left out; Team lists them. A row may car
 state, which changes when the agent changes state. It is an agent fact. A row never names a person's own activity.
 A client titles a row by its task, else by the thread when it holds that thread, else by the machine, and never
 by `branch`.
-
-| Device event | Local visit state | Filter |
-|---|---|---|
-| First open or cleared browser storage | Save the current open time | None |
-| Open after a gap of at least 30 minutes | Use the previous open as the boundary and save the current open time | Previous open |
-| Open within 30 minutes | Keep the boundary and update the open time | Same boundary |
-| Refresh or restart | Read the saved record for this workspace | Same boundary |
 
 ### Shipped
 

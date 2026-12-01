@@ -8,8 +8,8 @@ Approved PRD · 2026-12-01. Partly built.
 
 - The relay reads **one** stage plan, from `stagePlan {source, repo?, path}` in its config. `knowledge` requires
   `repo` to be one of the relay's own `repos` [relay internal/hub/config/config.go:323-329, 490-515].
-- The snapshot carries one `map` file, and the Map page shows one map [docs/banneret/relay-v1/README.md:635-649].
-- A plan item's `restsOn` names items in the same plan only [docs/banneret/relay-v1/README.md:726-729].
+- The snapshot carries one `map` file, and the Map page shows one map [docs/banneret/relay-v1/README.md:649-663].
+- A plan item's `restsOn` names items in the same plan only [docs/banneret/relay-v1/README.md:740-743].
 - With no plan configured the map section is omitted, and the Hub says "<company> does not offer a build map."
   with no way forward [apps/web/src/banneret/MapPage.tsx:351-357].
 - Map task refs resolve only for `github` issues in the relay's own organisation and repositories

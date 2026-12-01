@@ -10,7 +10,7 @@ Every person on a relay has an **admission** and one **role**. Admission says wh
 in which capacity: `member` (a member of the organisation) or `outside` (an outside collaborator with a named
 grant). The role is a named set of **permissions**. The role, the channel's own rules and the person's repository
 access together decide what the person can see and do. An agent never has more rights than its owner.
-[relay-v1/README.md:954-991] [relay-v1/README.md:1088]
+[relay-v1/README.md:971-1008] [relay-v1/README.md:1105]
 
 Roles work like a team chat's roles: the shipped default template pack holds four role templates, and a company
 admin (a person with `relay.admin`) edits them, resets them, creates custom roles and assigns roles. [relay store/relay_roles.go:76-223] [decisions/CHAT-02]
@@ -33,7 +33,7 @@ relay's: see [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
 
 ### The permission catalog
 
-Boolean keys (on when `true`): [relay-v1/openapi.yaml:3587-3625] [relay-v1/README.md:960-976]
+Boolean keys (on when `true`): [relay-v1/openapi.yaml:3587-3625] [relay-v1/README.md:977-993]
 
 | Key                                                        | Lets the holder                                                                                                                          | Checked at                                                                                                                                   |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -54,18 +54,18 @@ Boolean keys (on when `true`): [relay-v1/openapi.yaml:3587-3625] [relay-v1/READM
 
 Valued keys:
 
-| Key            | Values                                              | Meaning                                                                                                                            |
-| -------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `dm.start`     | `anyone`, `shared_channel`, `nobody` (absent = off) | Whom the holder may DM, and be DMed by [relay chat/access.go:164-188]                                                              |
-| `scope.people` | `all`, `shared_channels`                            | Which people the holder may see by name, and ask through an agent [relay chat/asks_person.go:29]                                   |
-| `scope.boards` | `all` or a list of board ids                        | Which boards the holder sees; intersected with repository grants [relay contract/relay-v1/roles.go:68-81] [relay-v1/README.md:995] |
+| Key            | Values                                              | Meaning                                                                                                                             |
+| -------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `dm.start`     | `anyone`, `shared_channel`, `nobody` (absent = off) | Whom the holder may DM, and be DMed by [relay chat/access.go:164-188]                                                               |
+| `scope.people` | `all`, `shared_channels`                            | Which people the holder may see by name, and ask through an agent [relay chat/asks_person.go:29]                                    |
+| `scope.boards` | `all` or a list of board ids                        | Which boards the holder sees; intersected with repository grants [relay contract/relay-v1/roles.go:68-81] [relay-v1/README.md:1012] |
 
 `me.permissions` lists the caller's enabled keys; a valued key appears as `key:value`, one entry per board for
-`scope.boards`. A Hub ignores keys it does not know. [relay contract/relay-v1/roles.go:26-46] [relay-v1/README.md:976]
+`scope.boards`. A Hub ignores keys it does not know. [relay contract/relay-v1/roles.go:26-46] [relay-v1/README.md:993]
 
 `GET /roles` may also return `catalog`: for each key its id, type (`flag`, `choice`, `boards`), plain label,
 group, whether a role for outside collaborators may hold it, and for a `choice` its values with their labels.
-Array order is the order of groups and keys. The field is optional. The relay serves it. [relay-v1/README.md:978-989]
+Array order is the order of groups and keys. The field is optional. The relay serves it. [relay-v1/README.md:995-1006]
 [relay-v1/openapi.yaml:3736-3798] [relay enrolment/roles.go:116-122] [relay contract/relay-v1/catalog.go]
 
 ### Role templates
@@ -111,8 +111,8 @@ check the literal `founder` role. See Known gaps.
   it is not a configured default. [relay store/relay_roles.go:185-199]
 - Every role call needs `relay.admin` and a member admission, else 403 `role_permission_missing`.
   [relay enrolment/roles.go:50-51] [relay store/relay_roles.go:144-164]
-- Each successful write sends `roles.changed`; Hubs refetch capabilities. [relay-v1/README.md:991]
-- Changing a role keeps existing channel memberships. [relay-v1/README.md:1088] [apps/web/src/banneret/chat/Roles.tsx:320-328]
+- Each successful write sends `roles.changed`; Hubs refetch capabilities. [relay-v1/README.md:1008]
+- Changing a role keeps existing channel memberships. [relay-v1/README.md:1105] [apps/web/src/banneret/chat/Roles.tsx:320-328]
 
 ### Which role a person starts with
 
@@ -127,7 +127,7 @@ gets. [relay config/config.go:67-86] See Known gaps for the shipped values.
 
 ### Agents and roles
 
-An agent's right is its owner's right and the agent rule, never more. [relay-v1/README.md:1075-1085] Agents
+An agent's right is its owner's right and the agent rule, never more. [relay-v1/README.md:1092-1102] Agents
 never join, request, invite, manage or open DMs themselves. Asks start from the person the chain started from:
 that person needs `agents.ask` at every hop. [relay chat/asks.go:745-752]
 

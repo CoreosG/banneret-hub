@@ -7,17 +7,17 @@ Approved PRD · 2026-12-01. Not built.
 ## Current behaviour
 
 - The contract promises versions it will not keep: "New fields come with a new minor version"
-  [relay-v1/README.md:419]; "wait for a later minor version" [relay-v1/README.md:743]; "Older relays omit both"
-  [relay-v1/README.md:1919].
+  [relay-v1/README.md:433]; "wait for a later minor version" [relay-v1/README.md:757]; "Older relays omit both"
+  [relay-v1/README.md:1936].
 - It carries items for personas and a dispatcher that do not exist: `ActivityFact.persona`
   [relay-v1/openapi.yaml:6255] and the Needs-you kinds `persona_ask`, `suggestion`, `founder_question`
-  [relay-v1/README.md:286-288; openapi.yaml:2528-2536, 6418-6420]; `founder_question` is also in the Hub's labels
+  [relay-v1/README.md:300-302; openapi.yaml:2528-2536, 6435-6437]; `founder_question` is also in the Hub's labels
   [apps/web/src/banneret/enterprise.logic.ts:335].
 - The machine and pairing endpoints say "founders" where the relay checks `relay.admin`
-  [relay-v1/README.md:27-28, 265-269; relay `internal/hub/enrolment/machines.go:73-91, 168`].
+  [relay-v1/README.md:27-28, 279-283; relay `internal/hub/enrolment/machines.go:73-91, 168`].
 - The poll answer can carry an outside-collaborator reason that the poll schema's `reason` enum does not list
   [relay `internal/hub/enrolment/browser.go:243-248`, `enrol.go:206-212`, `store/relay.go:593-597`;
-  openapi.yaml:6148-6159].
+  openapi.yaml:6165-6176].
 - The README says the Hub's counter is "Unix time in milliseconds × 1000, plus a sequence number 0–999" and that
   the Hub "needs no stored counter" [relay-v1/README.md:131-133]. The Hub uses the last counter + 1 when the clock
   has not moved on, with no 0–999 cap, and saves its highest counter [apps/server/src/banneret/relay/RelaySigning.ts:61-100;

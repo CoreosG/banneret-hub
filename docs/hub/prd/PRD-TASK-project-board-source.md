@@ -9,9 +9,9 @@ Approved PRD · 2026-12-01. Not built.
 - The relay accepts only source `filter` (repositories plus labels) and mode `dev`
   [relay internal/hub/config/config.go:259-264].
 - No Projects reader exists in the relay; the contract reserves the flag `status_columns` and does not send it
-  [docs/banneret/relay-v1/README.md:395-396].
+  [docs/banneret/relay-v1/README.md:409-410].
 - The card `kind` `draft` exists in the contract, but nothing produces it on a live board
-  [docs/banneret/relay-v1/README.md:420-421].
+  [docs/banneret/relay-v1/README.md:434-435].
 
 ## Requirements
 

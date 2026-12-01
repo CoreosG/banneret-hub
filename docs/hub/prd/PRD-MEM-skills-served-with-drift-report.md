@@ -13,7 +13,7 @@ Approved PRD · 2026-12-01. Partly built.
   code in `internal/hub/enrolment`, `internal/hub/config` or `cmd/hub`).
 - Not built: instructions are not served. `bundle.changed` exists in the contract and the relay can emit it
   [relay internal/hub/enrolment/events.go:336-339], but the only caller is the conformance hook
-  [relay internal/hub/enrolment/conformance.go:307]. The Hub ignores it [apps/server/src/banneret/relay/RelayFeed.ts:1004-1006]
+  [relay internal/hub/enrolment/conformance.go:307]. The Hub ignores it [apps/server/src/banneret/relay/RelayFeed.ts:1017-1019]
   and never reports `bundleSha` in activity facts.
 - Not built: no local setup on machines, no automatic update between turns, no drift report.
 

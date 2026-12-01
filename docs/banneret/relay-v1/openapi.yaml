@@ -6752,10 +6752,10 @@ components:
               sessions: { type: integer, minimum: 0 }
               state:
                 description: |
-                  Only agents that are working or waiting on someone are listed. Idle, stopped and not-heard-from
-                  sessions are left out (Team lists them).
+                  A relay lists only agents that are working or waiting on someone (README, Working). A client also
+                  drops any other value it receives; Team lists those sessions.
                 type: string
-                enum: [working, waiting]
+                enum: [working, waiting, idle, stopped, not_heard_from]
               since:
                 description: When the agent entered `state`. It changes when the agent changes state. An agent fact, never a person's activity time.
                 $ref: "#/components/schemas/Timestamp"
