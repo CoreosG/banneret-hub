@@ -78,6 +78,22 @@ describe("command name", () => {
   });
 });
 
+describe("commands the desktop and web copy tells people to type", () => {
+  it("names banneret, for the commands the build ships", () => {
+    expect(
+      rebrandText(
+        "Stop it with `t3 service uninstall`, or run `t3 serve --base-dir x`, then `t3 update`.",
+      ),
+    ).toBe(
+      "Stop it with `banneret service uninstall`, or run `banneret serve --base-dir x`, then `banneret update`.",
+    );
+    // T3 Connect is off in releases, and npm's package keeps its name.
+    expect(rebrandText("Run `t3 connect link`. Run `npx t3@latest update`.")).toBe(
+      "Run `t3 connect link`. Run `npx t3@latest update`.",
+    );
+  });
+});
+
 describe("copy the 0.1.1217 check found", () => {
   it("names the banneret command on the About screen, keeping translation contexts", () => {
     expect(rebrandText(read("apps/web/src/components/settings/settingsSearch.ts"))).toContain(

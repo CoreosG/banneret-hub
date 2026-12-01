@@ -34,14 +34,17 @@ service's version. The service updates like any other machine.
 If another server holds the home, such as `banneret serve`, the app says so and offers
 **Connect to it**.
 
-If the server stops while the app is connected to it, the app shows it as disconnected and, after
-a short wait, offers:
+If the server stops while the app is connected to it, the app shows it as disconnected. Once the
+home has stayed free for 8 seconds, so a restart does not count, it offers:
 
 | Choice                  | What happens                                                                                        |
 | ----------------------- | --------------------------------------------------------------------------------------------------- |
 | Start the service       | Runs `banneret service start`.                                                                      |
 | Run a server in the app | Restarts the app, which then runs its own server. It does nothing if a server holds the home again. |
 | Keep waiting            | Asks again in about five minutes.                                                                   |
+
+The window's own notice says Banneret Hub is reconnecting, and the box says the same. The box
+closes by itself when the server comes back, except on macOS when it has no window to belong to.
 
 The app reconnects by itself if the server comes back. It signs in with a one-time credential
 written into your home folder, which other users of the computer cannot read. If the server
@@ -60,7 +63,7 @@ installer run at a terminal asks once whether to add it, and names what it will 
 | Shell         | File                                                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | zsh           | `~/.zshrc` (or `$ZDOTDIR/.zshrc`)                                                                                               |
-| bash on Linux | `~/.bashrc`                                                                                                                     |
+| bash on Linux | `~/.bashrc`. With only a `~/.profile` that never loads `~/.bashrc`: `~/.profile`, which a login shell reads.                    |
 | bash on macOS | `~/.bash_profile`. If you do not have one, the new file also loads your `~/.profile` or `~/.bash_login`, so those keep working. |
 | fish          | `~/.config/fish/config.fish`                                                                                                    |
 | Windows       | your user PATH                                                                                                                  |
@@ -68,3 +71,16 @@ installer run at a terminal asks once whether to add it, and names what it will 
 Nothing changes unless you answer yes, and no answer within 30 seconds counts as no. The folder
 goes last, and your other PATH entries keep their order. Without a terminal, the installer only
 prints the command that would add it.
+
+A `banneret` command that was updated with `banneret update`, not installed again, asks the same
+question once, the first time you run it at a terminal while no `banneret` is on your PATH. It
+does not ask again after an installer or an earlier run asked, whatever you answered. If you quit
+the question, the command you typed does not run. Commands that print hints name `banneret`, and
+repeat `--base-dir` only when your home is not `~/.banneret`.
+
+## The macOS background item
+
+macOS lists the background service under Login Items as **Banneret Hub**. The launch agent starts
+the script `~/.banneret/runtime/Banneret Hub`, which becomes the server's runtime in the same
+process. `banneret service install` writes both. A service installed before this change keeps the name `t3`
+until `banneret service install`, or an update that restarts the service, writes its launch agent again.

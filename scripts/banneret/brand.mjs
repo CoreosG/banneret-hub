@@ -110,6 +110,8 @@ const CLI_RULES = [
 const COMMAND_COPY_RULES = [
   [/(?<!installs the )\bt3 command\b/g, `${CLI_NAME} command`],
   [/`t3`/g, `\`${CLI_NAME}\``],
+  // A command the copy tells the person to type, such as the owner message's `t3 service uninstall`.
+  [/`t3 (?=(?:service|serve|update|pair|auth|triage|doctor|up)\b)/g, `\`${CLI_NAME} `],
 ];
 
 /**
