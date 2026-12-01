@@ -1,0 +1,775 @@
+// Banneret Hub: when another server already holds this home, the app connects to it as its local
+// server instead of starting a second one, and never stops it. `layer` is the backend pool with
+// a primary that either runs the app's own server or stands for that other one.
+// @effect-diagnostics nodeBuiltinImport:off - Reads the server's native SQLite ownership lock.
+import * as NodeSqlite from "node:sqlite";
+
+import { fetchRemoteSessionState } from "@t3tools/client-runtime/authorization";
+import {
+  AuthAdministrativeClientScopes,
+  EnvironmentAuthInvalidError,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { HttpClient } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import * as DesktopCliShim from "../app/DesktopCliShim.ts";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { makeComponentLogger } from "../app/DesktopObservability.ts";
+import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
+import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+import type * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
+import * as ServiceWatch from "./serviceWatch.ts";
+
+const { logInfo, logWarning } = makeComponentLogger("desktop-service-attach");
+
+/** How long to wait for a server that holds the home to say where it listens. */
+const OWNER_RECORD_WAIT = Duration.seconds(60);
+const ANSWER_WAIT = Duration.seconds(15);
+const WAIT_STEP = Duration.millis(500);
+const PROBE_TIMEOUT = Duration.seconds(2);
+const CREDENTIAL_TIMEOUT = Duration.seconds(60);
+/** The CLI's own start waits for the service manager. */
+const START_TIMEOUT = Duration.minutes(3);
+/**
+ * The only address the app connects to. Any local account can listen on an address the server
+ * does not, `[::1]` included, and answer with the environment id, which is public.
+ */
+const LOOPBACK_HOST = "127.0.0.1";
+
+/** A server on this machine that holds the app's home and answered on 127.0.0.1. */
+export interface AttachTarget {
+  readonly pid: number;
+  readonly port: number;
+  readonly serviceManaged: boolean;
+  readonly serverVersion: string;
+  readonly httpBaseUrl: URL;
+}
+
+export type AttachDecision =
+  /** The app now uses the other server; startup carries on. */
+  | "attached"
+  /** The person was told why, and the app is quitting. */
+  | "quit"
+  /** Nothing to attach to: startup carries on as upstream's would. */
+  | undefined;
+
+type LocalAuth = DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"];
+
+/** Read by the one hook in `DesktopApp` and by `serviceAuth.ts`. The default attaches to nothing. */
+class ServiceAttachHook extends Context.Reference<{
+  readonly beforeStart: Effect.Effect<AttachDecision>;
+  /** Upstream's sign-in, able to replace a one-time credential the server rejects. */
+  readonly signIn: (upstream: LocalAuth) => LocalAuth;
+}>("@t3tools/desktop/banneret/ServiceAttachHook", {
+  defaultValue: () => ({ beforeStart: Effect.undefined, signIn: (upstream) => upstream }),
+}) {}
+
+export const beforeStart = Effect.flatMap(ServiceAttachHook, (hook) => hook.beforeStart);
+
+export const withServiceSignIn = (upstream: LocalAuth) =>
+  Effect.map(ServiceAttachHook, (hook) => hook.signIn(upstream));
+
+const isInvalidCredential = Schema.is(EnvironmentAuthInvalidError);
+
+export class ServiceAttachError extends Schema.TaggedError<ServiceAttachError>()(
+  "ServiceAttachError",
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const Descriptor = Schema.Struct({
+  environmentId: Schema.String,
+  serverVersion: Schema.String,
+  orchestrationProtocolVersion: Schema.optional(Schema.Number),
+});
+const decodeDescriptor = Schema.decodeUnknownEffect(Schema.fromJsonString(Descriptor));
+const decodeOwnerOrigin = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, origin: Schema.String })),
+);
+const decodeCredential = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ credential: Schema.NonEmptyString })),
+);
+
+interface Attachment {
+  readonly target: AttachTarget;
+  /** A one-time local pairing credential. Never logged or stored. */
+  readonly credential: string;
+  readonly watch: ServiceWatch.Watch;
+}
+
+/**
+ * Wraps the app's own primary backend. In memory only:
+ *
+ * `attachment` none: the app runs its own server. Set once, by `beforeStart`, and never cleared:
+ * going back to an own server relaunches the app.
+ */
+export const make = Effect.fn("banneret.serviceAttach.make")(function* (
+  own: DesktopBackendManager.DesktopBackendInstance,
+) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const settings = yield* DesktopAppSettings.DesktopAppSettings;
+  const dialog = yield* ElectronDialog.ElectronDialog;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const state = yield* DesktopState.DesktopState;
+  const httpClient = yield* HttpClient.HttpClient;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const scope = yield* Scope.Scope;
+  const executablePath = yield* HostProcess.ExecutablePath;
+  const processArguments = yield* HostProcess.Arguments;
+  const ownerContext = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
+  >();
+
+  const attachment = yield* SubscriptionRef.make(Option.none<Attachment>());
+  /** At most one dialog with the two choices at a time. */
+  const offering = yield* Ref.make(false);
+  const watching = yield* Ref.make(false);
+  /** The access token the app last signed in with. Never logged or stored. */
+  const accessToken = yield* Ref.make(Option.none<string>());
+  const signingIn = yield* Semaphore.make(1);
+
+  const readOwner = DesktopHomeOwner.readLiveHomeOwner().pipe(Effect.provide(ownerContext));
+
+  // The same read `DesktopHomeOwner` makes, without its grace period.
+  const isHomeLocked = Effect.sync(() => {
+    try {
+      const db = new NodeSqlite.DatabaseSync(
+        path.join(environment.stateDir, "server-owner.sqlite"),
+        { readOnly: true },
+      );
+      try {
+        db.exec("PRAGMA busy_timeout = 0");
+        db.prepare("SELECT count(*) FROM sqlite_master").get();
+        return false;
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      return cause instanceof Error && "errcode" in cause && cause.errcode === 5;
+    }
+  });
+
+  /**
+   * Asks the recorded port on 127.0.0.1 who it is. A credential is made only for a server that
+   * records that address as its own, so it is the one listening there, and that names this
+   * home's environment id.
+   */
+  const probe = Effect.fn("banneret.serviceAttach.probe")(function* (
+    owner: DesktopHomeOwner.HomeOwner,
+  ) {
+    const expected = (yield* fs
+      .readFileString(path.join(environment.stateDir, "environment-id"))
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ServiceAttachError({ reason: "This home has no environment id yet.", cause }),
+        ),
+      )).trim();
+    const httpBaseUrl = new URL(`http://${LOOPBACK_HOST}:${owner.port}/`);
+    const recorded = yield* fs
+      .readFileString(path.join(environment.stateDir, "server-runtime.json"))
+      .pipe(Effect.flatMap(decodeOwnerOrigin), Effect.option);
+    if (
+      !Option.exists(
+        recorded,
+        (record) =>
+          record.pid === owner.pid && record.origin === `http://${LOOPBACK_HOST}:${owner.port}`,
+      )
+    ) {
+      return yield* new ServiceAttachError({
+        reason: `The server does not listen on ${LOOPBACK_HOST}, port ${owner.port}, the only address this app connects to.`,
+      });
+    }
+    const descriptor = yield* httpClient
+      .get(new URL("/.well-known/t3/environment", httpBaseUrl).href)
+      .pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.flatMap(decodeDescriptor),
+        Effect.timeout(PROBE_TIMEOUT),
+        Effect.mapError(
+          (cause) =>
+            new ServiceAttachError({
+              reason: `The server did not answer on ${LOOPBACK_HOST}, port ${owner.port}.`,
+              cause,
+            }),
+        ),
+      );
+    if (descriptor.environmentId !== expected) {
+      return yield* new ServiceAttachError({
+        reason: `A different server answers on port ${owner.port}.`,
+      });
+    }
+    const protocol = descriptor.orchestrationProtocolVersion ?? 1;
+    if (protocol !== ORCHESTRATION_PROTOCOL_VERSION) {
+      return yield* new ServiceAttachError({
+        reason: `The server (version ${descriptor.serverVersion}) speaks protocol ${protocol} and this app speaks protocol ${ORCHESTRATION_PROTOCOL_VERSION}. Update the older one: run \`banneret update\` for the server, or update this app.`,
+      });
+    }
+    return {
+      pid: owner.pid,
+      port: owner.port,
+      serviceManaged: owner.serviceManaged === true,
+      serverVersion: descriptor.serverVersion,
+      httpBaseUrl,
+    } satisfies AttachTarget;
+  });
+
+  /** Runs one of our own CLI commands. Its output is returned, never logged. */
+  const runCli = (input: {
+    readonly command: string;
+    readonly args: ReadonlyArray<string>;
+    readonly asNode: boolean;
+    readonly timeout: Duration.Duration;
+    readonly what: string;
+  }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(input.command, input.args, {
+            stdin: "ignore",
+            extendEnv: true,
+            env: {
+              ...(input.asNode ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+              // Neither may point the command at another state folder, or make it think it
+              // runs inside the service.
+              VITE_DEV_SERVER_URL: undefined,
+              T3_BOOT_SERVICE_UNIT: "",
+            },
+          }),
+        );
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [
+            handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+            handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
+            handle.exitCode,
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (exitCode !== 0) {
+          return yield* new ServiceAttachError({
+            reason: `Could not ${input.what} (exit code ${exitCode}). ${stderr.trim().slice(-600)}`,
+          });
+        }
+        return stdout;
+      }),
+    ).pipe(
+      Effect.timeout(input.timeout),
+      Effect.mapError((cause) =>
+        cause._tag === "ServiceAttachError"
+          ? cause
+          : new ServiceAttachError({ reason: `Could not ${input.what}.`, cause }),
+      ),
+    );
+
+  const bundledCli = (args: ReadonlyArray<string>) => ({
+    command: executablePath,
+    args: [environment.backendEntryPath, ...args],
+    asNode: true,
+  });
+
+  /**
+   * T3's local pairing: a one-time credential written into this home with the home's own files,
+   * which only this OS user can read. The running server's own runtime writes it, so a newer app
+   * never touches an older server's database; the bundled CLI is the fallback.
+   */
+  const mintCredential = Effect.fn("banneret.serviceAttach.mintCredential")(function* (
+    target: AttachTarget,
+  ) {
+    const args = [
+      "auth",
+      "pairing",
+      "create",
+      "--base-dir",
+      environment.baseDir,
+      "--ttl",
+      "5m",
+      "--label",
+      "Desktop app on this computer",
+      "--json",
+      ...AuthAdministrativeClientScopes.flatMap((scope) => ["--scope", scope]),
+    ];
+    // The version names a folder, so it must be a version and nothing else.
+    const runtime = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(target.serverVersion)
+      ? path.join(
+          environment.baseDir,
+          "runtime",
+          "versions",
+          target.serverVersion,
+          environment.platform === "win32" ? "t3.exe" : "t3",
+        )
+      : undefined;
+    const useRuntime =
+      runtime !== undefined && (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false)));
+    const stdout = yield* runCli({
+      ...(useRuntime ? { command: runtime, args, asNode: false } : bundledCli(args)),
+      timeout: CREDENTIAL_TIMEOUT,
+      what: "get a sign-in for this app from the server",
+    });
+    const decoded = yield* decodeCredential(stdout.slice(stdout.indexOf("{"))).pipe(
+      // The cause would quote the output, which holds the credential.
+      Effect.mapError(
+        () => new ServiceAttachError({ reason: "The server's sign-in answer was not readable." }),
+      ),
+    );
+    return decoded.credential;
+  });
+
+  /** Retries while the recorded server is still starting. */
+  const probeUntilAnswering = Effect.fn("banneret.serviceAttach.probeUntilAnswering")(function* (
+    owner: DesktopHomeOwner.HomeOwner,
+  ) {
+    let waited = Duration.zero;
+    while (true) {
+      const result = yield* Effect.result(probe(owner));
+      if (result._tag === "Success") return result.success;
+      if (Duration.isGreaterThanOrEqualTo(waited, ANSWER_WAIT)) return yield* result.failure;
+      yield* Effect.sleep(WAIT_STEP);
+      waited = Duration.sum(waited, WAIT_STEP);
+    }
+  });
+
+  /** A server takes the lock before it writes where it listens. */
+  const awaitOwnerRecord = Effect.gen(function* () {
+    let waited = Duration.zero;
+    while (true) {
+      if (!(yield* isHomeLocked)) return { free: true, owner: Option.none() } as const;
+      const owner = yield* readOwner;
+      if (Option.isSome(owner) || Duration.isGreaterThanOrEqualTo(waited, OWNER_RECORD_WAIT)) {
+        return { free: false, owner } as const;
+      }
+      yield* Effect.sleep(WAIT_STEP);
+      waited = Duration.sum(waited, WAIT_STEP);
+    }
+  });
+
+  const attach = Effect.fn("banneret.serviceAttach.attach")(function* (target: AttachTarget) {
+    const credential = yield* mintCredential(target);
+    // The terminal command points into the app, and an update may have moved it.
+    yield* DesktopCliShim.install.pipe(
+      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+      Effect.provideService(FileSystem.FileSystem, fs),
+    );
+    yield* SubscriptionRef.set(
+      attachment,
+      Option.some({ target, credential, watch: ServiceWatch.connected }),
+    );
+    yield* logInfo("using the server that holds this home", {
+      pid: target.pid,
+      port: target.port,
+      version: target.serverVersion,
+      serviceManaged: target.serviceManaged,
+    });
+    return "attached" as const;
+  });
+
+  const quit = Effect.fn("banneret.serviceAttach.quit")(function* () {
+    yield* electronApp.quit;
+    return "quit" as const;
+  });
+
+  const refuse = Effect.fn("banneret.serviceAttach.refuse")(function* (error: ServiceAttachError) {
+    yield* logWarning("could not use the server that holds this home", { reason: error.reason });
+    yield* dialog.showErrorBox(
+      "Banneret Hub could not use the server on this computer",
+      `${error.reason}\n\nRun \`banneret service status\` in a terminal. To run the server inside the app instead, stop the other server (for the background service: \`banneret service stop\`), then open Banneret Hub again.`,
+    );
+    return yield* quit();
+  });
+
+  const decide = Effect.gen(function* () {
+    const current = yield* settings.get;
+    // A WSL-only primary does not use this home, and a dev app runs its own server.
+    if ((current.wslOnly && current.wslBackendEnabled) || environment.isDevelopment) {
+      return undefined;
+    }
+    if (!(yield* isHomeLocked)) return undefined;
+    let owner = yield* readOwner;
+    const isService = () => Option.isSome(owner) && owner.value.serviceManaged === true;
+    if (!isService()) {
+      // A quitting app's own server holds the home for a moment; a service never is one.
+      if (yield* DesktopHomeOwner.awaitHomeOwnershipRelease().pipe(Effect.provide(ownerContext))) {
+        return undefined;
+      }
+      const waited = yield* awaitOwnerRecord;
+      if (waited.free) return undefined;
+      owner = waited.owner;
+    }
+    if (Option.isNone(owner)) return undefined;
+    const answering = yield* Effect.result(probeUntilAnswering(owner.value));
+    if (isService()) {
+      if (answering._tag === "Failure") return yield* refuse(answering.failure);
+      return yield* attach(answering.success).pipe(Effect.catch(refuse));
+    }
+    // Some other server: today's message, with a way in when it answers here.
+    if (answering._tag === "Failure") return undefined;
+    const answer = yield* dialog
+      .showMessageBox({
+        type: "warning",
+        title: "Banneret Hub",
+        message: "This Banneret Hub home is in use",
+        detail: `${DesktopHomeOwner.homeOwnedMessage(owner)}\n\nOr connect to it: this app then uses that server and starts none of its own.`,
+        buttons: ["Connect to it", "Quit"],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      })
+      .pipe(Effect.option);
+    // Without a dialog, upstream's error box still explains why the app quits.
+    if (Option.isNone(answer)) return undefined;
+    if (answer.value.response !== 0) return yield* quit();
+    return yield* attach(answering.success).pipe(Effect.catch(refuse));
+  });
+
+  const isConnected = (value: Attachment) => value.watch._tag === "Connected";
+
+  const observeHome = Effect.fn("banneret.serviceAttach.observeHome")(function* (
+    current: Attachment,
+  ) {
+    if (!(yield* isHomeLocked)) return { _tag: "Free" } as const;
+    const owner = yield* readOwner;
+    if (Option.isNone(owner)) return { _tag: "Held" } as const;
+    const { target } = current;
+    // While connected, the same process on the same port is not asked again. After a
+    // disconnect only an answer counts: a leftover record may name the old server.
+    if (
+      isConnected(current) &&
+      owner.value.pid === target.pid &&
+      owner.value.port === target.port
+    ) {
+      return { _tag: "Answering", target } as const;
+    }
+    return yield* probe(owner.value).pipe(
+      Effect.map((next) => ({ _tag: "Answering", target: next }) as const),
+      Effect.orElseSucceed(() => ({ _tag: "Held" }) as const),
+    );
+  });
+
+  const updateAttachment = (update: (current: Attachment) => Attachment) =>
+    SubscriptionRef.update(attachment, Option.map(update));
+
+  const relaunch = Effect.gen(function* () {
+    const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
+    yield* electronApp.relaunch({
+      execPath: executablePath,
+      args: processArguments.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
+    });
+    yield* electronApp.quit;
+  });
+
+  /** Whether the server still accepts the token the app signed in with. */
+  const isSignedIn = Effect.fn("banneret.serviceAttach.isSignedIn")(function* (
+    target: AttachTarget,
+  ) {
+    const token = yield* Ref.get(accessToken);
+    if (Option.isNone(token)) return false;
+    return yield* fetchRemoteSessionState({
+      httpBaseUrl: target.httpBaseUrl.href,
+      bearerToken: token.value,
+      timeoutMs: Duration.toMillis(PROBE_TIMEOUT),
+    }).pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.map((session) => session.authenticated),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
+  /**
+   * Replaces the attachment's credential, only while the server that holds the home still
+   * answers at the address the app uses. False leaves it as it was.
+   */
+  const renewCredential = Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(attachment);
+    if (Option.isNone(current) || !(yield* isHomeLocked)) return false;
+    const owner = yield* readOwner;
+    if (Option.isNone(owner) || owner.value.port !== current.value.target.port) return false;
+    return yield* probe(owner.value).pipe(
+      Effect.flatMap(mintCredential),
+      Effect.flatMap((credential) =>
+        updateAttachment((value) => ({ ...value, credential })).pipe(Effect.as(true)),
+      ),
+      Effect.catch((error) =>
+        logWarning("could not renew this app's sign-in", { reason: error.message }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+  });
+
+  /**
+   * The credential works once. If the server spent it and the reply was lost, or it expired
+   * unused, upstream's exchange is rejected: one new credential, one more try. A later call
+   * does the same, so the app does not stay signed out. The app's own server is left alone.
+   */
+  const signIn = (upstream: LocalAuth): LocalAuth => ({
+    getBearerToken: signingIn.withPermits(1)(
+      upstream.getBearerToken.pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const rejected =
+              error._tag === "DesktopLocalEnvironmentAuthSessionBootstrapError" &&
+              isInvalidCredential(error.cause) &&
+              error.cause.reason === "invalid_credential";
+            if (!rejected || !(yield* renewCredential)) return yield* error;
+            return yield* upstream.getBearerToken;
+          }),
+        ),
+        Effect.tap((token) => Ref.set(accessToken, Option.some(token))),
+      ),
+    ),
+  });
+
+  /** Each choice checks the home again first: the dialog may have been open for a long time. */
+  const carryOut = Effect.fn("banneret.serviceAttach.carryOut")(function* (
+    choice: ServiceWatch.OfferChoice,
+  ) {
+    const current = yield* SubscriptionRef.get(attachment);
+    if (Option.isNone(current)) return;
+    const observation = yield* observeHome(current.value);
+    if (choice === "start-service" && observation._tag === "Free") {
+      yield* runCli({
+        ...bundledCli(["service", "start", "--base-dir", environment.baseDir]),
+        timeout: START_TIMEOUT,
+        what: "start the background service",
+      }).pipe(
+        Effect.catch((error) =>
+          dialog.showErrorBox("Banneret Hub could not start the service", error.reason),
+        ),
+      );
+    }
+    if (choice === "run-in-app") {
+      // Never a second server on an owned home; the monitor reconnects to this one.
+      if (observation._tag === "Free") return yield* relaunch;
+      yield* logInfo("a server holds the home again, so the app starts none");
+    }
+    yield* updateAttachment((value) => ({
+      ...value,
+      watch: ServiceWatch.afterChoice(value.watch, choice),
+    }));
+  });
+
+  const offerChoices = Effect.fn("banneret.serviceAttach.offerChoices")(function* (
+    target: AttachTarget,
+  ) {
+    const owner = yield* electronWindow.currentMainOrFirst;
+    const answer = yield* dialog.showMessageBox(
+      {
+        type: "warning",
+        title: "Banneret Hub",
+        message: target.serviceManaged
+          ? "The background service stopped"
+          : "The server this app was using stopped",
+        detail:
+          "Banneret Hub is disconnected from this computer. It reconnects by itself if the server comes back.",
+        buttons: ["Start the service", "Run a server in the app", "Keep waiting"],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      },
+      Option.getOrUndefined(owner),
+    );
+    const choices = ["start-service", "run-in-app", "keep-waiting"] as const;
+    yield* carryOut(choices[answer.response] ?? "keep-waiting");
+  });
+
+  const announceReady = (target: AttachTarget) =>
+    desktopWindow.handleBackendReady(target.httpBaseUrl).pipe(
+      Effect.andThen(SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" })),
+      Effect.catch((error) =>
+        logWarning("failed to open the main window", { error: error.message }),
+      ),
+    );
+
+  const poll = Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(attachment);
+    if (Option.isNone(current) || (yield* Ref.get(state.quitting))) return;
+    const { target } = current.value;
+    const observation = yield* observeHome(current.value);
+    const next = observation._tag === "Answering" ? observation.target : target;
+    const moved = next.port !== target.port;
+    const cameBack =
+      observation._tag === "Answering" &&
+      (!isConnected(current.value) || next.pid !== target.pid || moved);
+    // A server that came back without the app's session may never have received the last
+    // credential. A new one is made before the watch says connected, so whoever waits for that
+    // reads it.
+    const credential =
+      cameBack && !(yield* isSignedIn(next))
+        ? yield* mintCredential(next).pipe(Effect.option)
+        : Option.none<string>();
+    // One atomic step: a choice made while the home was being read is not overwritten.
+    const step = yield* SubscriptionRef.modify(attachment, (latest) => {
+      const value = Option.getOrElse(latest, () => current.value);
+      const result = ServiceWatch.observe(value.watch, observation);
+      return [
+        result,
+        Option.some({
+          target: next,
+          credential: Option.getOrElse(credential, () => value.credential),
+          watch: result.watch,
+        }),
+      ];
+    });
+    if (step.action === "disconnect") {
+      yield* logWarning("the server this app uses stopped answering");
+      yield* desktopWindow.handleBackendNotReady;
+    }
+    if (cameBack) {
+      yield* logInfo("reconnected to the server on this home", { port: next.port });
+      yield* announceReady(next);
+      // The window read the old address when it loaded.
+      if (moved) yield* desktopWindow.runMainContentsCommand("reload");
+    }
+    if (step.action === "offer" && !(yield* Ref.getAndSet(offering, true))) {
+      yield* offerChoices(next).pipe(
+        Effect.catch((error) => logWarning("could not offer the choices", { error })),
+        Effect.ensuring(Ref.set(offering, false)),
+        Effect.forkIn(scope),
+      );
+    }
+  });
+
+  const startWatching = Effect.gen(function* () {
+    if (yield* Ref.getAndSet(watching, true)) return;
+    yield* Effect.sleep(Duration.seconds(ServiceWatch.WATCH_POLL_SECONDS)).pipe(
+      Effect.andThen(poll),
+      // Not `catchCause`: closing the app interrupts this loop.
+      Effect.catchDefect((defect) => logWarning("could not check the server", { defect })),
+      Effect.forever,
+      Effect.forkIn(scope),
+    );
+  });
+
+  const attachedConfig = (value: Attachment): DesktopBackendManager.DesktopBackendStartConfig => ({
+    executablePath,
+    entryPath: environment.backendEntryPath,
+    cwd: environment.backendCwd,
+    // Nothing is ever spawned from this.
+    args: [],
+    env: {},
+    extendEnv: true,
+    bootstrap: {
+      mode: "desktop",
+      noBrowser: true,
+      port: value.target.port,
+      t3Home: environment.baseDir,
+      host: "127.0.0.1",
+      desktopBootstrapToken: value.credential,
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    },
+    bootstrapDelivery: "fd3",
+    httpBaseUrl: value.target.httpBaseUrl,
+    captureOutput: false,
+    preflightFailure: Option.none(),
+  });
+
+  const whenAttached = <A, E, R>(
+    attached: (value: Attachment) => Effect.Effect<A, E, R>,
+    otherwise: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.flatMap(
+      SubscriptionRef.get(attachment),
+      Option.match({ onNone: () => otherwise, onSome: attached }),
+    );
+
+  const primary: DesktopBackendManager.DesktopBackendInstance = {
+    id: own.id,
+    label: own.label,
+    start: whenAttached(
+      (value) => announceReady(value.target).pipe(Effect.andThen(startWatching)),
+      own.start,
+    ),
+    // The server is not the app's to stop: quitting, updating and restarting leave it running.
+    stop: (options) => whenAttached(() => Effect.void, own.stop(options)),
+    currentConfig: whenAttached(
+      (value) => Effect.succeedSome(attachedConfig(value)),
+      own.currentConfig,
+    ),
+    snapshot: whenAttached(
+      (value) =>
+        Effect.succeed({
+          desiredRunning: true,
+          ready: isConnected(value),
+          // The app did not start it, so nothing here may signal it.
+          activePid: Option.none<number>(),
+          restartAttempt: 0,
+          restartScheduled: false,
+        }),
+      own.snapshot,
+    ),
+    waitForReady: (timeout) =>
+      whenAttached(
+        () =>
+          SubscriptionRef.changes(attachment).pipe(
+            Stream.filter((value) => Option.exists(value, isConnected)),
+            Stream.runHead,
+            Effect.timeoutOption(timeout),
+            Effect.map(Option.isSome),
+          ),
+        own.waitForReady(timeout),
+      ),
+  };
+
+  return {
+    primary,
+    hook: {
+      beforeStart: decide.pipe(Effect.withSpan("banneret.serviceAttach.beforeStart")),
+      signIn,
+    },
+    poll,
+    attachment: SubscriptionRef.get(attachment),
+  };
+});
+
+/** Upstream's backend pool, with the primary above. `main.ts` uses it in the pool's place. */
+export const layer = Layer.effectContext(
+  Effect.gen(function* () {
+    const pool = yield* DesktopBackendPool.DesktopBackendPool;
+    const own = yield* pool.primary;
+    const service = yield* make(own);
+    const swap = (instance: DesktopBackendManager.DesktopBackendInstance) =>
+      instance.id === own.id ? service.primary : instance;
+    return Context.make(
+      DesktopBackendPool.DesktopBackendPool,
+      DesktopBackendPool.DesktopBackendPool.of({
+        ...pool,
+        get: Effect.fnUntraced(function* (id) {
+          return Option.map(yield* pool.get(id), swap);
+        }),
+        list: pool.list.pipe(Effect.map((instances) => instances.map(swap))),
+        primary: Effect.succeed(service.primary),
+      }),
+    ).pipe(Context.add(ServiceAttachHook, service.hook));
+  }),
+).pipe(Layer.provide(DesktopBackendPool.layer));

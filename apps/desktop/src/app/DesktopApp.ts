@@ -24,6 +24,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+import * as BanneretServiceAttach from "../banneret/serviceAttach.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
@@ -235,8 +236,11 @@ const startLocalBackend = Effect.gen(function* () {
   }
 
   yield* DesktopBackendPool.recoverLocalBackend;
+  const attach = yield* BanneretServiceAttach.beforeStart;
+  if (attach === "quit") return false;
   // A backend started while another server holds this home's lock can only exit with code 78.
   if (
+    attach === undefined &&
     !(settings.wslOnly && settings.wslBackendEnabled) &&
     !(yield* DesktopHomeOwner.awaitHomeOwnershipRelease())
   ) {

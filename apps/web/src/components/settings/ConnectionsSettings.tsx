@@ -45,6 +45,8 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { BackgroundServiceRow } from "../../banneret/BackgroundServiceRow";
+import { ownsBackend } from "../../banneret/attachedServer";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1387,7 +1389,7 @@ function ConnectionsSettingsContent({
                 }
               />
             ) : null}
-            {canManageLocalBackend && desktopBridge ? (
+            {canManageLocalBackend && desktopBridge && ownsBackend(primaryServerConfig) ? (
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
@@ -1830,6 +1832,7 @@ function ConnectionsSettingsContent({
       {desktopBridge ? (
         <SettingsSection id="this-app" title={gt("This app")}>
           <LocalEnvironmentSetting />
+          <BackgroundServiceRow />
         </SettingsSection>
       ) : null}
       <SettingsSection

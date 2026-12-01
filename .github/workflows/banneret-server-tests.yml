@@ -1,7 +1,7 @@
 # Banneret Hub: runs the fork-owned server tests (relay enrolment, workspaces, the real-server wiring
 # check), the identity check and brand rewrite tests (including the built server's identity), the
-# contracts they share with the web app, the web app's fork-owned unit tests, and the web and server
-# typechecks. Upstream's CI stays disabled in this repository, so this is the only check
+# contracts they share with the web app, the web app's fork-owned unit tests, the desktop app's
+# fork-owned and startup tests, and the web, server and desktop typechecks. Upstream's CI stays disabled in this repository, so this is the only check
 # these files get. Browser tests run in banneret-web-tests.yml.
 name: Banneret server tests
 
@@ -9,6 +9,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - apps/desktop/**
       - apps/server/**
       - apps/web/**
       - packages/**
@@ -23,6 +24,7 @@ on:
   push:
     branches: [main]
     paths:
+      - apps/desktop/**
       - apps/server/**
       - apps/web/**
       - packages/**
@@ -72,6 +74,17 @@ jobs:
       - name: Web typecheck
         working-directory: apps/web
         run: vp run typecheck
+
+      - name: Desktop typecheck
+        working-directory: apps/desktop
+        run: vp run typecheck
+
+      # The fork's attach to a running server, and upstream's tests of the startup it hooks into.
+      - name: Desktop fork-owned and startup tests
+        working-directory: apps/desktop
+        run: >-
+          vp test run src/banneret/ src/app/DesktopApp.test.ts src/backend/DesktopHomeOwner.test.ts
+          src/backend/DesktopBackendPool.test.ts
 
       - name: Contracts relay tests
         working-directory: packages/contracts
