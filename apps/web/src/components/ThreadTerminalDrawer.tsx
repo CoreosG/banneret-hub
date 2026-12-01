@@ -1987,7 +1987,9 @@ export default function ThreadTerminalDrawer({
         </div>
       )}
 
-      <div className="min-h-0 w-full flex-1 @max-[36rem]/terminal:pt-8">
+      <div
+        className={cn("min-h-0 w-full flex-1", !hasTerminalSidebar && "@max-[36rem]/terminal:pt-8")}
+      >
         <div
           className={cn(
             "flex h-full min-h-0 bg-(--terminal-background)",

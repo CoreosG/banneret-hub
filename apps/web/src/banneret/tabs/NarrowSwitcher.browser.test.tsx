@@ -1,6 +1,6 @@
 // Banneret Hub: the workspace switcher in a window narrower than 768 px, where the sidebar is a
 // sheet and the tabs bar is not drawn, and the sidebar switcher's name at every layout size.
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { BANNERET_WORKSPACES_WS_METHODS, type BanneretWorkspace } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createMemoryHistory } from "@tanstack/react-router";
@@ -14,6 +14,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   answerRpc,
@@ -193,6 +194,9 @@ it("changes the workspace without opening the sidebar", async () => {
   await expect
     .element(page.getByRole("button", { name: "Switch workspace" }))
     .toHaveAttribute("aria-description", "Side work");
+  // The full name as the tooltip, for a name the button cuts short.
+  await page.getByRole("button", { name: "Switch workspace" }).hover();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent("Side work");
 });
 
 it.each(["{Enter}", " ", "{ArrowDown}"])("opens from the keyboard with %j", async (key) => {
@@ -218,6 +222,39 @@ it("gives way to the sidebar's switcher from 768 px", async () => {
   await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
   await vi.waitFor(() => expect(sidebarSwitcher()).not.toBeNull());
   expect(narrowSwitcher()).toBeNull();
+});
+
+it("gives way to an open sheet instead of covering the right panel's first tab", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => asFound[Symbol.dispose]());
+  await page.viewport(390, 800);
+  stack.defer(() => page.viewport(1400, 900));
+  await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, THREAD.id);
+  stack.defer(() => {
+    useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+  });
+  await vi.waitFor(() => expect(narrowSwitcher()).not.toBeNull());
+  const trigger = narrowSwitcher()!;
+  expectClickable(trigger, "the switcher with the panel shut");
+  const box = trigger.getBoundingClientRect();
+
+  await act(() => useRightPanelStore.getState().open(ref, "files"));
+  const panel = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]');
+    expect(found?.checkVisibility()).toBe(true);
+    return found!;
+  });
+  await vi.waitFor(() => {
+    expect(getComputedStyle(trigger).visibility, "the switcher is not drawn").toBe("hidden");
+    // What a tap at the switcher's place reaches is the panel, not the switcher.
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    expect(hit !== null && panel.contains(hit), "the panel is at the switcher's place").toBe(true);
+  });
+
+  await act(() => useRightPanelStore.getState().close(ref));
+  await vi.waitFor(() => expect(getComputedStyle(trigger).visibility).toBe("visible"));
+  expectClickable(trigger, "the switcher with the panel shut again");
 });
 
 // Keep last: layout tests.

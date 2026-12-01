@@ -66,16 +66,19 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamPage.tsx:13-16].
 - **Right panel:** T3's tabbed panel. The fork adds two surfaces: **Ports** and **Task** (one task with its
   thread) [apps/web/src/banneret/rightPanelSurfaces.tsx:1-20] [apps/web/src/banneret/rightPanelContent.tsx:9-19].
-- **Panels beside a chat:** the right panel is at most the room left after the chat column keeps 480 px
-  [apps/web/src/hooks/usePreviewPanelInlineSize.ts:15]. In a terminal narrower than 36 rem the toolbar gets a
-  strip of its own above the first line [apps/web/src/components/ThreadTerminalDrawer.tsx].
+- **Panels beside a chat:** the right panel keeps at least 360 px first, then takes at most the room left after
+  the chat column's 480 px [apps/web/src/hooks/usePreviewPanelInlineSize.ts:17]. So in a row narrower than
+  840 px the chat gets less than 480 px. In a terminal narrower than 36 rem with a single terminal, the toolbar
+  gets a strip of its own above the first line (with several terminals the toolbar is in the side list)
+  [apps/web/src/components/ThreadTerminalDrawer.tsx].
 
 ### Workspace switcher
 
 The sidebar brand mark opens it from 768 px up. Below 768 px the sidebar is a sheet and the tabs bar is not
 drawn, so the switcher is a button in the page header, right of the sidebar toggle: the workspace icon, with the
-workspace's name from 640 px up. The page headers start after it. It is not drawn while the sheet is open (the
-sheet has the brand mark) or on `/welcome`
+workspace's name from 640 px up. The page headers start after it. It is not drawn while the sidebar sheet is
+open (the sheet has the brand mark), hidden while any other sheet is open (the right panel's), and not drawn on
+`/welcome`
 [apps/web/src/components/sidebar/SidebarChrome.tsx:175-177] [apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90]
 [apps/web/src/banneret/tabs/NarrowSwitcher.tsx:1-20] [apps/web/src/banneret/tabs/tabsFrame.css:12-40].
 
@@ -161,7 +164,8 @@ workspace in the switcher's order, named after it; long names use the middle cut
   or Space selects [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:39-45].
 - Below 48 rem, or with the bar hidden, the bar is not drawn and the switcher changes the workspace.
 - While `selecting` is set the page under the bar takes no input, and is dimmed after 0.3 s, because it is still
-  the old workspace's page [apps/web/src/banneret/tabs/TabsFrame.tsx:30-33].
+  the old workspace's page. A navigation the click did not cause (a sidebar chat, the switcher) ends it at once
+  [apps/web/src/banneret/tabs/workspaceTabsActions.ts] [apps/web/src/banneret/tabs/TabsFrame.tsx:38-39].
 
 ### Company search and palette
 

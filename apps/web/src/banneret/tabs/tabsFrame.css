@@ -35,6 +35,16 @@
   }
 }
 
+/*
+ * The header switcher is fixed above the page (z-50), so an open sheet (z-46) would sit under it: it
+ * covered the right panel's first tab at 390 px and stayed clickable over the sheet. While any sheet is
+ * open (the right panel's, the sidebar's) the switcher is not drawn; the sheet is modal, and the
+ * sidebar sheet carries its own switcher.
+ */
+body:has([data-slot="sheet-viewport"][data-open]) [data-banneret-narrow-switcher] {
+  visibility: hidden;
+}
+
 @media (min-width: 40rem) and (max-width: 47.999rem) {
   [data-banneret-tabs-frame] {
     --banneret-narrow-switcher-width: 8.5rem;

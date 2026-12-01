@@ -584,6 +584,75 @@ describe("Workspaces tabs", () => {
     expect(body().inert).toBe(false);
   });
 
+  it("end the wait when the person opens a chat from the sidebar meanwhile", async () => {
+    await selectTab("Personal", apiDraft);
+    // A chat the shell does not list and whose load never answers: the click waits the full 5 s.
+    const stuck = ThreadId.make("thread-never-loads");
+    await act(() =>
+      useWorkspaceTabsStore.setState((state) => ({
+        lastRoutes: {
+          ...state.lastRoutes,
+          [APP.id]: {
+            href: threadPath(stuck),
+            threadRef: { environmentId: ENVIRONMENT_ID, threadId: stuck },
+          },
+        },
+      })),
+    );
+    const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
+    await userEvent.click(tabNamed("Banneret App"));
+    await vi.waitFor(() => expect(useWorkspaceTabsStore.getState().selecting).not.toBeNull());
+    expect(body().inert).toBe(true);
+    // The sidebar is outside the inert page, so a real click on a chat goes through.
+    await page.elementLocator(sidebar()).getByText(THREAD.title).first().click();
+    await vi.waitFor(() => {
+      expect(path()).toBe(threadPath(THREAD.id));
+      expect(useWorkspaceTabsStore.getState().selecting).toBeNull();
+      expect(body().inert).toBe(false);
+    });
+  });
+
+  it("end the wait when the click's own navigation fails", async () => {
+    await selectTab("Personal", apiDraft);
+    await act(() =>
+      useWorkspaceTabsStore.setState((state) => ({
+        lastRoutes: {
+          ...state.lastRoutes,
+          [APP.id]: {
+            href: threadPath(OTHER.id),
+            threadRef: { environmentId: ENVIRONMENT_ID, threadId: OTHER.id },
+          },
+        },
+      })),
+    );
+    using navigate = vi.spyOn(router, "navigate").mockRejectedValueOnce(new Error("no route"));
+    await expect(
+      act(() =>
+        selectWorkspaceTab(router, APP.id, {
+          primary: ENVIRONMENT_ID,
+          connected: [ENVIRONMENT_ID],
+        }),
+      ),
+    ).rejects.toThrow("no route");
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(useWorkspaceTabsStore.getState().selecting).toBeNull();
+    expect(document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!.inert).toBe(false);
+  });
+
+  it("put the cursor in the composer when a tab click lands on a chat", async () => {
+    await go(threadPath(THREAD.id));
+    await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(THREAD.id)));
+    await selectTab("Personal", apiDraft);
+    await selectTab("Banneret App", threadPath(THREAD.id));
+    await vi.waitFor(() => {
+      const composer = document.querySelector<HTMLElement>(
+        '[data-chat-composer-stack="true"] [contenteditable="true"]',
+      );
+      expect(composer).not.toBeNull();
+      expect(document.activeElement).toBe(composer);
+    });
+  });
+
   // Keep last: it also leaves this browser storage as the next test file expects it.
   it("leaves the chats tabs when switched back to Chats", async () => {
     await go(threadPath(THREAD.id));

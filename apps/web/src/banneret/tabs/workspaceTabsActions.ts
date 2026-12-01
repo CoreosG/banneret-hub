@@ -202,9 +202,16 @@ export async function selectWorkspaceTab(
   const selection = beginSelection();
   // Read before the switch changes anything.
   const last = useWorkspaceTabsStore.getState().lastRoutes[tabKeyOf(id)];
+  let stopWatching = () => {};
   try {
     setActiveWorkspace(id);
     const from = router.state.location.href;
+    // The page stays inert only for this click's own wait: a navigation it did not cause (a
+    // sidebar chat, the switcher) ends it, since the person has moved on.
+    let ownNavigation = false;
+    stopWatching = router.subscribe("onResolved", () => {
+      if (!ownNavigation && router.state.location.href !== from) endSelection(selection);
+    });
     const resumable = last !== undefined && (await canResume(last, id, machines));
     const overtaken =
       !isLatestSelection(selection) ||
@@ -212,6 +219,7 @@ export async function selectWorkspaceTab(
       useWorkspacesStore.getState().activeId !== id ||
       router.state.location.href !== from;
     if (overtaken) return;
+    ownNavigation = true;
     if (resumable) {
       await router.navigate({ href: last.href });
       return;
@@ -230,6 +238,7 @@ export async function selectWorkspaceTab(
     if (project === null) return;
     await createNewThreadHandler(router)(scopeProjectRef(project.environmentId, project.id));
   } finally {
+    stopWatching();
     endSelection(selection);
   }
 }

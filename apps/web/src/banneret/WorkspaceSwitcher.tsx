@@ -26,6 +26,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../components/ui/menu";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import {
   canJoinAgain,
@@ -82,21 +83,26 @@ export function WorkspaceSwitcher(props: {
   return (
     <>
       <Menu>
-        <MenuTrigger
+        <SharedTooltipTrigger
+          label={activeName ?? "Personal"}
           render={
-            <button
-              type="button"
-              aria-label="Switch workspace"
-              aria-description={activeName ?? undefined}
-              data-banneret-switcher={props.narrow ? "narrow" : "sidebar"}
-              {...(activeName ? { "data-named": "" } : {})}
-              className={cn(
-                "relative z-10 flex h-7 min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset",
-                props.narrow
-                  ? "pointer-events-auto w-(--banneret-narrow-switcher-width) px-1.5 text-foreground"
-                  : "w-fit shrink md:ml-[var(--workspace-titlebar-content-left)] data-named:[&_[data-brand-label]]:hidden",
-                props.onBackdrop ? "text-white hover:bg-white/10" : "text-foreground",
-              )}
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label="Switch workspace"
+                  aria-description={activeName ?? undefined}
+                  data-banneret-switcher={props.narrow ? "narrow" : "sidebar"}
+                  {...(activeName ? { "data-named": "" } : {})}
+                  className={cn(
+                    "relative z-10 flex h-7 min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset",
+                    props.narrow
+                      ? "pointer-events-auto w-(--banneret-narrow-switcher-width) px-1.5 text-foreground"
+                      : "w-fit shrink md:ml-[var(--workspace-titlebar-content-left)] data-named:[&_[data-brand-label]]:hidden",
+                    props.onBackdrop ? "text-white hover:bg-white/10" : "text-foreground",
+                  )}
+                />
+              }
             />
           }
         >
@@ -124,7 +130,7 @@ export function WorkspaceSwitcher(props: {
               props.onBackdrop ? "text-white/70" : "text-muted-foreground",
             )}
           />
-        </MenuTrigger>
+        </SharedTooltipTrigger>
         <MenuPopup align="start" sideOffset={6} className="min-w-56">
           <MenuRadioGroup
             value={activeId ?? PERSONAL_VALUE}

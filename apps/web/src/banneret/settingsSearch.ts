@@ -7,11 +7,13 @@ export const banneretSettings = [
   },
   {
     id: "worktree-disk",
-    title: "Worktree disk use",
+    title: "Worktrees on each machine",
     to: "/settings/worktrees",
     scope: "environment-defaults",
     searchTerms: [
       "disk",
+      "disk use",
+      "worktree disk",
       "storage",
       "space",
       "free space",
