@@ -6,21 +6,12 @@ Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
-- Upstream T3's storage cleanup already removes worktrees by rule: inactive N days, N days after settling, PR
-  merged, thread deleted, settled with no new commits [packages/contracts/src/settings.ts:1372-1387;
-  docs/user/project-settings.md:36-45]. It runs at start, on change and hourly [apps/server/src/storageCleanup.ts:2298].
-- It keeps active sessions, shared worktrees, worktrees with local changes (default "Uncommitted changes"), paused
-  rebases, and detached heads with commits found nowhere else [project-settings.md:41; storageCleanup.ts:771-800].
-- Removal keeps the branch [storageCleanup.ts:774]. A worktree whose branch has commits not on any remote can
-  still be removed by the inactive or settled rule; only submodules are checked for commits not on a remote
-  [storageCleanup.ts:1021-1039].
-- **Keep worktrees with local changes** also offers `tracked-changes`, under which a worktree holding only
-  untracked files can be removed [packages/contracts/src/settings.ts:1182-1186; apps/server/src/storageCleanup.ts:1052, 1253-1254].
-- Every rule ships **off**; the fork sets no default [settings.ts:1376-1382; nothing under apps/server/src/banneret
-  sets `storageCleanup`].
-- Kept worktrees appear only in the manual **Delete now** report. Nothing reaches Needs you.
-- Machine resources show disk use for the viewer's own Linux machine only; macOS and Windows read "not measured",
-  and no reading counts worktrees [packages/contracts/src/banneretResources.ts:10, 18-23].
+- R1 to R5 are in the code ([map/machines-and-environments.md](../map/machines-and-environments.md),
+  "Worktrees").
+- Not shown yet: criterion 7 and R4 on macOS and Windows. No test reads worktree disk use there, and the macOS
+  process check is tested with injected output [apps/server/src/banneret/worktrees/processes.test.ts:91-114].
+- Windows has no running-process check [apps/server/src/banneret/worktrees/processes.ts:97-108].
+- `docs/user/project-settings.md` still says cleanup is off by default [docs/user/project-settings.md:38]. Citations in this section are at fork `3435387e59`.
 
 ## Requirements
 
@@ -66,6 +57,13 @@ changes it: dirty or unpushed work is never removed automatically.
 ## Settled points
 
 - The archived patch is stored in `~/.banneret/archive/worktrees/` and kept until the person deletes it.
+- Criterion 6 stands: pushed work that is not merged does not keep a worktree. Automatic cleanup never deletes a
+  branch, so the commits stay on the remote and on the local branch.
+- R2's "untracked files" are the untracked files Git does not ignore. Ignored files (build output, `.env` copies)
+  are removed with the worktree, as Git treats them as disposable. **Archive patch** and **Delete** say that ignored
+  files are not saved.
+- Criterion 5: a file with CRLF line endings needs `git am --keep-cr`, because plain `git am` strips them.
+- **Delete** saves the same patch before it removes the worktree, and removes without `--force`.
 
 ## Open points
 

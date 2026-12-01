@@ -2,22 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Built.
 
-## Current behaviour
-
-- Partly built: the editor and role calls ship; the catalog, `agents.ask` control and workspace hint do not.
-- The editor's checkbox list is a copy in Banneret Hub. It has no entry for `agents.ask`, which the relay requires for
-  asks, hand-offs and their tools. A company admin cannot turn asks on for a role from Banneret Hub.
-  [apps/web/src/banneret/chat/Roles.tsx:15-41] [relay chat/asks.go:750] [relay enrolment/machines.go:279-292]
-- Checked by comparing the editor's groups with the contract's `RolePermissions`: `agents.ask` is the only boolean
-  key missing. [relay-v1/openapi.yaml:3583-3637]
-- The four keys an outside role cannot hold are also a copy in Banneret Hub. [apps/web/src/banneret/chat/Roles.tsx:42-47]
-- A key the editor does not show is kept on save, so nothing is lost, but it cannot be seen or changed.
-  [apps/web/src/banneret/chat/Roles.tsx:237]
-- In a personal workspace with a company joined, the Roles screen renders nothing, and the settings search for
-  "Workspace roles" lands on an empty Accounts page. [apps/web/src/banneret/chat/Roles.tsx:75-81]
-  [apps/web/src/banneret/settingsSearch.ts:29]
+Folded into: [map/roles-and-permissions.md](../../map/roles-and-permissions.md), "The permission catalog", "The Roles screen" and "Interactions".
 
 ## Requirements
 
@@ -49,20 +36,16 @@ Approved PRD · 2026-12-01. Partly built.
 All mechanism. The catalog's labels and groups are product text. The editor checks and shows permissions, never a
 role's name. The four role templates are part of the shipped default template pack: created on a new relay by
 default; a company may edit, remove or replace them (see
-[PRD-CHAT-neutral-chat-policy](PRD-CHAT-neutral-chat-policy.md) R9–R10).
+[PRD-CHAT-neutral-chat-policy](../PRD-CHAT-neutral-chat-policy.md) R9–R10).
 
 ## Out of scope
 
-- New permission keys themselves (see [PRD-CHAT-neutral-chat-policy](PRD-CHAT-neutral-chat-policy.md)).
+- New permission keys themselves (see [PRD-CHAT-neutral-chat-policy](../PRD-CHAT-neutral-chat-policy.md)).
 - Which roles the template pack holds, and the new-member role (PRD-CHAT-neutral-chat-policy R9–R10).
 
 ## Open points
 
 None.
-
-## Folds into
-
-[map/roles-and-permissions.md](../map/roles-and-permissions.md), "The Roles screen" and "Interactions".
 
 ## Sources
 

@@ -2,12 +2,12 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
 A **relay** is a small server one company runs for its own people. Every Banneret Hub machine that joined the
-company talks to it through the open `/relay/v1` contract [docs/banneret/enterprise.md:351-354].
+company talks to it through the open `/relay/v1` contract [docs/banneret/enterprise.md:357-360].
 
 - Every call starts from a Banneret Hub or a shared machine's pool service. The relay never dials a machine and
   cannot run anything on one [relay-v1/README.md:14; internal/hub/enrolment/server.go:1-3].
@@ -40,7 +40,7 @@ company talks to it through the open `/relay/v1` contract [docs/banneret/enterpr
 `hub serve --config <file>` (default `/etc/hub/config.json`; these docs call the file `hub.json`)
 [cmd/hub/main.go:105-118]. Start-up, in order:
 
-1. Load the config strictly: unknown keys, missing keys and relative paths are refused [config/config.go:331-351].
+1. Load the config strictly: unknown keys, missing keys and relative paths are refused [config/config.go:354-374].
 2. Listen on the configured Unix socket [cmd/hub/main.go:119].
 3. Open `durable.db`. If it cannot be opened, serve only the fail-closed handler: `status.json` says
    `durableStore: broken` to the `--watchdog-uid` user, and everyone else gets 503 "Sign-in is unavailable"
@@ -88,7 +88,7 @@ Seed commands work only on a relay with `testInstance: true` [cmd/hub/main.go:6-
 | `/admin/hub/status.json`                                       | Status, for the `--watchdog-uid` user only | cmd/hub/main.go:404; auth/service.go:129, 170-178 |
 | everything else                                                | Relay web pages                            | cmd/hub/main.go:405                               |
 
-An unknown `/relay/v1` path gets 404 `not_found` [enrolment/server.go:226-228].
+An unknown `/relay/v1` path gets 404 `not_found` [enrolment/server.go:228-230].
 
 ### The gate (every request)
 
@@ -138,9 +138,9 @@ The relay checks in this order; the first failure decides the answer [enrolment/
 ### Errors, limits and sizes
 
 - One error shape: `{error: {code, message, retryable, details}}`. Codes and statuses are fixed in the contract
-  [relay-v1/README.md:239-252]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:342-347].
-- Retryable codes: `rate_limited`, `capacity`, `unavailable`, `internal`, `clock_skew` [enrolment/server.go:335].
-- Every answer sends `Cache-Control: no-store`, except snapshot files and heads [enrolment/server.go:328-333;
+  [relay-v1/README.md:239-252]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:344-349].
+- Retryable codes: `rate_limited`, `capacity`, `unavailable`, `internal`, `clock_skew` [enrolment/server.go:337].
+- Every answer sends `Cache-Control: no-store`, except snapshot files and heads [enrolment/server.go:330-335;
   relay-v1/README.md:349-351].
 
 | Limit                     | Value                                                                    | Kind   | Source                                   |
@@ -179,30 +179,31 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 - `chat.changed`, `chat.delivery`, `team.changed` and `team.rooms_changed` carry no id and are not replayed
   [enrolment/events.go:101-104].
 - Events this page owns: `capabilities.changed` (per machine, with the new `capabilitiesVersion`),
-  `staff.removed` (to everyone, with the person id), `reset` [enrolment/machines.go:341-359;
+  `staff.removed` (to everyone, with the person id), `reset` [enrolment/machines.go:290-308;
   events.go:341-347]. `bundle.changed` is in the contract. The reference relay emits it only from the conformance
   control surface [enrolment/events.go:336-339; enrolment/conformance.go:307]. The other events belong to [chat.md](chat.md),
   [today-and-needs-you.md](today-and-needs-you.md) and [team-and-office.md](team-and-office.md).
 
 ### Capabilities
 
-`GET /relay/v1/capabilities` is how a relay tells a Hub what it offers [enrolment/machines.go:181-339].
+`GET /relay/v1/capabilities` is how a relay tells a Hub what it offers [enrolment/machines.go:181-309].
 
 - **Anonymous** (no `Authorization`): `displayName`, `iconUrl` (or null), `enrolment {start, browser}`
-  [enrolment/machines.go:248-250].
+  [enrolment/machines.go:212-214].
 - **Joined:** also `me {id, login, role, admission, permissions, machineId}`, `sections`, `mcpTools`,
-  `adapters`, `dashboards`, and when offered `chat` limits, `team` and `snapshot` [enrolment/machines.go:251-300].
+  `adapters`, `dashboards`, and when offered `chat` limits, `team` and `snapshot` [enrolment/machines.go:215-250].
 - A request that sends a failing token gets its 401, never the public document [relay-v1/README.md:109-111].
 - Sections a person may not use are left out (`team`, `pool`, `health` by permission; `map` for an outside
-  collaborator without plan access). `roles` is added for `relay.admin` holders [enrolment/machines.go:267-298].
-- `mcpTools` are only the tools `hub.json` lists plus the tools of switched-on features, filtered by the caller's
-  permissions [enrolment/machines.go:212-246, 278-287; cmd/hub/relay_config_test.go:10-19].
+  collaborator without plan access). `roles` is added for `relay.admin` holders [enrolment/machines.go:231-247].
+- `mcpTools` are the tools `hub.json` lists in `mcpTools` plus the tools of switched-on features (chat, agent asks,
+  hand-offs, the pool), less the tools of a feature that is off and those `mcpToolsRemove` names. A role does not
+  shorten the list: a tool's `requires` names the permission, and the machine reading the list applies it
+  [enrolment/agent_tools.go:37-89; cmd/hub/relay_config_test.go:10-22].
 - `capabilitiesVersion` is `c-` + 16 hex of a hash of the caller's document; the `ETag` is the same value in
-  quotes. Each facts reply carries it, and `capabilities.changed` announces a new one [enrolment/machines.go:304-324,
-  337; relay-v1/README.md:891-893].
+  quotes. Each facts reply carries it, and `capabilities.changed` announces a new one [enrolment/machines.go:253-273, 286; relay-v1/README.md:891-893].
 - The Hub shows only sections it receives and knows; unknown kinds are skipped [enterprise.logic.ts:364-367;
   relay-v1/README.md:885, 895-899].
-- Display name defaults to the `org` value; a test relay adds " (test)" [cmd/hub/main.go:559-564].
+- Display name defaults to the `org` value; a test relay adds " (test)" [cmd/hub/main.go:560-565].
 
 The relay serves no `owners` or `sources` today; capability owners are in
 [plugins-and-capabilities.md](plugins-and-capabilities.md).
@@ -213,9 +214,9 @@ The relay serves no `owners` or `sources` today; capability owners are in
   `examples/` (one valid payload per schema) and `examples/invalid/` (payloads a relay must refuse)
   [relay-v1/README.md:3-12].
 - The Go relay keeps a byte-for-byte mirror at `internal/hub/contract/relay-v1/`; a drift test fails when the copy
-  differs [relay-v1/README.md:8-10; FAKE.md:163-167].
+  differs [relay-v1/README.md:8-10; FAKE.md:166-170].
 - A change goes in the fork first, with the fake and the suite in the same pull request
-  [FAKE.md:165-167]. `scripts/banneret/sync-relay-spec.mjs` exists only for a one-off import from the platform
+  [FAKE.md:168-170]. `scripts/banneret/sync-relay-spec.mjs` exists only for a one-off import from the platform
   [scripts/banneret/sync-relay-spec.mjs:2-5].
 - The name `/relay/v1` and every `version` field are labels for the current shape. Before launch a contract
   change moves the relay, the Hub, the fake and the spec together, with no compatibility kept
@@ -232,12 +233,12 @@ The relay serves no `owners` or `sources` today; capability owners are in
 - By default it approves every pairing as a fixed example login, a person holding the role template named Founder; `--manual-approval` makes pairings wait for the
   control surface. `--network-identity-header` turns the network check on [FAKE.md:13-24].
 - The conformance suite runs against the fake, or against any relay at `BANNERET_RELAY_URL`. The relay under test
-  runs with the network identity check off and exposes the control surface [FAKE.md:48-67].
+  runs with the network identity check off and exposes the control surface [FAKE.md:51-70].
 - The control surface `/conformance/v1/…` replaces browser sign-in and approvals in tests. It is not part of the
-  contract and is never enabled in production [FAKE.md:86-113; enrolment/server.go:134-135, 235-237]. The Go
+  contract and is never enabled in production [FAKE.md:89-116; enrolment/server.go:136-137, 237-239]. The Go
   relay's test entry point is `internal/hub/enrolment/cmd/conformance-relay`.
 - Shared lease fold cases live in `relay-v1/fixtures/lease-fold/`; both implementations run them
-  [FAKE.md:151-161].
+  [FAKE.md:154-164].
 
 ## Interactions
 

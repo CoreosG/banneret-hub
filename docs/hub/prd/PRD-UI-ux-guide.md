@@ -2,21 +2,25 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour (the known gap)
 
 - The fork documents component and styling rules [docs/internals/10_web-ui.md:3-77], a UI kit with a type scale,
   spacing steps and a 1200 px page width [apps/web/src/banneret/ui/tokens.ts:20-56]
   [apps/web/src/banneret/ui/tokens.css:131-133], and the six-size layout tests [docs/banneret/maintaining.md:17-45].
-- It has no rule for **where** things go, how dense a screen may be, how canvases scale, what an empty state says,
-  or what copy may show. There is no `docs/banneret/ux-guide.md` and no `.agents/skills/hub-ux/`.
+- The `hub-ux` skill holds the placement, density, scaling, empty-state and copy rules, the mockup-first rule and a
+  design review in which clutter blocks the merge [.agents/skills/hub-ux/SKILL.md]. `docs/banneret/agent-rules.md`
+  states that a new screen or a big change needs an approved mockup.
+- There is no `docs/banneret/ux-guide.md`. `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state neither the
+  mockup-first rule nor the design review.
 - Screens built without such rules show these problems: duplicated controls (the Team meeting link twice
   [apps/web/src/banneret/offices/OfficeViews.tsx:412-423, 260-263]), filters on tiny data (the Needs filters
   [apps/web/src/banneret/NeedsPage.tsx:101-114]; Team filters for one person), fixed-size art in a corner (the
   office at 100 % [apps/web/src/banneret/offices/office/TeamOffice.tsx:418]), raw ids in copy (health tiles
   [apps/web/src/banneret/ui/HealthTile.tsx:32-36]), and a row of thread controls in the orchestrator header.
-- Layout screenshots are produced in CI, but nothing requires a mockup before code or a design review before merge.
+- Layout screenshots are produced in CI; no CI check requires a mockup or a design review.
+- Citations in this section are at fork `3435387e59`.
 
 ## Requirements
 
@@ -91,7 +95,7 @@ reference)
 
 - A new visual identity.
 - The redesigns themselves: [PRD-UI-team-and-office-redesign](PRD-UI-team-and-office-redesign.md),
-  [PRD-UI-today-data-gaps](PRD-UI-today-data-gaps.md), [PRD-UI-workspace-tabs](PRD-UI-workspace-tabs.md),
+  [PRD-UI-today-data-gaps](PRD-UI-today-data-gaps.md), workspace tabs ([map/ui-layout.md](../map/ui-layout.md)),
   [PRD-CHAT-pinned-sidebar-and-chats-screen](PRD-CHAT-pinned-sidebar-and-chats-screen.md), the roles editor
   (CHAT), orchestrator onboarding ([PRD-ORCH-onboarding](PRD-ORCH-onboarding.md)).
 

@@ -3,6 +3,9 @@
 **Status:** Approved · 2026-12-01
 
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+>
+> The section "Default model for a new orchestrator thread", and the rows that name `no_model`, cite fork
+> `3435387e59`.
 
 ## What it is
 

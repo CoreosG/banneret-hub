@@ -6,16 +6,12 @@ Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
-- `banneret service` has `install`, `restart`, `uninstall`, `status`, `protect` and an unlisted `update`. There is
-  no `stop` or `start` [apps/server/src/cli/service.ts:491-500]. Stopping today means `uninstall`, which also
-  removes the service from startup.
-- `install.sh` and `banneret install` link the command into `~/.local/bin`. When that folder is not on PATH they
-  print a command that appends it to the shell profile, but never run it [scripts/install.sh:362-397;
-  apps/server/src/cli/install.ts:178-221].
-- On macOS with bash, and on Windows for new windows, no ready command is printed [install.sh:376;
-  install.ts:181-185].
-- The desktop app sets up the command on first launch and offers **Add to PATH** under **Settings → About →
-  banneret command** [docs/user/install.md:64]. People who install only the CLI or service do not see it.
+- R1 to R6 are in the code: `service stop`, `service start`, the stopped report and the PATH question
+  ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Background service" and "Installing the command").
+- Not shown yet: the service tests fake the service managers
+  [apps/server/src/banneret/service/serviceControl.test.ts:34], so no test runs criterion 1 on a real system, with
+  its reboot or new login, or criterion 4 on a Mac. No test runs the question `install.ps1` asks
+  [scripts/banneret/install-path.test.ts:174]. Citations in this section are at fork `3435387e59`.
 
 ## Requirements
 

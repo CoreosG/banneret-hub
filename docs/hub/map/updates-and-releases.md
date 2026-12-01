@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
@@ -41,10 +41,10 @@ Upstream `X.Y.Z` ships as `X.Y.(Z*100 + n)`, where `n` counts fork releases on t
 | `UPSTREAM_TAG` format | `vX.Y.Z`, stable only, else the script throws                           | [next-version.mjs:18-23]           |
 | Next version          | highest fork tag in `[Z*100, Z*100+99]` plus one; first is `Z*100`      | [next-version.mjs:26-36]           |
 | Limit                 | 100 fork releases per upstream base; then "sync upstream first"         | [next-version.mjs:37-38]           |
-| Tag                   | `v<version>`; remote hosts download from `releases/download/v<version>` | [docs/banneret/maintaining.md:108] |
-| Upstream tags         | fetched into `refs/upstream-tags/`, never into the fork's tag namespace | [maintaining.md:110]               |
+| Tag                   | `v<version>`; remote hosts download from `releases/download/v<version>` | [docs/banneret/maintaining.md:117] |
+| Upstream tags         | fetched into `refs/upstream-tags/`, never into the fork's tag namespace | [maintaining.md:119]               |
 
-Versions always increase, so every updater sees each release as newer [maintaining.md:108].
+Versions always increase, so every updater sees each release as newer [maintaining.md:117].
 
 ### Release states
 
@@ -87,11 +87,11 @@ unsigned and unofficial [banneret-release.yml:77-96, 302-310].
 | Call `banneret-release.yml` with only `ref` [sync.yml:192-201]                                                  |                                                               |
 
 The sync needs a `SYNC_TOKEN` with Contents, Pull requests and Workflows write [sync.yml:9-10]. Upstream's own
-workflows stay disabled [maintaining.md:127].
+workflows stay disabled [maintaining.md:136].
 
 ### Patch layer and hook budget
 
-Rules for fork changes [maintaining.md:5-13]:
+Rules for fork changes [maintaining.md:7-15]:
 
 - New behaviour goes in new files. Upstream files get only hook-in lines.
 - Fork screens are English-only, with no translation keys.
@@ -139,12 +139,12 @@ Both run on every PR to `main` [banneret-egress.yml:24-27]. `bundles.mjs` also r
 
 By default every update path reads the fork's releases on GitHub (`CoreosG/banneret-hub`):
 
-| Path                          | Source of versions                                                   | Source of files                | Source                                                                                         |
-| ----------------------------- | -------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Desktop app                   | `latest*.yml` feeds on the GitHub release                            | GitHub release assets          | [scripts/build-desktop-artifact.ts:2867; apps/desktop/src/updates/DesktopUpdates.ts:1344-1356] |
-| `banneret update`             | `api.github.com/repos/CoreosG/banneret-hub/releases`, up to 10 pages | `releases/download/v<version>` | [apps/server/src/cli/update.ts:75-108; cliRelease.ts:6, 45, 135-137]                           |
-| Update dialog, remote servers | same API, cached 1 minute, 15 s timeout                              | same                           | [apps/server/src/banneret/releaseLookup.ts:14-44]                                              |
-| Installers                    | `releases/latest/download`                                           | same                           | [make-install-scripts.mjs:18, 24-33]                                                           |
+| Path                          | Source of versions                                                   | Source of files                | Source                                                                                            |
+| ----------------------------- | -------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Desktop app                   | `latest*.yml` feeds on the GitHub release                            | GitHub release assets          | [scripts/banneret/desktopIdentity.ts:62-67; apps/desktop/src/updates/DesktopUpdates.ts:1344-1356] |
+| `banneret update`             | `api.github.com/repos/CoreosG/banneret-hub/releases`, up to 10 pages | `releases/download/v<version>` | [apps/server/src/cli/update.ts:75-108; cliRelease.ts:6, 45, 135-137]                              |
+| Update dialog, remote servers | same API, cached 1 minute, 15 s timeout                              | same                           | [apps/server/src/banneret/releaseLookup.ts:14-44]                                                 |
+| Installers                    | `releases/latest/download`                                           | same                           | [make-install-scripts.mjs:18, 37-46]                                                              |
 
 Upstream's managed-policy refusals still work: `updates.mode: "off"` and `allowNightly: false`
 [apps/server/src/policy/managedUpdates.ts:24-35].
@@ -201,7 +201,7 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 | ---------------------- | -------------------- | --------------------------------------------------- | ------------------------ | ------------------------- |
 | Sync schedule          | default              | daily 06:17 UTC                                     | `banneret-sync.yml` cron | [sync.yml:13-14]          |
 | Hook budget ceiling    | mechanism            | 900 lines                                           | `hook-budget.mjs`        | [hook-budget.mjs:26]      |
-| Hook budget baseline   | mechanism            | 121 files / 845 lines                               | `hook-budget.json`       |                           |
+| Hook budget baseline   | mechanism            | 128 files / 816 lines                               | `hook-budget.json`       |                           |
 | Product analytics      | fixed rule (privacy) | off, not switchable in releases                     | build rewrite            | [egress/brand.mjs:48-50]  |
 | T3 Connect             | fixed rule (privacy) | off in releases; opt-in only in a source build      | build env                | [mobile.md:7]             |
 | Update source          | default              | the fork's GitHub releases (`CoreosG/banneret-hub`) | build rewrite            | [egress/brand.mjs:51-67]  |
@@ -214,7 +214,7 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 - The daily sync publishes Latest, and `banneret update` and the update dialog treat a GitHub prerelease as
   Latest: [PRD-MACH-prerelease-then-latest](../prd/PRD-MACH-prerelease-then-latest.md).
 - Upstream's three mirror settings (CLI release base URL, managed-policy `limits.updates.feedUrl`, desktop feed URL)
-  are removed at build time [egress/brand.mjs:51-64; make-install-scripts.mjs:24-33, 62-71], and the version list
+  are removed at build time [egress/brand.mjs:51-64; make-install-scripts.mjs:37-46, 77-86], and the version list
   reads GitHub only: [PRD-MACH-update-mirror](../prd/PRD-MACH-update-mirror.md).
 - `docs/user/telemetry.md`, `updating.md` and `docs/operations/03_release.md` describe upstream's telemetry,
   tracks and release process, not the fork's.

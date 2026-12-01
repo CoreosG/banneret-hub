@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
@@ -16,7 +16,7 @@ This page lists what the reference relay stores, how it backs it up, and the key
 | `cache.db`   | relay cache                | Tracker and health facts, activity facts, read caches; one key/value table                        | yes                   | cmd/hub/main.go:149-154; store/cache/cache.go:50 |
 
 The relay can always start from an empty data directory. Work records come back from the work tracker and the
-config; chat and alarm history do not [docs/banneret/enterprise.md:367-375]. Keeping the data is
+config; chat and alarm history do not [docs/banneret/enterprise.md:373-381]. Keeping the data is
 the relay operator's job ([RELAY-04](../decisions/RELAY-04-relay-data-and-backups.md)).
 
 ## Parts
@@ -88,13 +88,13 @@ Pool tables live in the same file ([pool-and-shared-machines.md](pool-and-shared
 - `cache.db` is never backed up; it is rebuilt.
 - `hub restore --in <file> --identity <age identity>` needs an empty data directory and the same schema versions.
   It stages the files, checks them, and publishes `durable.db` last [store/durable_backup.go:225-310].
-- The relay never schedules, requires or checks backups [docs/banneret/enterprise.md:373-375].
-- Whoever holds a backup and its age identity can read every DM in it [docs/banneret/enterprise.md:376-378].
+- The relay never schedules, requires or checks backups [docs/banneret/enterprise.md:379-381].
+- Whoever holds a backup and its age identity can read every DM in it [docs/banneret/enterprise.md:382-384].
 
 ### `hub.json`
 
 The file is read strictly: an unknown key, a missing required key or a relative path stops the relay
-[config/config.go:331-351]. Changing it needs a restart, except the outside collaborator list, which the
+[config/config.go:354-374]. Changing it needs a restart, except the outside collaborator list, which the
 admission watch re-reads [cmd/hub/main.go:371-382].
 
 **Deployment and identity**
@@ -124,14 +124,15 @@ admission watch re-reads [cmd/hub/main.go:371-382].
 
 **Features**
 
-| Key                                                       | Default                                                             | Owner page                                                                           | Source                                                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `chat.*`                                                  | chat off (`chat.enabled` false)                                     | [chat.md](chat.md)                                                                   | config/config.go:96-163                                        |
-| `mcpTools[]`                                              | empty; at most 256, names `^[a-z][a-z0-9_]{0,63}$`, schema ≤ 16 KiB | [plugins-and-capabilities.md](plugins-and-capabilities.md)                           | config/config.go:190-192, 287-321                              |
-| `boards[]`, `board` (lease clocks), `stagePlan`           | one `dev` board; clocks 6 h / 24 h; no map                          | [tasks-and-leases.md](tasks-and-leases.md), [boards-and-maps.md](boards-and-maps.md) | config/config.go:169, 189, 193-237, 341, 490-515               |
-| `healthSources[]`, `dashboards[]`, `criticalRecipients[]` | empty; at most 20 sources, 32 dashboards                            | [today-and-needs-you.md](today-and-needs-you.md)                                     | config/config.go:166-168, 464-485                              |
-| `team.preset`                                             | `company` when empty                                                | [team-and-office.md](team-and-office.md)                                             | config/config.go:93-95, 386-388; enrolment/machines.go:257-260 |
-| `pool`                                                    | off                                                                 | [pool-and-shared-machines.md](pool-and-shared-machines.md)                           | config/config.go:165                                           |
+| Key                                                       | Default                                                               | Owner page                                                                           | Source                                                         |
+| --------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `chat.*`                                                  | chat off (`chat.enabled` false)                                       | [chat.md](chat.md)                                                                   | config/config.go:96-163                                        |
+| `mcpTools[]`                                              | empty; at most 256, names `^[a-z][a-z0-9_]{0,63}$`, schema ≤ 16 KiB   | [plugins-and-capabilities.md](plugins-and-capabilities.md)                           | config/config.go:190-192, 287-321                              |
+| `mcpToolsRemove[]`                                        | empty: no tool is removed; at most 256 names, none also in `mcpTools` | [asks-handoffs-reviews.md](asks-handoffs-reviews.md)                                 | config/config.go:193-195, 326-340                              |
+| `boards[]`, `board` (lease clocks), `stagePlan`           | one `dev` board; clocks 6 h / 24 h; no map                            | [tasks-and-leases.md](tasks-and-leases.md), [boards-and-maps.md](boards-and-maps.md) | config/config.go:169, 189, 193-237, 341, 490-515               |
+| `healthSources[]`, `dashboards[]`, `criticalRecipients[]` | empty; at most 20 sources, 32 dashboards                              | [today-and-needs-you.md](today-and-needs-you.md)                                     | config/config.go:166-168, 464-485                              |
+| `team.preset`                                             | `company` when empty                                                  | [team-and-office.md](team-and-office.md)                                             | config/config.go:93-95, 386-388; enrolment/machines.go:257-260 |
+| `pool`                                                    | off                                                                   | [pool-and-shared-machines.md](pool-and-shared-machines.md)                           | config/config.go:165                                           |
 
 Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people`, `--domains`
 (default `/etc/hub/domains.json`), `--github-api` [cmd/hub/main.go:106-111].
@@ -170,10 +171,10 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
   ([relay.md](relay.md) Known gaps). That package refuses any value other than one hard-coded repository name that belongs to a single company, and always labels issues `hub-down` [watchdog/watchdog.go:37-39;
   watchdog/github.go:27-31]. → no PRD.
 - Board, task and feed sections have no switch: they are served whenever a board source exists, and production
-  always wires one [enrolment/server.go:289-306; cmd/hub/main.go:336-337, 355]. This is the shipped mechanism, not
+  always wires one [enrolment/server.go:291-308; cmd/hub/main.go:336-337, 355]. This is the shipped mechanism, not
   an opt-in feature.
 - The Team section and its four flags (`presence`, `status`, `sharing`, `meeting_links`) are always served; the
-  office features are not off on a new relay [enrolment/server.go:311-314; cmd/hub/main.go:356, 365].
+  office features are not off on a new relay [enrolment/server.go:313-316; cmd/hub/main.go:356, 365].
   [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md)
 - Within chat, agents, DMs, search, private channels and task links are on unless set to false once `chat.enabled`
   is true [config/config.go:97-98; cmd/hub/main.go:304-313]. → no PRD.
@@ -183,7 +184,7 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
 - Activity-fact retention is a fixed 30 days in code, not a company setting.
   [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md)
 - The public guide describes shared threads (encrypted read-only copies with copy limits) that the relay does not
-  implement [docs/banneret/enterprise.md:380-386].
+  implement [docs/banneret/enterprise.md:386-392].
   [PRD-RELAY-shared-thread-copy-limits](../prd/PRD-RELAY-shared-thread-copy-limits.md)
 - The public guide's backup list ("channels, direct messages, staff and settings") does not match the files
   backed up (all of `durable.db` and `chat.db`). → no PRD.
