@@ -8,6 +8,7 @@ import type * as NodeNet from "node:net";
 
 import {
   BANNERET_AGENT_TOOLS,
+  BANNERET_CHAT_TOOLS,
   BANNERET_POOL_TOOLS,
   foldLease,
   parseLeaseLine,
@@ -888,11 +889,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const agentAsksEnabled = chatConfig?.agentAsks?.enabled === true;
   const handoffsEnabled = chatConfig?.handoffs?.enabled === true;
   const reviewsEnabled = agentAsksEnabled && chatConfig?.reviews?.enabled === true;
-  const chatToolFlags = new Map<string, boolean>([
+  /** The ask and hand-off tools, which need `agents.ask`. */
+  const askToolFlags = new Map<string, boolean>([
     ["banneret_agent_ask", agentAsksEnabled],
     ["banneret_agent_answer", agentAsksEnabled],
+    ["banneret_chat_handles", agentAsksEnabled],
     ["banneret_handoff_offer", handoffsEnabled],
   ]);
+  /** With chat on, a relay offers the chat tools by itself (README, "Chat tools follow chat"). */
+  const chatToolOn = (name: string) =>
+    askToolFlags.get(name) ??
+    (BANNERET_CHAT_TOOLS.some((tool) => tool === name)
+      ? chatEnabled && (name !== "banneret_chat_search" || options.search !== false)
+      : true);
   const cfg = chatConfig?.agentAsks;
   const askLimits = {
     pairOpen: cfg?.pairOpen ?? 3,
@@ -3956,15 +3965,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           mcpTools: BANNERET_AGENT_TOOLS.filter(
             (name) =>
               offersOwnedTool(owners, name) &&
-              chatToolFlags.get(name) !== false &&
+              chatToolOn(name) &&
               ((options.pool?.enabled && has(caller.person, "hub.pool")) ||
                 !BANNERET_POOL_TOOLS.some((poolTool) => poolTool === name)),
           ).map((name) => ({
             name,
-            description: chatToolFlags.has(name)
+            description: askToolFlags.has(name)
               ? "Work in a shared chat thread."
               : "A Banneret Hub agent tool.",
-            ...(chatToolFlags.has(name) && { requires: "agents.ask" }),
+            ...(askToolFlags.has(name) && { requires: "agents.ask" }),
             ...(name === "banneret_team" && { requires: "hub.team" }),
             ...(BANNERET_POOL_TOOLS.some((tool) => tool === name) && { requires: "hub.pool" }),
           })),
@@ -5680,7 +5689,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ((!action && method === "PATCH") ||
             (action === "members" && memberId === person.id && method === "PUT"));
         const c = directoryManager ? candidate : channelFor(id);
-        if (reader && (action !== "messages" || method !== "GET"))
+        const agentRead =
+          method === "GET" && (action === "messages" || (action === "members" && !memberId));
+        if (reader && !agentRead)
           throw new RelayError("forbidden", "Choose a conversation to read.");
         if (c.dmKey && method !== "GET")
           throw new RelayError("forbidden", "DM participants are fixed.");
@@ -5808,6 +5819,37 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (action === "members") {
           if (!memberId && method === "GET")
             return send("ChatMembers", paged([...c.members].map(member)));
+          if (memberId && (method === "PUT" || method === "DELETE") && handles.has(memberId)) {
+            // An owner's own agent follows its own rule: membership, not the channel's invite rule.
+            const own = handles.get(memberId)!.view.owner.id === person.id,
+              can = rights(c, person);
+            if (
+              c.archived ||
+              (method === "PUT"
+                ? !own || !c.members.has(person.id) || c.agents === "off"
+                : !own && !can.manage)
+            )
+              throw new RelayError("forbidden", "Only a channel member adds their own agent.");
+            if (method === "PUT" && c.members.size >= maxMembers && !c.members.has(memberId))
+              throw new RelayError("malformed", "Channel member limit reached.");
+            if (method === "PUT") c.members.add(memberId);
+            else c.members.delete(memberId);
+            snapshotHeads.clear();
+            settleRequests();
+            chatChange(c, {
+              kind: method === "PUT" ? "member.added" : "member.removed",
+              seq: ++chatSeq,
+              conversationId: id,
+              refId: memberId,
+            });
+            if (method === "PUT")
+              return send("ChatMembership", {
+                addedBy: personRef(person),
+                member: member(memberId),
+              });
+            response.writeHead(204).end();
+            return;
+          }
           if (memberId && (method === "PUT" || method === "DELETE")) {
             const self = memberId === person.id,
               can = rights(c, person);
@@ -5830,11 +5872,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             }
             if (method === "DELETE" && c.managers.has(memberId) && c.managers.size === 1)
               deny("chat_manage_restricted", "Keep one manager.", c);
-            if (
-              handles.has(memberId)
-                ? owned(memberId).view.owner.id !== person.id
-                : !people.has(memberId) || people.get(memberId)?.removed
-            )
+            if (!people.has(memberId) || people.get(memberId)?.removed)
               throw new RelayError("not_found", "Unknown person.");
             if (method === "PUT" && c.members.size >= maxMembers && !c.members.has(memberId))
               throw new RelayError("malformed", "Channel member limit reached.");

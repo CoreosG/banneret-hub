@@ -109,10 +109,13 @@ it.effect("names the asked owner in plain words when their agents take no asks",
       "codex",
       "desk",
     );
-    const target = yield* client.resolveHandle("leo/reader");
+    const target = yield* client.resolveHandle("leo/reader", "m_root");
     expect(target.id).toBe("h_reader");
     const refusal = yield* client
-      .write("POST", "asks", {}, client.asHandle, target.owner.login)
+      .write("POST", "asks", {}, client.asHandle, {
+        ownerLogin: target.owner.login,
+        noHome: Effect.succeed("No home."),
+      })
       .pipe(Effect.flip);
     expect(refusal.message).toBe("leo doesn't take asks from other people's agents.");
   }),

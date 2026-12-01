@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import type { RelayTarget } from "../enrolmentStore";
 import { chatRpc, useChatRead } from "./client";
+import { AddMyAgents } from "./AddMyAgents";
 
 const decodeMessages = Schema.decodeUnknownSync(ChatMessages);
 async function historyCount(target: RelayTarget, id: string) {
@@ -41,35 +42,27 @@ export function ChannelMembers({
   const bots = members.filter((m) => m.kind === "agent");
   const candidates =
     channel.kind === "channel" && channel.me.can.invite
-      ? [
-          ...(enterprise.feed.team?.value?.people ?? []).map((p) => ({
-            id: p.id,
-            name: p.login,
-            role: p.role.name,
-            reason:
-              p.admission !== "outside"
-                ? ""
-                : channel.access.outsiders === "none"
-                  ? "This channel does not allow outside collaborators."
-                  : !channel.me.can.manage
-                    ? "Only managers can add outside collaborators."
-                    : "",
-          })),
-          ...agents.map((h) => ({
-            id: h.id,
-            name: h.login,
-            role: "Agent",
-            reason:
-              h.owner !== enterprise.enrolment.me?.login
-                ? "Agents are added by their owner (" + h.owner + ")."
-                : channel.agents === "off"
-                  ? "Agents are off in this channel."
+      ? (enterprise.feed.team?.value?.people ?? []).map((p) => ({
+          id: p.id,
+          name: p.login,
+          role: p.role.name,
+          reason: members.some((m) => m.id === p.id)
+            ? "Already in this channel."
+            : p.admission !== "outside"
+              ? ""
+              : channel.access.outsiders === "none"
+                ? "This channel does not allow outside collaborators."
+                : !channel.me.can.manage
+                  ? "Only managers can add outside collaborators."
                   : "",
-          })),
-        ].map((p) => ({
-          ...p,
-          reason: members.some((m) => m.id === p.id) ? "Already in this channel." : p.reason,
         }))
+      : [];
+  // Any member adds their own agents, whether or not they may invite people.
+  const myAgents =
+    channel.kind === "channel" && channel.me.member && !channel.archived && channel.agents !== "off"
+      ? agents.filter(
+          (h) => h.owner === enterprise.enrolment.me?.login && !members.some((m) => m.id === h.id),
+        )
       : [];
   const candidate = candidates.find((p) => p.id === selected);
   const count = useChatRead(
@@ -83,12 +76,18 @@ export function ChannelMembers({
   );
   return (
     <>
+      <AddMyAgents
+        target={enterprise.target}
+        channelId={channel.id}
+        agents={myAgents}
+        changed={changed}
+      />
       {channel.kind === "channel" && channel.me.can.invite && (
         <details>
           <summary>Add people</summary>
           <input
-            aria-label="Find people or agents"
-            placeholder="Find people or agents"
+            aria-label="Find people"
+            placeholder="Find people"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);

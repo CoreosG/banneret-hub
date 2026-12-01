@@ -30,6 +30,7 @@ export type LeaseSystemReason = (typeof LEASE_SYSTEM_REASONS)[number];
 export const BANNERET_CHAT_TOOLS = [
   "banneret_chat_read",
   "banneret_chat_search",
+  "banneret_chat_handles",
   "banneret_chat_post",
   "banneret_chat_reply",
   "banneret_chat_progress",

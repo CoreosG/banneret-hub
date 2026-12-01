@@ -180,6 +180,21 @@ export async function command(operation, arg) {
     sessions.delete(key);
     return;
   }
+  if (op === "myAgents") {
+    // Ada's own agents, in no channel yet. The last keeps its claim name.
+    for (const [id, name] of [
+      ["h_ada_builder", "builder"],
+      ["h_ada_release", "release-notes-writer"],
+      ["h_ada_claim", undefined],
+    ])
+      await session.ada.call("PUT", "chat/handles/" + id, {
+        ...(name && { name }),
+        threadRef: "thread-9f3c2ab1-" + id,
+        machineId: session.ada.me.machineId,
+        provider: "claude",
+      });
+    return;
+  }
   if (op === "agentAsk") {
     await session.ada.call("PUT", "chat/handles/h_builder", {
       name: "builder",

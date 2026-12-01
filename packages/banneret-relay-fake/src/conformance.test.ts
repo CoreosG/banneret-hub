@@ -3590,6 +3590,74 @@ describe("chat contract", () => {
     };
     return { asker, answerer, chat, from, to, conversationId, threadRootId, newAsk };
   }
+  /** The chat tools a relay offers by itself once chat and agents are on. */
+  const AGENT_CHAT_TOOLS = [
+    "banneret_chat_read",
+    "banneret_chat_search",
+    "banneret_chat_handles",
+    "banneret_chat_post",
+    "banneret_chat_reply",
+    "banneret_chat_progress",
+    "banneret_chat_ask",
+  ];
+  // Until a relay offers these by itself, its `mcpTools` configuration has to list them.
+  const DISCOVERY = "(pending relay agent discovery, hub issue #193)";
+
+  it.skipIf(external)(
+    `offers the chat tools with chat on, with no tool configured ${DISCOVERY}`,
+    async () => {
+      const { flags, tools } = await chatFlags(await enrol());
+      expect(flags).toContain("search");
+      expect(tools).toEqual(expect.arrayContaining(AGENT_CHAT_TOOLS));
+    },
+  );
+
+  it.skipIf(external)(`leaves out the search tool with search off ${DISCOVERY}`, async () => {
+    await onOwnFake({ chat: true, search: false }, async () => {
+      const { tools } = await chatFlags(await enrol());
+      expect(tools).not.toContain("banneret_chat_search");
+      expect(tools).toContain("banneret_chat_read");
+      // With agent asks off there is nobody to ask, so there is no tool that lists them.
+      expect(tools).not.toContain("banneret_chat_handles");
+    });
+  });
+
+  it("lets an agent read the members of a channel it reads, and change none", async () => {
+    const { asker, chat, from, to, conversationId } = await sharedAskThread();
+    const members = chat + "conversations/" + conversationId + "/members";
+    await call(asker, "PUT", members + "/" + from.id);
+    const read = await call(asker, "GET", members + "?limit=100&asHandle=" + from.id);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expectSchema("ChatMembers", read.body);
+    expect((read.body as { items: { id: string }[] }).items.map((m) => m.id)).toContain(from.id);
+    const refused = await call(asker, "PUT", members + "/" + to.id + "?asHandle=" + from.id);
+    expectError(refused, 403, "forbidden");
+  });
+
+  it("lets a channel member add their own agent without the invite right, and nobody else's", async () => {
+    const { asker, answerer, chat, from, to } = await sharedAskThread();
+    const created = await call(asker, "POST", chat + "conversations", {
+      kind: "channel",
+      name: "own-" + randomText(4),
+      access: {
+        visibility: "public",
+        join: "open",
+        outsiders: "none",
+        post: "everyone",
+        replies: "everyone",
+        invite: "managers",
+      },
+    });
+    const members = chat + "conversations/" + (created.body as { id: string }).id + "/members/";
+    // Not a member yet: not even their own agent.
+    expectError(await call(answerer, "PUT", members + to.id), 403, "forbidden");
+    expect((await call(answerer, "PUT", members + to.owner.id)).status).toBe(200);
+    const added = await call(answerer, "PUT", members + to.id);
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expect(added.body).toMatchObject({ member: { kind: "agent", id: to.id } });
+    expectError(await call(answerer, "PUT", members + from.id), 403, "forbidden");
+  });
+
   it("keeps a cross-owner mention in the inbox and sends one callback after a draft is confirmed", async () => {
     const { asker, answerer, chat, from, to, conversationId, threadRootId, newAsk } =
       await sharedAskThread();
