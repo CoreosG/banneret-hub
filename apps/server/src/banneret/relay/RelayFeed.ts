@@ -340,8 +340,12 @@ const notMeasured = (value: unknown): BanneretFeedNotMeasured | undefined => {
       };
 };
 
+const MAX_FOLD_SECONDS = 31_536_000; // one year
+
 const positiveInt = (value: unknown) =>
-  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+  typeof value === "number" && Number.isInteger(value) && value > 0
+    ? Math.min(value, MAX_FOLD_SECONDS)
+    : undefined;
 
 const block = <T>(value: unknown, item: (value: unknown) => T | undefined) => {
   const source = fields(value);

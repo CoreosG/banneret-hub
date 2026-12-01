@@ -94,12 +94,16 @@ const AT_WORK = new Set(["working", "waiting"]);
 
 /**
  * Working now lists agents that are working or waiting. A relay that leaves a state out (idle,
- * stopped, not heard from) is never shown it; an item with no state is a claim with a session.
+ * stopped, not heard from) is never shown it. The relay sends a row for every held claim and sets a
+ * state only when the claim has sessions, so a row with no state is kept only when it has sessions;
+ * with none it is a claim without a running agent and is dropped.
  */
-export function workingNow<T extends { readonly state?: string | undefined }>(
-  items: ReadonlyArray<T>,
-): ReadonlyArray<T> {
-  return items.filter((item) => item.state === undefined || AT_WORK.has(item.state));
+export function workingNow<
+  T extends { readonly state?: string | undefined; readonly sessions?: number | undefined },
+>(items: ReadonlyArray<T>): ReadonlyArray<T> {
+  return items.filter((item) =>
+    item.state === undefined ? (item.sessions ?? 0) > 0 : AT_WORK.has(item.state),
+  );
 }
 
 /**

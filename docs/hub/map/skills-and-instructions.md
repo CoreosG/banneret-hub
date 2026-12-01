@@ -170,7 +170,7 @@ Known gap below.
   against it (relay `1b83753c`: no skills code in `internal/hub/enrolment`, `config` or `cmd/hub`). See
   [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - No instructions are served from the relay, the Hub ignores `bundle.changed`, and it never reports
-  `bundleSha` [apps/server/src/banneret/relay/RelayFeed.ts:1017-1019]. Local setup, automatic updates between
+  `bundleSha` [apps/server/src/banneret/relay/RelayFeed.ts:1021-1023]. Local setup, automatic updates between
   turns and drift reports do not exist. See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - Defaults are not presented as replaceable examples, share the `trusted` word, are listed where their tools
   are missing, and cannot be removed one by one. See

@@ -55,6 +55,7 @@ import { initial, sourceName, workingTitle, workingTone } from "./today.logic";
 import { ReasonChip } from "./ui/Chips";
 import { StatusPill } from "./ui/StatusPill";
 import { RelativeTime } from "./ui/RelativeTime";
+import { exactTimeLabel } from "./ui/relativeTime";
 import { SectionRow } from "./ui/Section";
 import { LAYOUT_PAGE, TYPE, toneProps } from "./ui/tokens";
 
@@ -377,7 +378,7 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
             <span className="line-clamp-2 break-words">
               {login}
               {state === null ? null : ` · agent ${state}`}
-              {item.since === undefined ? null : (
+              {item.since === undefined || exactTimeLabel(item.since) === "" ? null : (
                 <>
                   {" · "}
                   <RelativeTime at={item.since} kind="span" />

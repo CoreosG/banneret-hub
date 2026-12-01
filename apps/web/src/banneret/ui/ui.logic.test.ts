@@ -53,8 +53,8 @@ describe("legendStatuses", () => {
 
 describe("relative time", () => {
   it.each([
-    [ago(10_000), "just now", "0 min"],
-    [ago(-5 * MIN), "just now", "0 min"],
+    [ago(10_000), "just now", "<1 min"],
+    [ago(-5 * MIN), "just now", "<1 min"],
     [ago(12 * MIN), "12 min ago", "12 min"],
     [ago(3 * HOUR + 5 * MIN), "3 h ago", "3 h"],
     [ago(2 * DAY + HOUR), "2 d ago", "2 d"],

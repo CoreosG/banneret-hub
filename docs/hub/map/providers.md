@@ -116,7 +116,7 @@ and bound to teams per project [docs/user/source-control.md:83].
 | Lease tracker                                   | Built from the `github` driver only; refuses a task whose `tracker` is not `github` | [apps/server/src/banneret/lease/LeaseTracker.ts:20-29, 108-112] |
 | Release puts `paused` on the draft pull request | GitHub label                                                                        | [apps/server/src/banneret/lease/LeaseTracker.ts:71-72]          |
 | Claim comment edits                             | `GITHUB = "github"`                                                                 | [apps/server/src/banneret/lease/CommentEdits.ts:47]             |
-| Relay feed hand-offs                            | `github` driver instance                                                            | [apps/server/src/banneret/relay/RelayFeed.ts:1833]              |
+| Relay feed hand-offs                            | `github` driver instance                                                            | [apps/server/src/banneret/relay/RelayFeed.ts:1837]              |
 | Post a review                                   | host fixed to `github.com`                                                          | [apps/server/src/banneret/chat/PostReview.ts:53]                |
 | Promote a message                               | "Your GitHub login must match your company login."                                  | [apps/server/src/banneret/chat/Promote.ts:48]                   |
 | Review checkout                                 | clone URL `https://github.com/<repo>.git`                                           | [apps/server/src/banneret/chat/ReviewCheckout.ts:33-34]         |

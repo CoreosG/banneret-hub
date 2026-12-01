@@ -247,8 +247,8 @@ The relay serves no `owners` or `sources` today; capability owners are in
    `snapshotEtag`; the Hub refetches capabilities or the snapshot head when they change
    [Enrolment.ts:1175-1210; relay-v1/README.md:373-378].
 3. **Live updates:** the Hub keeps one `GET /events` stream per relay and resumes with `Last-Event-ID`
-   [apps/server/src/banneret/relay/RelayFeed.ts:1031; relay-v1/README.md:884-887].
-4. **Reads** go through the same signing ([apps/server/src/banneret/relay/RelayFeed.ts:1031]; snapshot in
+   [apps/server/src/banneret/relay/RelayFeed.ts:1035; relay-v1/README.md:884-887].
+4. **Reads** go through the same signing ([apps/server/src/banneret/relay/RelayFeed.ts:1035]; snapshot in
    relay-v1/README.md:344-401).
 5. **Status:** the relay serves `status.json` over the socket to the `--watchdog-uid` user
    [status/status.go:1-3; cmd/hub/main.go:108]. No shipped command reads it (see Known gaps).

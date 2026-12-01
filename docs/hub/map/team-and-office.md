@@ -29,7 +29,7 @@ redesigned layout is in [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and
 | Presence, sharing, meeting editors; presence reminder | web `offices/OfficeSettings.tsx`                                       | [apps/web/src/banneret/offices/OfficeSettings.tsx:34, 112, 178, 234]              |
 | Meeting link                                          | web `offices/Meeting.tsx`                                              | [apps/web/src/banneret/offices/Meeting.tsx:4-23]                                  |
 | "My presence…" in the workspace switcher              | web `WorkspaceSwitcher.tsx`                                            | [apps/web/src/banneret/WorkspaceSwitcher.tsx:158]                                 |
-| Team reads (summary, people, rooms, hallway, agents)  | app server `relay/RelayFeed.ts`                                        | [apps/server/src/banneret/relay/RelayFeed.ts:1351, 1681-1696]                     |
+| Team reads (summary, people, rooms, hallway, agents)  | app server `relay/RelayFeed.ts`                                        | [apps/server/src/banneret/relay/RelayFeed.ts:1355, 1685-1700]                     |
 | Team routes and snapshot                              | relay `enrolment/team_routes.go`, `team_snapshot.go`, `team.go`        | [relay internal/hub/enrolment/server.go:205-211]                                  |
 | Presence store                                        | relay `store/relay_team.go`                                            | [relay internal/hub/store/relay_team.go:15-18]                                    |
 

@@ -503,6 +503,7 @@ describe("reshapeToday data gaps", () => {
     const fold = (foldAfterSeconds: unknown) =>
       reshape({ stuck: { state: "ok", items: [], foldAfterSeconds } })?.stuck;
     expect(fold(604800)).toMatchObject({ foldAfterSeconds: 604800 });
+    expect(fold(31_536_001)).toMatchObject({ foldAfterSeconds: 31_536_000 });
     for (const bad of [0, -5, 1.5, "7d", null])
       expect(fold(bad)).not.toHaveProperty("foldAfterSeconds");
   });

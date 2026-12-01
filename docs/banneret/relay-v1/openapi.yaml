@@ -6758,7 +6758,8 @@ components:
                 enum: [working, waiting, idle, stopped, not_heard_from]
               since:
                 description: When the agent entered `state`. It changes when the agent changes state. An agent fact, never a person's activity time.
-                $ref: "#/components/schemas/Timestamp"
+                allOf:
+                  - $ref: "#/components/schemas/Timestamp"
               deepLink: { $ref: "#/components/schemas/DeepLink" }
         notMeasured: { type: array, items: { $ref: "#/components/schemas/NotMeasured" } }
     StuckBlock:

@@ -83,7 +83,15 @@ describe("Working now", () => {
       state,
     }));
     expect(workingNow(rows).map((row) => row.state)).toEqual(["working", "waiting"]);
-    expect(workingNow([{ state: undefined }])).toHaveLength(1);
+    expect(workingNow([{ state: undefined, sessions: 1 }])).toHaveLength(1);
+  });
+
+  it("drops a row with no state and no sessions: a held claim without a running agent", () => {
+    expect(workingNow([{ state: undefined }])).toHaveLength(0);
+    expect(workingNow([{ state: undefined, sessions: 0 }])).toHaveLength(0);
+    expect(workingNow([{ sessions: 0 }, { sessions: 2 }, { state: "idle", sessions: 1 }])).toEqual([
+      { sessions: 2 },
+    ]);
   });
 
   it("titles a row by task, else thread, else the machine, and never by branch", () => {

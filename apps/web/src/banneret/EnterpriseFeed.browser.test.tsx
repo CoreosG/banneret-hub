@@ -401,6 +401,13 @@ function todayWithGaps(now: number): BanneretFeedToday {
           since: minutesAgo(now, 95),
           deepLink: other,
         },
+        // A held claim with no running agent: the relay sends the row with no state and no sessions.
+        {
+          person: { login: "fay-example" },
+          task: { title: "Claimed, nobody running" },
+          branch: "main",
+          deepLink: other,
+        },
         { person: { login: "cy-example" }, branch: "main", state: "idle", deepLink: other },
         { person: { login: "di-example" }, branch: "main", state: "stopped", deepLink: other },
         {
