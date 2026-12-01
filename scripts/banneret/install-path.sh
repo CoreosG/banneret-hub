@@ -7,6 +7,18 @@ banneret_can_ask() {
   set -- $(ps -o tpgid=,pgid= -p $$ 2>/dev/null || true)
   [ "$#" -eq 2 ] && [ "$1" = "$2" ]
 }
+# The line typed within 30 s, or nothing: an agent can run this in a terminal nobody answers.
+# `read` has no portable timeout, so `head` reads while a second job ends it. Background jobs
+# ignore Ctrl-C, so the trap ends them. Runs in a subshell, which keeps the trap to itself.
+banneret_read_answer() {
+  head -n 1 </dev/tty &
+  reader=$!
+  (sleep 30 && kill "$reader") >/dev/null 2>&1 &
+  timer=$!
+  trap 'kill "$reader" "$timer" 2>/dev/null; exit 130' HUP INT TERM
+  wait "$reader" 2>/dev/null || :
+  kill "$timer" 2>/dev/null || :
+}
 banneret_offer_path() {
   shell_name="${SHELL:-}"
   shell_name="${shell_name##*/}"
@@ -53,8 +65,7 @@ banneret_offer_path() {
       change="This appends one line to ${shown}."
     fi
     printf '  %s is not on your PATH. Add it? %s [y/N] ' "$bin_dir" "$change" >&2
-    answer=
-    IFS= read -r answer </dev/tty || answer=
+    answer="$(banneret_read_answer)" || answer=
     case "$answer" in
       [Yy] | [Yy][Ee][Ss])
         if mkdir -p "$(dirname -- "$profile")" && {

@@ -159,12 +159,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH of
     }),
   );
 
-  it("prints a Windows line that appends without expanding the saved entries", () => {
-    const line = windowsPathCommand("C:\\Users\\o'neil\\.local\\bin");
-    assert.include(line, "DoNotExpandEnvironmentNames");
-    assert.include(line, "';C:\\Users\\o''neil\\.local\\bin'");
-    assert.include(line, "'ExpandString'");
-  });
+  it.effect("prints on Windows the same line as install.ps1", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const installer = yield* fs.readFileString(
+        path.join(import.meta.dirname, "../../../../../scripts/banneret/install-path.ps1"),
+      );
+      const line = installer.split("\n").find((text) => text.startsWith("$k = "))!;
+      // The line's behaviour is run in scripts/banneret/install-path.test.ts.
+      assert.equal(
+        windowsPathCommand("C:\\Users\\o'neil\\.local\\bin"),
+        line.replace("__DIR__", "C:\\Users\\o''neil\\.local\\bin"),
+      );
+    }),
+  );
 
   it("uses ~/.bash_profile for bash on macOS in the printed command too", () => {
     const mac = shellPathSetup({

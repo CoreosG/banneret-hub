@@ -24,12 +24,8 @@ import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerOwnership from "../../serverOwnership.ts";
 import { persistServerRuntimeState } from "../../serverRuntimeState.ts";
 import { serviceLauncherLockPath } from "../../serviceLauncher.ts";
-import {
-  controlService,
-  serviceStatusReport,
-  WINDOWS_RUN_ONCE_KEY,
-  WINDOWS_RUN_ONCE_VALUE,
-} from "./serviceControl.ts";
+import { controlService, serviceStatusReport } from "./serviceControl.ts";
+import { WINDOWS_RUN_ONCE_KEY, WINDOWS_RUN_ONCE_VALUE } from "./startAtSignIn.ts";
 
 const SCHTASKS = "C:\\Windows\\System32\\schtasks.exe";
 const REG = "C:\\Windows\\System32\\reg.exe";
@@ -84,6 +80,9 @@ const setup = Effect.fn("test.service_control_setup")(function* (
           if (command === `${SCHTASKS} /Run /TN ${TASK}`) manager.activeState = "active";
           if (input.command === REG && input.args[0] === "add") {
             manager.runOnce = input.args[input.args.indexOf("/d") + 1];
+          }
+          if (input.command === REG && input.args[0] === "query") {
+            code = manager.runOnce === undefined ? 1 : 0;
           }
           if (input.command === REG && input.args[0] === "delete") {
             code = manager.runOnce === undefined ? 1 : 0;
@@ -156,7 +155,10 @@ const control = (action: "stop" | "start") => controlService(action, format, Opt
 const report = serviceStatusReport(format, Option.none());
 const changing = (commands: ReadonlyArray<string>) =>
   commands.filter(
-    (command) => !/ is-active | show-user | show |launchctl print |\/Query/.test(` ${command} `),
+    (command) =>
+      !/ is-active | show-user | show |launchctl print |\/Query|reg\.exe query/.test(
+        ` ${command} `,
+      ),
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer, NetService.layer))(
@@ -260,6 +262,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer, NetService.layer)
           `${SCHTASKS} /Run /TN ${TASK}`,
         ]);
         assert.isUndefined(harness.manager.runOnce);
+      }),
+    );
+
+    it.effect("Windows: promises a start at sign-in only while the entry exists", () =>
+      Effect.gen(function* () {
+        const harness = yield* setup("win32");
+        yield* control("stop").pipe(Effect.provide(harness.layer));
+        const promised = yield* report.pipe(Effect.provide(harness.layer));
+        assert.include(promised, "It also starts at your next login or boot.");
+        // Windows deleted the entry, then turning the task on failed.
+        harness.manager.runOnce = undefined;
+        const stranded = yield* report.pipe(Effect.provide(harness.layer));
+        assert.include(stranded, "Status: stopped");
+        assert.match(stranded, /Next: Run `[^`]*service start`\.$/m);
+        assert.notInclude(stranded, "also starts");
       }),
     );
 

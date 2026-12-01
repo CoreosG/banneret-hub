@@ -1641,6 +1641,7 @@ process.disconnect();
         `${SCHTASKS} /Change /TN banneret-hub-PC-theo /DISABLE`,
         `${SCHTASKS} /End /TN banneret-hub-PC-theo`,
         `${SCHTASKS} /Delete /TN banneret-hub-PC-theo /F`,
+        expect.stringMatching(/reg\.exe delete .*\\RunOnce \/v BanneretHubServiceStart \/f$/),
       ]);
       expect(control.task).toBeUndefined();
       expect((yield* service.status).installed).toBe(false);

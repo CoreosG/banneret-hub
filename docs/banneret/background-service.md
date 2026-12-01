@@ -17,7 +17,9 @@ thread's session; start the service again from a terminal.
 
 On Windows, `stop` turns the scheduled task off, because the task would otherwise start the
 service again within a minute. It also adds a one-time entry under your user's `RunOnce` key that
-turns the task on again at your next sign-in.
+turns the task on again at your next sign-in. Windows removes that entry before it runs it. When
+the entry is gone, `status` no longer says the service starts by itself: run
+`banneret service start`. Uninstalling the service removes the entry.
 
 Only one server can use a home. If you start the service while another server uses it, the
 service waits and takes over when that server stops.
@@ -35,5 +37,6 @@ installer run at a terminal asks once whether to add it, and names what it will 
 | fish          | `~/.config/fish/config.fish`                                                                                                    |
 | Windows       | your user PATH                                                                                                                  |
 
-Nothing changes unless you answer yes. The folder goes last, and your other PATH entries keep
-their order. Without a terminal, the installer only prints the command that would add it.
+Nothing changes unless you answer yes, and no answer within 30 seconds counts as no. The folder
+goes last, and your other PATH entries keep their order. Without a terminal, the installer only
+prints the command that would add it.

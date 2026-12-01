@@ -44,9 +44,12 @@ $result = [System.UIntPtr]::Zero
 [Console]::Out.Write('added')
 `;
 
-/** The same append as a line to paste into PowerShell, for someone who is not asked. */
+/**
+ * The same append as a line to paste into PowerShell, for someone who is not asked. It keeps the
+ * value's registry kind and adds nothing when the folder is there, so pasting it twice is safe.
+ */
 export const windowsPathCommand = (directory: string) =>
-  `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); $k.SetValue('Path', ("$p".TrimEnd(';') + ';${directory.replaceAll("'", "''")}').TrimStart(';'), 'ExpandString')`;
+  `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $d = '${directory.replaceAll("'", "''")}'; $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (@($p -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\', '/') }) -notcontains $d.TrimEnd('\\', '/')) { $t = if ($k.GetValueNames() -contains 'Path') { $k.GetValueKind('Path') } else { 'ExpandString' }; $k.SetValue('Path', ("$p".TrimEnd(';') + ";$d").TrimStart(';'), $t) }`;
 
 /** The startup file and line for this shell, including bash on macOS. */
 export const shellPathSetup = (input: Parameters<typeof pathSetup>[0]) => {

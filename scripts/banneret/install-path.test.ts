@@ -81,7 +81,29 @@ describe.skipIf(!hasScript)("install.sh PATH offer", () => {
       expect(run.status, run.stdout + run.stderr).toBe(0);
       return run.stdout + run.stderr;
     };
-    return { home, read, atTerminal, piped };
+    /** At a terminal that stays open while nobody types. */
+    const unanswered = (shell: string) => {
+      // The wait is cut short here; the shim records how long the installer asked for.
+      NodeFS.writeFileSync(
+        NodePath.join(shims, "sleep"),
+        `#!/bin/sh\necho "$1" >>'${home}/sleeps'\nexec /bin/sleep 1\n`,
+        { mode: 0o755 },
+      );
+      const child = NodeChildProcess.spawn(
+        "script",
+        ["-qec", `cat '${installer}' | SHELL=${shell} sh`, "/dev/null"],
+        { env: env("/bin/sh"), timeout: 20_000 },
+      );
+      let shown = "";
+      child.stdout.on("data", (chunk) => (shown += String(chunk)));
+      return new Promise<string>((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", (status) =>
+          status === 0 ? resolve(shown) : reject(new Error(`exit ${status}: ${shown}`)),
+        );
+      });
+    };
+    return { home, read, atTerminal, unanswered, piped };
   };
 
   const added = '\n# Added by Banneret Hub\nexport PATH="$PATH:$HOME/.local/bin"\n';
@@ -116,6 +138,16 @@ describe.skipIf(!hasScript)("install.sh PATH offer", () => {
     expect(shown).toContain(">> ~/.zshrc");
   });
 
+  it("with no answer in 30 s, takes it as no", async () => {
+    const harness = setup();
+    NodeFS.writeFileSync(NodePath.join(harness.home, ".zshrc"), "mine\n");
+    const shown = await harness.unanswered("/bin/zsh");
+    expect(shown).toContain("[y/N]");
+    expect(shown).toContain(">> ~/.zshrc");
+    expect(harness.read("sleeps")).toBe("30\n");
+    expect(harness.read(".zshrc")).toBe("mine\n");
+  });
+
   it("uses ~/.bash_profile on macOS, and keeps loading the ~/.profile it would hide", () => {
     const harness = setup("Darwin");
     NodeFS.writeFileSync(NodePath.join(harness.home, ".profile"), "export MINE=1\n");
@@ -133,5 +165,58 @@ describe.skipIf(!hasScript)("install.sh PATH offer", () => {
     expect(harness.read(".config/fish/config.fish")).toBe(
       "\n# Added by Banneret Hub\nfish_add_path --append --path $HOME/.local/bin\n",
     );
+  });
+});
+
+const hasPwsh =
+  NodeChildProcess.spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
+
+describe.skipIf(!hasPwsh)("the PowerShell line install.ps1 prints", () => {
+  const source = NodeFS.readFileSync(NodePath.join(here, "install-path.ps1"), "utf8");
+  const line = source.split("\n").find((text) => text.startsWith("$k = "))!;
+
+  /** Runs the line `times` times against a stand-in for HKCU\\Environment. */
+  const paste = (saved: { value: string; kind: string } | undefined, times: number) => {
+    const initial = saved ? `@{ Path = @('${saved.value}', '${saved.kind}') }` : "@{}";
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      `$store = ${initial}; $writes = [System.Collections.ArrayList]@()`,
+      "$key = New-Object psobject",
+      "$key | Add-Member ScriptMethod GetValue { param($n, $d, $o) if ($store.ContainsKey($n)) { $store[$n][0] } else { $d } }",
+      "$key | Add-Member ScriptMethod GetValueNames { @($store.Keys) }",
+      "$key | Add-Member ScriptMethod GetValueKind { param($n) $store[$n][1] }",
+      '$key | Add-Member ScriptMethod SetValue { param($n, $v, $t) $store[$n] = @($v, "$t"); [void]$writes.Add($n) }',
+      "$registry = New-Object psobject",
+      "$registry | Add-Member ScriptMethod CreateSubKey { param($n) $key }",
+      ...Array.from({ length: times }, () =>
+        line
+          .replace("[Microsoft.Win32.Registry]::CurrentUser", "$registry")
+          .replace("__DIR__", "C:\\bn\\bin"),
+      ),
+      "'{0}|{1}|{2}' -f $store.Path[0], $store.Path[1], $writes.Count",
+    ].join("\n");
+    const run = NodeChildProcess.spawnSync(
+      "pwsh",
+      ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      { encoding: "utf8", timeout: 60_000 },
+    );
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    return run.stdout.trim();
+  };
+
+  it.each(["String", "ExpandString"])(
+    "keeps a %s value's kind, and adds the folder once",
+    (kind) => {
+      expect(paste({ value: "C:\\mine;", kind }, 2)).toBe(`C:\\mine;C:\\bn\\bin|${kind}|1`);
+    },
+  );
+
+  it("creates a missing value as ExpandString", () => {
+    expect(paste(undefined, 2)).toBe("C:\\bn\\bin|ExpandString|1");
+  });
+
+  it("changes nothing when the folder is there with a trailing slash", () => {
+    const value = "C:\\BN\\bin\\;C:\\mine";
+    expect(paste({ value, kind: "String" }, 1)).toBe(`${value}|String|0`);
   });
 });

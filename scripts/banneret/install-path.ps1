@@ -5,10 +5,31 @@
     $saved = if ($key) { [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') } else { '' }
     $present = ($saved -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\', '/') }) -contains $binDir.TrimEnd('\', '/')
     if (-not $present) {
+      # The line typed within 30 s, or nothing. Read-Host has no timeout, and an agent can run this
+      # in a console nobody answers.
+      function Read-BanneretAnswer {
+        $typed = ''
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        while ([DateTime]::UtcNow -lt $deadline) {
+          if (-not [Console]::KeyAvailable) { Start-Sleep -Milliseconds 50; continue }
+          $key = [Console]::ReadKey($true)
+          if ($key.Key -eq 'Enter') { Write-Host ''; return $typed }
+          if ($key.Key -eq 'Backspace') {
+            if ($typed) { $typed = $typed.Substring(0, $typed.Length - 1); Write-Host "`b `b" -NoNewline }
+          } elseif (-not [char]::IsControl($key.KeyChar)) {
+            $typed += $key.KeyChar
+            Write-Host $key.KeyChar -NoNewline
+          }
+        }
+        Write-Host ''
+        return ''
+      }
       $answer = ''
-      if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI) {
-        # Under -NonInteractive, Read-Host throws; that is a no.
-        try { $answer = Read-Host "  Add $binDir to the end of your user PATH (HKCU\Environment\Path)? [y/N]" } catch { $answer = '' }
+      $unattended = [bool]([Environment]::GetCommandLineArgs() -match '^-noni')
+      if ([Environment]::UserInteractive -and -not $unattended -and -not [Console]::IsInputRedirected -and -not $env:CI) {
+        Write-Host "  Add $binDir to the end of your user PATH (HKCU\Environment\Path)? [y/N] " -NoNewline
+        # A host without a console cannot read keys; that is a no.
+        try { $answer = Read-BanneretAnswer } catch { $answer = '' }
       }
       if ($answer -match '^(y|yes)$') {
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
@@ -24,7 +45,7 @@
         Write-Host "  Added $binDir to your user PATH. New windows can run ${bold}banneret$reset.`n"
       } else {
         $addCommand = @'
-$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); $k.SetValue('Path', ("$p".TrimEnd(';') + ';__DIR__').TrimStart(';'), 'ExpandString')
+$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $d = '__DIR__'; $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (@($p -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\', '/') }) -notcontains $d.TrimEnd('\', '/')) { $t = if ($k.GetValueNames() -contains 'Path') { $k.GetValueKind('Path') } else { 'ExpandString' }; $k.SetValue('Path', ("$p".TrimEnd(';') + ";$d").TrimStart(';'), $t) }
 '@.Replace('__DIR__', $binDir.Replace("'", "''"))
         Write-Host "  For new windows, add it to your user PATH with:`n`n    $addCommand`n"
       }

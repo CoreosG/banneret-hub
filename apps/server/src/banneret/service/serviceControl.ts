@@ -29,9 +29,13 @@ import {
   serviceTaskName,
   waitForServiceLauncherExit,
 } from "../../serviceLauncher.ts";
+import {
+  runOnceArgs,
+  windowsRegPath,
+  WINDOWS_RUN_ONCE_KEY,
+  WINDOWS_RUN_ONCE_VALUE,
+} from "./startAtSignIn.ts";
 
-export const WINDOWS_RUN_ONCE_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
-export const WINDOWS_RUN_ONCE_VALUE = "BanneretHubServiceStart";
 const WINDOWS_STOP_TIMEOUT = Duration.seconds(120);
 /** Longer than systemd's and launchd's 90 s stop grace. */
 const STOP_TIMEOUT = Duration.seconds(120);
@@ -101,6 +105,8 @@ const makeManager = Effect.fn("banneret.serviceControl.manager")(function* (
     const unit = BootService.BOOT_SERVICE_UNIT_FILE;
     return {
       insideService,
+      /** Whether a stopped service comes back without `service start`. */
+      startsAtNextLogin: Effect.succeed(true),
       /** Cleanly stopped: a failed or restarting unit is a fault, not a stop. */
       isStopped: probe("systemctl", ["--user", "is-active", unit]).pipe(
         Effect.map((result) => Option.isSome(result) && result.value.stdout.trim() === "inactive"),
@@ -123,6 +129,7 @@ const makeManager = Effect.fn("banneret.serviceControl.manager")(function* (
     const loaded = probe("launchctl", ["print", target]).pipe(Effect.map(succeeded));
     return {
       insideService,
+      startsAtNextLogin: Effect.succeed(true),
       isStopped: loaded.pipe(Effect.map((isLoaded) => !isLoaded)),
       // `bootout` unloads the agent and keeps its plist, so the next login loads it again.
       stop: Effect.gen(function* () {
@@ -158,13 +165,15 @@ const makeManager = Effect.fn("banneret.serviceControl.manager")(function* (
 
   const systemRoot = env.SystemRoot || env.windir || "C:\\Windows";
   const schtasks = `${systemRoot}\\System32\\schtasks.exe`;
-  const reg = `${systemRoot}\\System32\\reg.exe`;
+  const reg = windowsRegPath(systemRoot);
   const conhost = `${systemRoot}\\System32\\conhost.exe`;
   const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
   const task = ["/TN", taskName];
   const enableAtSignIn = `"${conhost}" --headless "${schtasks}" /Change /TN "${taskName}" /ENABLE`;
   return {
     insideService,
+    // Gone once Windows has run it, even when turning the task on failed.
+    startsAtNextLogin: probe(reg, runOnceArgs("query")).pipe(Effect.map(succeeded)),
     // A disabled task was stopped on purpose; an enabled one that is not running is a fault.
     isStopped: Effect.succeed((status.problems ?? []).includes("service-disabled")),
     stop: Effect.gen(function* () {
@@ -210,7 +219,7 @@ const makeManager = Effect.fn("banneret.serviceControl.manager")(function* (
     start: Effect.gen(function* () {
       yield* step("enabling the scheduled task", schtasks, ["/Change", ...task, "/ENABLE"]);
       // Absent unless `stop` wrote it.
-      yield* probe(reg, ["delete", WINDOWS_RUN_ONCE_KEY, "/v", WINDOWS_RUN_ONCE_VALUE, "/f"]);
+      yield* probe(reg, runOnceArgs("delete"));
       yield* step("starting the scheduled task", schtasks, ["/Run", ...task]);
     }),
   };
@@ -277,7 +286,9 @@ export const serviceStatusReport = Effect.fn("banneret.serviceControl.statusRepo
         .map(
           (problem) => `  [${problem}] ${BootService.formatBootServiceProblem(problem, commands)}`,
         ),
-      `  Next: Run \`${start}\`. It also starts at your next login or boot.`,
+      (yield* manager.startsAtNextLogin)
+        ? `  Next: Run \`${start}\`. It also starts at your next login or boot.`
+        : `  Next: Run \`${start}\`.`,
     ].join("\n");
   }
   const serverLines = Option.match(owner, {
