@@ -18,11 +18,8 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
-import {
-  loginItemPath,
-  loginItemPlistLines,
-  writeLoginItem,
-} from "../banneret/service/loginItem.ts";
+import { loginItemPlistLines, writeLoginItem } from "../banneret/service/loginItem.ts";
+import { loginItemCurrent } from "../banneret/service/loginItem.ts";
 import { forgetStartAtSignIn } from "../banneret/service/startAtSignIn.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -1624,14 +1621,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (!(yield* fs.exists(unitPath))) {
       return { supported: true, installed: false, current: false, unitPath, logPath };
     }
-    const [unit, runtimeEntryExists, loginItemExists, runtimeSentinel, stateText] =
-      yield* Effect.all([
-        readUnit(),
-        fs.exists(runtimePaths.entryPath),
-        manager.kind === "launchd" ? fs.exists(loginItemPath(input.baseDir)) : Effect.succeed(true),
-        fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
-        fs.readFileString(statePath).pipe(Effect.option),
-      ]);
+    const [unit, runtimeEntryExists, runtimeSentinel, stateText] = yield* Effect.all([
+      readUnit(),
+      fs.exists(runtimePaths.entryPath),
+      fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
+      fs.readFileString(statePath).pipe(Effect.option),
+    ]);
     const state = Option.isSome(stateText) ? parseServiceState(stateText.value) : undefined;
     const installedVersion = Option.isSome(stateText)
       ? serviceStateActiveVersion(stateText.value)
@@ -1666,7 +1661,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         !(manager.kind === "systemd" && systemdUnsafeValue(planForUnit(unit))) &&
         normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(planForUnit(unit))) &&
         runtimeEntryExists &&
-        loginItemExists &&
+        (yield* loginItemCurrent(fs, manager.kind, input.baseDir)) &&
         Option.isSome(runtimeSentinel) &&
         runtimeSentinel.value.trim() === input.cliVersion &&
         state?.activeVersion === input.cliVersion &&

@@ -7,10 +7,14 @@ import type * as Path from "effect/Path";
 
 import { loginItemPath } from "./loginItemPlist.ts";
 
-export { loginItemPath, loginItemPlistLines } from "./loginItemPlist.ts";
+export { loginItemPlistLines } from "./loginItemPlist.ts";
 
 const LOGIN_ITEM_SCRIPT =
   '#!/bin/sh\n# macOS names the background item after this file.\nexec "$@"\n';
+
+/** Only launchd starts the item; elsewhere there is nothing to be missing. */
+export const loginItemCurrent = (fs: FileSystem.FileSystem, kind: string, baseDir: string) =>
+  kind === "launchd" ? fs.exists(loginItemPath(baseDir)) : Effect.succeed(true);
 
 /** Written before the launch agent that starts it, in one rename. */
 export const writeLoginItem = Effect.fn("banneret.loginItem.write")(function* (

@@ -7,7 +7,7 @@ import * as Path from "effect/Path";
 import * as NodeChildProcess from "node:child_process";
 
 import * as BootService from "../../cloud/bootService.ts";
-import { writeLoginItem } from "./loginItem.ts";
+import { loginItemCurrent, writeLoginItem } from "./loginItem.ts";
 import { loginItemPath } from "./loginItemPlist.ts";
 
 const baseDir = "/Users/theo/a&b/.banneret";
@@ -62,6 +62,18 @@ it.layer(NodeServices.layer)("the login item script", (it) => {
         { encoding: "utf8" },
       );
       assert.equal(run.stdout, `${run.pid} two words\n`);
+    }),
+  );
+
+  it.effect("is missing its item only where launchd starts it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "bn login item " });
+      assert.isFalse(yield* loginItemCurrent(fs, "launchd", home));
+      assert.isTrue(yield* loginItemCurrent(fs, "systemd", home));
+      yield* writeLoginItem(fs, path, home);
+      assert.isTrue(yield* loginItemCurrent(fs, "launchd", home));
     }),
   );
 });

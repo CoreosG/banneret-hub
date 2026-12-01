@@ -896,21 +896,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect.each(["linux", "darwin"] as const)(
-    "is not current without its login item on %s only when launchd needs it",
-    (platform) =>
-      Effect.gen(function* () {
-        const { service, fs, baseDir } = yield* makeHarness(platform);
-        const path = yield* Path.Path;
-        yield* service.install();
-        expect((yield* service.status).current).toBe(true);
-        yield* fs.remove(path.join(baseDir, "runtime", "Banneret Hub"), { force: true });
-        expect((yield* service.status).current).toBe(platform === "linux");
-        yield* service.install();
-        expect((yield* service.status).current).toBe(true);
-      }),
-  );
-
   // regression: #5302 prevent accidental service downgrades
   it.effect("reports an unknown version for invalid service state", () =>
     Effect.gen(function* () {

@@ -21,9 +21,7 @@ const INSTALLED_RUNTIME = /[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)
  * when PATH does not have it. Inside the background service PATH is the service's, not the
  * terminal the hint is for, so the command's own path is named whenever it exists.
  */
-export const installedCommand = Effect.fn("banneret.publicCommand.installed")(function* (
-  entry: string,
-) {
+const installedCommand = Effect.fn("banneret.publicCommand.installed")(function* (entry: string) {
   if (!(yield* HostProcess.IsExecutable) || !INSTALLED_RUNTIME.test(entry)) {
     return Option.none<{ readonly offPath: Option.Option<string> }>();
   }
@@ -50,6 +48,29 @@ export const installedCommand = Effect.fn("banneret.publicCommand.installed")(fu
   return (yield* fs.exists(link).pipe(Effect.orElseSucceed(() => false)))
     ? Option.some({ offPath: Option.some(link) })
     : Option.none();
+});
+
+/**
+ * The command a hint names when this is an installed runtime, shaped by `render`: the installed
+ * `banneret` on PATH is what `command` already says, one PATH lacks is named by its path (a
+ * launcher, which a root hint needs no PATH for). None for any other runtime.
+ */
+export const hostCommand = Effect.fn("banneret.publicCommand.hostCommand")(function* (
+  entry: string,
+  subcommand: string,
+  command: string,
+  withArgs: (prefix: string) => string,
+  quote: (word: string) => string,
+) {
+  const installed = yield* installedCommand(entry);
+  if (Option.isNone(installed)) return Option.none<{ command: string; launcher: boolean }>();
+  const link = installed.value.offPath;
+  if (Option.isNone(link)) return Option.some({ command: withArgs(command), launcher: false });
+  const windows = (yield* HostProcess.Platform) === "win32";
+  return Option.some({
+    command: withArgs(`${windows ? "& " : ""}${quote(link.value)} ${subcommand}`),
+    launcher: true,
+  });
 });
 
 /**
