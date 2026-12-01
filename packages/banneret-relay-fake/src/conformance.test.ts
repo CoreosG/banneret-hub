@@ -3633,7 +3633,7 @@ describe("chat contract", () => {
     },
   );
 
-  it("leaves out the search tool with search off", async () => {
+  it.skipIf(external)("leaves out the search tool with search off", async () => {
     await onOwnFake({ chat: true, search: false }, async () => {
       const { tools } = await chatFlags(await enrol());
       expect(tools).not.toContain("banneret_chat_search");
