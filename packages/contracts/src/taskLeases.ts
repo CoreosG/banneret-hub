@@ -90,6 +90,8 @@ export type TaskLeaseOutcome = typeof TaskLeaseOutcome.Type;
 
 export const TaskLeaseResult = Schema.Struct({
   orchestratorThreadId: Schema.optional(ThreadId),
+  /** The task was taken, but this machine has no model to start the orchestrator thread with. */
+  handoffFailure: Schema.optional(Schema.Literal("no_model")),
   outcome: TaskLeaseOutcome,
   detail: Schema.optional(Schema.String),
   status: TaskLeaseStatus,
@@ -98,10 +100,11 @@ export type TaskLeaseResult = typeof TaskLeaseResult.Type;
 
 /**
  * Refused before anything was written (`unavailable`, `refused`, `busy`, `invalid`), or the first write failed
- * (`failed`), so the tracker is unchanged.
+ * (`failed`), so the tracker is unchanged. `no_model`: a new thread was needed and this machine has no
+ * model for it.
  */
 export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLeaseError", {
-  reason: Schema.Literals(["unavailable", "refused", "busy", "invalid", "failed"]),
+  reason: Schema.Literals(["unavailable", "refused", "busy", "invalid", "failed", "no_model"]),
   detail: Schema.String,
 }) {
   override get message(): string {

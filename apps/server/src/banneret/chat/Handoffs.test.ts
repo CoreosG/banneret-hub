@@ -6,6 +6,7 @@ import {
   type Handoff,
   type BanneretTaskRead,
   type BanneretEnrolmentView,
+  TaskLeaseError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
@@ -254,6 +255,60 @@ it.effect("opens the task thread before an offer only on a relay with task threa
       ok: false,
       code: "handoff_key_reused",
       message,
+    });
+  }),
+);
+
+it.effect("keeps the no_model code when a taken hand-off has no model to continue with", () =>
+  Effect.gen(function* () {
+    const tracker = newTracker();
+    tracker.viewer = OTHER;
+    const take = yield* leases(tracker, enrolledAs(OTHER));
+    const receiver = handoffsForMachine(take, { listShells: () => Effect.succeed([]) }, () =>
+      Effect.fail(
+        new TaskLeaseError({
+          reason: "no_model",
+          detail: "No model is available on this machine.",
+        }),
+      ),
+    );
+    const h: Handoff = {
+      id: "h1",
+      fromMachineId: "desk",
+      taskId: "t1",
+      from: { id: ME, login: ME },
+      to: { id: OTHER, login: OTHER },
+      receipts: [],
+      note: { goal: "Limit invites", done: "Test", next: "Review" },
+      state: "accepted",
+      step: "waiting_take",
+      createdAt: "today",
+      expiresAt: "tomorrow",
+    };
+    const relay = {
+      origin: ref.relayOrigin,
+      status: Effect.succeed({
+        machineId: "desk",
+        me: { id: OTHER, login: OTHER },
+      } as BanneretEnrolmentView),
+      signedChat: () =>
+        Effect.succeed({
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: { items: [h], nextCursor: null },
+        }),
+    };
+    const read = () =>
+      Effect.succeed({
+        joined: true,
+        fetchedAt: null,
+        value: { task: { ref: { ...ref, url: "https://github.com/example/app/issues/7" } } },
+      } as unknown as BanneretTaskRead);
+    expect(yield* receiver.act(relay, read, { kind: "advanceHandoff", id: h.id }, false)).toEqual({
+      ok: false,
+      message: "No model is available on this machine.",
+      code: "no_model",
     });
   }),
 );
