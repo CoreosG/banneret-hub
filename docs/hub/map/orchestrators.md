@@ -177,7 +177,7 @@ If steps 1 and 2 find nothing, the launch fails with `no_model`. A saved machine
 when its provider is off or signed out; Settings says so on the Model row
 [apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts].
 
-The web's own new-thread screens do not call this function; see Known gaps. A web test checks that this
+The web's own new-thread screens do not use this function; see Known gaps. A web test checks that this
 function's automatic pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts]. It does
 not run the web's new-thread screens.
 
@@ -253,7 +253,7 @@ No action moves a thread to another project or workspace. What ships:
 
 ## Known gaps
 
-- The web's new-thread screens do not call the function the server uses. They combine the same automatic pick
+- The web's new-thread screens do not use the function the server uses. They combine the same automatic pick
   and usage fallback themselves [apps/web/src/hooks/useHandleNewThread.ts]
   [apps/web/src/lib/seedDraftModelSelection.ts] [apps/web/src/components/ChatView.tsx] →
   [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md) R1.
