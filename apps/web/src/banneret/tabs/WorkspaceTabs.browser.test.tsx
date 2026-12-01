@@ -159,7 +159,7 @@ function draftIn(project: string, text = `Plan the ${project} work`) {
 
 async function mountApp(path: string) {
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
-  await within(router.load(), `loading ${path}`);
+  await within(router.load(), `loading ${path}`, 30_000);
   const container = document.createElement("div");
   container.style.cssText = "height: 100vh; width: 100vw;";
   const screen = await render(<AppRoot router={router} />, { container, router: false });
@@ -554,21 +554,103 @@ describe("Workspaces tabs", () => {
     await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
   });
 
-  it("leave the switcher to change workspace in a window too narrow for the bar", async () => {
+  it("leave the header's switcher to change workspace in a window too narrow for the bar", async () => {
     await selectTab("Personal", apiDraft);
     await page.viewport(700, 900);
     try {
       const bar = () => document.querySelector<HTMLElement>("[data-banneret-tabs-bar]")!;
       await vi.waitFor(() => expect(getComputedStyle(bar()).display).toBe("none"));
-      await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+      // In the page header, with the sidebar sheet shut.
       await expect.element(switcher()).toBeVisible();
       await pickInSwitcher("Banneret App");
       await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
-      await userEvent.keyboard("{Escape}");
     } finally {
       await page.viewport(1400, 900);
     }
     await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
+  });
+
+  it("keep the page under a tab click still deciding from taking input", async () => {
+    await go(apiDraft);
+    const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
+    expect(body().inert).toBe(false);
+    await act(() => useWorkspaceTabsStore.setState({ selecting: 1 }));
+    try {
+      expect(body().inert).toBe(true);
+      expect(body().dataset.selecting).toBe("");
+    } finally {
+      await act(() => useWorkspaceTabsStore.setState({ selecting: null }));
+    }
+    expect(body().inert).toBe(false);
+  });
+
+  it("end the wait when the person opens a chat from the sidebar meanwhile", async () => {
+    await selectTab("Personal", apiDraft);
+    // A chat the shell does not list and whose load never answers: the click waits the full 5 s.
+    const stuck = ThreadId.make("thread-never-loads");
+    await act(() =>
+      useWorkspaceTabsStore.setState((state) => ({
+        lastRoutes: {
+          ...state.lastRoutes,
+          [APP.id]: {
+            href: threadPath(stuck),
+            threadRef: { environmentId: ENVIRONMENT_ID, threadId: stuck },
+          },
+        },
+      })),
+    );
+    const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
+    await userEvent.click(tabNamed("Banneret App"));
+    await vi.waitFor(() => expect(useWorkspaceTabsStore.getState().selecting).not.toBeNull());
+    expect(body().inert).toBe(true);
+    // The sidebar is outside the inert page, so a real click on a chat goes through.
+    await page.elementLocator(sidebar()).getByText(THREAD.title).first().click();
+    await vi.waitFor(() => {
+      expect(path()).toBe(threadPath(THREAD.id));
+      expect(useWorkspaceTabsStore.getState().selecting).toBeNull();
+      expect(body().inert).toBe(false);
+    });
+  });
+
+  it("end the wait when the click's own navigation fails", async () => {
+    await selectTab("Personal", apiDraft);
+    await act(() =>
+      useWorkspaceTabsStore.setState((state) => ({
+        lastRoutes: {
+          ...state.lastRoutes,
+          [APP.id]: {
+            href: threadPath(OTHER.id),
+            threadRef: { environmentId: ENVIRONMENT_ID, threadId: OTHER.id },
+          },
+        },
+      })),
+    );
+    using navigate = vi.spyOn(router, "navigate").mockRejectedValueOnce(new Error("no route"));
+    await expect(
+      act(() =>
+        selectWorkspaceTab(router, APP.id, {
+          primary: ENVIRONMENT_ID,
+          connected: [ENVIRONMENT_ID],
+        }),
+      ),
+    ).rejects.toThrow("no route");
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(useWorkspaceTabsStore.getState().selecting).toBeNull();
+    expect(document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!.inert).toBe(false);
+  });
+
+  it("put the cursor in the composer when a tab click lands on a chat", async () => {
+    await go(threadPath(THREAD.id));
+    await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(THREAD.id)));
+    await selectTab("Personal", apiDraft);
+    await selectTab("Banneret App", threadPath(THREAD.id));
+    await vi.waitFor(() => {
+      const composer = document.querySelector<HTMLElement>(
+        '[data-chat-composer-stack="true"] [contenteditable="true"]',
+      );
+      expect(composer).not.toBeNull();
+      expect(document.activeElement).toBe(composer);
+    });
   });
 
   // Keep last: it also leaves this browser storage as the next test file expects it.

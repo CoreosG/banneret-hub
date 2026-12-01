@@ -8,6 +8,7 @@ import { useEffect } from "react";
 
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
+import { NarrowSwitcher } from "./NarrowSwitcher";
 import { TabsBar } from "./TabsBar";
 import { subscribeTabsToRoute } from "./tabsRoute";
 import { useTabsStore } from "./tabsStore";
@@ -20,6 +21,7 @@ export function TabsFrame() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const hidden = useTabsStore((state) => state.hidden);
   const workspaces = useWorkspaceTabsStore((state) => state.mode === "workspaces");
+  const selecting = useWorkspaceTabsStore((state) => state.selecting !== null);
   const on = !hidden && pathname !== "/welcome";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- every navigation and workspace switch opens or reuses a tab
   useEffect(() => subscribeTabsToRoute(router), [router]);
@@ -31,8 +33,10 @@ export function TabsFrame() {
       >
         {!on ? null : workspaces ? <WorkspaceTabsBar /> : <TabsBar />}
       </div>
+      {pathname === "/welcome" ? null : <NarrowSwitcher />}
       <WorkspaceTabsFollower />
-      <div data-banneret-tabs-body="">
+      {/* The old page is still up while a tab click finds the chat to show; it takes no input. */}
+      <div data-banneret-tabs-body="" inert={selecting} data-selecting={selecting ? "" : undefined}>
         <Outlet />
       </div>
     </div>

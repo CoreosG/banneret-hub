@@ -14,6 +14,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
+import { WorktreeDiskSection } from "../../banneret/WorktreeDiskSettings";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 function StartFromRemoteRow() {
@@ -77,6 +78,7 @@ export function WorktreesSettingsPanel() {
       <SettingsSection id="worktree-branches" title={gt("Branches")}>
         <BranchNamingSettings />
       </SettingsSection>
+      {!isProjectScope && <WorktreeDiskSection />}
       <WorktreeCleanupSection />
     </SettingsPageContainer>
   );

@@ -65,5 +65,8 @@ its path cannot change it halfway. If the action fails, the worktree is moved ba
 the action, it is moved back at the next start. When something else is at the path by then, both folders stay
 and the server log names them.
 
-The **Machines** dialog shows, for each of your machines, what its worktrees use and the free space on
-their disk. Every removal is written to the server log.
+**Settings → Worktrees → Disk use** shows, for each connected machine, what its worktrees use and the free space
+on their disk. Searching Settings for "disk" or "storage" finds it. The **Machines** dialog (workspace switcher →
+Machines…, for a company workspace) shows the same line for each of your machines. Worktrees with unsaved work
+are listed in **Needs you** (sidebar, for a company workspace; or `/needs`). They appear only once a worktree is
+kept, so the page has none until then. Every removal is written to the server log.

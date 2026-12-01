@@ -58,18 +58,33 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   tabs mode does not change this [apps/web/src/banneret/useWorkspaceScopedThreads.ts:1-2].
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is
-  not drawn and the page lays out as in T3 [apps/web/src/banneret/tabs/tabsFrame.css:8-17]
+  not drawn and the page lays out as in T3 (below 48 rem the switcher moves into the page header; see Workspace
+  switcher) [apps/web/src/banneret/tabs/tabsFrame.css:8-17]
   [apps/web/src/banneret/tabs/TabsFrame.tsx:23]. Hiding it never remounts the page
   [apps/web/src/banneret/tabs/TabsFrame.tsx:1-3].
 - **Page area:** every company page is `h-dvh` with `overflow-hidden`; only its inner region scrolls
   [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamPage.tsx:13-16].
 - **Right panel:** T3's tabbed panel. The fork adds two surfaces: **Ports** and **Task** (one task with its
   thread) [apps/web/src/banneret/rightPanelSurfaces.tsx:1-20] [apps/web/src/banneret/rightPanelContent.tsx:9-19].
+- **Panels beside a chat:** the right panel keeps at least 360 px first, then takes at most the room left after
+  the chat column's 480 px [apps/web/src/hooks/usePreviewPanelInlineSize.ts:17]. So in a row narrower than
+  840 px the chat gets less than 480 px. In a terminal narrower than 36 rem with a single terminal, the toolbar
+  gets a strip of its own above the first line (with several terminals the toolbar is in the side list)
+  [apps/web/src/components/ThreadTerminalDrawer.tsx].
 
 ### Workspace switcher
 
-The sidebar brand mark opens it, at every window width; below 768 px it is in the sidebar sheet
-[apps/web/src/components/sidebar/SidebarChrome.tsx:175-177] [apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90].
+The sidebar brand mark opens it from 768 px up. Below 768 px the sidebar is a sheet and the tabs bar is not
+drawn, so the switcher is a button in the page header, right of the sidebar toggle: the workspace icon, with the
+workspace's name from 640 px up. The page headers start after it. It is not drawn while the sidebar sheet is
+open (the sheet has the brand mark), hidden while any other sheet is open (the right panel's), and not drawn on
+`/welcome`
+[apps/web/src/components/sidebar/SidebarChrome.tsx:175-177] [apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90]
+[apps/web/src/banneret/tabs/NarrowSwitcher.tsx:1-20] [apps/web/src/banneret/tabs/tabsFrame.css:12-40].
+
+- In the sidebar the brand mark shows the active workspace's name in place of "Banneret Hub", so neither is cut
+  short in a narrow sidebar. Personal, with no name of its own, keeps "Banneret Hub". The button's tooltip is the
+  full name. It is a real button: Enter, Space and the down arrow open the menu.
 
 - A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:118-133].
 - Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:134-153].
@@ -97,6 +112,9 @@ workspace it was opened in; activating a page tab switches to that workspace fir
 | Kept                          | keep               | close, or evicted as least recently used                                   | same, [:99-104]                                |
 | Pinned (implies kept)         | pin                | unpin; never evicted                                                       | same                                           |
 
+- A draft tab whose draft is gone (an empty draft that no project reopens on is not saved) is closed when the app
+  starts, so the start page's new draft is not a second "New thread" tab
+  [apps/web/src/banneret/tabs/tabsRoute.ts:148-160].
 - At most 20 tabs; the least recently used unpinned tab goes first, never the active one
   [apps/web/src/banneret/tabs/tabs.logic.ts:7, 99-104].
 - Saved on this device under `banneret.tabs.v1`; a saved copy of another shape is wiped
@@ -131,7 +149,7 @@ workspace in the switcher's order, named after it; long names use the middle cut
 | `mode`                              | saved  | the setting                                                              | a saved copy of another shape                                           |
 | `lastRoutes[workspace]`             | saved  | a chat or company page coming up                                         | the next one; a saved copy of another shape                             |
 | `shown` (address, chosen workspace) | memory | a new address with no tab click under way (a start records no workspace) | an address that is neither (Settings and Usage keep the value), restart |
-| `selecting`                         | memory | a tab click                                                              | that click finishing, a later click, restart                            |
+| `selecting`                         | memory | a tab click; also makes the page below inert                             | that click finishing, a later click, restart                            |
 
 - While `selecting` is set no route is recorded. A click overtaken by another click, switch or navigation does not
   navigate, and a click for a deleted workspace does nothing
@@ -145,6 +163,9 @@ workspace in the switcher's order, named after it; long names use the middle cut
 - Tabs cannot be closed, pinned or moved. A tab leaves with its workspace. Left and right arrows move focus; Enter
   or Space selects [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:39-45].
 - Below 48 rem, or with the bar hidden, the bar is not drawn and the switcher changes the workspace.
+- While `selecting` is set the page under the bar takes no input, and is dimmed after 0.3 s, because it is still
+  the old workspace's page. A navigation the click did not cause (a sidebar chat, the switcher) ends it at once
+  [apps/web/src/banneret/tabs/workspaceTabsActions.ts] [apps/web/src/banneret/tabs/TabsFrame.tsx:38-39].
 
 ### Company search and palette
 
@@ -250,7 +271,9 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 - There is no UX guide (`docs/banneret/ux-guide.md`). The `hub-ux` skill holds the layout, mockup-first and design
   review rules [.agents/skills/hub-ux/SKILL.md]; `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state neither
   of the last two, and no CI check requires them. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
-- The matrix has no size below 900 px wide, so the narrow tabs fallback (below 768 px) is not covered. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
+- The matrix has no size below 900 px wide. The narrow switcher (below 768 px) has its own test at 700 px
+  [apps/web/src/banneret/tabs/NarrowSwitcher.browser.test.tsx]; other screens are not checked there.
+  → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
 - The Main orchestrator row is hidden by admission, not by a permission [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107]. → no PRD.
 
 ## Decisions

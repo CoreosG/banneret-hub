@@ -144,10 +144,24 @@ function workspacePruner() {
   };
 }
 
+/**
+ * Only an unsent draft with text, or the one a project reopens on, survives a restart. A saved tab
+ * of any other draft leads nowhere, and the start page opens a fresh draft beside it.
+ */
+function closeDeadDraftTabs() {
+  const drafts = useComposerDraftStore.getState();
+  closeInactive((tab) => {
+    if (!tab.href.startsWith("/draft/")) return false;
+    const id = DraftId.make(tab.href.slice("/draft/".length));
+    return drafts.getDraftSession(id) === null && drafts.getPromotedDraftRedirect(id) === null;
+  });
+}
+
 /** Feeds the store from the router and from manual workspace switches (a page tab per workspace). */
 export function subscribeTabsToRoute(router: AnyRouter): () => void {
   const pruneWorkspaces = workspacePruner();
   syncTabsWithRoute(router);
+  closeDeadDraftTabs();
   pruneWorkspaces();
   const stopRouter = router.subscribe("onResolved", () => syncTabsWithRoute(router));
   const stopWorkspaces = useWorkspacesStore.subscribe((state, previous) => {
