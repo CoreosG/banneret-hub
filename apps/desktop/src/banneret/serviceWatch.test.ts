@@ -2,26 +2,35 @@ import { assert, describe, it } from "@effect/vitest";
 
 import * as ServiceWatch from "./serviceWatch.ts";
 
+type Tag = ServiceWatch.HomeObservation<string>["_tag"];
+
+/** One observation each poll interval, starting at `from` milliseconds. */
 const run = (
-  observations: ReadonlyArray<ServiceWatch.HomeObservation<string>["_tag"]>,
+  observations: ReadonlyArray<Tag>,
   start: ServiceWatch.Watch = ServiceWatch.connected,
+  from = 0,
 ) => {
   let watch = start;
+  let now = from;
   const actions: Array<ServiceWatch.WatchAction> = [];
+  /** When the choices were offered. */
+  const offers: Array<number> = [];
   for (const tag of observations) {
     const step = ServiceWatch.observe(
       watch,
       tag === "Answering" ? { _tag: tag, target: "t" } : { _tag: tag },
+      now,
     );
     watch = step.watch;
     actions.push(step.action);
+    if (step.action === "offer") offers.push(now);
+    now += ServiceWatch.WATCH_POLL_MS;
   }
-  return { watch, actions };
+  return { watch, actions, offers, now };
 };
 
 const many = <T>(count: number, value: T) => Array.from({ length: count }, () => value);
-const offers = (actions: ReadonlyArray<ServiceWatch.WatchAction>) =>
-  actions.filter((action) => action === "offer").length;
+const seconds = (ms: number) => ms / ServiceWatch.WATCH_POLL_MS;
 
 describe("serviceWatch", () => {
   it("disconnects once and reconnects once", () => {
@@ -34,36 +43,59 @@ describe("serviceWatch", () => {
     ]);
   });
 
-  it("offers the choices only after the grace, and again after the wait", () => {
-    const first = run(many(ServiceWatch.FIRST_OFFER_POLLS, "Free"));
-    assert.equal(offers(first.actions), 0);
-    const offered = run(["Free"], first.watch);
-    assert.deepEqual(offered.actions, ["offer"]);
-    const waiting = run(many(ServiceWatch.KEEP_WAITING_POLLS - 1, "Free"), offered.watch);
-    assert.equal(offers(waiting.actions), 0);
-    assert.deepEqual(run(["Free"], waiting.watch).actions, ["offer"]);
+  it("offers within 10 s of the home becoming free, counting the poll that notices", () => {
+    const { offers } = run(many(30, "Free"));
+    assert.deepEqual(offers, [ServiceWatch.FREE_BEFORE_OFFER_MS]);
+    // The home may have been free for up to one interval before the first poll saw it.
+    assert.isAtMost(offers[0]! + ServiceWatch.WATCH_POLL_MS, 10_000);
+    // Longer than the 5 s a service manager waits before it starts a service again.
+    assert.isAbove(ServiceWatch.FREE_BEFORE_OFFER_MS, 5_000);
   });
 
-  it("offers nothing while a server holds the home, then offers when it lets go", () => {
+  it("asks again after the wait, and not before", () => {
+    const { offers } = run(many(seconds(ServiceWatch.KEEP_WAITING_MS) + 20, "Free"));
+    assert.deepEqual(offers, [
+      ServiceWatch.FREE_BEFORE_OFFER_MS,
+      ServiceWatch.FREE_BEFORE_OFFER_MS + ServiceWatch.KEEP_WAITING_MS,
+    ]);
+  });
+
+  it("offers nothing while a server holds the home, then offers once it has been free", () => {
     const held = run(many(100, "Held"));
-    assert.equal(offers(held.actions), 0);
-    assert.deepEqual(run(["Free"], held.watch).actions, ["offer"]);
+    assert.deepEqual(held.offers, []);
+    const free = run(many(30, "Free"), held.watch, held.now);
+    assert.deepEqual(free.offers, [held.now + ServiceWatch.FREE_BEFORE_OFFER_MS]);
+  });
+
+  it("starts counting again whenever a server takes the home", () => {
+    const gap = many(seconds(ServiceWatch.FREE_BEFORE_OFFER_MS), "Free" as Tag);
+    assert.deepEqual(run([...gap, "Held", ...gap, "Held", ...gap]).offers, []);
   });
 
   it("waits longer after Start the service, and longest after Keep waiting", () => {
-    for (const [choice, polls] of [
-      ["start-service", ServiceWatch.AFTER_START_POLLS],
-      ["keep-waiting", ServiceWatch.KEEP_WAITING_POLLS],
+    for (const [choice, wait] of [
+      ["start-service", ServiceWatch.AFTER_START_MS],
+      ["keep-waiting", ServiceWatch.KEEP_WAITING_MS],
     ] as const) {
-      const after = ServiceWatch.afterChoice(run(["Free"]).watch, choice);
-      assert.equal(offers(run(many(polls - 1, "Free"), after).actions), 0);
-      assert.equal(offers(run(many(polls, "Free"), after).actions), 1);
+      const offered = run(many(seconds(ServiceWatch.FREE_BEFORE_OFFER_MS) + 1, "Free"));
+      assert.equal(offered.offers.length, 1);
+      const after = ServiceWatch.afterChoice(offered.watch, choice, offered.now);
+      const next = run(many(seconds(wait) + 20, "Free"), after, offered.now);
+      assert.equal(next.offers[0], offered.now + wait);
     }
+  });
+
+  it("forgets the wait once a server came back", () => {
+    const offered = run(many(seconds(ServiceWatch.FREE_BEFORE_OFFER_MS) + 1, "Free"));
+    const waiting = ServiceWatch.afterChoice(offered.watch, "keep-waiting", offered.now);
+    const back = run(["Answering"], waiting, offered.now);
+    const again = run(many(30, "Free"), back.watch, back.now);
+    assert.deepEqual(again.offers, [back.now + ServiceWatch.FREE_BEFORE_OFFER_MS]);
   });
 
   it("keeps a server that came back connected, whatever was chosen", () => {
     assert.deepEqual(
-      ServiceWatch.afterChoice(ServiceWatch.connected, "start-service"),
+      ServiceWatch.afterChoice(ServiceWatch.connected, "start-service", 0),
       ServiceWatch.connected,
     );
   });

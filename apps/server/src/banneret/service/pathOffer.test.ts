@@ -1,13 +1,23 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
-import { offerPathSetup, shellPathSetup, windowsPathCommand } from "./pathOffer.ts";
+import { posixLauncherScript } from "../../cloud/pinnedRuntime.ts";
+import {
+  offerPathOnFirstRun,
+  offerPathSetup,
+  shellPathSetup,
+  windowsPathCommand,
+} from "./pathOffer.ts";
 
 const setup = Effect.fn("test.path_offer_setup")(function* (
   options: {
@@ -189,4 +199,155 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH of
       `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/.local/bin"' >> ~/.bash_profile`,
     );
   });
+});
+
+/** A command updated in place: an installed runtime whose script no installer put on PATH. */
+const updatedInPlace = Effect.fn("test.path_offer_updated_in_place")(function* (
+  options: {
+    readonly answer?: boolean | void | "never";
+    readonly interactive?: boolean;
+    readonly shell?: string;
+    readonly launcher?: boolean;
+  } = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "bn-first-run-" });
+  const runtimeDir = path.join(home, ".banneret/runtime");
+  const executable = path.join(runtimeDir, "versions/0.1.1308/t3");
+  yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+  yield* fs.writeFileString(executable, "", { mode: 0o755 });
+  const binDir = path.join(home, ".local/bin");
+  yield* fs.makeDirectory(binDir, { recursive: true });
+  if (options.launcher !== false) {
+    yield* fs.writeFileString(path.join(binDir, "banneret"), posixLauncherScript(executable), {
+      mode: 0o755,
+    });
+  }
+  const questions: Array<string> = [];
+  const shown = yield* Deferred.make<void>();
+  const prompt = {
+    interactive: Effect.succeed(options.interactive ?? true),
+    confirm: (message: string) =>
+      Effect.suspend(() => {
+        questions.push(message);
+        Deferred.doneUnsafe(shown, Effect.void);
+        const answer = "answer" in options ? options.answer : true;
+        return answer === "never" ? Effect.never : Effect.succeed(answer);
+      }),
+  };
+  const run = <A, E, R>(effect: Effect.Effect<A, E, R>, env: NodeJS.ProcessEnv = {}) =>
+    effect.pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.IsExecutable, true),
+      Effect.provideService(HostProcess.ExecutablePath, executable),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: "/nonexistent",
+        SHELL: options.shell ?? "/bin/zsh",
+        ...env,
+      }),
+    );
+  const firstRun = (env: NodeJS.ProcessEnv = {}) =>
+    run(offerPathOnFirstRun(Option.some({ runtimeDir }), prompt), env);
+  const read = (name: string) =>
+    fs.readFileString(path.join(home, name)).pipe(Effect.orElseSucceed(() => undefined));
+  const write = (name: string, contents: string) =>
+    fs.writeFileString(path.join(home, name), contents);
+  const asked = fs.exists(path.join(runtimeDir, "path-offer-asked"));
+  return { home, binDir, questions, shown, prompt, run, firstRun, read, write, asked };
+});
+
+const pathLine = 'export PATH="$PATH:$HOME/.local/bin"';
+
+it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH offer", (it) => {
+  it.effect("asks once, and on yes appends the folder", () =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace();
+      assert.isTrue(yield* harness.firstRun());
+      assert.isTrue(yield* harness.firstRun());
+      assert.equal(harness.questions.length, 1);
+      assert.include(harness.questions[0], "~/.zshrc");
+      assert.equal(yield* harness.read(".zshrc"), `\n# Added by Banneret Hub\n${pathLine}\n`);
+    }),
+  );
+
+  it.effect("on no, changes no file, prints the line and does not ask again", () =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace({ answer: false });
+      assert.isTrue(yield* harness.firstRun());
+      assert.isTrue(yield* harness.firstRun());
+      assert.equal(harness.questions.length, 1);
+      assert.isUndefined(yield* harness.read(".zshrc"));
+      assert.include(yield* output, ">> ~/.zshrc");
+    }),
+  );
+
+  it.effect("takes no answer in 30 s as no, and runs the command", () =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace({ answer: "never" });
+      const run = yield* Effect.forkChild(harness.firstRun());
+      yield* Deferred.await(harness.shown);
+      yield* TestClock.adjust("31 seconds");
+      assert.isTrue(yield* Fiber.join(run));
+      assert.isUndefined(yield* harness.read(".zshrc"));
+    }),
+  );
+
+  it.effect("does not run the command when the person quits the question", () =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace({ answer: undefined });
+      assert.isFalse(yield* harness.firstRun());
+      assert.isUndefined(yield* harness.read(".zshrc"));
+    }),
+  );
+
+  it.effect.each([
+    ["nobody is at the terminal", { interactive: false }, {}],
+    ["this install has no PATH command", { launcher: false }, {}],
+    ["it runs inside the service", {}, { T3_BOOT_SERVICE_UNIT: "banneret-hub.service" }],
+    ["it runs in an agent's thread", {}, { T3CODE_THREAD_ID: "thread-1" }],
+  ] as const)("asks nothing, and keeps the question, when %s", ([, options, env]) =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace(options);
+      assert.isTrue(yield* harness.firstRun(env));
+      assert.deepEqual(harness.questions, []);
+      assert.isFalse(yield* harness.asked);
+    }),
+  );
+
+  it.effect("asks nothing when the command is on PATH", () =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace();
+      assert.isTrue(yield* harness.firstRun({ PATH: harness.binDir }));
+      assert.deepEqual(harness.questions, []);
+    }),
+  );
+
+  it.effect("does not ask after `install` asked in the same home", () =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace({ answer: false });
+      yield* harness.run(
+        offerPathSetup(
+          { onPath: false, shadowedBy: undefined, binDir: harness.binDir },
+          harness.prompt,
+        ),
+      );
+      assert.isTrue(yield* harness.firstRun());
+      assert.equal(harness.questions.length, 1);
+    }),
+  );
+
+  it.effect.each([
+    ["a ~/.profile that never loads ~/.bashrc", "export MINE=1\n", ".profile"],
+    ["a ~/.profile that loads ~/.bashrc", ". ~/.bashrc\n", ".bashrc"],
+  ] as const)("for Linux bash with only %s, writes where login reads", ([, profile, file]) =>
+    Effect.gen(function* () {
+      const harness = yield* updatedInPlace({ shell: "/bin/bash" });
+      yield* harness.write(".profile", profile);
+      assert.isTrue(yield* harness.firstRun());
+      assert.include(harness.questions[0], `~/${file}`);
+      assert.include(yield* harness.read(file), pathLine);
+    }),
+  );
 });

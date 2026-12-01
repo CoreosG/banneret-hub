@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { hintBaseDir, installedCommand } from "../banneret/service/publicCommand.ts";
 import {
   findPosixLauncher,
   readPosixLauncherTarget,
@@ -189,6 +190,8 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
+  if (Option.isSome(yield* installedCommand(yield* resolveEntryPath)))
+    return { command: withArgs(command), launcher: false };
   const onPath = yield* resolveCommandPath("t3");
   if (onPath !== null) {
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
@@ -231,10 +234,15 @@ export const resolveHostCliHint = (
   baseDir: Option.Option<string>,
   args: ReadonlyArray<string> = [],
 ) =>
-  resolveHostCliCommand(subcommand, [
-    ...Option.match(baseDir, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
-    ...args,
-  ]).pipe(Effect.map(({ command }) => command));
+  hintBaseDir(baseDir).pipe(
+    Effect.flatMap((hinted) =>
+      resolveHostCliCommand(subcommand, [
+        ...Option.match(hinted, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
+        ...args,
+      ]),
+    ),
+    Effect.map(({ command }) => command),
+  );
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node
@@ -248,6 +256,13 @@ export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand
 ) {
   const { command, launcher } = yield* resolveHostCliCommand(subcommand, args);
   if (launcher) return `sudo ${command}`;
+  // Root's PATH cannot find a command that is not on this one.
+  const offPath = Option.flatMap(
+    yield* installedCommand(yield* resolveEntryPath),
+    (installed) => installed.offPath,
+  );
+  if (Option.isSome(offPath))
+    return `sudo ${shellWord(offPath.value)}${command.slice(command.indexOf(" "))}`;
   const executablePath = yield* HostProcess.ExecutablePath;
   const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
     executablePath.startsWith(`${directory}/`),

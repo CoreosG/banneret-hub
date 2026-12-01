@@ -12,7 +12,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { offerPathSetup, terminalPrompt } from "../banneret/service/pathOffer.ts";
+import {
+  offerPathOnFirstRun,
+  offerPathSetup,
+  terminalPrompt,
+} from "../banneret/service/pathOffer.ts";
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
@@ -320,7 +324,8 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (input.args.some((arg) => SKIPPED_ARGUMENTS.has(arg.split("=")[0]!))) return true;
   const command = topLevelCommand(input.args);
   if (command === "install" || command === "uninstall") return true;
-  if (detectCliRunner(yield* resolveEntryPath) === null) return true;
+  if (detectCliRunner(yield* resolveEntryPath) === null)
+    return yield* offerPathOnFirstRun(yield* standaloneRuntime, terminalPrompt(input.foreground));
   const runtime = yield* standaloneRuntime;
   if (Option.isNone(runtime)) return true;
   const { runtimeDir } = runtime.value;

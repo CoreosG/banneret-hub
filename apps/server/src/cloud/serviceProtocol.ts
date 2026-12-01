@@ -102,9 +102,11 @@ export function serviceUnitLogPathOf(contents: string): string | undefined {
 export function serviceUnitProgramOf(contents: string): string | undefined {
   const systemd = /^ExecStart=("(?:\\.|[^"\\])*"|\S+)/m.exec(contents)?.[1];
   if (systemd !== undefined) return unquoteSystemdValue(systemd);
-  const plist = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(
-    contents,
-  )?.[1];
+  // Past Banneret Hub's login item script, which only starts the runtime after it.
+  const plist =
+    /<key>ProgramArguments<\/key>\s*<array>\s*(?:<string>[^<]*\/runtime\/Banneret Hub<\/string>\s*)?<string>([^<]*)<\/string>/.exec(
+      contents,
+    )?.[1];
   if (plist !== undefined) return unescapeXmlText(plist);
   const task = /<Arguments>--headless "([^"]*)"/.exec(contents)?.[1];
   return task === undefined ? undefined : unquoteWindowsArgument(task);

@@ -11,6 +11,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -152,8 +153,8 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   >();
 
   const attachment = yield* SubscriptionRef.make(Option.none<Attachment>());
-  /** At most one dialog with the two choices at a time. */
-  const offering = yield* Ref.make(false);
+  /** The open dialog with the two choices, at most one. Aborting it closes the box. */
+  const offering = yield* Ref.make(Option.none<AbortController>());
   const watching = yield* Ref.make(false);
   /** The access token the app last signed in with. Never logged or stored. */
   const accessToken = yield* Ref.make(Option.none<string>());
@@ -572,14 +573,16 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       if (observation._tag === "Free") return yield* relaunch;
       yield* logInfo("a server holds the home again, so the app starts none");
     }
+    const now = yield* Clock.currentTimeMillis;
     yield* updateAttachment((value) => ({
       ...value,
-      watch: ServiceWatch.afterChoice(value.watch, choice),
+      watch: ServiceWatch.afterChoice(value.watch, choice, now),
     }));
   });
 
   const offerChoices = Effect.fn("banneret.serviceAttach.offerChoices")(function* (
     target: AttachTarget,
+    signal: AbortSignal,
   ) {
     const owner = yield* electronWindow.currentMainOrFirst;
     const answer = yield* dialog.showMessageBox(
@@ -589,15 +592,20 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
         message: target.serviceManaged
           ? "The background service stopped"
           : "The server this app was using stopped",
+        // The window's banner says it is reconnecting at the same time; this must agree.
         detail:
-          "Banneret Hub is disconnected from this computer. It reconnects by itself if the server comes back.",
+          "Banneret Hub keeps trying to reconnect to this computer, and does so by itself if the server comes back.",
         buttons: ["Start the service", "Run a server in the app", "Keep waiting"],
         defaultId: 0,
         cancelId: 2,
         noLink: true,
+        // Electron cannot close a box on macOS that has no window to belong to.
+        signal,
       },
       Option.getOrUndefined(owner),
     );
+    // Closed because the server came back, so whatever it answers is not a choice.
+    if (signal.aborted) return;
     const choices = ["start-service", "run-in-app", "keep-waiting"] as const;
     yield* carryOut(choices[answer.response] ?? "keep-waiting");
   });
@@ -627,10 +635,11 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       cameBack && !(yield* isSignedIn(next))
         ? yield* mintCredential(next).pipe(Effect.option)
         : Option.none<string>();
+    const now = yield* Clock.currentTimeMillis;
     // One atomic step: a choice made while the home was being read is not overwritten.
     const step = yield* SubscriptionRef.modify(attachment, (latest) => {
       const value = Option.getOrElse(latest, () => current.value);
-      const result = ServiceWatch.observe(value.watch, observation);
+      const result = ServiceWatch.observe(value.watch, observation, now);
       return [
         result,
         Option.some({
@@ -645,15 +654,20 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       yield* desktopWindow.handleBackendNotReady;
     }
     if (cameBack) {
+      // A box that still says the server stopped would contradict the reconnected window.
+      const box = yield* Ref.get(offering);
+      if (Option.isSome(box)) yield* Effect.sync(() => box.value.abort());
       yield* logInfo("reconnected to the server on this home", { port: next.port });
       yield* announceReady(next);
       // The window read the old address when it loaded.
       if (moved) yield* desktopWindow.runMainContentsCommand("reload");
     }
-    if (step.action === "offer" && !(yield* Ref.getAndSet(offering, true))) {
-      yield* offerChoices(next).pipe(
+    if (step.action === "offer" && Option.isNone(yield* Ref.get(offering))) {
+      const box = yield* Effect.sync(() => new AbortController());
+      yield* Ref.set(offering, Option.some(box));
+      yield* offerChoices(next, box.signal).pipe(
         Effect.catch((error) => logWarning("could not offer the choices", { error })),
-        Effect.ensuring(Ref.set(offering, false)),
+        Effect.ensuring(Ref.set(offering, Option.none())),
         Effect.forkIn(scope),
       );
     }
@@ -661,7 +675,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
 
   const startWatching = Effect.gen(function* () {
     if (yield* Ref.getAndSet(watching, true)) return;
-    yield* Effect.sleep(Duration.seconds(ServiceWatch.WATCH_POLL_SECONDS)).pipe(
+    yield* Effect.sleep(Duration.millis(ServiceWatch.WATCH_POLL_MS)).pipe(
       Effect.andThen(poll),
       // Not `catchCause`: closing the app interrupts this loop.
       Effect.catchDefect((defect) => logWarning("could not check the server", { defect })),
