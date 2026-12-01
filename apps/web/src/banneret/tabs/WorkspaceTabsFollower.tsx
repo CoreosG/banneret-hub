@@ -13,6 +13,11 @@ import { useWorkspaces, useWorkspacesLoaded, useWorkspacesStore } from "../works
 import { isCompanyPath, tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
 import { remember, useWorkspaceTabsStore } from "./workspaceTabsStore";
 
+interface Shown {
+  readonly href: string;
+  readonly chosenId: string | null | undefined;
+}
+
 interface Observed {
   readonly href: string | null;
   readonly ownerKey: string | null;
@@ -63,17 +68,19 @@ export function WorkspaceTabsFollower() {
           : workspaceIdForProject(project, workspaces);
   const ownerKey = owner === undefined ? null : tabKeyOf(owner);
 
-  // Memory only: the address in front and the choice when it came up. Set when the address changes
-  // and no tab click is under way. Reset by a restart, and by an address that is neither a chat nor
-  // a company page, except Settings and Usage, which open over it.
-  const shown = useRef<{ href: string; chosenId: string | null } | null>(null);
+  // Memory only: the address in front and the choice when it came up (none known for the one a
+  // start or reload finds). Set when the address changes and no tab click is under way. Null after
+  // an address that is neither a chat nor a company page; Settings and Usage open over it.
+  const shown = useRef<Shown | null | undefined>(undefined);
   const observe = useEffectEvent((now: Observed) => {
     const front = now.href;
     if (front === null) {
       if (!now.modal) shown.current = null;
       return;
     }
-    if (shown.current?.href !== front) {
+    if (shown.current === undefined) {
+      shown.current = { href: front, chosenId: undefined };
+    } else if (shown.current?.href !== front) {
       shown.current = { href: front, chosenId: now.chosenId };
     }
     const stale = followsActive && shown.current.chosenId !== now.chosenId;

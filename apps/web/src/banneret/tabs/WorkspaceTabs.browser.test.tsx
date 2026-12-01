@@ -162,8 +162,8 @@ async function mountApp(path: string) {
   await within(router.load(), `loading ${path}`);
   const container = document.createElement("div");
   container.style.cssText = "height: 100vh; width: 100vw;";
-  await render(<AppRoot router={router} />, { container, router: false });
-  return router;
+  const screen = await render(<AppRoot router={router} />, { container, router: false });
+  return { router, screen };
 }
 
 const threadPath = (threadId: ThreadId) => `/${ENVIRONMENT_ID}/${threadId}`;
@@ -190,7 +190,16 @@ const companyRows = () =>
     .map((button) => button.textContent ?? "")
     .filter((text) => COMPANY_ROWS.includes(text));
 
-const router: AppRouter = await mountApp(threadPath(THREAD.id));
+let app: Awaited<ReturnType<typeof mountApp>> = await mountApp(threadPath(THREAD.id));
+let router: AppRouter = app.router;
+
+/** The app starts again on the address in front, as after a reload or a restart. */
+async function reloadApp() {
+  const front = router.state.location.href;
+  await app.screen[Symbol.asyncDispose]();
+  app = await mountApp(front);
+  router = app.router;
+}
 
 async function go(to: string) {
   await within(
@@ -391,6 +400,15 @@ describe("Workspaces tabs", () => {
     await vi.waitFor(() => expect(lastRoute(OSS.id)).toBe("/team"));
     await go("/draft/draft-web");
     await vi.waitFor(() => expect(lastRoute(OSS.id)).toBe("/draft/draft-web"));
+    await selectTab("Banneret App", "/channels/abc");
+    // Nor does a restart with the other company chosen.
+    await pickInSwitcher("OSS Project");
+    await reloadApp();
+    await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
+    expect(path()).toBe("/channels/abc");
+    expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
+    await selectTab("Personal", apiDraft);
+    await selectTab("OSS Project", "/draft/draft-web");
     await selectTab("Banneret App", "/channels/abc");
     await go("/board");
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe("/board"));
