@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import { readPosixLauncherTarget } from "../../cloud/pinnedRuntime.ts";
 import { resolveBaseDir } from "../../os-jank.ts";
 
 const INSTALLED_RUNTIME = /[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)?$/;
@@ -27,8 +28,16 @@ export const installedCommand = Effect.fn("banneret.publicCommand.installed")(fu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
-  if ((yield* resolveCommandPath("banneret", { env: environment })) !== null) {
-    return Option.some({ offPath: Option.none<string>() });
+  const onPath = yield* resolveCommandPath("banneret", { env: environment });
+  if (onPath !== null) {
+    // The command that runs first has to be this install's, not another one's.
+    const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => file));
+    const script = yield* real(onPath);
+    const target = (yield* readPosixLauncherTarget(script)) ?? script;
+    return (yield* real(target)) === (yield* real(entry)) ||
+      (yield* HostProcess.Platform) === "win32"
+      ? Option.some({ offPath: Option.none<string>() })
+      : Option.none();
   }
   const link = path.join(
     environment.T3CODE_INSTALL_BIN_DIR?.trim() ||

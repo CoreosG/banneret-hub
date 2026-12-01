@@ -58,6 +58,22 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
     }),
   );
 
+  it.effect("leaves another install's command on PATH to upstream's full path", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      const fs = yield* FileSystem.FileSystem;
+      const other = `${harness.home}/other`;
+      yield* fs.makeDirectory(other);
+      yield* fs.writeFileString(`${other}/banneret`, posixLauncherScript("/opt/other/t3"), {
+        mode: 0o755,
+      });
+      assert.equal(
+        yield* harness.run(resolveHostCliHint("service start", Option.none()), { PATH: other }),
+        `${harness.executable} service start`,
+      );
+    }),
+  );
+
   it.effect("repeats --base-dir only for a home a bare command would not use", () =>
     Effect.gen(function* () {
       const harness = yield* setup();

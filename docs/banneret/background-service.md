@@ -82,5 +82,7 @@ repeat `--base-dir` only when your home is not `~/.banneret`.
 
 macOS lists the background service under Login Items as **Banneret Hub**. The launch agent starts
 the script `~/.banneret/runtime/Banneret Hub`, which becomes the server's runtime in the same
-process. `banneret service install` writes both. A service installed before this change keeps the name `t3`
-until `banneret service install`, or an update that restarts the service, writes its launch agent again.
+process. `banneret service install` writes both. A service installed before this change keeps the name `t3`,
+and `banneret service status` calls it not current, until `banneret service install` or `banneret
+update` writes its launch agent again. An update from the app's update dialog only repoints the
+version, so it does not.
