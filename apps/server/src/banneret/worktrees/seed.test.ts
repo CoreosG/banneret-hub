@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as TerminalManager from "../../terminal/Manager.ts";
 import * as GitManager from "../../git/GitManager.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -35,6 +36,7 @@ const layer = Settings.layer.pipe(
 const startJanitor = make.pipe(
   Effect.provideService(GitVcsDriver.GitVcsDriver, {} as never),
   Effect.provideService(GitManager.GitManager, {} as never),
+  Effect.provideService(TerminalManager.TerminalManager, {} as never),
   Effect.provideService(ProjectStore.ProjectStoreV2, {} as never),
   Effect.provideService(ProjectionStore.ProjectionStoreV2, {} as never),
   Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {} as never),

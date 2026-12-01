@@ -50,7 +50,7 @@ export const worktreeRpc = {
 type CardState =
   | { readonly step: "asking"; readonly problem?: string }
   | { readonly step: "confirmingDelete" }
-  | { readonly step: "working" }
+  | { readonly step: "working"; readonly action: KeptWorktreeAction }
   | { readonly step: "done"; readonly message: string };
 
 function doneMessage(action: KeptWorktreeAction, result: KeptWorktreeResult) {
@@ -72,7 +72,7 @@ export function WorktreeNeedCard(props: {
   const { item } = props;
   const [state, setState] = useState<CardState>({ step: "asking" });
   const act = async (action: KeptWorktreeAction) => {
-    setState({ step: "working" });
+    setState({ step: "working", action });
     try {
       setState({ step: "done", message: doneMessage(action, await props.resolve(action)) });
     } catch (error) {
@@ -83,6 +83,9 @@ export function WorktreeNeedCard(props: {
     }
   };
   const busy = state.step === "working";
+  // A confirmed delete keeps its question on screen while it runs, with both answers off.
+  const confirming =
+    state.step === "confirmingDelete" || (state.step === "working" && state.action === "delete");
   return (
     <section
       aria-label={`Worktree of ${item.threadTitle}`}
@@ -107,38 +110,54 @@ export function WorktreeNeedCard(props: {
         <p role="status" className="break-words">
           {state.message}
         </p>
-      ) : state.step === "confirmingDelete" ? (
+      ) : confirming ? (
         <>
           <p>
             Delete this worktree, and its branch if the branch was never pushed? Work that no remote
             holds is first saved as a patch. Ignored files are not saved.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="destructive" onClick={() => void act("delete")}>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void act("delete")}
+            >
               Delete worktree
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setState({ step: "asking" })}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setState({ step: "asking" })}
+            >
               Cancel
             </Button>
           </div>
         </>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} onClick={() => void act("keep")}>
-            Keep
-          </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("archive")}>
-            Archive patch
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive-outline"
-            disabled={busy}
-            onClick={() => setState({ step: "confirmingDelete" })}
-          >
-            Delete
-          </Button>
-        </div>
+        <>
+          <p className="text-xs text-muted-foreground">
+            Archive patch saves the unsaved work as a patch, then removes the worktree. Ignored
+            files are not saved.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={busy} onClick={() => void act("keep")}>
+              Keep
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("archive")}>
+              Archive patch
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={() => setState({ step: "confirmingDelete" })}
+            >
+              Delete
+            </Button>
+          </div>
+        </>
       )}
       {state.step === "asking" && state.problem !== undefined && (
         <p role="alert" className="break-words text-destructive">

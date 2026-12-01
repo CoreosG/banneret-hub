@@ -22,6 +22,9 @@ const run = <A, E>(
   effect: Effect.Effect<A, E, Layer.Success<typeof worktreeTestLayer> | Scope.Scope>,
 ) => effect.pipe(Effect.scoped, Effect.provide(worktreeTestLayer));
 
+/** Where Archive and Delete move a worktree while they work on it. */
+const aside = (world: World) => `${world.worktree}.banneret-removing`;
+
 const onlyItem = Effect.fnUntraced(function* (world: World) {
   const items = yield* world.janitor.needs;
   expect(items).toHaveLength(1);
@@ -207,25 +210,22 @@ describe("automatic cleanup never removes unsaved work", () => {
     return head;
   });
 
-  const squashMerge = Effect.fnUntraced(function* (world: World) {
-    yield* world.command(world.repo, ["merge", "--squash", "feature"]);
-    yield* world.command(world.repo, ["commit", "-m", "squashed (#7)"]);
-    yield* world.command(world.repo, ["push", "origin", "main"]);
-  });
-
-  it.live("keeps pushed work its closed pull request never merged, and asks about it", () =>
+  it.live("removes the clean worktree of a pull request closed without merging", () =>
     run(
       Effect.gen(function* () {
         const world = yield* janitorWorld();
-        yield* settledWithPushedWork(world, "closed");
+        const head = yield* settledWithPushedWork(world, "closed", 1);
+        expect(yield* world.janitor.needs).toEqual([]);
         expect(yield* world.sweep).toMatchObject({
-          outcome: "kept",
-          reason: "Has commits that are not merged into the default branch",
+          outcome: "removed",
+          reason: "Settled for 0 days",
         });
-        expect(yield* world.fs.exists(`${world.worktree}/change.txt`)).toBe(true);
-        expect(yield* onlyItem(world)).toMatchObject({
-          reason: "Has commits that are not merged into the default branch",
-        });
+        expect(yield* world.fs.exists(world.worktree)).toBe(false);
+        // The work stays on the branch, here and on the remote.
+        expect((yield* world.command(world.repo, ["rev-parse", "feature"])).trim()).toBe(head);
+        expect(yield* world.command(world.repo, ["ls-remote", "origin", "feature"])).toContain(
+          head,
+        );
       }),
     ),
   );
@@ -242,42 +242,6 @@ describe("automatic cleanup never removes unsaved work", () => {
         });
         // The branch keeps its commits.
         expect((yield* world.command(world.repo, ["rev-parse", "feature"])).trim()).toBe(head);
-      }),
-    ),
-  );
-
-  it.live("removes a squash-merged worktree whose remote branch still holds its commits", () =>
-    run(
-      Effect.gen(function* () {
-        const world = yield* janitorWorld();
-        yield* settledWithPushedWork(world, "merged");
-        yield* squashMerge(world);
-        expect(yield* world.sweep).toMatchObject({ outcome: "removed" });
-      }),
-    ),
-  );
-
-  it.live("keeps a squash-merged worktree once the default branch rewrote the same lines", () =>
-    run(
-      Effect.gen(function* () {
-        const world = yield* janitorWorld();
-        yield* settledWithPushedWork(world, "merged");
-        yield* squashMerge(world);
-        yield* world.fs.writeFileString(`${world.repo}/change.txt`, "rewritten\n");
-        yield* world.command(world.repo, ["commit", "-am", "rewrite"]);
-        yield* world.command(world.repo, ["push", "origin", "main"]);
-        expect(yield* world.sweep).toMatchObject({ outcome: "kept" });
-      }),
-    ),
-  );
-
-  it.live("keeps a worktree when no remote says which branch is its default", () =>
-    run(
-      Effect.gen(function* () {
-        const world = yield* janitorWorld();
-        yield* world.command(world.repo, ["remote", "set-head", "origin", "--delete"]);
-        expect(yield* world.sweep).toMatchObject({ outcome: "kept" });
-        expect(yield* world.fs.exists(world.worktree)).toBe(true);
       }),
     ),
   );
@@ -515,6 +479,28 @@ describe("Archive patch and Delete", () => {
       arrange: (world) => processIn(world.worktree),
     },
     {
+      name: "a terminal is open in it",
+      reason: /A terminal is open in it\./,
+      arrange: (world) =>
+        Effect.sync(() =>
+          world.setTerminals([
+            {
+              threadId: "thread-9",
+              terminalId: "term-1",
+              cwd: `${world.worktree}/dist`,
+              worktreePath: null,
+              status: "running",
+              pid: null,
+              exitCode: null,
+              exitSignal: null,
+              hasRunningSubprocess: false,
+              label: "zsh",
+              updatedAt: "2026-06-01T12:00:00.000Z",
+            },
+          ]),
+        ),
+    },
+    {
       name: "a provider session is open in it",
       reason: /A provider session is still open in it\./,
       arrange: (world) => Effect.sync(() => world.setLiveSessionCwd(world.worktree)),
@@ -579,6 +565,7 @@ describe("Archive patch and Delete", () => {
         expect((yield* world.command(world.repo, ["branch", "--list", "feature"])).trim()).toMatch(
           /feature/,
         );
+        expect(yield* world.fs.exists(aside(world))).toBe(false);
         expect(world.forcedRemovals()).toEqual([]);
       }),
     ),
@@ -605,9 +592,10 @@ describe("Archive patch and Delete", () => {
       Effect.gen(function* () {
         const world = yield* janitorWorld();
         yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "first\n");
+        // Written by something already inside the folder, which moved with it.
         world.setBeforeCommand((args) =>
           args.includes("mailsplit")
-            ? world.fs.writeFileString(`${world.worktree}/late.txt`, "late\n").pipe(Effect.orDie)
+            ? world.fs.writeFileString(`${aside(world)}/late.txt`, "late\n").pipe(Effect.orDie)
             : Effect.void,
         );
         const error = yield* act(world, "archive").pipe(Effect.flip);
@@ -633,7 +621,7 @@ describe("Archive patch and Delete", () => {
               ? Effect.suspend(() => {
                   edited = true;
                   return world.fs
-                    .writeFileString(`${world.worktree}/${file}`, "late edit\n")
+                    .writeFileString(`${aside(world)}/${file}`, "late edit\n")
                     .pipe(Effect.orDie);
                 })
               : Effect.void,
@@ -666,18 +654,18 @@ describe("Archive patch and Delete", () => {
     ),
   );
 
-  it.live("removes a clean worktree whose commits a remote holds, with no patch to save", () =>
+  it.live("does not ask about, or act on, a clean worktree whose commits a remote holds", () =>
     run(
       Effect.gen(function* () {
         const world = yield* janitorWorld();
         yield* world.commit("change.txt", "pushed\n");
         yield* world.command(world.worktree, ["push", "origin", "feature"]);
-        expect(yield* act(world, "delete")).toEqual({ archivePath: null, deletedBranch: null });
-        expect(yield* world.fs.exists(world.worktree)).toBe(false);
-        expect((yield* world.command(world.repo, ["branch", "--list", "feature"])).trim()).toBe(
-          "feature",
-        );
-        expect(world.forcedRemovals()).toEqual([]);
+        expect(yield* world.janitor.needs).toEqual([]);
+        const error = yield* world.janitor
+          .resolve({ path: world.worktree, fingerprint: "x", action: "delete" })
+          .pipe(Effect.flip);
+        expect(error.message).toBe("This worktree no longer waits for a decision.");
+        expect(yield* world.fs.exists(world.worktree)).toBe(true);
       }),
     ),
   );
@@ -689,15 +677,251 @@ describe("Archive patch and Delete", () => {
         yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "saved\n");
         world.setBeforeCommand((args) =>
           args.includes("reset")
-            ? world.fs.writeFileString(`${world.worktree}/late.txt`, "late\n").pipe(Effect.orDie)
+            ? world.fs.writeFileString(`${aside(world)}/late.txt`, "late\n").pipe(Effect.orDie)
             : Effect.void,
         );
         const error = yield* act(world, "archive").pipe(Effect.flip);
         expect((error as Error).message).toMatch(
           /The worktree could not be removed.*The patch is saved at /,
         );
+        expect(yield* world.fs.exists(aside(world))).toBe(false);
         expect(yield* world.fs.readFileString(`${world.worktree}/late.txt`)).toBe("late\n");
         expect(world.forcedRemovals()).toEqual([]);
+      }),
+    ),
+  );
+});
+
+describe("a worktree set aside while it is removed", () => {
+  it.live("keeps what is written to its path after the last snapshot, before the discard", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* world.fs.writeFileString(`${world.worktree}/tracked.txt`, "saved edit\n");
+        // As a program would that opens the file by name right before `reset --hard`.
+        world.setBeforeCommand((args) =>
+          args.includes("reset")
+            ? world.fs
+                .makeDirectory(world.worktree, { recursive: true })
+                .pipe(
+                  Effect.andThen(
+                    world.fs.writeFileString(`${world.worktree}/tracked.txt`, "too late to save\n"),
+                  ),
+                  Effect.orDie,
+                )
+            : Effect.void,
+        );
+        const { archivePath } = yield* act(world, "archive");
+        expect(yield* world.fs.readFileString(`${world.worktree}/tracked.txt`)).toBe(
+          "too late to save\n",
+        );
+        expect(yield* world.fs.readFileString(archivePath!)).toContain("+saved edit");
+      }),
+    ),
+  );
+
+  it.live("says where the worktree is when its path was taken and the removal failed", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "work\n");
+        world.setBeforeCommand((args) =>
+          args.includes("mailsplit")
+            ? world.fs
+                .makeDirectory(world.worktree)
+                .pipe(
+                  Effect.andThen(world.fs.writeFileString(`${world.worktree}/other.txt`, "new\n")),
+                  Effect.andThen(world.fs.writeFileString(`${aside(world)}/late.txt`, "late\n")),
+                  Effect.orDie,
+                )
+            : Effect.void,
+        );
+        const error = yield* act(world, "archive").pipe(Effect.flip);
+        expect((error as Error).message).toContain(`The worktree is now at ${aside(world)}.`);
+        expect(yield* world.fs.readFileString(`${aside(world)}/notes.txt`)).toBe("work\n");
+        expect(yield* world.fs.readFileString(`${world.worktree}/other.txt`)).toBe("new\n");
+        // A later start must not move it over what is there now.
+        yield* world.janitor.recover;
+        expect(yield* world.fs.readFileString(`${world.worktree}/other.txt`)).toBe("new\n");
+        expect(yield* world.fs.exists(`${aside(world)}/notes.txt`)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("is moved back at the next start, with Git still knowing it", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "work\n");
+        // What a server leaves that stops right after setting the worktree aside.
+        yield* world.command(world.repo, ["worktree", "move", world.worktree, aside(world)]);
+        yield* world.janitor.recover;
+        expect(yield* world.fs.exists(aside(world))).toBe(false);
+        expect(yield* world.fs.readFileString(`${world.worktree}/notes.txt`)).toBe("work\n");
+        expect(yield* world.command(world.repo, ["worktree", "list", "--porcelain"])).toContain(
+          `worktree ${world.worktree}\n`,
+        );
+        yield* world.command(world.repo, ["worktree", "prune"]);
+        expect(yield* world.command(world.worktree, ["status", "--porcelain"])).toBe(
+          "?? notes.txt\n",
+        );
+      }),
+    ),
+  );
+
+  it.live.each(["feature", "repository/feature", "repository/replay/feature"])(
+    "moves back a folder an earlier process check left, at %s",
+    (name) =>
+      run(
+        Effect.gen(function* () {
+          const world = yield* janitorWorld();
+          const original = `${yield* world.fs.realPath(world.config.worktreesDir)}/probe/${name}`;
+          const left = `${original}.t3-process-probe`;
+          yield* world.fs.makeDirectory(left, { recursive: true });
+          yield* world.fs.writeFileString(`${left}/kept.txt`, "kept\n");
+          // The deepest one is past the folder search: only its thread names it.
+          world.setThreads([threadShell({ worktreePath: original })]);
+          yield* world.janitor.recover;
+          expect(yield* world.fs.readFileString(`${original}/kept.txt`)).toBe("kept\n");
+          expect(yield* world.fs.exists(left)).toBe(false);
+        }),
+      ),
+  );
+
+  it.live("never moves a folder outside the managed folders, or one inside a worktree", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        const elsewhere = yield* world.temporary("janitor-elsewhere-");
+        const outside = `${elsewhere}/feature.t3-process-probe`;
+        const inside = `${world.worktree}/fixtures.t3-process-probe`;
+        yield* world.fs.makeDirectory(outside);
+        yield* world.fs.makeDirectory(inside);
+        world.setThreads([threadShell({ worktreePath: `${elsewhere}/feature` })]);
+        yield* world.janitor.recover;
+        expect(yield* world.fs.exists(outside)).toBe(true);
+        expect(yield* world.fs.exists(inside)).toBe(true);
+      }),
+    ),
+  );
+});
+
+describe("files created while cleanup runs", () => {
+  const editedTrackedFilesOnly = (world: World) =>
+    world.setSettings({
+      ...world.settings(),
+      storageCleanup: { ...world.settings().storageCleanup, worktreeKeepWhen: "tracked-changes" },
+    });
+
+  /** Writes a file once, right before the first Git command `at` accepts. */
+  const createBefore = (world: World, at: (args: ReadonlyArray<string>) => boolean) => {
+    let created = false;
+    world.setBeforeCommand((args) =>
+      created || !at(args)
+        ? Effect.void
+        : Effect.suspend(() => {
+            created = true;
+            return world.fs
+              .writeFileString(`${world.worktree}/notes.txt`, "irreplaceable\n")
+              .pipe(Effect.orDie);
+          }),
+    );
+  };
+
+  const moments: ReadonlyArray<[string, (args: ReadonlyArray<string>) => boolean]> = [
+    // The first command after the measuring walk's last re-check.
+    ["after the worktree was measured", (args) => args.join(" ") === "rev-parse --git-common-dir"],
+    ["as git clean starts", (args) => args[0] === "clean"],
+  ];
+
+  it.live.each(moments)("keeps a file created %s", ([_name, at]) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        editedTrackedFilesOnly(world);
+        createBefore(world, at);
+        expect((yield* world.sweep)?.outcome).not.toBe("removed");
+        expect(yield* world.fs.readFileString(`${world.worktree}/notes.txt`)).toBe(
+          "irreplaceable\n",
+        );
+      }),
+    ),
+  );
+
+  it.live.each([
+    // The first command after a task folder checkout was measured.
+    [
+      "after it was measured",
+      (args: ReadonlyArray<string>) => args.join(" ") === "rev-parse --absolute-git-dir",
+    ],
+    ["as git clean starts", (args: ReadonlyArray<string>) => args[0] === "clean"],
+  ] as const)("keeps a file created in a task folder checkout %s", ([_name, at]) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        editedTrackedFilesOnly(world);
+        world.setTaskFolderRoot(world.worktree);
+        let inspecting = false;
+        createBefore(world, (args) => {
+          // `submoduleRemoval` asks for the admin directory after the walk; an earlier ask
+          // comes before the checkout's first status.
+          if (args[0] === "status") inspecting = true;
+          return inspecting && at(args);
+        });
+        yield* world.sweep;
+        expect(yield* world.fs.readFileString(`${world.worktree}/notes.txt`)).toBe(
+          "irreplaceable\n",
+        );
+      }),
+    ),
+  );
+
+  /** An idle No project thread's scratch folder, past the retention. */
+  const scratchWorld = Effect.fnUntraced(function* (file: string) {
+    const world = yield* janitorWorld();
+    editedTrackedFilesOnly(world);
+    const folder = `${yield* world.fs.realPath(world.config.baseDir)}/scratch/quiet-otter`;
+    yield* world.fs.makeDirectory(`${folder}/node_modules`, { recursive: true });
+    if (file !== "") yield* world.fs.writeFileString(`${folder}/${file}`, "irreplaceable\n");
+    world.setThreads([threadShell({ worktreePath: folder, branch: null })]);
+    const sweep = world.cleanup.runNow.pipe(
+      Effect.map((report) => report.entries.find((entry) => entry.path === folder)),
+    );
+    return { ...world, folder, sweep };
+  });
+
+  it.live.each(["notes.md", ".env"])(
+    "keeps a scratch folder holding %s under Edited tracked files",
+    (file) =>
+      run(
+        Effect.gen(function* () {
+          const world = yield* scratchWorld(file);
+          expect(yield* world.sweep).toMatchObject({
+            outcome: "kept",
+            reason: `Has local files (${file})`,
+          });
+          expect(yield* world.fs.readFileString(`${world.folder}/${file}`)).toBe("irreplaceable\n");
+        }),
+      ),
+  );
+
+  it.live("keeps a scratch folder with a running process inside", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* scratchWorld("");
+        yield* processIn(`${world.folder}/node_modules`);
+        expect((yield* world.sweep)?.reason).toMatch(/^A running process is inside it/);
+        expect(yield* world.fs.exists(world.folder)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("removes a scratch folder that holds only installed packages", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* scratchWorld("");
+        expect(yield* world.sweep).toMatchObject({ outcome: "removed" });
+        expect(yield* world.fs.exists(world.folder)).toBe(false);
       }),
     ),
   );

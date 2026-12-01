@@ -116,48 +116,20 @@ describe("processes inside a folder on macOS", () => {
 });
 
 describe("processes inside a folder on Windows", () => {
-  const failing = (code: string) => async () => {
-    throw Object.assign(new Error(code), { code });
-  };
-
-  it.each(["EBUSY", "EPERM", "EACCES"])(
-    "treats a rename refused with %s as in use",
-    async (code) => {
-      await using area = await temporary();
-      expect(await processInside(area.folder, "win32", { rename: failing(code) })).toEqual({
-        kind: "inside",
-        detail: "a program holds the folder open",
-      });
-    },
-  );
-
-  it("answers unknown for any other rename failure", async () => {
-    await using area = await temporary();
-    expect((await processInside(area.folder, "win32", { rename: failing("EIO") })).kind).toBe(
-      "unknown",
-    );
-  });
-
-  it("puts the folder back after a rename that succeeds", async () => {
+  it("answers none without moving or touching the folder", async () => {
     await using area = await temporary();
     await NodeFSP.writeFile(NodePath.join(area.folder, "kept.txt"), "kept");
-    expect(await processInside(area.folder, "win32")).toEqual({ kind: "none" });
-    expect(await NodeFSP.readdir(area.root)).toEqual(["worktree"]);
-    expect(await NodeFSP.readdir(area.folder)).toEqual(["kept.txt"]);
-  });
-
-  it("retries a rename back that something briefly blocks", async () => {
-    await using area = await temporary();
-    let calls = 0;
-    expect(
-      await processInside(area.folder, "win32", {
-        rename: async (from, to) => {
-          if (++calls === 2) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
-          await NodeFSP.rename(from, to);
-        },
-      }),
-    ).toEqual({ kind: "none" });
-    expect(await NodeFSP.readdir(area.root)).toEqual(["worktree"]);
+    const before = await NodeFSP.stat(area.folder, { bigint: true });
+    // Nothing can be renamed inside a read-only parent, so any attempt would change the answer.
+    await NodeFSP.chmod(area.root, 0o500);
+    try {
+      expect(await processInside(area.folder, "win32")).toEqual({ kind: "none" });
+      expect(await NodeFSP.readdir(area.root)).toEqual(["worktree"]);
+      expect(await NodeFSP.readdir(area.folder)).toEqual(["kept.txt"]);
+      expect((await NodeFSP.stat(area.folder, { bigint: true })).ctimeNs).toBe(before.ctimeNs);
+    } finally {
+      await NodeFSP.chmod(area.root, 0o700);
+    }
   });
 });
 

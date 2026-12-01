@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ServerSettings,
   type TerminalMetadataStreamEvent,
+  type TerminalSummary,
 } from "@t3tools/contracts";
 import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Context from "effect/Context";
@@ -161,6 +162,8 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
   let threads = [threadShell({ worktreePath: worktree })];
   let deleted: OrchestrationV2ThreadShell[] = [];
   let liveSessionCwd: string | null = null;
+  let terminals: TerminalSummary[] = [];
+  let taskFolderRoot: string | null = null;
   let pullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
   const gitCommands: string[][] = [];
   let beforeCommand: (args: ReadonlyArray<string>) => Effect.Effect<void, never> = () =>
@@ -254,14 +257,23 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
           Effect.sync(() => pullRequests[input.branch] ?? null),
       } as unknown as GitManager.GitManager["Service"]),
       Effect.provideService(TerminalManager.TerminalManager, {
-        subscribeMetadata: (_listener: (event: TerminalMetadataStreamEvent) => unknown) =>
-          Effect.succeed(() => {}),
+        subscribeMetadata: (
+          listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
+        ) => listener({ type: "snapshot", terminals }).pipe(Effect.as(() => {})),
       } as unknown as TerminalManager.TerminalManager["Service"]),
       // Never activated: only the sweeps a test asks for run.
       Effect.provideService(ServerActivation, Deferred.await(activated)),
+      // One checkout, the worktree. Only its inspection runs: that is cleanup's own code.
       Effect.provideService(TaskFolders.TaskFolders, {
-        find: () => Effect.succeed(null),
-        remove: () => Effect.succeed({ removed: [], kept: [] }),
+        find: () => Effect.sync(() => (taskFolderRoot === null ? null : { root: taskFolderRoot })),
+        remove: (input: Parameters<TaskFolders.TaskFolders["Service"]["remove"]>[0]) =>
+          input.inspect!({ worktreePath: worktree, repositoryPath: repo } as never).pipe(
+            Effect.map(({ keep }) =>
+              keep === null
+                ? { removed: [worktree], kept: [] }
+                : { removed: [], kept: [{ path: worktree, reason: keep }] },
+            ),
+          ),
       } as unknown as TaskFolders.TaskFolders["Service"]),
     );
 
@@ -304,6 +316,12 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
     },
     setPullRequests: (next: typeof pullRequests) => {
       pullRequests = next;
+    },
+    setTerminals: (next: typeof terminals) => {
+      terminals = next;
+    },
+    setTaskFolderRoot: (root: string) => {
+      taskFolderRoot = root;
     },
     setLiveSessionCwd: (cwd: string | null) => {
       liveSessionCwd = cwd;

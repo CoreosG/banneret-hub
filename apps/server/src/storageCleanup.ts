@@ -959,7 +959,7 @@ const make = Effect.gen(function* () {
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
     const hidden = yield* hiddenTrackedChange(cwd);
     if (hidden !== null) return hidden;
-    const unsafe = yield* (yield* AutomaticRemovalGuard)(git, cwd);
+    const unsafe = yield* (yield* AutomaticRemovalGuard).worktree(git, cwd);
     if (unsafe !== null) return unsafe;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
     const ignored = yield* git.execute({
@@ -1305,8 +1305,12 @@ const make = Effect.gen(function* () {
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
-        if (rules.worktreeKeepWhen === "tracked-changes" && !submodules.force)
-          yield* cleanupGit(checkoutPath, ["clean", "-ffdx"], "git clean");
+        if (rules.worktreeKeepWhen === "tracked-changes" && !submodules.force) {
+          const guard = yield* AutomaticRemovalGuard;
+          const unsaved = yield* guard.worktree(git, checkoutPath);
+          if (unsaved !== null) return { keep: unsaved, force: false, bytes };
+          yield* cleanupGit(checkoutPath, ["clean", guard.cleanFlags], "git clean");
+        }
         return {
           keep:
             submodules.reason ??
@@ -1644,6 +1648,8 @@ const make = Effect.gen(function* () {
                 (yield* blockedSinceCheck());
               if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
+              const unsaved = yield* (yield* AutomaticRemovalGuard).folder(worktreePath);
+              if (unsaved !== null) return keep(unsaved);
               yield* fs.remove(worktreePath, { recursive: true });
               entries.push({
                 ...entry,
@@ -1920,8 +1926,12 @@ const make = Effect.gen(function* () {
             }
             const repository = yield* worktreeRepository(worktreePath);
             // Forced removal already discards local files; do not widen its final-check window.
-            if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
-              yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
+            if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force) {
+              const guard = yield* AutomaticRemovalGuard;
+              const unsaved = yield* guard.worktree(git, worktreePath);
+              if (unsaved !== null) return keep(unsaved);
+              yield* cleanupGit(worktreePath, ["clean", guard.cleanFlags], "git clean");
+            }
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",

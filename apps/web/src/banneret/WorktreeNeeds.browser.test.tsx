@@ -1,5 +1,10 @@
 import appCss from "../index.css?inline";
-import { EnvironmentId, ThreadId, type KeptWorktree } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type KeptWorktree,
+  type KeptWorktreeResult,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -74,6 +79,31 @@ it.each([
   await screen.getByRole("button", { name: button }).click();
   expect(resolve).toHaveBeenCalledExactlyOnceWith(action);
   await expect.element(screen.getByRole("status")).toHaveTextContent(said);
+});
+
+it("says before Archive patch that ignored files are not saved", async () => {
+  await using screen = await render(
+    <WorktreeNeedCard item={ITEM} machine={null} resolve={vi.fn()} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Archive patch" })).toBeVisible();
+  await expect.element(screen.getByText(/Ignored files are not saved/)).toBeVisible();
+});
+
+it("turns the delete confirmation off while the delete runs", async () => {
+  const running = Promise.withResolvers<KeptWorktreeResult>();
+  const resolve = vi.fn(() => running.promise);
+  await using screen = await render(
+    <WorktreeNeedCard item={ITEM} machine={null} resolve={resolve} />,
+  );
+  await screen.getByRole("button", { name: "Delete", exact: true }).click();
+  const confirm = screen.getByRole("button", { name: "Delete worktree" });
+  await confirm.click();
+  await expect.element(confirm).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  (confirm.element() as HTMLButtonElement).click();
+  expect(resolve).toHaveBeenCalledExactlyOnceWith("delete");
+  running.resolve({ archivePath: null, deletedBranch: null });
+  await expect.element(screen.getByRole("status")).toBeVisible();
 });
 
 it("says there was nothing to save when a remote holds every commit", async () => {

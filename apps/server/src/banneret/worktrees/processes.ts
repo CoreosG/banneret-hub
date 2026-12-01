@@ -1,10 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - reads the OS process table, which has no Effect service.
 // Banneret Hub: is a running process inside this folder? "Inside" means its working directory, its
 // executable or an open file. Every doubt answers "unknown", and callers keep the worktree.
+// The check only reads. On Windows it answers "none": see `processInside`.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 
 export type ProcessCheck =
@@ -18,8 +18,6 @@ export interface ProcessProbe {
   readonly procRoot: string;
   /** macOS: `lsof` field output for this user's processes. */
   readonly lsof: () => Promise<string>;
-  /** Windows: the folder rename that a program inside the folder makes fail. */
-  readonly rename: (from: string, to: string) => Promise<void>;
 }
 
 const none: ProcessCheck = { kind: "none" };
@@ -45,7 +43,6 @@ const systemProbe = (platform: string): ProcessProbe => ({
   selfPid: process.pid,
   procRoot: "/proc",
   lsof: runLsof,
-  rename: (from, to) => NodeFSP.rename(from, to),
 });
 
 const contains = (folder: string, target: string, foldCase: boolean) => {
@@ -98,42 +95,21 @@ async function checkLsof(folder: string, probe: ProcessProbe): Promise<ProcessCh
 }
 
 /**
- * Windows shows no other process's working directory, but refuses to rename a folder that holds
- * one or any open file. Rename it aside and straight back.
+ * Windows gets no process check. No supported API lists another process's working directory, and
+ * Restart Manager takes files, not folders. Moving the folder to see whether Windows refuses would
+ * put the worktree itself at risk. Callers' thread, session and terminal checks apply instead.
  */
-async function checkRename(folder: string, probe: ProcessProbe): Promise<ProcessCheck> {
-  const aside = `${folder}.t3-process-probe`;
-  if (await NodeFSP.lstat(aside).catch(() => null)) return unknown(`${aside} already exists`);
-  try {
-    await probe.rename(folder, aside);
-  } catch (error) {
-    const code = (error as { code?: string }).code;
-    return code === "EBUSY" || code === "EPERM" || code === "EACCES"
-      ? { kind: "inside", detail: "a program holds the folder open" }
-      : unknown(`the folder could not be probed (${code ?? "unknown error"})`);
-  }
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await probe.rename(aside, folder);
-      return none;
-    } catch {
-      if (attempt === 20) return unknown(`rename ${aside} back to ${folder} by hand`);
-      await NodeTimersPromises.setTimeout(250);
-    }
-  }
-}
-
 export async function processInside(
   folder: string,
   platform: string,
   overrides: Partial<ProcessProbe> = {},
 ): Promise<ProcessCheck> {
   const probe = { ...systemProbe(platform), ...overrides };
+  if (probe.platform === "win32") return none;
   try {
     const real = await NodeFSP.realpath(folder);
     if (probe.platform === "linux") return await checkProc(real, probe);
     if (probe.platform === "darwin") return await checkLsof(real, probe);
-    if (probe.platform === "win32") return await checkRename(real, probe);
     return unknown(`processes cannot be listed on ${probe.platform}`);
   } catch (error) {
     return unknown(error instanceof Error ? error.message.split("\n")[0]! : "the check failed");

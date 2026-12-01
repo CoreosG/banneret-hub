@@ -5,7 +5,7 @@
 // storage cleanup; `guard.ts` is what keeps it away from unsaved work.
 //
 // One Needs you item per worktree. It is worked out on each read; only Keep is saved.
-// "Unsaved work" is what `guard.ts` keeps: uncommitted, untracked, unpushed or unmerged.
+// "Unsaved work" is uncommitted, untracked or unpushed work, as `guard.ts` reads it.
 //
 // | state     | when                                              | saved          |
 // | not asked | in use, not idle long enough, or nothing unsaved  | nothing        |
@@ -14,16 +14,22 @@
 // Any change to the worktree changes the fingerprint: quiet goes back to asking.
 //
 // Archive patch and Delete run one at a time under the workspace lease, in this order. A step
-// that fails stops the rest; after a restart the item is worked out again from the disk.
+// that fails stops the rest and moves the worktree back to its path.
 //
-// | step           | before it runs                              | if it stops here               |
-// | check          | same fingerprint, idle, no process inside   | nothing changed                |
-// | save patch     | everything fits in a patch                  | worktree untouched             |
+// | step           | before it runs                                   | if it stops here               |
+// | check          | same fingerprint, idle, no terminal, session or  | nothing changed                |
+// |                | process, and everything fits in a patch          |                                |
+// | set aside      | nothing is at `<path>.banneret-removing`         | nothing changed                |
+// | check the copy | the moved folder passes the same check           | moved back                     |
+// | save patch     | the patch replays to the same files              | moved back untouched           |
 //   (no patch when a remote holds every commit and the tree is clean)
-// | check again    | patch replays to the same files             | worktree untouched, patch kept |
-// | clean          | every file still reads as the patch has it  | patch holds what was cleaned   |
-// | remove         | `git worktree remove` without --force       | clean worktree stays           |
-// | delete branch  | Delete only; never pushed, still at saved   | branch stays                   |
+// | check again    | the moved folder passes the same check           | moved back, patch kept         |
+// | clean          | every file still reads as the patch has it       | moved back; patch holds it     |
+// | remove         | `git worktree remove` without --force            | moved back, patch kept         |
+// | delete branch  | Delete only; never pushed, still at saved        | branch stays                   |
+//
+// A server that stops while the worktree is aside moves it back at its next start. When
+// something else is at the path by then, both stay and the log names them (`setAside.ts`).
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -38,6 +44,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ServerSettings,
   type StorageCleanupReport,
+  type TerminalSummary,
   type WorktreeDiskUsage,
   type ThreadId,
   type ProjectId,
@@ -66,6 +73,7 @@ import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionM
 import { forkParked } from "../../serverActivation.ts";
 import * as Settings from "../../serverSettings.ts";
 import * as StorageCleanup from "../../storageCleanup.ts";
+import * as TerminalManager from "../../terminal/Manager.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "../../vcs/worktreeRemoval.ts";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
@@ -73,6 +81,7 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "../../worktreesDi
 import { savePatch, stillHolds, unarchivableReason } from "./archive.ts";
 import { createDiskReader } from "./disk.ts";
 import { runningProcessReason, unsavedWorkReason } from "./guard.ts";
+import { occupied, putBack, recoverSetAside, SET_ASIDE_SUFFIX } from "./setAside.ts";
 import { makeJanitorState } from "./state.ts";
 
 const DAY_MS = 86_400_000;
@@ -105,6 +114,8 @@ interface Candidate {
 }
 
 interface JanitorShape {
+  /** Moves back any worktree an interrupted action or process check left aside. */
+  readonly recover: Effect.Effect<void>;
   readonly seedRules: Effect.Effect<void>;
   readonly needs: Effect.Effect<ReadonlyArray<KeptWorktree>, BanneretWorktreeError>;
   readonly resolve: (input: {
@@ -123,6 +134,7 @@ export class WorktreeJanitor extends Context.Reference<JanitorShape>(
   "t3/banneret/worktrees/Janitor/WorktreeJanitor",
   {
     defaultValue: () => ({
+      recover: Effect.void,
       seedRules: Effect.void,
       needs: notRunning,
       resolve: () => notRunning,
@@ -153,6 +165,7 @@ export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
+  const terminals = yield* TerminalManager.TerminalManager;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -166,8 +179,18 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  const realPath = (target: string) =>
-    fs.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
+  // A missing path resolves through the nearest folder that exists, so a worktree moved aside
+  // still compares equal to itself under a linked parent.
+  const realPath = (target: string): Effect.Effect<string> =>
+    fs.realPath(target).pipe(
+      Effect.catch(() => {
+        const resolved = path.resolve(target);
+        const parent = path.dirname(resolved);
+        return parent === resolved
+          ? Effect.succeed(resolved)
+          : realPath(parent).pipe(Effect.map((real) => path.join(real, path.basename(resolved))));
+      }),
+    );
   const within = (root: string, target: string) => {
     const relative = path.relative(root, target);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -187,6 +210,14 @@ export const make = Effect.gen(function* () {
     return [...snapshot.threads, ...snapshot.archivedThreads].filter(
       (thread) => thread.worktreePath !== null && thread.deletedAt === null,
     );
+  });
+
+  const deletedThreads = Effect.fnUntraced(function* () {
+    const rows = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NOT NULL AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    return yield* Effect.forEach(rows, (row) => decodeThread(row.payload_json));
   });
 
   /** Worktrees whose threads have all been quiet for longer than the idle rule. */
@@ -220,12 +251,7 @@ export const make = Effect.gen(function* () {
       });
     }
     // A deleted thread's worktree with unsaved work has nobody else to ask about it.
-    const rows = yield* sql<{ payload_json: string }>`
-      SELECT payload_json FROM orchestration_v2_projection_threads
-      WHERE deleted_at IS NOT NULL AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
-    `.pipe(NodeSqliteClient.readOnly);
-    for (const row of rows) {
-      const thread = yield* decodeThread(row.payload_json);
+    for (const thread of yield* deletedThreads()) {
       if (thread.worktreePath === null || thread.deletedAt === null) continue;
       const key = yield* realPath(thread.worktreePath);
       if (groups.has(key) || found.has(key)) continue;
@@ -335,8 +361,34 @@ export const make = Effect.gen(function* () {
     return items.toSorted((a, b) => b.idleDays - a.idleDays);
   }).pipe(Effect.catch(asFailure("Worktrees could not be checked")));
 
-  /** Why the worktree cannot be removed right now, whatever it holds. */
-  const inUseReason = Effect.fnUntraced(function* (worktreePath: string, settings: ServerSettings) {
+  /** The terminals open now: the first thing a new metadata listener is told. */
+  const openTerminals = Effect.suspend(() => {
+    let open: ReadonlyArray<TerminalSummary> = [];
+    return terminals
+      .subscribeMetadata((event) =>
+        Effect.sync(() => {
+          if (event.type === "snapshot") open = event.terminals;
+        }),
+      )
+      .pipe(
+        Effect.map((unsubscribe) => {
+          unsubscribe();
+          return open.filter(
+            (terminal) => terminal.status === "starting" || terminal.status === "running",
+          );
+        }),
+      );
+  });
+
+  /**
+   * Why the worktree cannot be removed right now, whatever it holds. Threads, terminals and
+   * sessions name its own path; processes are looked for in `folder`, where its files are now.
+   */
+  const inUseReason = Effect.fnUntraced(function* (
+    worktreePath: string,
+    folder: string,
+    settings: ServerSettings,
+  ) {
     const real = yield* realPath(worktreePath);
     const now = yield* Clock.currentTimeMillis;
     const bound: OrchestrationV2ThreadShell[] = [];
@@ -354,6 +406,10 @@ export const make = Effect.gen(function* () {
     for (const project of yield* projectStore.listShells())
       if (within(real, yield* realPath(project.workspaceRoot)))
         return "It contains a project checkout.";
+    for (const terminal of yield* openTerminals)
+      for (const used of [terminal.worktreePath, terminal.cwd])
+        if (used !== null && within(real, yield* realPath(used)))
+          return "A terminal is open in it.";
     const sessions = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM orchestration_v2_projection_provider_sessions
       WHERE status != 'stopped'
@@ -366,7 +422,7 @@ export const make = Effect.gen(function* () {
       )
         return "A provider session is still open in it.";
     }
-    const running = yield* runningProcessReason(worktreePath);
+    const running = yield* runningProcessReason(folder);
     return running === null ? null : `It cannot be removed: ${running}.`;
   });
 
@@ -401,70 +457,114 @@ export const make = Effect.gen(function* () {
     settings: ServerSettings,
     projectRoot: string | undefined,
   ) {
-    const cwd = item.path;
-    const changed = Effect.gen(function* () {
-      if ((yield* fingerprintOf(cwd)) !== item.fingerprint)
+    const original = item.path;
+    const aside = `${original}${SET_ASIDE_SUFFIX}`;
+    const changed = Effect.fn("BanneretWorktrees.changed")(function* (folder: string) {
+      if ((yield* fingerprintOf(folder)) !== item.fingerprint)
         return "The worktree changed. Look at it again before deciding.";
-      return yield* inUseReason(cwd, settings);
+      return yield* inUseReason(original, folder, settings);
     });
-    const before = yield* changed;
+    const before = yield* changed(original);
     if (before !== null) return yield* refuse(before);
-    const unarchivable = yield* unarchivableReason(git, cwd);
+    const unarchivable = yield* unarchivableReason(git, original);
     if (unarchivable !== null) return yield* refuse(`Nothing was removed. ${unarchivable}`);
-    const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[-:.]/g, "");
-    const name = (item.branch ?? path.basename(cwd)).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
-    const saved = yield* savePatch(git, {
-      cwd,
-      directory: path.join(config.baseDir, "archive", "worktrees"),
-      name: `${name}-${stamp}`,
-    });
-    const savedAt = saved.path === null ? "" : ` The patch is saved at ${saved.path}.`;
-    if (saved.path !== null)
-      yield* Effect.logInfo("banneret worktree patch saved", { path: cwd, patch: saved.path });
-    const kept = (why: string) => refuse(`${why}${savedAt}`);
-
-    const again = yield* changed;
-    if (again !== null) return yield* kept(`Nothing was removed. ${again}`);
-    const branch = yield* branchOf(cwd);
+    if (yield* occupied(aside))
+      return yield* refuse(`Nothing was removed. ${aside} already exists.`);
     const commonDir = path.resolve(
-      cwd,
-      (yield* run(cwd, ["rev-parse", "--git-common-dir"])).trim(),
+      original,
+      (yield* run(original, ["rev-parse", "--git-common-dir"])).trim(),
     );
     const repository = path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir;
 
-    // Make the tree clean by deleting only what the patch holds, so the removal needs no --force.
-    // A file that appeared meanwhile stays, and Git then refuses to remove the worktree.
-    yield* Effect.gen(function* () {
-      const untracked = (yield* run(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
-        .split("\0")
-        .filter(Boolean);
-      // Last before anything is discarded: every file still reads as the patch holds it.
-      if (!(yield* stillHolds(git, cwd, saved)))
-        return yield* refuse("A file changed while the patch was saved.");
-      yield* run(cwd, ["reset", "--hard", "--quiet", "HEAD"]);
-      yield* Effect.tryPromise({
-        try: () =>
-          Promise.all(
-            untracked.map((file) => NodeFSP.rm(NodePath.join(cwd, file), { force: true })),
-          ),
-        catch: (cause) =>
-          refuse(cause instanceof Error ? cause.message : "A saved file could not be deleted"),
+    /** Saves and removes the moved folder. Nothing here reaches the worktree's own path. */
+    const removeSetAside = Effect.gen(function* () {
+      const moved = yield* changed(aside);
+      if (moved !== null) return yield* refuse(`Nothing was removed. ${moved}`);
+      const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[-:.]/g, "");
+      const name = (item.branch ?? path.basename(original))
+        .replace(/[^A-Za-z0-9._-]+/g, "-")
+        .slice(0, 80);
+      const saved = yield* savePatch(git, {
+        cwd: aside,
+        directory: path.join(config.baseDir, "archive", "worktrees"),
+        name: `${name}-${stamp}`,
       });
-      yield* withFiles(
-        removeLinkedWorktree({
-          operation: "BanneretWorktrees.remove",
-          cwd: repository,
-          worktreePath: cwd,
-          force: false,
-          execute: git.execute,
-          run: (args) => run(repository, args),
-        }),
+      const savedAt = saved.path === null ? "" : ` The patch is saved at ${saved.path}.`;
+      if (saved.path !== null)
+        yield* Effect.logInfo("banneret worktree patch saved", {
+          path: original,
+          patch: saved.path,
+        });
+      const kept = (why: string) => refuse(`${why}${savedAt}`);
+
+      const again = yield* changed(aside);
+      if (again !== null) return yield* kept(`Nothing was removed. ${again}`);
+      const branch = yield* branchOf(aside);
+
+      // Make the tree clean by deleting only what the patch holds, so the removal needs no
+      // --force. A file that appeared meanwhile stays, and Git then refuses to remove the tree.
+      yield* Effect.gen(function* () {
+        const untracked = (yield* run(aside, ["ls-files", "--others", "--exclude-standard", "-z"]))
+          .split("\0")
+          .filter(Boolean);
+        // Last before anything is discarded: every file still reads as the patch holds it.
+        if (!(yield* stillHolds(git, aside, saved)))
+          return yield* refuse("A file changed while the patch was saved.");
+        yield* run(aside, ["reset", "--hard", "--quiet", "HEAD"]);
+        yield* Effect.tryPromise({
+          try: () =>
+            Promise.all(
+              untracked.map((file) => NodeFSP.rm(NodePath.join(aside, file), { force: true })),
+            ),
+          catch: (cause) =>
+            refuse(cause instanceof Error ? cause.message : "A saved file could not be deleted"),
+        });
+        yield* withFiles(
+          removeLinkedWorktree({
+            operation: "BanneretWorktrees.remove",
+            cwd: repository,
+            worktreePath: aside,
+            force: false,
+            execute: git.execute,
+            run: (args) => run(repository, args),
+          }),
+        );
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("banneret worktree removal failed", { path: original, cause }).pipe(
+            Effect.andThen(
+              Effect.fail(kept(`The worktree could not be removed: ${(cause as Error).message}.`)),
+            ),
+          ),
+        ),
       );
-    }).pipe(
+      return { saved, branch };
+    });
+
+    const moveBack = putBack(git, aside, original).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("banneret worktree is still set aside", {
+          path: original,
+          at: aside,
+          cause,
+        }),
+      ),
+    );
+    const { saved, branch } = yield* Effect.acquireUseRelease(
+      run(repository, ["worktree", "move", "--", original, aside]).pipe(
+        Effect.tapError(() => moveBack),
+        Effect.mapError((cause) =>
+          refuse(`Nothing was removed. The worktree could not be set aside: ${cause.message}`),
+        ),
+      ),
+      () => removeSetAside,
+      // After a removal there is nothing left to move.
+      () => moveBack,
+    ).pipe(
       Effect.catch((cause) =>
-        Effect.logWarning("banneret worktree removal failed", { path: cwd, cause }).pipe(
-          Effect.andThen(
-            Effect.fail(kept(`The worktree could not be removed: ${(cause as Error).message}.`)),
+        occupied(aside).pipe(
+          Effect.flatMap((left) =>
+            Effect.fail(left ? refuse(`${cause.message} The worktree is now at ${aside}.`) : cause),
           ),
         ),
       ),
@@ -482,7 +582,7 @@ export const make = Effect.gen(function* () {
           )
         : null;
     yield* Effect.logInfo("banneret worktree removed", {
-      path: cwd,
+      path: original,
       action,
       branch,
       deletedBranch,
@@ -561,6 +661,24 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const recover = Effect.gen(function* () {
+    const roots = yield* managedRoots(yield* settingsService.getSettings);
+    const recorded: string[] = [];
+    for (const thread of [...(yield* boundThreads()), ...(yield* deletedThreads())]) {
+      if (thread.worktreePath === null) continue;
+      // As in cleanup: nothing outside the managed folders is ever touched.
+      const real = yield* realPath(thread.worktreePath);
+      if (roots.some((root) => root !== real && within(root, real))) recorded.push(real);
+    }
+    yield* recoverSetAside(git, roots, recorded);
+  }).pipe(
+    actions.withPermit,
+    // Never in the way of a start; tried again at the next one.
+    Effect.catchCause((cause) =>
+      Effect.logWarning("banneret set-aside worktrees were not checked", { cause }),
+    ),
+  );
+
   const diskUsage = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const directories = yield* worktreeDirectories(settings);
@@ -578,6 +696,7 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.catch(asFailure("Disk use could not be read")));
 
   return {
+    recover,
     seedRules,
     needs,
     resolve: Effect.fn("BanneretWorktrees.resolve")(function* (input) {
@@ -594,6 +713,8 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const janitor = yield* make;
     const cleanup = yield* StorageCleanup.StorageCleanup;
+    // Before the server resumes any thread, so none finds its worktree missing.
+    yield* janitor.recover;
     yield* forkParked(janitor.seedRules);
     yield* forkParked(
       Stream.runForEach(cleanup.reports, (report) =>

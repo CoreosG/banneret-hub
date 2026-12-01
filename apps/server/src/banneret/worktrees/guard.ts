@@ -1,5 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - lists a scratch folder just before it is deleted.
 // Banneret Hub: what automatic cleanup never removes, whatever its settings say. Storage cleanup
-// asks right before it cleans or removes a worktree, and again under the workspace lease.
+// asks while it picks what to remove, again under the workspace lease, and right before
+// `git clean` or deleting a scratch folder.
+import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,34 +13,9 @@ import { processInside } from "./processes.ts";
 type Git = GitVcsDriver.GitVcsDriver["Service"];
 
 /**
- * Whether a remote's default branch already holds everything HEAD adds: the commits themselves,
- * or, after a squash or rebase merge, the same files (merging HEAD would change nothing).
- * Any doubt answers no: no known default branch, a conflict, or a Git error.
+ * Uncommitted, untracked or unpushed work. Ignored files (build output) do not count. Pushed work
+ * that is not merged does not count either: removal keeps the branch, and a remote holds it.
  */
-const isMerged = Effect.fn("BanneretWorktrees.isMerged")(function* (git: Git, cwd: string) {
-  const read = (args: string[]) =>
-    git.execute({
-      operation: "BanneretWorktrees.merged",
-      cwd,
-      args,
-      allowNonZeroExit: true,
-      maxOutputBytes: 64 * 1024,
-      appendTruncationMarker: true,
-    });
-  const defaults = yield* read(["for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD"]);
-  if (defaults.exitCode !== 0) return false;
-  for (const ref of defaults.stdout.split("\n").filter(Boolean)) {
-    if ((yield* read(["merge-base", "--is-ancestor", "HEAD", ref])).exitCode === 0) return true;
-    // Needs Git 2.38; an older Git fails here and the worktree stays.
-    const merged = yield* read(["merge-tree", "--write-tree", ref, "HEAD"]);
-    if (merged.exitCode !== 0) continue;
-    const tree = yield* read(["rev-parse", "--verify", `${ref}^{tree}`]);
-    if (tree.exitCode === 0 && merged.stdout.split("\n")[0] === tree.stdout.trim()) return true;
-  }
-  return false;
-});
-
-/** Uncommitted, untracked, unpushed or unmerged work. Ignored files (build output) do not count. */
 export const unsavedWorkReason = Effect.fn("BanneretWorktrees.unsavedWork")(function* (
   git: Git,
   cwd: string,
@@ -56,10 +34,7 @@ export const unsavedWorkReason = Effect.fn("BanneretWorktrees.unsavedWork")(func
     cwd,
     args: ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"],
   });
-  if (unpushed.stdout.trim() !== "") return "has commits that no remote-tracking ref holds";
-  return (yield* isMerged(git, cwd))
-    ? null
-    : "has commits that are not merged into the default branch";
+  return unpushed.stdout.trim() === "" ? null : "has commits that no remote-tracking ref holds";
 });
 
 export const runningProcessReason = Effect.fn("BanneretWorktrees.runningProcess")(function* (
@@ -74,19 +49,51 @@ export const runningProcessReason = Effect.fn("BanneretWorktrees.runningProcess"
       : `running processes could not be checked (${check.detail})`;
 });
 
-const automaticRemovalReason = Effect.fn("BanneretWorktrees.keepReason")(function* (
-  git: Git,
-  cwd: string,
-) {
-  // Git first: its own process runs inside the worktree and has exited by the process check.
-  return (yield* unsavedWorkReason(git, cwd)) ?? (yield* runningProcessReason(cwd));
+const worktreeReason = Effect.fn("BanneretWorktrees.keepReason")(function* (git: Git, cwd: string) {
+  // The files are read last, so the answer about them is as fresh as it can be.
+  return (yield* runningProcessReason(cwd)) ?? (yield* unsavedWorkReason(git, cwd));
 });
 
 /**
- * Why cleanup must keep a worktree. On unless replaced: only upstream's cleanup tests replace
- * it, because their repositories have no remote, so every commit in them is unpushed.
+ * A scratch folder has no Git, so every file in it is untracked and nothing can bring one back.
+ * Installed packages are the exception, as in upstream's own check.
  */
-export const AutomaticRemovalGuard = Context.Reference<typeof automaticRemovalReason>(
+const folderReason = Effect.fn("BanneretWorktrees.keepFolderReason")(function* (folder: string) {
+  const running = yield* runningProcessReason(folder);
+  if (running !== null) return running;
+  return yield* Effect.promise(() =>
+    NodeFSP.readdir(folder).then(
+      (names) => {
+        const file = names.find((name) => name !== "node_modules");
+        return file === undefined ? null : `has local files (${file})`;
+      },
+      () => "could not be checked for local files",
+    ),
+  );
+});
+
+interface Guard {
+  readonly worktree: typeof worktreeReason;
+  readonly folder: typeof folderReason;
+  /** `-X` deletes ignored files only, so a file created after the check outlives `git clean`. */
+  readonly cleanFlags: "-ffdX" | "-ffdx";
+}
+
+/**
+ * Why cleanup must keep a worktree or a scratch folder. On unless replaced: only upstream's
+ * cleanup tests replace it, because their repositories have no remote, so every commit in them
+ * is unpushed, and they expect cleanup to delete untracked files.
+ */
+export const AutomaticRemovalGuard = Context.Reference<Guard>(
   "t3/banneret/worktrees/guard/AutomaticRemovalGuard",
-  { defaultValue: () => automaticRemovalReason },
+  {
+    defaultValue: () => ({ worktree: worktreeReason, folder: folderReason, cleanFlags: "-ffdX" }),
+  },
 );
+
+/** Upstream's own behaviour, for upstream's cleanup tests only. */
+export const UPSTREAM_TEST_GUARD: Guard = {
+  worktree: () => Effect.succeed(null),
+  folder: () => Effect.succeed(null),
+  cleanFlags: "-ffdx",
+};
