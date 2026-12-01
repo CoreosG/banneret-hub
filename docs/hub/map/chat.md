@@ -180,14 +180,16 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 
 - **Read cursor.** Each person has one private position per conversation and per reply thread, with no timestamp.
   `POST /chat/read` moves it. Only that person's machines see it move. [relay chat/store.go:148] [relay chat/changes.go:13] [docs/banneret/enterprise.md:328]
-- **Unread and mention counts** are counted from the cursor, excluding the reader's own and deleted messages.
-  [relay chat/conversations.go:87-92]
+- **Unread and mention counts** are counted from the cursor, excluding the reader's own and deleted messages. The
+  unread count covers top-level messages only. The mention count covers top-level messages and reply threads: a
+  mention of the person in a reply counts, against that thread's own cursor, the same as a top-level one.
+  [relay-v1/README.md:1015-1022]
 - **Channel notification level** per member: `all`, `mentions` (default) or `nothing`, plus `muted`. The level and
   `muted` are separate: muting keeps the level, and a level change keeps `muted`. A DM has neither and always
   notifies. [relay chat/store.go:137] [relay chat/dms.go:86-104]
   [apps/web/src/banneret/chat/useChats.ts:41-80]
 - **Mute stops the live alert and nothing else.** A mention in a muted channel still raises its `mention` Needs item
-  and still counts on the badges. [relay chat/inbox.go:16-27, 176-181]
+  and still counts on the badges and in the **All chats** count, so nothing is missed. [relay chat/inbox.go:16-27, 176-181]
 - **Pins.** A person pins a channel they joined, or a DM of theirs, to keep it in the sidebar. A pin is that
   person's own preference, kept on the relay with the notification preference so it follows them across machines,
   and never on the device. It records an order (the order pinned) and no time. Leaving a channel, removal and a lost
@@ -443,8 +445,8 @@ the relay and the person's role allow it. Only the list scrolls.
 
 **Badges.** The **All chats** badge adds, over every chat the sidebar does not show, a channel's unread mentions and
 every unread message of a DM. Each tab shows its share, so the tab badges add up to it; a pinned archived chat counts
-on Archived. The counts are the relay's `me.mentions` and `me.unread`, which cover top-level messages: a mention
-inside a reply thread raises its Needs item but not the badge. **All chats** opens the first tab with a badge:
+on Archived. The counts are the relay's `me.mentions` and `me.unread`: a mention inside a reply thread is in
+`me.mentions`, while `me.unread` covers top-level messages only. A muted channel counts the same. **All chats** opens the first tab with a badge:
 Joined, DMs, Browse, Archived. [apps/web/src/banneret/chat/chats.logic.ts:28-52]
 
 **Settings.** Settings → Chat holds a person's choices for their agents in company chat: the wake default under
@@ -487,8 +489,9 @@ A company's own values are its configuration, not part of this map.
 
 - The shipped relay stores no pins and sends neither `pins` nor `pinSuggestions`, so the Hub offers no pin control and
   the sidebar holds All chats alone until it does. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)
-- A mention inside a reply thread raises a Needs item but not the All chats badge, because the relay counts a
-  conversation's unread and mentions over top-level messages only [relay chat/conversations.go:87-92]. → no PRD.
+- The shipped relay counts a conversation's mentions over top-level messages only [relay chat/conversations.go:87-92],
+  so a mention inside a reply thread raises its Needs item but not the All chats badge until the relay counts it.
+  → no PRD.
 - The wake default is `everyone`, and under `everyone` a message (a plain mention included) from a person whose
   role has `agents.wakeOthers` wakes another owner's agent [relay chat/deliveries.go:106-112]. A mention across
   owners should be inbox-only and waking should ship off (`owner`) ([CHAT-03](../decisions/CHAT-03-waking-optional.md)). →

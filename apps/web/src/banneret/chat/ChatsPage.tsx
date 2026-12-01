@@ -103,10 +103,11 @@ function ChatsView({ enterprise }: { enterprise: EnterpriseFeed }) {
   const flags = enterprise.feed.chatFlags ?? [];
   const person = enterprise.enrolment.me;
   const login = person?.login;
-  const me = {
-    id: person?.id ?? "",
-    admission: person?.admission ?? ("member" as const),
-    permissions: person?.permissions ?? [],
+  // Until the person's record arrives nothing is known about what they may leave.
+  const me = person && {
+    id: person.id,
+    admission: person.admission,
+    permissions: person.permissions,
   };
   const browsable = flags.includes("channel_access");
   const list = useChatList(enterprise);

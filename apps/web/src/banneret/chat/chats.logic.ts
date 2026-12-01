@@ -97,10 +97,14 @@ export interface Leaver {
 
 /**
  * `hidden` where the relay refuses to let the person leave; `confirm` where they could not simply
- * join again.
+ * join again. It is `hidden` while the person's own record is missing: whether they are an
+ * automatic member is not known yet.
  */
-export function leaveRule(chat: ChatConversation, me: Leaver): "hidden" | "confirm" | "now" {
-  if (chat.kind === "dm" || !chat.me.member || chat.archived) return "hidden";
+export function leaveRule(
+  chat: ChatConversation,
+  me: Leaver | undefined,
+): "hidden" | "confirm" | "now" {
+  if (!me || chat.kind === "dm" || !chat.me.member || chat.archived) return "hidden";
   const automatic =
     chat.defaultChannel === true &&
     me.admission !== "outside" &&

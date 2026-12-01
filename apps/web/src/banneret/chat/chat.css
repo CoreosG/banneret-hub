@@ -237,8 +237,8 @@
   font-weight: 700;
 }
 /* Company rows and pins never take the thread list below four one-line rows: a project row and
-   three threads. Pins give up height first and scroll; on a window too short for even that, the
-   company group scrolls. */
+   three threads. Pins give up height first, down to two rows and a sliver of the third, and
+   scroll; on a window too short for even that, the company group scrolls and fades at its foot. */
 [data-banneret-company] ~ :has([data-slot="sidebar-content"]) {
   min-height: 9.5rem;
 }

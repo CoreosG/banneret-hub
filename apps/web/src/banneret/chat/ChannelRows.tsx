@@ -124,13 +124,14 @@ export function ChannelRows({
         </SidebarMenuItem>
       </SidebarMenu>
       {pins.length > 0 && (
-        // Pins take the height the thread list leaves, and scroll inside it.
+        // Pins take the height the thread list leaves, and scroll inside it. They keep two rows and
+        // a sliver of the third, so a longer list reads as one that scrolls.
         <ScrollArea
           scrollFade
           scrollFadePadding={false}
           hideScrollbars
           data-chat-pins
-          className="h-auto max-h-96 min-h-8 flex-[0_1_auto] [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+          className="h-auto max-h-96 min-h-[5.5rem] flex-[0_1_auto] [&>[data-slot=scroll-area-viewport]]:[--fade-size:1.25rem]"
         >
           <SidebarMenu aria-label="Pinned chats">
             {pins.map((chat) => {

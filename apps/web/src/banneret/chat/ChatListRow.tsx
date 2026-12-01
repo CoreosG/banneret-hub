@@ -30,7 +30,7 @@ export interface ChatListRowProps {
   readonly chat: ChatConversation;
   readonly flags: ReadonlyArray<string>;
   readonly login: string | undefined;
-  readonly me: Leaver;
+  readonly me: Leaver | undefined;
   readonly actions: ChatActions;
   readonly onOpen: () => void;
   readonly onLeaveConfirm: (chat: Channel) => void;

@@ -1012,10 +1012,14 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `PATCH /chat/conversations/{id}` | Rename, set purpose, access, managers, agents or archive |
 | `GET /chat/conversations/{id}/members` | Page through channel members |
 | `PUT /chat/conversations/{id}/members/{memberId}` / `DELETE` | Join, add a person or an agent (`h_` id), leave, remove. A channel member adds their own agent, from any of their machines, whatever the channel's invite rule, unless the channel is archived or has agents off. The agent's owner or a channel manager removes it. Otherwise 403 `forbidden` |
-| `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute |
+| `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute. Mute silences the live alert only: a mention in a muted channel still raises its `mention` Needs item and still counts in `me.mentions` |
 | `PUT /chat/conversations/{id}/pin` / `DELETE` | Pin or unpin for the caller, with the chat flag `pins` (see Pinned conversations) |
 | `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants |
 | `GET /chat/conversations/{id}/messages` | Top-level messages, `before` / `after` / `around` a message, newest page first |
+
+`me.unread` counts top-level messages only. `me.mentions` counts the caller's unread mentions at the top level and in
+reply threads, a reply's mention against that thread's own read position (`POST /chat/read` with `threadRootId`).
+A reply thread's unread messages are not in `me.unread`.
 | `GET /chat/threads/{rootId}` | The root and its replies |
 | `POST /chat/messages` | Post `{conversationId, threadRootId?, text, card?, taskRef?, key, asHandle?}`; the author is the caller's person, or the handle in `asHandle` (only from the handle's machine and owner) |
 | `PATCH /chat/messages/{id}` | Edit (author only) |

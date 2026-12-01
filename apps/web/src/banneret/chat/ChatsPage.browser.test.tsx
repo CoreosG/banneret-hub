@@ -256,6 +256,18 @@ it("mutes and leaves from a row as the channel page does, and keeps the level", 
   expect((await hub.find("releases"))?.me.pin).toBeUndefined();
 });
 
+it("offers no way to leave a channel until the person's own record has arrived", async () => {
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources, { meMissing: true });
+  await hub.openChats();
+  // Pinning ends the suggestions, which list #general instead of the table.
+  await main().getByRole("button", { name: "Pin #releases to sidebar" }).click();
+  // Whether #general is a channel the person belongs to automatically is not known yet.
+  await main().getByRole("button", { name: "More actions for #general" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Mute" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Leave channel" }).elements()).toHaveLength(0);
+});
+
 it("asks before leaving a channel that cannot simply be joined again", async () => {
   await using resources = new AsyncDisposableStack();
   const hub = await company(resources);
@@ -726,7 +738,23 @@ forEachViewport("many pins leave the thread list room", async (at) => {
     // Four one-line rows (a project row and three threads), whatever the pins want.
     expect(threadRows(), "full thread rows at " + at.id).toBeGreaterThanOrEqual(4);
     const pins = document.querySelector("[data-chat-pins]")!.getBoundingClientRect();
-    expect(pins.height, "at least one pin row").toBeGreaterThanOrEqual(31);
+    // The pin list keeps two rows and a sliver of the third.
+    expect(pins.height, "two pin rows and a sliver").toBeGreaterThanOrEqual(87);
+    // Where the window is too short for that, the company group scrolls instead. Either way the
+    // visible area ends in the middle of a pin, so eleven pins visibly go on.
+    const edge = Math.min(
+      document
+        .querySelector("[data-chat-pins] [data-slot=scroll-area-viewport]")!
+        .getBoundingClientRect().bottom,
+      document.querySelector("[data-banneret-company]")!.getBoundingClientRect().bottom,
+    );
+    const rows = [...document.querySelectorAll("[data-chat-pins] [data-pin-shortcut]")].map((n) =>
+      n.getBoundingClientRect(),
+    );
+    expect(
+      rows.some((row) => row.top < edge && row.bottom > edge),
+      "a pin is cut at the bottom of the visible area at " + at.id,
+    ).toBe(true);
     expect(pins.height, "pins stop at 24rem").toBeLessThanOrEqual(385);
     const footer = document.querySelector('[data-slot="sidebar-footer"]')!;
     expectInside(footer, windowRect(), "the sidebar footer");

@@ -83,6 +83,8 @@ export const companyAdmin: Person = {
 
 export interface HubOptions {
   readonly me?: Person;
+  /** The relay has not told the Hub who the person is yet. */
+  readonly meMissing?: boolean;
   readonly flags?: ReadonlyArray<string>;
   readonly feed?: Partial<BanneretFeedState>;
   /** T3's one-line thread rows instead of its two-line cards. */
@@ -139,10 +141,16 @@ export async function mountHub(resources: AsyncDisposableStack, options: HubOpti
     state: "configured",
     workspaceId: WORKSPACE,
     relayOrigin: ORIGIN,
-    me: {
-      ...me,
-      permissions: options.relayAdmin ? [...me.permissions, "relay.admin"] : [...me.permissions],
-    },
+    ...(options.meMissing
+      ? {}
+      : {
+          me: {
+            ...me,
+            permissions: options.relayAdmin
+              ? [...me.permissions, "relay.admin"]
+              : [...me.permissions],
+          },
+        }),
   });
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENVIRONMENT);
   vi.mocked(useConnectedEnvironmentIds).mockReturnValue([]);

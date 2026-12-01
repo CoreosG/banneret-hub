@@ -3117,7 +3117,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         }),
         readSeq,
         unread: unread.length,
-        mentions: unread.filter((m) => m.mentions.some((t) => t.id === person.id)).length,
+        // A mention in a reply thread counts as one at the top level, against that thread's own
+        // read position. The unread count stays top-level only.
+        mentions:
+          unread.filter((m) => m.mentions.some((t) => t.id === person.id)).length +
+          [...messages.values()].filter(
+            (m) =>
+              m.conversationId === channel.id &&
+              m.threadRootId &&
+              visible(channel, person.id) &&
+              !hidden(m, person.id) &&
+              m.kind !== "progress" &&
+              !m.deleted &&
+              m.seq > (cursors.get(cursorKey(person.id, channel.id, m.threadRootId)) ?? 0) &&
+              (m.author.kind === "system" || m.author.id !== person.id) &&
+              m.mentions.some((t) => t.id === person.id),
+          ).length,
       },
     };
   };

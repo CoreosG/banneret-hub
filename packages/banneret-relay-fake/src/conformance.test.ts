@@ -8081,7 +8081,14 @@ describe("chat contract", () => {
   const meIn = async (machine: Enrolled, id: string) => {
     const rows = (await allConversations(machine)) as {
       id: string;
-      me?: { member: boolean; pin?: number; muted: boolean; notify: string };
+      me?: {
+        member: boolean;
+        pin?: number;
+        muted: boolean;
+        notify: string;
+        unread: number;
+        mentions: number;
+      };
     }[];
     return rows.find((c) => c.id === id)?.me;
   };
@@ -8192,7 +8199,41 @@ describe("chat contract", () => {
         expect.objectContaining({ id: (posted.body as { id: string }).id, kind: "mention" }),
       ]),
     });
+    // Muting silences the live alert only: the conversation still counts the mention.
+    expect(await meIn(reader, id)).toMatchObject({ muted: true, mentions: 1 });
   });
+
+  it.skipIf(external !== undefined)(
+    "counts a mention in a reply thread as a mention of the conversation, and no unread message",
+    async () => {
+      const creator = await enrol(),
+        reader = await enrol();
+      const id = await teamChannel(creator),
+        path = "/relay/v1/chat/conversations/" + id;
+      await call(reader, "PUT", path + "/members/" + (await personOf(reader)));
+      const post = async (body: object) =>
+        (
+          await call(creator, "POST", "/relay/v1/chat/messages", {
+            conversationId: id,
+            key: randomText(5),
+            ...body,
+          })
+        ).body as { id: string; seq: number };
+      const root = await post({ text: "Status of the release" });
+      const reply = await post({
+        text: "@" + reader.login + " this one is yours",
+        threadRootId: root.id,
+      });
+      // The root is the one unread message; the reply raises the mention count only.
+      expect(await meIn(reader, id)).toMatchObject({ unread: 1, mentions: 1 });
+      await call(reader, "POST", "/relay/v1/chat/read", {
+        conversationId: id,
+        threadRootId: root.id,
+        seq: reply.seq,
+      });
+      expect(await meIn(reader, id)).toMatchObject({ unread: 1, mentions: 0 });
+    },
+  );
 
   it.skipIf(external)("offers no pin calls with pins off, and sends its suggestions", async () => {
     await onOwnFake({ chat: { pins: false, pinSuggestions: ["general"] } }, async () => {

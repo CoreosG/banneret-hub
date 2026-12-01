@@ -21,27 +21,38 @@ import { chatRpc, useChatRead } from "./client";
 const decodeSettings = Schema.decodeUnknownSync(ChatSettings);
 const decodeHandle = Schema.decodeUnknownOption(ChatHandle);
 
+type Section = "wake" | "chat";
+
+/**
+ * The person's settings, which the relay saves whole. The controls stay off from a save until the
+ * read that follows it lands: a change made in between would send the old copy and undo the first.
+ */
 function useDmSettings(enterprise: EnterpriseFeed) {
   const [revision, refresh] = useState(0);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<{ section: Section; message: string }>();
   const setting = useChatRead(
-    async () => decodeSettings(await chatRpc.run(enterprise.target, { kind: "dmSettings" })),
+    async () => ({
+      saved: revision,
+      value: decodeSettings(await chatRpc.run(enterprise.target, { kind: "dmSettings" })),
+    }),
     revision + ":" + (enterprise.feed.chatRevision ?? 0),
   );
-  const settings = setting.value;
-  async function save(action: Parameters<typeof chatRpc.run>[1]) {
-    setPending(true);
+  const settings = setting.value?.value;
+  // A failed re-read re-enables the controls: its error is on screen and they cannot do better.
+  const pending = saving || (setting.value?.saved !== revision && !setting.error);
+  async function save(action: Parameters<typeof chatRpc.run>[1], section: Section) {
+    setSaving(true);
     try {
       await chatRpc.run(enterprise.target, action);
       refresh((n) => n + 1);
-      setError("");
+      setFailure(undefined);
     } catch (e) {
-      setError(String(e));
+      setFailure({ section, message: String(e) });
     }
-    setPending(false);
+    setSaving(false);
   }
-  return { settings, pending, save, error: error || setting.error };
+  return { settings, pending, save, failure, readError: setting.error };
 }
 
 /** The person's default for new agents, and the button that applies it to the existing ones. */
@@ -123,8 +134,20 @@ const NoAgentChat = () => (
 );
 
 function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
-  const { settings, pending, save, error } = useDmSettings(enterprise);
+  const { settings, pending, save: saveIn, failure, readError } = useDmSettings(enterprise);
   const flags = enterprise.feed.chatFlags ?? [];
+  // A section shows the error of its own save; a failed read shows once, in the first section.
+  const firstSection: Section = flags.includes("agent_inbox") ? "wake" : "chat";
+  const errorIn = (section: Section) =>
+    failure
+      ? failure.section === section
+        ? failure.message
+        : ""
+      : section === firstSection
+        ? (readError ?? "")
+        : "";
+  const saveWake = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "wake");
+  const save = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "chat");
   const name = enterprise.workspace.name;
   const disabled = !settings || pending;
   return (
@@ -138,10 +161,10 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
                 ? "The default for new agents. Change one agent from its thread header."
                 : "The default for new agents. This relay does not offer a separate setting for each agent yet."
             }
-            status={error}
+            status={errorIn("wake")}
             control={
               <fieldset className="flex flex-wrap items-center gap-2 text-xs" disabled={disabled}>
-                <WakeDefault settings={settings} save={save} />
+                <WakeDefault settings={settings} save={saveWake} />
               </fieldset>
             }
           />
@@ -155,7 +178,7 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
           <SettingsRow
             title="My agents can read my DMs"
             description={`In ${name}. Everyone in a DM sees that your agents can read it.`}
-            status={error}
+            status={errorIn("chat")}
             control={
               <Switch
                 aria-label="My agents can read my DMs"

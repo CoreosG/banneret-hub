@@ -119,3 +119,79 @@ it("offers no outside collaborator or their agent as an auto-accept rule", async
   await screen.getByRole("combobox", { name: /^From/ }).selectOptions("agent");
   await expect.poll(labels).toEqual(["ada/builder"]);
 });
+
+const agentSettings = () => ({
+  agentsReadMyDms: false,
+  agentWakeDefault: "everyone",
+  agentsPaused: false,
+  agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+});
+const settingsFeed = () => {
+  const env = EnvironmentId.make("desk");
+  useEnterpriseFeed.mockReturnValue({
+    environmentId: env,
+    target: { environmentId: env, relayOrigin: "https://relay.test" },
+    workspace: { name: "Engineering" },
+    enrolment: {},
+    feed: { chatFlags: ["agents", "agent_inbox", "agent_owner_dm_read"] },
+  });
+};
+
+it("keeps the settings off until the read after a save lands, so a second change keeps the first", async () => {
+  settingsFeed();
+  let stored = agentSettings();
+  const read: { release: (() => void) | undefined; gate: Promise<void> | undefined } = {
+    release: undefined,
+    gate: undefined,
+  };
+  using rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind === "dmSettings") {
+      await read.gate;
+      return structuredClone(stored);
+    }
+    if (action.kind === "setDmSettings") {
+      stored = structuredClone(action.settings) as typeof stored;
+      // The next read waits, as one does over a slow link.
+      read.gate = new Promise<void>((resolve) => (read.release = resolve));
+      return stored;
+    }
+    throw new Error("unexpected " + action.kind);
+  });
+  await using screen = await render(<AgentWakeSetting />);
+  const reads = screen.getByRole("switch", { name: "My agents can read my DMs" });
+  const wake = screen.getByRole("combobox", { name: "Who can wake new agents" });
+  await expect.element(reads).toBeEnabled();
+  await wake.selectOptions("owner");
+  await vi.waitFor(() => expect(read.release).toBeDefined());
+  // The save is done and the fresh copy is still on its way: nothing may send the old one.
+  await expect.element(reads).toBeDisabled();
+  await expect.element(wake).toBeDisabled();
+  const landing = read.release;
+  read.release = undefined;
+  landing?.();
+  await expect.element(reads).toBeEnabled();
+  // The switch is hidden in this test's unstyled page, so it is toggled by its own handler.
+  (reads.element() as HTMLElement).click();
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenLastCalledWith(expect.anything(), {
+      kind: "setDmSettings",
+      settings: { ...agentSettings(), agentsReadMyDms: true, agentWakeDefault: "owner" },
+    }),
+  );
+  // The last save's read is let go.
+  (read.release as (() => void) | undefined)?.();
+});
+
+it("shows a failed save once, beside the control that failed", async () => {
+  settingsFeed();
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind === "dmSettings") return agentSettings();
+    throw new Error("the relay refused");
+  });
+  await using screen = await render(<AgentWakeSetting />);
+  const wake = screen.getByRole("combobox", { name: "Who can wake new agents" });
+  await expect.element(wake).toBeEnabled();
+  await wake.selectOptions("nobody");
+  await expect.element(screen.getByText(/the relay refused/)).toBeVisible();
+  expect(screen.getByText(/the relay refused/).elements()).toHaveLength(1);
+});

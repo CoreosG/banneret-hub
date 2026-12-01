@@ -206,6 +206,8 @@ describe("Leave", () => {
         who,
       ),
     ).toBe("now");
+    // The person's record has not arrived: an automatic member could look free to leave.
+    expect(leaveRule(channel("general", {}, { defaultChannel: true }), undefined)).toBe("hidden");
     // A default channel keeps only its automatic members.
     expect(
       leaveRule(channel("general", {}, { defaultChannel: true }), { ...who, permissions: [] }),
