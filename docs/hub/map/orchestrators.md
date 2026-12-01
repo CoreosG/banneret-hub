@@ -48,6 +48,7 @@ keeps a cache only.
 | Designated(t)     | `set` with another valid thread u                                        | Designated(u)   | The old thread t is left as it was. It is not settled, archived or asked about [Orchestrator.ts:156-166]                                                                                 |
 | Designated(t)     | `set` with `threadId: null` (Retire main, Demote project)                | Empty           | [Orchestrator.ts:157-158, 165] [orchestratorStore.ts:101]                                                                                                                                |
 | Empty (main only) | `ensure`                                                                 | Designated(new) | Launches a new thread in the machine's scratch project, titled `<company display name> orchestrator` (`Company orchestrator` if the relay has no display name) [Orchestrator.ts:168-177] |
+| Empty (main only) | `ensure` when the machine has no model                                   | Empty           | No thread is launched and nothing is saved. The error is `no_model` [apps/server/src/banneret/Orchestrator.ts]                                                                           |
 | Designated(t)     | t settled, archived or deleted (by hand or by T3's automatic settlement) | Empty           | Every role t holds, in every workspace, is cleared [Orchestrator.ts:41-55, 71-77]                                                                                                        |
 | Designated(t)     | any `get`, `set` or `ensure`, and t is no longer valid                   | Empty, saved    | Lazy check on read [Orchestrator.ts:149-152, 178-184]                                                                                                                                    |
 | Any               | Restart                                                                  | same            | Read from the file. Nothing is in memory on the server [OrchestratorState.ts:17-23]                                                                                                      |
@@ -69,19 +70,29 @@ A thread is **valid** for a slot when all of these hold [Orchestrator.ts:134-148
 - The web drops a `get` result that arrives after a newer `set`, using a per-relay revision counter
   [orchestratorStore.ts:54-66].
 
-**Preconditions and errors.** All are `TaskLeaseError` with `reason: "unavailable"` [Orchestrator.ts:39, 191].
+**Preconditions and errors.** All are `TaskLeaseError` with `reason: "unavailable"`, except a missing model
+[apps/server/src/banneret/Orchestrator.ts].
 
-| Condition                                       | Message                                              | Source                                          |
-| ----------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
-| This machine has not joined the company's relay | Join this company on this machine first.             | [Orchestrator.ts:119-120]                       |
-| No Enterprise workspace uses that relay         | Choose a company workspace.                          | [Orchestrator.ts:125]                           |
-| `set` with an invalid thread                    | Choose an active thread in this workspace.           | [Orchestrator.ts:154-155]                       |
-| Thread is already another workspace's main      | Clear this thread's other company designation first. | [Orchestrator.ts:164]                           |
-| `ensure` finds no saved default model           | Choose a default provider and model on this machine. | [Orchestrator.ts:101-102], known gap, see below |
-| Take finds no orchestrator thread to open       | The orchestrator thread could not be opened.         | [Orchestrator.ts:222]                           |
+| Condition                                        | Message                                                       | Source                                     |
+| ------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------ |
+| This machine has not joined the company's relay  | Join this company on this machine first.                      | [Orchestrator.ts:119-120]                  |
+| No Enterprise workspace uses that relay          | Choose a company workspace.                                   | [Orchestrator.ts:125]                      |
+| `set` with an invalid thread                     | Choose an active thread in this workspace.                    | [Orchestrator.ts:154-155]                  |
+| Thread is already another workspace's main       | Clear this thread's other company designation first.          | [Orchestrator.ts:164]                      |
+| `ensure` or a new-thread hand-off finds no model | No model is available on this machine. (`reason: "no_model"`) | [apps/server/src/banneret/Orchestrator.ts] |
+| Take finds no orchestrator thread to open        | The orchestrator thread could not be opened.                  | [Orchestrator.ts:222]                      |
 
-The web shows a failed `set` or `ensure` as a toast titled "Could not select the orchestrator", with the raw
-error text as its description [orchestratorStore.ts:69-74]. A failed `get` is silent.
+The web shows a failed `set` or `ensure` as a toast titled "Could not select the orchestrator", with the error's
+message as its description and no error class name [apps/web/src/banneret/orchestratorStore.ts]. A failed `get`
+is silent.
+
+A `no_model` failure has its own toast: "No model is available on this machine." with one button, **Choose a
+model**, which opens Settings → Threads → Model for that machine [apps/web/src/banneret/noModel.tsx]. A sandbox
+hand-off request shows the same toast. So does a **Take** that claimed the task but had no model for the
+orchestrator thread: the result carries `handoffFailure: "no_model"` and the claim stays
+[apps/server/src/banneret/lease/LeaseService.ts] [apps/web/src/banneret/leaseStore.ts]. A hand-off advanced from
+its chat card shows the message on the card, with no button [apps/web/src/banneret/chat/HandoffCards.tsx]. The
+background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.ts].
 
 ### How a person designates, retires and replaces
 
@@ -140,18 +151,38 @@ Stopping a parent stops its delegated subagents [docs/user/subagents.md:18].
 
 ### Default model for a new orchestrator thread
 
-`ensure` and a "new thread" hand-off launch a thread with [Orchestrator.ts:87-114]:
+`ensure` and a "new thread" hand-off launch a thread with [apps/server/src/banneret/Orchestrator.ts]:
 
-| Field               | Value                                                                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| model               | the saved default model; if its usage window is exhausted, the saved fallback model (`resolveNewThreadModelSelection`) [packages/shared/src/usageLimits.ts:67-104] |
-| runtime mode        | `settings.defaultRuntimeMode`                                                                                                                                      |
-| interaction mode    | `default`                                                                                                                                                          |
-| workspace strategy  | `root` (no worktree)                                                                                                                                               |
-| created by / source | `user` / `web`                                                                                                                                                     |
+| Field               | Value                                     |
+| ------------------- | ----------------------------------------- |
+| model               | resolved for the target project, as below |
+| runtime mode        | `settings.defaultRuntimeMode`             |
+| interaction mode    | `default`                                 |
+| workspace strategy  | `root` (no worktree)                      |
+| created by / source | `user` / `web`                            |
 
-When no default is saved, the server fails. The web, by contrast, picks a model automatically
-[apps/web/src/hooks/useHandleNewThread.ts:179-190] [apps/web/src/providerInstances.ts:282-297]. See Known gaps.
+One function picks the model, for the project the thread is launched in
+[apps/web/src/banneret/newThreadModel.ts]. The server bundles it from the web app, and it uses the web's own
+rule for the automatic pick, so nothing there may need a browser. In order:
+
+1. The saved default: the project's own, else the machine's. A project default whose provider is off in that
+   project, or whose model is hidden, does not count [packages/shared/src/projectSettings.ts].
+2. Else the automatic pick that Settings shows as "selected automatically": the first provider group, its first
+   selectable instance and that instance's default model [apps/web/src/providerInstances.ts]. If the person hid
+   that model, the first visible default, else the first visible model in their order.
+3. If that model's usage window is used up and the saved fallback can run, the fallback
+   [packages/shared/src/usageLimits.ts].
+
+If steps 1 and 2 find nothing, the launch fails with `no_model`. A saved machine default is used as saved even
+when its provider is off or signed out; Settings says so on the Model row
+[apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts].
+
+The web's own new-thread screens do not call this function. They combine the same automatic pick and usage
+fallback themselves [apps/web/src/hooks/useHandleNewThread.ts]. A web test holds the two to the same automatic
+pick as Settings [apps/web/src/banneret/newThreadModel.test.ts].
+
+"Review my workflow" launches no thread. It runs in the main orchestrator thread with that thread's current
+model [apps/server/src/banneret/memory/workflowModel.ts].
 
 ## Interactions
 
@@ -206,24 +237,22 @@ No action moves a thread to another project or workspace. What ships:
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                         | Kind           | Shipped value                                                         | Where it is set            | Source                                                                                                         |
-| --------------------------------------- | -------------- | --------------------------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Roles                                   | mechanism      | main (one per company workspace), project (one per project)           | code                       | [OrchestratorState.ts:11]                                                                                      |
-| Scope of a designation                  | mechanism      | this machine only                                                     | file on the machine        | [OrchestratorState.ts:12-16]                                                                                   |
-| Workspaces that can have orchestrators  | mechanism      | company (Enterprise) workspaces with a joined relay; none in Personal | code                       | [Orchestrator.ts:119-125], gap                                                                                 |
-| Clear role on settle, archive, delete   | mechanism      | on                                                                    | code                       | [Orchestrator.ts:71-77]                                                                                        |
-| T3 automatic settlement of idle threads | default (T3)   | after 7 days, also for orchestrators                                  | Settings → Threads         | [packages/contracts/src/settings.ts:99] [apps/server/src/orchestration-v2/ThreadSettlementService.ts:185], gap |
-| Take sends the task to an orchestrator  | default        | on ("Just claim it" unchecked)                                        | Take dialog                | [LeaseControls.tsx:336]                                                                                        |
-| Where an accepted hand-off continues    | default        | the project orchestrator                                              | hand-off dialog            | [LeaseControls.tsx:335, 399]                                                                                   |
-| Delivery of the task message            | mechanism      | queued behind the running turn                                        | code                       | [Orchestrator.ts:255]                                                                                          |
-| New orchestrator thread title           | default        | `<company> orchestrator`                                              | code                       | [Orchestrator.ts:173]                                                                                          |
-| Model for a new orchestrator thread     | default        | saved default model, then saved fallback                              | Settings → Threads → Model | [Orchestrator.ts:92-100]                                                                                       |
-| Sidebar row for outside collaborators   | policy in code | hidden                                                                | code                       | [EnterpriseSidebarRows.tsx:107], gap                                                                           |
+| Setting or rule                         | Kind           | Shipped value                                                                                                        | Where it is set            | Source                                                                                                         |
+| --------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Roles                                   | mechanism      | main (one per company workspace), project (one per project)                                                          | code                       | [OrchestratorState.ts:11]                                                                                      |
+| Scope of a designation                  | mechanism      | this machine only                                                                                                    | file on the machine        | [OrchestratorState.ts:12-16]                                                                                   |
+| Workspaces that can have orchestrators  | mechanism      | company (Enterprise) workspaces with a joined relay; none in Personal                                                | code                       | [Orchestrator.ts:119-125], gap                                                                                 |
+| Clear role on settle, archive, delete   | mechanism      | on                                                                                                                   | code                       | [Orchestrator.ts:71-77]                                                                                        |
+| T3 automatic settlement of idle threads | default (T3)   | after 7 days, also for orchestrators                                                                                 | Settings → Threads         | [packages/contracts/src/settings.ts:99] [apps/server/src/orchestration-v2/ThreadSettlementService.ts:185], gap |
+| Take sends the task to an orchestrator  | default        | on ("Just claim it" unchecked)                                                                                       | Take dialog                | [LeaseControls.tsx:336]                                                                                        |
+| Where an accepted hand-off continues    | default        | the project orchestrator                                                                                             | hand-off dialog            | [LeaseControls.tsx:335, 399]                                                                                   |
+| Delivery of the task message            | mechanism      | queued behind the running turn                                                                                       | code                       | [Orchestrator.ts:255]                                                                                          |
+| New orchestrator thread title           | default        | `<company> orchestrator`                                                                                             | code                       | [Orchestrator.ts:173]                                                                                          |
+| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts]                                                                      |
+| Sidebar row for outside collaborators   | policy in code | hidden                                                                                                               | code                       | [EnterpriseSidebarRows.tsx:107], gap                                                                           |
 
 ## Known gaps
 
-- The server does not use the automatic model the web shows, so the Main orchestrator row can fail with a raw
-  error → [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md).
 - Opening the Main orchestrator row, and a Take with no orchestrator, create a main orchestrator without asking;
   no onboarding card → [PRD-ORCH-onboarding](../prd/PRD-ORCH-onboarding.md).
 - No "Move to…" for threads between projects or workspaces → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md).

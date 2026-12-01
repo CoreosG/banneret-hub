@@ -17,6 +17,7 @@ import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { ToastProvider, toastManager } from "../components/ui/toast";
+import { leaseRpc, runLease } from "./leaseStore";
 import { NoModelNavigation } from "./noModel";
 import { selectOrchestrator } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
@@ -95,4 +96,41 @@ it("shows another failure's message without its class name", async () => {
     .toBeVisible();
   await expect.element(page.getByText("Could not select the orchestrator")).toBeVisible();
   expect(document.body.textContent).not.toContain("TaskLeaseError");
+});
+
+it("offers the same button when a Take finds no model for the orchestrator", async () => {
+  using _storage = keepBrowserStorage();
+  using _toasts = closeToasts();
+  using take = vi.spyOn(leaseRpc, "take");
+  take.mockResolvedValue({
+    ok: true,
+    value: {
+      outcome: "taken",
+      handoffFailure: "no_model",
+      status: {
+        availability: "available",
+        viewer: "octocat",
+        lease: null,
+        lastRelease: null,
+        actions: { take: false, release: true, finish: false, withdraw: false },
+        busy: false,
+      },
+    },
+  });
+  await using _screen = await render(app().view);
+
+  await runLease(
+    target,
+    "task-7",
+    {
+      environmentId: target.environmentId,
+      label: "build server",
+      ref: { tracker: "github" as never, host: "github.com", scope: "example/app", key: "#7" },
+    },
+    "take",
+    undefined,
+    "task-7",
+  );
+
+  await expect.element(page.getByRole("button", { name: "Choose a model" })).toBeVisible();
 });
