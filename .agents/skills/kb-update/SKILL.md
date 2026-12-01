@@ -47,7 +47,7 @@ Pending approval  →  Approved  →  shipped  →  folded into the map  →  ar
 | State               | Means                                                                                                                                              | Who moves it                                         |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Pending approval    | Written, not yet approved. Its status line also says `Not built.` or `Partly built.`                                                               | The writer                                           |
-| Approved            | An approver approved the wording by an approving review on the pull request. Builders start new behaviour from approved PRDs.                      | An approver                                          |
+| Approved            | The wording is approved under the approval rule in section 3. Builders start new behaviour from approved PRDs.                                     | As the approval rule says                            |
 | Shipped             | Every acceptance criterion passes on the main branch.                                                                                              | Whoever merges the last part, with the evidence link |
 | Folded and archived | The behaviour is written into the map, in the present tense, and the file moves to `prd/archive/` with a `Folded into:` line naming the map pages. | The PR that ships the last part, or the next one     |
 
@@ -84,11 +84,11 @@ own is marked `(agent decision, pending approval)`. The map must be understandab
 
 Rules:
 
-- **One status line.** `Pending approval.` until approved, then
-  `Approved: approving review in pull request #<n>, <date>.` A PRD has the same line under `## Status` and adds its
-  build state while pending.
-- **Approved means reviewed.** The approval is an approving review, by someone with approval rights on this
-  repository, on the pull request that carries the wording. Never write an agent's choice as an approved one.
+- **One status line,** in the form `INDEX.md` gives: `Pending approval.` or the approved line. A PRD has it under
+  `## Status` and adds its build state while pending.
+- **Approval rule.** While the company has a single approver, merging after CI passes is the approval. Review-based
+  approval applies once there are other contributors. `approvalMode` in `scripts/banneret/approval.json` switches
+  between the two: `merge` or `review`. Never report wording as approved before this rule is met.
 - **Supersede links go both ways.** When B replaces A, the same PR says so in both records. For a partial
   replacement, name the part.
 - **Never rewrite an approved decision's meaning.** Write a new record that replaces the old one. Fixing a typo or
@@ -134,9 +134,11 @@ When your change records something a requester asked for or an approver decided:
 1. Rewrite it as clear, improved wording. Never copy the message.
 2. Fact-check it against the map, the decisions and the code. Say in the PR what you checked, and whether the idea
    or its opposite was ruled out before.
-3. Put the exact wording in the pull request. An approver's approving review on that pull request is the approval.
+3. Put the exact wording in the pull request. While the company has a single approver, merging after CI passes is
+   the approval. Review-based approval applies once there are other contributors. `approvalMode` in
+   `scripts/banneret/approval.json` switches between the two.
 
-Without that review the wording stays `Pending approval.`
+Until then the wording is not approved.
 
 ## 7. Writing rules
 

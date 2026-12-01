@@ -26,8 +26,11 @@ this page or a skill differs.
   `No behaviour change: <reason>` on its own line in the pull request description.
 - New behaviour starts from an approved PRD. When it ships, its content moves into the map and the PRD is
   archived.
-- A decision or PRD is approved only when someone who can approve pull requests here approved its wording in a
-  pull request. No raw messages from anyone in the documents.
+- While the company has a single approver, merging after CI passes is the approval. Review-based approval applies
+  once there are other contributors.
+- `approvalMode` in `scripts/banneret/approval.json` switches between the two. `merge` is the first. `review` is the
+  second: an approving review on the current head, from someone `.github/CODEOWNERS` lists.
+- No raw messages from anyone in the documents.
 - No tasks, plans or status in the documents. Those are issues.
 
 ## Skills

@@ -5,10 +5,10 @@
   },
   "kb-research": {
     "canonical": "the shared agent skills, adapted for this fork",
-    "sha256": "55476d69838a566920ade7e1dc6684c74590055057c1e43c9cd58c61570267ad"
+    "sha256": "12dac6ab540b86ef6c72e932628e908bc047a608607a0d30a35828df227df72f"
   },
   "kb-update": {
     "canonical": "the shared agent skills, adapted for this fork",
-    "sha256": "1d0a8886ee9517eaadec7a7cb9810c6248aadc75e76aad1e978f57fdd6a44c2c"
+    "sha256": "393b744fbead09549d9018db845e13bf287b21260b6f4e123593ca58406d198b"
   }
 }

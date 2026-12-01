@@ -1,5 +1,6 @@
 # Banneret Hub: checks for the fork's documents and shared skills (rules: docs/banneret/agent-rules.md).
-# Two checks can fail the job: shared skill copies, and approved records without an approving review.
+# Two checks can fail the job: shared skill copies, and, when approvalMode in scripts/banneret/approval.json is
+# "review", approved records without an approving review. In "merge" mode that step only lists the records.
 # The other three only warn: they print what they find as annotations and let the job pass. The public-safe
 # search still fails the job if it cannot run, for example on an invalid pattern.
 name: Banneret documents
@@ -46,7 +47,7 @@ jobs:
       - name: Shared skill copies match their lock
         run: python3 scripts/banneret/skill_copies_check.py
 
-      - name: Approved records have an approving review
+      - name: Approved records
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,7 +59,8 @@ jobs:
           if git cat-file -e "$BASE:.github/CODEOWNERS" 2>/dev/null; then
             git show "$BASE:.github/CODEOWNERS" > "$RUNNER_TEMP/CODEOWNERS"
           fi
-          # So does the check itself. The head copy runs only while the base has none.
+          # So does the check itself, which also reads its mode from the base. For both, the head copy
+          # counts only while the base has none.
           script=scripts/banneret/approval_check.py
           if git cat-file -e "$BASE:$script" 2>/dev/null; then
             git show "$BASE:$script" > "$RUNNER_TEMP/approval_check.py"
