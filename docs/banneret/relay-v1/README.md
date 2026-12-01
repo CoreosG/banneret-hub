@@ -1507,7 +1507,9 @@ Without `agents.ask` the relay refuses these calls with 403 `role_permission_mis
 - A result for an ask to an agent, sent with `asHandle` or typed by the owner.
 - Posting an agent's draft answer (`/confirm` with `post: true`).
 
-A new ask to an agent and a hand-off offer need it too. These need no permission: ending an ask with `none: true`, so a Hub can always end an open one; discarding a draft; `/decision`; cancel; and a named person's answer to a question put to them. The rules for outside collaborators in this section and in [Ask to a person](#ask-to-a-person) are further limits on an outsider whose role holds `agents.ask`. They grant nothing.
+A new ask to an agent, a review too, and a hand-off offer need it too. A new ask to an agent also needs the asked agent's owner to hold it, because nobody could answer the ask otherwise. The relay checks that after the request's input, the open-ask limit and the caller's own permission, and refuses it the same way: 403 `role_permission_missing` with `rule: "agents.ask"`. `account`, `owner` and `asHandle` still name the caller. `details` adds `targetHandle`, the asked agent's handle id, and `targetOwner`, its owner's login. Only this refusal carries those two fields. A retry of a stored ask still returns it.
+
+These need no permission: ending an ask with `none: true`, so a Hub can always end an open one; discarding a draft; `/decision`; cancel; and a named person's answer to a question put to them. The rules for outside collaborators in this section and in [Ask to a person](#ask-to-a-person) are further limits on an outsider whose role holds `agents.ask`. They grant nothing.
 
 A new ask names either `{kind: person, person: id}` or `{kind: agent, handle: id}`. The stored row includes the resolved person or handle owner. Both agents need a shared thread where they may reply. Only the supplied question (6144 bytes), context (8192 bytes), completion condition (300 bytes), choices and task or PR references travel. Check the originating person's rights at every hop. A retry with the same handle and key returns its existing row.
 

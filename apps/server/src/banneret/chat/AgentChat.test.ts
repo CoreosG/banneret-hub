@@ -126,6 +126,39 @@ it.effect("names the asked owner in plain words when their agents take no asks",
   }),
 );
 
+it.effect("says whose role lacks the permission when an asked agent's owner cannot answer", () =>
+  Effect.gen(function* () {
+    const refusedWith = (details: object) =>
+      chatClient(
+        {
+          signedChat: () =>
+            Effect.fail(
+              new RelayCallError({
+                status: 403,
+                code: "role_permission_missing",
+                message: "Ask refused",
+                retryable: false,
+                details,
+              }),
+            ),
+        },
+        "thread",
+        "codex",
+        "desk",
+      )
+        .write("POST", "asks", {})
+        .pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+    expect(
+      yield* refusedWith({ rule: "agents.ask", targetHandle: "h_reader", targetOwner: "leo" }),
+    ).toBe(`leo can't answer agent asks. Their role needs "Ask other agents".`);
+    // The caller's own missing permission names no target, so the relay's words stand.
+    expect(yield* refusedWith({ rule: "agents.ask" })).toBe("Ask refused");
+  }),
+);
+
 /**
  * A relay in memory. `channels` are public channels its owner is in, each holding this thread's agent and
  * leo/reviewer. A call whose path starts with one of `hangs` is never answered.

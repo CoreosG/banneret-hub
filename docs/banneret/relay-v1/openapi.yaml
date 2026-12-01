@@ -1699,7 +1699,8 @@ paths:
       - chat
       operationId: createAsk
       description: >-
-        403 role_permission_missing for a new ask from an owner without agents.ask. 404 not_found when the caller, whoever started the chain, the person asked or the asked agent's owner may
+        403 role_permission_missing for a new ask from an owner without agents.ask, and for a new ask to an agent whose
+        owner lacks it. The second refusal adds details.targetHandle and details.targetOwner. 404 not_found when the caller, whoever started the chain, the person asked or the asked agent's owner may
         not see the taskRef or a question's pr, when the person asked may not see the home thread, or when a
         retried ask is now hidden from the caller. 503 unavailable while the board cannot say. See README, Who may read task content. A review returns 403 review_same_owner when the reviewer's owner opened the pull request or holds a linked
         task, and 503 unavailable when the relay cannot tell.
@@ -5812,6 +5813,13 @@ components:
                       asHandle: {$ref: '#/components/schemas/Id'}
                       owner: {$ref: '#/components/schemas/PersonRef'}
                       conversationId: {$ref: '#/components/schemas/Id'}
+                      targetHandle:
+                        $ref: '#/components/schemas/Id'
+                        description: >-
+                          The asked agent's handle. Only on a new ask refused because that agent's owner lacks agents.ask.
+                      targetOwner:
+                        $ref: '#/components/schemas/Login'
+                        description: The login of that agent's owner. Sent with targetHandle.
             - if: {required: [details], properties: {details: {required: [reason], properties: {reason: {const: outside_check_pending}}}}}
               then: {properties: {code: {const: unavailable}, retryable: {const: true}}}
             - if: {required: [details], properties: {details: {required: [reason], properties: {reason: {enum: [outside_grant_lost, outside_entry_removed, outside_2fa_off, outside_identity_mismatch]}}}}}

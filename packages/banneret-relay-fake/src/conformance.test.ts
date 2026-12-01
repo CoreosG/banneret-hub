@@ -11,7 +11,15 @@ import type {
   PoolNextResponse,
   PoolView,
 } from "@t3tools/contracts";
-import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vite-plus/test";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  type TestContext,
+} from "vite-plus/test";
 
 import { RelayClient, rfc3339, SseReader, type Reply } from "./client.ts";
 import { type FakeRelay, startFakeRelay } from "./fake.ts";
@@ -198,12 +206,16 @@ const call = (machine: Enrolled, method: string, target: string, body?: unknown)
     ...(body === undefined ? {} : { body }),
   });
 
+/** Far more pages of 100 than any list a case reads. */
+const MAX_PAGES = 200;
+
 /**
  * Every row of a paged list. A shared relay soon has more than one page, and the contract sets no
- * order, so a row may be on any of them.
+ * order, so a row may be on any of them. A relay that never ends the list fails the case.
  */
 const allRows = async <T>(machine: Enrolled, path: string, schema: string, key = "items") => {
   const rows: T[] = [];
+  const seen = new Set<string>();
   let cursor: string | null = null;
   do {
     const reply = await call(
@@ -216,6 +228,11 @@ const allRows = async <T>(machine: Enrolled, path: string, schema: string, key =
     const page = reply.body as Record<string, unknown> & { nextCursor: string | null };
     rows.push(...(page[key] as T[]));
     cursor = page.nextCursor;
+    if (cursor !== null) {
+      expect(seen.has(cursor), `${path} repeated the cursor ${cursor}`).toBe(false);
+      seen.add(cursor);
+      expect(seen.size, `${path} has more than ${MAX_PAGES} pages`).toBeLessThan(MAX_PAGES);
+    }
   } while (cursor !== null);
   return rows;
 };
@@ -256,22 +273,8 @@ interface ListedMachine {
 }
 
 /** Every machine the caller sees, through every page. */
-const listMachines = async (machine: Enrolled): Promise<ListedMachine[]> => {
-  const seen: ListedMachine[] = [];
-  let target: string | null = "/relay/v1/machines?limit=100";
-  while (target !== null) {
-    const reply: Reply = await call(machine, "GET", target);
-    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
-    expectSchema("MachinesPage", reply.body);
-    const body = reply.body as { items: ListedMachine[]; nextCursor: string | null };
-    seen.push(...body.items);
-    target =
-      body.nextCursor === null
-        ? null
-        : `/relay/v1/machines?limit=100&cursor=${encodeURIComponent(body.nextCursor)}`;
-  }
-  return seen;
-};
+const listMachines = (machine: Enrolled) =>
+  allRows<ListedMachine>(machine, "/relay/v1/machines", "MachinesPage");
 
 const factsFor = (machine: Enrolled, name = "facts-request.json") => {
   const body = readExample(name) as { machine: { environmentId: string } };
@@ -4176,7 +4179,11 @@ describe("chat contract", () => {
     ]);
   });
 
-  /** A role like Staff without `agents.ask`, and the founder's calls that move a person onto and off it. */
+  /**
+   * A role like Staff without `agents.ask`, and the founder's call that moves a person. When the case
+   * ends, also by a failed assertion, everyone gets their first role back and the role goes: a shared
+   * relay keeps both.
+   */
   const withoutAsks = async () => {
     const founder = await enrol();
     const roles = (await call(founder, "GET", "/relay/v1/roles")).body as {
@@ -4192,13 +4199,27 @@ describe("chat contract", () => {
       permissions,
     });
     expectSchema("RoleDetail", saved.body);
-    const setRole = async (personId: string, roleId: string) =>
-      expect(
-        (await call(founder, "PUT", "/relay/v1/staff/" + personId + "/role", { roleId })).status,
-      ).toBe(204);
-    const remove = async () =>
-      expect((await call(founder, "DELETE", "/relay/v1/roles/" + id)).status).toBe(204);
-    return { id, setRole, remove };
+    const giveRole = (personId: string, roleId: string) =>
+      call(founder, "PUT", "/relay/v1/staff/" + personId + "/role", { roleId });
+    const firstRoles = new Map<string, string>();
+    onTestFinished(async () => {
+      const restored = [];
+      for (const [personId, roleId] of firstRoles)
+        restored.push((await giveRole(personId, roleId)).status);
+      const removed = await call(founder, "DELETE", "/relay/v1/roles/" + id);
+      expect({ restored, removed: removed.status }).toEqual({
+        restored: restored.map(() => 204),
+        removed: 204,
+      });
+    });
+    /** `firstRole` is the role the person holds before the case first moves them. */
+    const mute = async (personId: string, firstRole: "founder" | "staff") => {
+      firstRoles.set(personId, firstRole);
+      expect((await giveRole(personId, id)).status).toBe(204);
+    };
+    const unmute = async (personId: string) =>
+      expect((await giveRole(personId, firstRoles.get(personId)!)).status).toBe(204);
+    return { id, mute, unmute };
   };
   const expectNeedsAsks = (reply: Reply, details: object) => {
     expectError(reply, 403, "role_permission_missing");
@@ -4223,7 +4244,7 @@ describe("chat contract", () => {
     const waiting = await newAsk("Waiting?");
     const drafted = await newAsk("Drafted?", "draft");
     expect((await agentAnswers(drafted)).body).toMatchObject({ state: "draft" });
-    await muted.setRole(owner.id, muted.id);
+    await muted.mute(owner.id, "staff");
     const details = { owner, account: { id: owner.id, role: { id: muted.id } } };
     expectNeedsAsks(await agentAnswers(open), { ...details, asHandle: t.to.id });
     expectNeedsAsks(await post(waiting, "answer", { text: "Typed." }), details);
@@ -4233,7 +4254,7 @@ describe("chat contract", () => {
       "waiting_owner",
       "draft",
     ]);
-    await muted.setRole(owner.id, "staff");
+    await muted.unmute(owner.id);
     expect((await agentAnswers(open)).body).toMatchObject({ state: "answered" });
     expect((await post(waiting, "answer", { text: "Typed." })).body).toMatchObject({
       state: "answered",
@@ -4253,15 +4274,13 @@ describe("chat contract", () => {
     const unrun = await newAsk("Unrun?", "once");
     const unwanted = await newAsk("Unwanted?", "draft");
     await agentAnswers(unwanted);
-    await muted.setRole(owner.id, muted.id);
+    await muted.mute(owner.id, "staff");
     expect(
       (await post(unrun, "answer", { asHandle: t.to.id, none: true, reason: "start_failed" })).body,
     ).toMatchObject({ state: "unanswered", reason: "start_failed" });
     expect((await post(unwanted, "confirm", { post: false })).body).toMatchObject({
       state: "declined",
     });
-    await muted.setRole(owner.id, "staff");
-    await muted.remove();
   });
 
   it("refuses a new ask to a named person without agents.ask, and opens no DM", async () => {
@@ -4284,7 +4303,7 @@ describe("chat contract", () => {
     const theirs = conversationIds(t.answerer),
       own = conversationIds(t.asker);
     const before = { theirs: await theirs(), own: await own() };
-    await muted.setRole(t.from.owner.id, muted.id);
+    await muted.mute(t.from.owner.id, "staff");
     const details = { asHandle: t.from.id, owner: t.from.owner };
     expectNeedsAsks(await ask({ to: inThread.to }), details);
     expectNeedsAsks(await ask(inDm(t.to.owner.id)), details);
@@ -4293,17 +4312,72 @@ describe("chat contract", () => {
     expect({ theirs: await theirs(), own: await own() }).toEqual(before);
     // A retry makes nothing new, so it still returns the stored ask.
     expect((await ask(inThread)).body).toMatchObject({ id: stored.id });
-    await muted.setRole(t.from.owner.id, "staff");
+    await muted.unmute(t.from.owner.id);
     expect((await ask(inDm(t.to.owner.id))).body).toMatchObject({ state: "open" });
     expect((await ask(inDm(t.from.owner.id))).body).toMatchObject({ state: "open" });
     expect(await theirs()).toHaveLength(before.theirs.length + 1);
     expect(await own()).toHaveLength(before.own.length + 1);
     // The person who is asked needs no permission to answer.
-    await muted.setRole(t.to.owner.id, muted.id);
+    await muted.mute(t.to.owner.id, "founder");
     await answerAs(t, t.answerer, stored);
-    await muted.setRole(t.to.owner.id, "founder");
-    await muted.remove();
   });
+
+  it("lets the built-in outside collaborator, without agents.ask, answer a question put to them", async () => {
+    const t = await sharedAskThread({ answerer: { admission: "outside" } });
+    const roles = (await call(t.asker, "GET", "/relay/v1/roles")).body as {
+      items: { id: string; permissions: object }[];
+    };
+    expect(roles.items.find((r) => r.id === "outside")?.permissions).not.toHaveProperty([
+      "agents.ask",
+    ]);
+    const ask = await askPersonIn(t, t.to.owner.id);
+    await answerAs(t, t.answerer, ask);
+    expect((await askList(t)).find((a) => a.id === ask.id)).toMatchObject({
+      state: "answered",
+      answer: { text: "Yes.", by: { id: t.to.owner.id } },
+    });
+  });
+
+  const TARGET = "(pending relay ask-time check of the asked agent's owner, hub PR #253)";
+
+  it.skipIf(external)(
+    `refuses a new ask to an agent whose owner lacks agents.ask ${TARGET}`,
+    async () => {
+      const t = await sharedAskThread({ asker: { role: "staff" }, answerer: { role: "staff" } });
+      const muted = await withoutAsks();
+      const ask = (extra: object = {}) =>
+        call(t.asker, "POST", t.chat + "asks", { ...t.newAsk, ...extra });
+      const stored = await postAsk(t, { question: "Before?", key: "stored" });
+      await muted.mute(t.to.owner.id, "staff");
+      const refused = await ask();
+      expectNeedsAsks(refused, {
+        asHandle: t.from.id,
+        owner: t.from.owner,
+        account: { id: t.from.owner.id },
+        targetHandle: t.to.id,
+        targetOwner: t.to.owner.login,
+      });
+      expect((await askList(t)).map((a) => a.id)).toEqual([stored.id]);
+      // A retry makes nothing new.
+      expect((await ask({ question: "Before?", key: "stored" })).body).toMatchObject({
+        id: stored.id,
+      });
+      // The request's input and the caller's own permission are judged first.
+      expectError(
+        await ask({ receipt: { handle: t.to.id, tokens: 1, seconds: 1, tools: [] } }),
+        400,
+        "malformed",
+      );
+      await muted.mute(t.from.owner.id, "staff");
+      const own = await ask();
+      expectNeedsAsks(own, { asHandle: t.from.id, owner: t.from.owner });
+      expect(own.body).not.toHaveProperty(["error", "details", "targetHandle"]);
+      expect(own.body).not.toHaveProperty(["error", "details", "targetOwner"]);
+      await muted.unmute(t.from.owner.id);
+      await muted.unmute(t.to.owner.id);
+      expect((await ask()).body).toMatchObject({ state: "waiting_owner" });
+    },
+  );
 
   /** More agents of the asking owner, and thread helpers for them. */
   const ownAgents = async (t: AskThread) => {
