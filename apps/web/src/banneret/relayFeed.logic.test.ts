@@ -20,7 +20,8 @@ describe("relay feed words", () => {
     expect(needsKindLabel("handoff_stalled")).toBe("Hand-off is waiting");
     expect(needsKindLabel("other")).toBe("Item");
     expect(needsKindLabel("brand_new")).toBe("Item");
-    expect(workingStateLabel("waiting")).toBe("waiting for you");
+    expect(workingStateLabel("waiting")).toBe("waiting");
+    expect(workingStateLabel("idle")).toBeNull();
     expect(workingStateLabel("brand_new")).toBeNull();
   });
 

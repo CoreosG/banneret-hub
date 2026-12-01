@@ -1,10 +1,15 @@
 // Banneret Hub: Today for an Enterprise workspace, drawn from the relay's GET /today. Needs you and
 // Stuck on the left, Working now and Shipped on the right, Health tiles below. An empty block
 // collapses into one quiet line; a block that is not measured says why.
-import type { BanneretFeedNotMeasured } from "@t3tools/contracts";
+import type {
+  BanneretBoards,
+  BanneretFeedNotMeasured,
+  BanneretFeedToday,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import {
   ActivityIcon,
+  ChevronDownIcon,
   HeartPulseIcon,
   InboxIcon,
   type LucideIcon,
@@ -15,6 +20,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { isElectron } from "../env";
+import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -24,7 +30,17 @@ import { FeedStatus } from "./FeedParts";
 import { notMeasuredReason, offersSection } from "./relayFeed.logic";
 import { refreshToday } from "./relayFeedStore";
 import { OwnedElsewhere } from "./OwnedElsewhere";
-import { blockView, healthSummary, todayCounts, type TodayCounts } from "./today.logic";
+import {
+  blockView,
+  healthSummary,
+  sourceName,
+  splitStuck,
+  stuckBoards,
+  stuckOnBoard,
+  todayCounts,
+  workingNow,
+  type TodayCounts,
+} from "./today.logic";
 import {
   AlarmRow,
   FeedFrame,
@@ -38,7 +54,8 @@ import { readLocalApi } from "../localApi";
 import { HealthTile } from "./ui/HealthTile";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
-import { Section } from "./ui/Section";
+import { useNowMs } from "./ui/RelativeTime";
+import { Section, SectionRow } from "./ui/Section";
 import { humanizeWord } from "./ui/status";
 import { LAYOUT_HEALTH_TILES, LAYOUT_TODAY_COLUMNS, TYPE } from "./ui/tokens";
 import { useEnterpriseFeed } from "./useEnterpriseFeed";
@@ -87,6 +104,8 @@ function Block(props: {
   readonly title: string;
   readonly icon: LucideIcon;
   readonly items: ReadonlyArray<unknown>;
+  /** The figure beside the title when it differs from the rows shown. */
+  readonly count?: number;
   readonly notMeasured: ReadonlyArray<BanneretFeedNotMeasured>;
   readonly empty: { readonly fact: string; readonly hint: string };
   readonly attention?: boolean;
@@ -110,7 +129,7 @@ function Block(props: {
     <Section
       title={props.title}
       icon={props.icon}
-      count={props.items.length}
+      count={props.count ?? props.items.length}
       attention={props.attention ?? false}
       action={props.action}
     >
@@ -121,6 +140,93 @@ function Block(props: {
         </p>
       )}
     </Section>
+  );
+}
+
+const stuckKey = (item: BanneretFeedToday["stuck"]["items"][number]) =>
+  `${item.rules.join(",")}:${item.since}:${item.task?.title ?? item.subject?.repo ?? ""}:${item.subject?.job?.name ?? ""}:${item.subject?.run?.name ?? ""}`;
+
+/**
+ * Stuck: items older than the relay's cutoff fold into one line that opens in place, and a company
+ * with several boards can narrow the list to one. The filter is derived, so a board that goes away
+ * falls back to "All boards" rather than hiding items.
+ */
+function StuckBlock(props: {
+  readonly stuck: BanneretFeedToday["stuck"];
+  readonly boards: BanneretBoards | null;
+}) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const nowMs = useNowMs();
+  const boards = stuckBoards(props.boards);
+  const board = boards.some((entry) => entry.id === chosen) ? chosen : null;
+  const shown =
+    board === null ? props.stuck.items : stuckOnBoard(props.stuck.items, props.boards, board);
+  const { recent, older } = splitStuck(shown, props.stuck.foldAfterSeconds, nowMs);
+  return (
+    <Block
+      title="Stuck"
+      icon={TriangleAlertIcon}
+      attention
+      items={props.stuck.items}
+      count={shown.length}
+      notMeasured={props.stuck.notMeasured}
+      empty={{
+        fact: "Nothing is stuck.",
+        hint: "Failing checks, red branches and quiet claims show here.",
+      }}
+      action={
+        boards.length === 0 ? undefined : (
+          <select
+            aria-label="Board"
+            className="h-7 rounded-md border bg-card px-1.5 text-xs"
+            value={board ?? ""}
+            onChange={(event) => setChosen(event.target.value === "" ? null : event.target.value)}
+          >
+            <option value="">All boards</option>
+            {boards.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.title}
+              </option>
+            ))}
+          </select>
+        )
+      }
+    >
+      {shown.length === 0 ? (
+        <p className={`${TYPE.meta} px-2.5 py-2`}>Nothing is stuck on this board.</p>
+      ) : (
+        <>
+          <ul aria-label="Stuck items">
+            {recent.map((item) => (
+              <StuckRow key={stuckKey(item)} item={item} />
+            ))}
+          </ul>
+          {older.length === 0 ? null : (
+            <>
+              <SectionRow onSelect={() => setOpen(!open)}>
+                <span className="text-muted-foreground text-sm">
+                  {open
+                    ? "Hide older items"
+                    : `${older.length} older ${older.length === 1 ? "item" : "items"}`}
+                </span>
+                <ChevronDownIcon
+                  aria-hidden
+                  className={cn("size-3.5 text-muted-foreground", open && "rotate-180")}
+                />
+              </SectionRow>
+              {open ? (
+                <ul aria-label="Older stuck items">
+                  {older.map((item) => (
+                    <StuckRow key={stuckKey(item)} item={item} />
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          )}
+        </>
+      )}
+    </Block>
   );
 }
 
@@ -181,6 +287,7 @@ export function TodayPage() {
   if (today === null) {
     if (feed.todayProblem === null && !feed.unreachable) body = <QuietLine fact="Loading…" />;
   } else {
+    const working = workingNow(today.working.items);
     const health = feed.sections.includes("health") ? today.health : undefined;
     const healthTiles = !health
       ? []
@@ -191,9 +298,7 @@ export function TodayPage() {
           ...health.items.map((item) => (
             <li key={JSON.stringify(["item", item.source, item.id])} className="min-w-0">
               <HealthTile
-                label={item.label}
-                source={item.source}
-                kind={item.kind}
+                label={sourceName(item.label, item.id, item.source)}
                 state={item.state}
                 summary={item.summary}
                 observedAt={item.observedAt}
@@ -203,8 +308,7 @@ export function TodayPage() {
           ...health.notMeasured.map((line) => (
             <li key={`nm:${line.source}:${line.since}`} className="min-w-0" data-not-measured="">
               <HealthTile
-                label={humanizeWord(line.source)}
-                {...(line.kind ? { source: line.source, kind: line.kind } : {})}
+                label={sourceName(line.label, line.source)}
                 state="not_measured"
                 summary={line.detail ?? `${humanizeWord(notMeasuredReason(line.reason))}.`}
                 observedAt={line.since}
@@ -246,42 +350,23 @@ export function TodayPage() {
                 ))}
               </ul>
             </Block>
-            <Block
-              title="Stuck"
-              icon={TriangleAlertIcon}
-              attention
-              items={today.stuck.items}
-              notMeasured={today.stuck.notMeasured}
-              empty={{
-                fact: "Nothing is stuck.",
-                hint: "Failing checks, red branches and quiet claims show here.",
-              }}
-            >
-              <ul aria-label="Stuck items">
-                {today.stuck.items.map((item) => (
-                  <StuckRow
-                    key={`${item.rules.join(",")}:${item.since}:${item.task?.title ?? item.subject?.repo ?? ""}:${item.subject?.job?.name ?? ""}:${item.subject?.run?.name ?? ""}`}
-                    item={item}
-                  />
-                ))}
-              </ul>
-            </Block>
+            <StuckBlock stuck={today.stuck} boards={feed.board?.value ?? null} />
           </div>
           <div>
             <Block
               title="Working now"
               icon={ActivityIcon}
-              items={today.working.items}
+              items={working}
               notMeasured={today.working.notMeasured}
               empty={{
-                fact: "No agent sessions to show.",
-                hint: "Sessions appear here when a machine reports them.",
+                fact: "No agent is working right now.",
+                hint: "Agents that are working, or waiting on someone, show here.",
               }}
             >
               <ul aria-label="Working now items">
-                {today.working.items.map((item) => (
+                {working.map((item) => (
                   <WorkingRow
-                    key={`${item.person.login}:${item.task?.title ?? ""}:${item.branch ?? ""}`}
+                    key={`${item.person.login}:${item.task?.title ?? ""}:${item.deepLink?.environmentId ?? ""}:${item.deepLink?.threadId ?? item.branch ?? ""}`}
                     item={item}
                   />
                 ))}

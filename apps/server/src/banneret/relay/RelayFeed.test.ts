@@ -489,6 +489,59 @@ describe("reshapeToday health", () => {
   });
 });
 
+describe("reshapeToday data gaps", () => {
+  const reshape = (body: Record<string, unknown>) =>
+    RelayFeed.reshapeToday({ generatedAt: "2026-11-26T10:00:00Z", ...body }, () => undefined);
+
+  it("keeps a working row's since, and the stuck cutoff only when it is a whole number above zero", () => {
+    const person = { id: "p_1", login: "ada-example" };
+    const since = "2026-11-26T09:51:00Z";
+    expect(
+      reshape({ working: { state: "ok", items: [{ person, state: "working", since }] } })?.working
+        .items,
+    ).toEqual([{ person: { login: "ada-example" }, state: "working", since }]);
+    const fold = (foldAfterSeconds: unknown) =>
+      reshape({ stuck: { state: "ok", items: [], foldAfterSeconds } })?.stuck;
+    expect(fold(604800)).toMatchObject({ foldAfterSeconds: 604800 });
+    for (const bad of [0, -5, 1.5, "7d", null])
+      expect(fold(bad)).not.toHaveProperty("foldAfterSeconds");
+  });
+
+  it("keeps a source's name on its alarms and not-measured lines, cut at 80 characters", () => {
+    const alarm = {
+      id: "queue",
+      sourceId: "alerts",
+      sourceLabel: "Build alerts",
+      severity: "info",
+      title: "Queue",
+      firedAt: "2026-11-26T10:00:00Z",
+    };
+    const line = {
+      source: "uptime",
+      kind: "http_check",
+      label: "Uptime probe",
+      reason: "unreachable",
+      since: "2026-11-26T10:00:00Z",
+    };
+    const health = reshape({
+      health: { state: "ok", items: [], alarms: [alarm], notMeasured: [line] },
+    })?.health;
+    expect(health?.alarms).toEqual([alarm]);
+    expect(health?.notMeasured).toEqual([line]);
+    const long = "x".repeat(81);
+    const cut = reshape({
+      health: {
+        state: "ok",
+        items: [],
+        alarms: [{ ...alarm, sourceLabel: long }],
+        notMeasured: [{ ...line, label: long }],
+      },
+    })?.health;
+    expect(cut?.alarms[0]?.sourceLabel).toBe("x".repeat(80));
+    expect(cut?.notMeasured[0]?.label).toBe("x".repeat(80));
+  });
+});
+
 describe("reshapeToday stuck subject", () => {
   const today = (item: unknown) =>
     RelayFeed.reshapeToday(
@@ -520,7 +573,7 @@ describe("reshapeToday stuck subject", () => {
     expect(today({ ...base, subject: { run: subject.run } })).toEqual([base]);
     const task = { id: "t_1", title: "Profile blocks" };
     expect(today({ ...base, task, subject })).toEqual([
-      { ...base, task: { title: "Profile blocks" } },
+      { ...base, task: { id: "t_1", title: "Profile blocks" } },
     ]);
   });
 });
@@ -549,7 +602,7 @@ describe("reshapeToday shipped", () => {
     live: "live",
   };
   const kept = {
-    task: { title: "Guild roster page" },
+    task: { id: "t_1", title: "Guild roster page" },
     summary: base.summary,
     mergedAt: base.mergedAt,
     live: base.live,

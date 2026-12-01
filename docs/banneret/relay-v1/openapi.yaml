@@ -6126,6 +6126,23 @@ components:
         url: { type: string, format: uri, pattern: "^https?://", maxLength: 2048 }
         firedAt: { $ref: "#/components/schemas/Timestamp" }
         resolvedAt: { $ref: "#/components/schemas/Timestamp" }
+    ActiveAlarm:
+      description: |
+        An active alarm as Today serves it: the posted alarm (`Alarm`), and the plain-words name of its source when the
+        relay's configuration gives one. A sender cannot set `sourceLabel`; the webhook body is `Alarm`.
+      type: object
+      additionalProperties: false
+      required: [id, sourceId, severity, title, firedAt]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        sourceId: { $ref: "#/components/schemas/Id" }
+        sourceLabel: { type: string, minLength: 1, maxLength: 80 }
+        severity: { enum: [info, warning, critical] }
+        title: { type: string, minLength: 1, maxLength: 300 }
+        detail: { type: string, maxLength: 500 }
+        url: { type: string, format: uri, pattern: "^https?://", maxLength: 2048 }
+        firedAt: { $ref: "#/components/schemas/Timestamp" }
+        resolvedAt: { $ref: "#/components/schemas/Timestamp" }
     Section:
       type: object
       required: [id, kind, version, flags]
@@ -6646,6 +6663,13 @@ components:
             Never a path or a secret.
           type: string
           maxLength: 240
+        label:
+          description: |
+            Optional. The source's plain-words name from the relay's configuration, for a health source that has one.
+            A client shows it in place of the source id.
+          type: string
+          minLength: 1
+          maxLength: 80
     BlockState:
       type: string
       enum: [ok, partial, not_measured]
@@ -6726,7 +6750,15 @@ components:
               task: { $ref: "#/components/schemas/TaskRef" }
               branch: { type: string }
               sessions: { type: integer, minimum: 0 }
-              state: { type: string, enum: [working, waiting, idle, stopped, not_heard_from] }
+              state:
+                description: |
+                  Only agents that are working or waiting on someone are listed. Idle, stopped and not-heard-from
+                  sessions are left out (Team lists them).
+                type: string
+                enum: [working, waiting]
+              since:
+                description: When the agent entered `state`. It changes when the agent changes state. An agent fact, never a person's activity time.
+                $ref: "#/components/schemas/Timestamp"
               deepLink: { $ref: "#/components/schemas/DeepLink" }
         notMeasured: { type: array, items: { $ref: "#/components/schemas/NotMeasured" } }
     StuckBlock:
@@ -6735,6 +6767,13 @@ components:
       required: [state, items, notMeasured]
       properties:
         state: { $ref: "#/components/schemas/BlockState" }
+        foldAfterSeconds:
+          description: |
+            Optional. The relay's cutoff: a client folds items stuck for longer than this many seconds into one line.
+            Absent means no fold. The relay holds no value of its own; its configuration sets one.
+          type: integer
+          minimum: 1
+          maximum: 31536000
         items:
           type: array
           maxItems: 20
@@ -6795,7 +6834,7 @@ components:
       required: [state, items, alarms, notMeasured]
       properties:
         state: { $ref: "#/components/schemas/BlockState" }
-        alarms: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Alarm" } }
+        alarms: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/ActiveAlarm" } }
         items:
           type: array
           maxItems: 20
@@ -6806,7 +6845,7 @@ components:
               id: { $ref: "#/components/schemas/Id" }
               source: { $ref: "#/components/schemas/Id" }
               kind: { type: string, pattern: "^[a-z][a-z0-9_]{0,31}$" }
-              label: { type: string, maxLength: 120 }
+              label: { description: "The name people read on the tile: the source's configured `label` when it has one.", type: string, maxLength: 120 }
               state: { type: string, enum: [good, warning, bad, not_measured] }
               summary: { type: string, maxLength: 300 }
               observedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }

@@ -97,24 +97,33 @@ Not-measured reasons in plain words [apps/web/src/banneret/relayFeed.logic.ts:12
 
 ### Where each block comes from
 
-| Block       | Relay source                                                                                     | Rule                                                                        | Source                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Needs you   | The person's Needs you items (see below), first 20 items, `nextCursor` continues in `GET /needs` | Ordered by class, then oldest first                                         | [relay internal/hub/enrolment/needs.go:447-457] [docs/banneret/relay-v1/README.md:258-261]            |
-| Shipped     | Merged pull requests from the work source                                                        | Only merges strictly after `since` when the Hub sends one                   | [relay internal/hub/relayviews/relayviews.go:285-295]                                                 |
-| Working now | Claims with sessions, then live agent sessions from machine facts                                | One row per claim per person; other live sessions add rows with their state | [relay internal/hub/relayviews/relayviews.go:297-327]                                                 |
-| Stuck       | Stuck rows from the work source, merged per task and pull-request author                         | Rules in fixed priority; items without a task are one per subject and rule  | [relay internal/hub/relayviews/relayviews.go:257, 329-374] [docs/banneret/relay-v1/README.md:213-237] |
-| Health      | Configured health sources and active alarms                                                      | Shown only to holders of `hub.health` and only when sources are configured  | [relay internal/hub/enrolment/needs.go:427-431] [relay internal/hub/enrolment/alarms.go:127-161]      |
+| Block       | Relay source                                                                                     | Rule                                                                                                                | Source                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Needs you   | The person's Needs you items (see below), first 20 items, `nextCursor` continues in `GET /needs` | Ordered by class, then oldest first                                                                                 | [relay internal/hub/enrolment/needs.go:447-457] [docs/banneret/relay-v1/README.md:258-261]            |
+| Shipped     | Merged pull requests from the work source                                                        | Only merges strictly after `since` when the Hub sends one                                                           | [relay internal/hub/relayviews/relayviews.go:285-295]                                                 |
+| Working now | Claims with sessions, then live agent sessions from machine facts                                | One row per claim per person; other live sessions add rows with their state; the Hub lists only working and waiting | [relay internal/hub/relayviews/relayviews.go:297-327] [apps/web/src/banneret/today.logic.ts:99-103]   |
+| Stuck       | Stuck rows from the work source, merged per task and pull-request author                         | Rules in fixed priority; items without a task are one per subject and rule                                          | [relay internal/hub/relayviews/relayviews.go:257, 329-374] [docs/banneret/relay-v1/README.md:213-237] |
+| Health      | Configured health sources and active alarms                                                      | Shown only to holders of `hub.health` and only when sources are configured                                          | [relay internal/hub/enrolment/needs.go:427-431] [relay internal/hub/enrolment/alarms.go:127-161]      |
 
 Each block holds at most 20 items (`TodayBlockMax`) [relay internal/hub/enrolment/needs.go:22-23, 439-441]. The
 Hub keeps at most 20 items per block and 32 not-measured lines [apps/server/src/banneret/relay/RelayFeed.ts:339-345].
 
-**Working now row.** Title: the task title, else the branch, else "No task named". Meta: login, "agent <state>",
-session count [apps/web/src/banneret/TodayRows.tsx:333-378]. Agent states in plain words: `working` working,
-`waiting` waiting for you, `idle` idle, `stopped` stopped, `not_heard_from` not heard from
-[apps/web/src/banneret/relayFeed.logic.ts:35-44]. A green dot means working; amber means waiting or not heard from
-[apps/web/src/banneret/today.logic.ts:77-85]. The relay maps session states: working and live-at-usage-limit to
-`working`; waiting-for-you to `waiting`; idle and uncertain to `idle`; not heard from to `not_heard_from`; every
-other state to `stopped` [relay internal/hub/relayviews/relayviews.go:259-271].
+**Working now row.** The block lists agents that are working or waiting on someone; idle, stopped and not-heard-from
+sessions are left out (Team shows them). The Hub keeps only those two states, whatever the relay sends, and a row with
+no state is kept [apps/web/src/banneret/today.logic.ts:99-103].
+
+- Title: the task's title; else the thread's own title when this app holds that thread, read locally from the row's
+  deep link and never sent by the relay; else "Agent session on <machine label>" ("another machine" when the relay
+  names none). A branch name is never the title [apps/web/src/banneret/today.logic.ts:105-119]
+  [apps/web/src/banneret/TodayRows.tsx:332-399].
+- Meta: login, "agent working" or "agent waiting", how long the agent has been in that state ("4 min", "1 h") when the
+  relay sends `since`, and the session count [apps/web/src/banneret/TodayRows.tsx:332-399]. "Waiting" means waiting on
+  anyone [docs/banneret/relay-v1/README.md:803]. `since` is the time the agent entered its state: an agent fact, not a
+  person's activity time.
+- A green dot means working and amber means waiting [apps/web/src/banneret/today.logic.ts:77-85].
+- The relay maps session states: working and live-at-usage-limit to `working`; waiting-for-you to `waiting`; idle and
+  uncertain to `idle`; not heard from to `not_heard_from`; every other state to `stopped`
+  [relay internal/hub/relayviews/relayviews.go:259-271].
 
 **Stuck row.** Subject: task title; else number and repository from its link; else "repo · job", "repo · run" or the repository alone;
 else "No task or pull request named". Each rule shows as a chip in the relay's order, then "stuck <duration>" and
@@ -122,15 +131,29 @@ else "No task or pull request named". Each rule shows as a chip in the relay's o
 The relay's fixed rule priority is `dev_red`, `check_failed`, `deploy_failed`, `watched_job_down`, `unreviewed`,
 `claim_quiet`, `checks_queued` [relay internal/hub/relayviews/relayviews.go:257].
 
+**Stuck block.** When the relay sends a cutoff (`foldAfterSeconds`), items stuck for longer fold into one line "N older
+items" ("1 older item") under the recent ones. The line opens the older items in place and then reads "Hide older
+items". Without a cutoff nothing folds; an item whose time cannot be read stays in view
+[apps/web/src/banneret/today.logic.ts:135-147] [apps/web/src/banneret/TodayPage.tsx:154-232]. When the company has
+more than one board, the section header offers a board filter, "All boards" or one board; with one board or none it
+offers none. An item belongs to a board when its task (by the task id the relay sends) is a card on that board. An
+item with no task belongs to no board, so it shows only under "All boards". The count in the header and the older
+line follow the filter. A board with nothing stuck keeps the filter and says "Nothing is stuck on this board." A choice
+of a board that no longer exists falls back to "All boards"
+[apps/web/src/banneret/today.logic.ts:149-172] [apps/web/src/banneret/TodayPage.tsx:154-232].
+
 **Shipped row.** The summary, then "repo · #PR", how live it is ("merged, live", "merged, not live yet", "merged,
 deploy failed", "merged") and when [apps/web/src/banneret/TodayRows.tsx:381-414]
 [apps/web/src/banneret/relayFeed.logic.ts:27-33].
 
-**Health tile.** Label, state word with a coloured dot, summary, and "As of <time>" or "Not checked yet"; a
-not-measured source reads "Off for <duration>" [apps/web/src/banneret/ui/HealthTile.tsx:11-56]
-[apps/web/src/banneret/TodayPage.tsx:203-215]. The header shows "1 failing · 2 warnings" when anything is off
-[apps/web/src/banneret/today.logic.ts:67-75]. An alarm tile shows severity, title (linked when http/https), detail
-and when it fired [apps/web/src/banneret/TodayRows.tsx:434-451].
+**Health tile.** The source's name, a state word with a coloured dot, the summary, and "Checked <time> ago" or "Not
+checked yet"; a not-measured source reads "Off for <duration>" [apps/web/src/banneret/ui/HealthTile.tsx:11-51]
+[apps/web/src/banneret/TodayPage.tsx:296-322]. A tile never shows a source id or a source kind. The source's name is
+the relay's plain words for it (the tile's `label`, an alarm's `sourceLabel`, a not-measured line's `label`); a source
+with none, or one whose label only repeats its id, is named by its id spoken aloud ("github_checks" reads "Github
+checks") [apps/web/src/banneret/today.logic.ts:121-128]. The header shows "1 failing · 2 warnings" when anything is off
+[apps/web/src/banneret/today.logic.ts:67-75]. An alarm tile shows severity, title (linked when http/https), detail,
+its source's name and when it fired [apps/web/src/banneret/TodayRows.tsx:453-469].
 
 ### The visit boundary ("since your last visit")
 
@@ -285,6 +308,10 @@ Flow, opening Today:
 | Needs classes per kind        | policy, hard-coded | table above                                                                                                   | relay contract                                     | [relay internal/hub/contract/relay-v1/types.go:474-486] |
 | Stuck rules and priority      | policy, hard-coded | 7 rules, fixed order                                                                                          | relay                                              | [relay internal/hub/relayviews/relayviews.go:257]       |
 | Visit gap                     | fixed in code      | 30 minutes                                                                                                    | web                                                | [apps/web/src/banneret/relayFeedStore.ts:257]           |
+| Working now states            | fixed rule         | working and waiting only                                                                                      | web (and the relay, when it filters)               | [apps/web/src/banneret/today.logic.ts:99-103]           |
+| Stuck fold cutoff             | mechanism          | none: the Hub folds only when the relay sends `foldAfterSeconds`; the relay's default template sets 7 days    | relay setting                                      | [apps/web/src/banneret/today.logic.ts:135-147]          |
+| Stuck board filter            | mechanism          | shown with more than one board                                                                                | web                                                | [apps/web/src/banneret/today.logic.ts:149-155]          |
+| Health source name            | mechanism          | none: a source without a `label` is named by its id spoken aloud                                              | `label` of a source in `hub.json`                  | [apps/web/src/banneret/today.logic.ts:121-128]          |
 | Health sources                | mechanism, opt-in  | none (no Health block)                                                                                        | `healthSources` in `hub.json`, at most 20          | [relay internal/hub/config/config.go:166, 488-496]      |
 | Dashboards                    | mechanism, opt-in  | none                                                                                                          | `dashboards` in `hub.json`, at most 32, https only | [relay internal/hub/config/config.go:488-503]           |
 | Critical alarm recipients     | default            | holders of the role template named `founder` when unset (code literal); empty list = nobody                   | `criticalRecipients`                               | [relay internal/hub/enrolment/needs.go:266-268]         |
@@ -294,9 +321,11 @@ Flow, opening Today:
 
 ## Known gaps
 
-- Working now lists stopped agents and titles them by branch. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R1–R3.
-- Health tiles print raw source ids ("github_checks · relay") and alarms print `sourceId`. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R4–R5.
-- Stuck has no age collapse or board filter. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R6–R7.
+- The relay still lists idle, stopped and not-heard-from sessions in Working now, titles claim rows by branch fields
+  the Hub ignores, and sends no `since`; the Hub filters the states itself and shows no duration until the relay sends
+  `since`. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R1, R3.
+- The relay sends no source `label`, `sourceLabel` or stuck cutoff yet, so tiles, alarms and not-measured lines read the
+  id spoken aloud and Stuck never folds. → [PRD-UI-today-data-gaps](../prd/PRD-UI-today-data-gaps.md) R5, R6.
 - The Needs page always shows four filters, even with three items. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) R4.
 - The relay's own web pages still store one last-visit time per person (`visits` table), and the GitHub poll reads the oldest one. → [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md).
 - Needs classes, stuck rules and the relay's built-in health lines are fixed in code. → PRD-PLUG-neutral-1-provider-seams (see [providers](providers.md)).

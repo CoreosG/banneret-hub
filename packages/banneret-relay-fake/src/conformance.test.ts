@@ -3006,6 +3006,37 @@ describe("team", () => {
     expect(sessions?.[0]?.waiting).toBeUndefined();
   });
 
+  it("lists only working and waiting agents in Today's working block, each with when it entered its state", async () => {
+    // Its own relay when there is a fake: the other cases here keep their machines on the shared one.
+    const run = async () => {
+      const template = exampleActivity()[0]!;
+      const byLogin = new Map<string, string>();
+      const send = async (state: string, extra: Record<string, unknown> = {}) => {
+        const machine = await enrol();
+        byLogin.set(machine.login, state);
+        await sendFacts(machine, [
+          { ...template, sessionId: "s_" + randomText(8), state, processRunning: true, ...extra },
+        ]);
+        return machine;
+      };
+      // One session per machine, so the case holds for a relay that groups rows per session as well.
+      const reader = await send("working");
+      await send("waiting", { waiting: "question" });
+      await send("idle");
+      await send("stopped", { processRunning: false, stopReason: "usage_limit" });
+      const reply = await call(reader, "GET", "/relay/v1/today");
+      expectSchema("Today", reply.body);
+      const items = (
+        reply.body as {
+          working: { items: Array<{ person: { login: string }; state: string; since?: string }> };
+        }
+      ).working.items.filter((item) => byLogin.has(item.person.login));
+      expect(items.map((item) => item.state).toSorted()).toEqual(["waiting", "working"]);
+      for (const item of items) expect(item.since, item.person.login).toBeDefined();
+    };
+    await (external === undefined ? onOwnFake({}, run) : run());
+  });
+
   it("keeps since while the state holds, and moves it when the state changes", async () => {
     const machine = await enrol();
     const working = exampleActivity().slice(0, 1);
@@ -3034,6 +3065,11 @@ describe("team", () => {
       "stopped",
     ]);
     expect(unheard?.every((session) => session.waiting === undefined)).toBe(true);
+    // An agent not heard from is not working now.
+    const today = (await call(machine, "GET", "/relay/v1/today")).body as {
+      working: { items: Array<{ person: { login: string } }> };
+    };
+    expect(today.working.items.some((item) => item.person.login === machine.login)).toBe(false);
     const listed = (await listMachines(machine)).find((entry) => entry.id === machine.machineId);
     expect(unheard?.[0]?.since).toBe(listed?.lastHeardAt);
     await client.control("/machines/age", { machineId: machine.machineId, seconds: 24 * 3600 });
@@ -3271,6 +3307,95 @@ describe("opt-in health", () => {
       await relay?.close();
     }
   });
+
+  it.skipIf(external !== undefined || process.env.BANNERET_RELAY_HEALTH_URL !== undefined)(
+    "serves a health source's label on its tile and on its alarms, and the stuck cutoff only when set",
+    async () => {
+      const secret = randomText(32);
+      const relay = await startFakeRelay({
+        healthSources: [
+          { id: "alerts", kind: "webhook", secret, label: "Build alerts" },
+          {
+            id: "uptime",
+            kind: "http_check",
+            label: "Uptime probe",
+            measurement: { label: "uptime", state: "good", observedAt: null },
+          },
+        ],
+        stuckFoldSeconds: 604800,
+      });
+      const local = new RelayClient(relay.url);
+      try {
+        const key = generateMachineKey();
+        const start = await local.send(key, "POST", "/relay/v1/enroll/start", {
+          body: { publicKey: key.publicKey, machine: machineFacts("env_" + randomText(12)) },
+        });
+        const approved = await local.send(key, "POST", "/relay/v1/enroll/poll", {
+          body: { pairingId: (start.body as { pairingId: string }).pairingId },
+        });
+        const { token, machineId } = approved.body as { token: string; machineId: string };
+        const read = async (path: string) =>
+          (await local.send(key, "GET", "/relay/v1/" + path, { token, device: machineId })).body;
+        const body = JSON.stringify({
+          id: "queue",
+          sourceId: "alerts",
+          title: "Queue is full",
+          severity: "warning",
+          firedAt: local.now(),
+        });
+        const time = String(Math.floor(Date.parse(local.now()) / 1000));
+        const signature = NodeCrypto.createHmac("sha256", secret)
+          .update(time + "." + body)
+          .digest("hex");
+        const posted = await local.send(key, "POST", "/relay/v1/hooks/alerts", {
+          unsigned: true,
+          rawBody: Buffer.from(body),
+          headers: { "X-Alarm-Signature": signature, "X-Alarm-Timestamp": time },
+        });
+        expect(posted.status).toBe(204);
+        const today = await read("today");
+        expectSchema("Today", today);
+        expect(today).toMatchObject({
+          stuck: { foldAfterSeconds: 604800 },
+          health: {
+            alarms: [expect.objectContaining({ sourceId: "alerts", sourceLabel: "Build alerts" })],
+            items: [expect.objectContaining({ source: "uptime", label: "Uptime probe" })],
+          },
+        });
+        // The webhook body is the closed Alarm: a sender cannot set the label.
+        const forged = JSON.stringify({ ...JSON.parse(body), id: "forged", sourceLabel: "Mine" });
+        const forgedSignature = NodeCrypto.createHmac("sha256", secret)
+          .update(time + "." + forged)
+          .digest("hex");
+        const refused = await local.send(key, "POST", "/relay/v1/hooks/alerts", {
+          unsigned: true,
+          rawBody: Buffer.from(forged),
+          headers: { "X-Alarm-Signature": forgedSignature, "X-Alarm-Timestamp": time },
+        });
+        expect(refused.status).toBe(400);
+      } finally {
+        await relay.close();
+      }
+      const plain = await startFakeRelay({});
+      try {
+        const local = new RelayClient(plain.url);
+        const key = generateMachineKey();
+        const start = await local.send(key, "POST", "/relay/v1/enroll/start", {
+          body: { publicKey: key.publicKey, machine: machineFacts("env_" + randomText(12)) },
+        });
+        const approved = await local.send(key, "POST", "/relay/v1/enroll/poll", {
+          body: { pairingId: (start.body as { pairingId: string }).pairingId },
+        });
+        const { token, machineId } = approved.body as { token: string; machineId: string };
+        const today = (
+          await local.send(key, "GET", "/relay/v1/today", { token, device: machineId })
+        ).body as { stuck: Record<string, unknown> };
+        expect(today.stuck).not.toHaveProperty("foldAfterSeconds");
+      } finally {
+        await plain.close();
+      }
+    },
+  );
 
   it("caps active alarms per source and overall, by severity and then recency", async () => {
     const configuredOrigin = process.env.BANNERET_RELAY_HEALTH_URL;

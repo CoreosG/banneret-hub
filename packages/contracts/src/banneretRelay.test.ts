@@ -23,6 +23,7 @@ it("keeps activity timestamps out of Hub person and working row schemas", () => 
     "deepLink",
     "person",
     "sessions",
+    "since",
     "state",
     "task",
   ]);

@@ -46,6 +46,8 @@ export type BanneretFeedDeepLink = typeof BanneretFeedDeepLink.Type;
 export const BanneretFeedPerson = Schema.Struct({ login: Schema.String });
 
 export const BanneretFeedTask = Schema.Struct({
+  /** The relay's id for the task; Stuck uses it to find the task's board. */
+  id: Schema.optional(Schema.String),
   title: Schema.String,
   url: Schema.optional(Schema.String),
 });
@@ -81,6 +83,8 @@ export const BanneretFeedNotMeasured = Schema.Struct({
   since: Schema.String,
   /** One plain sentence naming the rule that failed, when the relay gives one. */
   detail: Schema.optional(Schema.String),
+  /** The source's plain-words name from the relay's configuration, when it has one. */
+  label: Schema.optional(Schema.String),
 });
 export type BanneretFeedNotMeasured = typeof BanneretFeedNotMeasured.Type;
 
@@ -124,6 +128,8 @@ export const BanneretFeedWorkingItem = Schema.Struct({
   branch: Schema.optional(Schema.String),
   sessions: Schema.optional(Schema.Number),
   state: Schema.optional(Schema.String),
+  /** When the agent entered `state` (UTC). An agent fact, never a human's activity time. */
+  since: Schema.optional(Schema.String),
   deepLink: Schema.optional(BanneretFeedDeepLink),
 });
 
@@ -164,7 +170,11 @@ export const BanneretFeedToday = Schema.Struct({
   }),
   shipped: block(BanneretFeedShippedItem),
   working: block(BanneretFeedWorkingItem),
-  stuck: block(BanneretFeedStuckItem),
+  stuck: Schema.Struct({
+    ...block(BanneretFeedStuckItem).fields,
+    /** Items stuck for longer than this many seconds fold into one line; absent means no fold. */
+    foldAfterSeconds: Schema.optional(Schema.Int),
+  }),
   health: Schema.optional(
     Schema.Struct({
       ...block(BanneretFeedHealthItem).fields,
@@ -177,6 +187,8 @@ export const BanneretFeedToday = Schema.Struct({
           firedAt: Schema.String,
           detail: Schema.optional(Schema.String),
           url: Schema.optional(Schema.String),
+          /** The source's plain-words name from the relay's configuration, when it has one. */
+          sourceLabel: Schema.optional(Schema.String),
         }),
       ),
     }),

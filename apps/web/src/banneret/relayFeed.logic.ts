@@ -34,12 +34,9 @@ export const shippedLabel = (live: string) => SHIPPED_LIVE[live] ?? "merged";
 
 const WORKING_STATES: Readonly<Record<string, string>> = {
   working: "working",
-  waiting: "waiting for you",
-  idle: "idle",
-  stopped: "stopped",
-  not_heard_from: "not heard from",
+  waiting: "waiting",
 };
-/** Unknown agent states have no label. */
+/** Working now lists only these two; any other state has no label. */
 export const workingStateLabel = (state: string | undefined) =>
   state === undefined ? null : (WORKING_STATES[state] ?? null);
 
