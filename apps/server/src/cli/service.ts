@@ -10,6 +10,7 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { serviceControlCommands } from "../banneret/service/serviceControl.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
@@ -494,7 +495,7 @@ export const serviceCommand = Command.make("service").pipe(
     serviceInstallCommand,
     serviceRestartCommand,
     serviceUninstallCommand,
-    serviceStatusCommand,
+    ...serviceControlCommands(serviceStatusCommand, formatServiceStatus),
     serviceProtectCommand,
     serviceUpdateCommand,
   ]),
