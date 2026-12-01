@@ -1,6 +1,6 @@
 # UI-02: A drawn office with a simple view, rooms from boards, a meeting link and no calls
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

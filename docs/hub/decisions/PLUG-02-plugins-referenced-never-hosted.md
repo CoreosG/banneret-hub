@@ -1,6 +1,6 @@
 # PLUG-02: Plugins are separate servers, referenced and never hosted
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

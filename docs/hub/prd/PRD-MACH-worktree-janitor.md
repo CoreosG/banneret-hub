@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -27,7 +27,7 @@ Pending approval. Partly built.
 - **R1 (safety).** The fork ships worktree cleanup on, so worktrees cannot fill a disk. It is set at the
   environment level, with these values: remove on PR merge or close; remove when the thread is settled
   (`worktreeSettledAfterDays: 0`); remove clean worktrees idle for 7 days (`worktreeAfterDays: 7`); remove with
-  deleted threads. Agent decision, pending approval: 7 days.
+  deleted threads.
 - **R2 (safety).** A worktree is never removed automatically when it has uncommitted changes, untracked files, or
   commits on its branch that no remote-tracking ref holds, whatever **Keep worktrees with local changes** says.
   This adds the branch check to the existing rules.
@@ -63,13 +63,15 @@ changes it: dirty or unpushed work is never removed automatically.
 - Triage of worktrees that already exist on a machine (an operations job).
 - Agent instructions to remove one's own worktree (company skills, MEM).
 
+## Settled points
+
+- The archived patch is stored in `~/.banneret/archive/worktrees/` and kept until the person deletes it.
+
 ## Open points
 
 - A squash-merged pull request whose remote branch was deleted leaves branch commits that no remote-tracking ref
   holds, so R2 keeps that worktree and R3 asks about it. Whether R5 may treat a merged pull request's commits as
   pushed is open.
-- Where the archived patch is stored and for how long. Agent decision, pending approval: `~/.banneret/archive/worktrees/`, kept
-  until the person deletes it.
 
 ## Folds into
 

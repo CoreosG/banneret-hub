@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -34,8 +34,8 @@ Pending approval. Not built.
   company may change each value or switch the clocks off. With no lease clock set, a lease never goes stale or
   expires (no rule), so no takeover is offered on it. A zero or negative clock fails start-up.
 - R5. Whether a lease is held by an agent or a person is read from the claim line's `<agent>` part and the
-  heartbeat facts. (Agent decision, pending approval: a claim made by an agent tool, whose `<agent>` is `<provider>-<thread>` or
-  `sandbox-…`, is an agent lease; a claim from the Take button is a person lease.)
+  heartbeat facts. A claim made by an agent tool, whose `<agent>` is `<provider>-<thread>` or
+  `sandbox-…`, is an agent lease; a claim from the Take button is a person lease.
 - R6. **Takeover.** Anyone who may take tasks may post a takeover notice on a `stale` or `expired` lease. The
   notice is a protocol line on the tracker, written on the taker's own login.
 - R7. The holder may object within the objection window. A comment or a release by the holder ends the takeover
@@ -71,13 +71,15 @@ Pending approval. Not built.
 - Removing a stale holder's assignee automatically. The tracker changes only on a person's own login.
 - Who may take tasks at all (tracker rights stay the gate).
 
+## Settled points
+
+- The takeover notice's line is `takeover: <login>/<agent>`. Any non-protocol comment by the holder is an
+  objection.
+- With a 5-minute agent heartbeat, the start-up grace stays three heartbeat periods.
+
 ## Open points
 
-- The exact line format of the takeover notice and of an objection (agent decision, pending approval: `takeover: <login>/<agent>`
-  and any non-protocol comment by the holder as the objection).
 - Whether a heartbeat alone counts as an objection, or only a tracker comment.
-- How the start-up grace follows a 5-minute agent heartbeat (agent decision, pending approval: it stays three
-  heartbeat periods).
 
 ## Folds into
 

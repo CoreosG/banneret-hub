@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -30,8 +30,7 @@ Pending approval. Partly built.
    the **All chats** row.
 6. **R6 No default pins.** A new member starts with no pins: the sidebar shows only the channels and direct
    messages the person adds. The Chats screen may suggest channels to pin (each default channel, and the channel
-   mapped to the person's board); nothing is pinned until the person pins it (agent decision, pending approval,
-   for the suggestions).
+   mapped to the person's board); nothing is pinned until the person pins it.
 7. **R7 Layout.** The Chats screen follows the Hub layout rules: one screen, panels scroll internally.
    See [ui-layout.md](../map/ui-layout.md).
 
@@ -58,12 +57,16 @@ Pending approval. Partly built.
 - The Needs-you page itself.
 - Changing channel access rules.
 
+## Settled points
+
+- Pins are stored on the relay, beside the notification preference, so they follow the person across machines.
+  A pin records a choice the person made, not their activity.
+- For a person on several boards, "the board's channel" means every mapped channel of the boards they are
+  assigned to.
+
 ## Open points
 
-- Where pins are stored. Agent decision, pending approval: on the relay, beside the notification preference, so they follow the
-  person across machines. A pin records a choice the person made, not their activity.
-- How "the board's channel" is chosen for a person on several boards. Agent decision, pending approval: every mapped channel of the
-  boards they are assigned to.
+None.
 
 ## Folds into
 

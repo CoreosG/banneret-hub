@@ -1,6 +1,6 @@
 # PRD-PLUG: Community plugin listing
 
-**Status:** Pending approval. Not built.
+**Status:** Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -9,8 +9,8 @@ The fork has no list of third-party plugins. The plugin docs point only at the f
 
 ## Requirements
 
-R1. **A listing file in the public fork.** One machine-readable file (agent decision, pending approval:
-`docs/banneret/plugins/community.json`) plus a human page rendered from it. Each entry has exactly these fields:
+R1. **A listing file in the public fork.** One machine-readable file,
+`docs/banneret/plugins/community.json`, plus a human page rendered from it. Each entry has exactly these fields:
 
 | Field         | Rule                                                       |
 | ------------- | ---------------------------------------------------------- |
@@ -28,7 +28,7 @@ no download or install button that fetches it through the project's infrastructu
 
 R3. **How an entry is added.** A pull request to the public fork adds or changes one entry. The entry's
 repository or installer must be reachable and lead to a `plugin.json`; the released conformance checker report for that
-version is linked in the pull request (agent decision, pending approval).
+version is linked in the pull request.
 
 R4. **Neutral presentation.** The page says the plugins are third-party, unreviewed for security, and run under
 the publisher's own terms. No ranking or endorsement.
@@ -57,7 +57,7 @@ A plugin store, ratings, install-from-app, hosting or building third-party code.
 
 ## Open points
 
-1. File location and name (agent decision, pending approval above).
+None.
 
 ## Folds into
 

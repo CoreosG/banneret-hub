@@ -1,6 +1,6 @@
 # UI-04: Workspace tabs mean Banneret workspaces
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

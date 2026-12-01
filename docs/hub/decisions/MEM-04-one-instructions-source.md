@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval.
+Approved decision · 2026-12-01
 
 ## Context
 
@@ -28,7 +28,7 @@ safety problem.
 ## Boundaries
 
 - A company's or person's existing machine setup is never migrated by default.
-- Choosing `CLAUDE.md` as a machine's source instead is an open point, not part of this decision.
+- Choosing `CLAUDE.md` as a machine's source instead is left out until someone asks for it; it is not part of this decision.
 
 ## Rejected options and why
 

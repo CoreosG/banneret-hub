@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -83,13 +83,16 @@ Pending approval. Not built.
   ([PRD-PLUG-neutral-1-provider-seams](PRD-PLUG-neutral-1-provider-seams.md)).
 - Role permissions for outside collaborators: [roles-and-permissions.md](../map/roles-and-permissions.md).
 
-## Open points
+## Settled points
 
-- Agent decision, pending approval: the key names (`admission.*`), and that an absent wait means "no expiry" rather than "expire at
-  once".
-- Agent decision, pending approval: two-factor stays on by default as a safety limit; the rule in
+- The key names are `admission.*`. An absent wait means "no expiry", not "expire at once".
+- Two-factor stays on by default as a safety limit. The rule in
   [RELAY-03](../decisions/RELAY-03-new-person-approval-is-safety.md) names it an admission setting with today's
   values only for outside collaborators.
+
+## Open points
+
+None.
 
 ## Folds into
 

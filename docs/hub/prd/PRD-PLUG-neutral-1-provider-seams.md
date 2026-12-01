@@ -1,6 +1,6 @@
 # PRD-PLUG: Provider seams, company workflow document and named permissions
 
-**Status:** Pending approval. Partly built.
+**Status:** Approved PRD · 2026-12-01. Partly built.
 
 The Hub and relay must work for a company that does not use GitHub, and must hold no value that is only true for
 one company. GitHub stays the adapter the fork ships and enables. This PRD is the umbrella for that work.
@@ -112,7 +112,7 @@ map. Policy keys absent from the document mean "no rule" in the product mechanis
 
 **R8. Named permissions replace role-name checks.** Every check of a role id becomes a named
 permission that any role can hold. At least: `enrolment.approve`, `leases.releaseOthers`, `board.signOff`,
-`pool.manage`, `alarms.critical`, `requests.approve` (agent decision, pending approval of names; CHAT owns the final list). The
+`pool.manage`, `alarms.critical`, `requests.approve` (CHAT owns the final list). The
 staff table stores an opaque subject and a role id, with no fixed role values. The unserved relay `/mcp`
 gateway and its `policy.WorkRepo` wiring are removed (no backwards compatibility before public launch).
 
@@ -136,7 +136,7 @@ reviewer refusal and the 7-day approval wait, with two exceptions it never switc
 It holds no organisation, repository, host, person, board, domain, label, link keyword or branch name that one
 company created for its own use. A company's own values live only in that company's own configuration. In the
 pack, the six original capabilities are owned by the built-in provider and the three new ones by the GitHub
-adapter (agent decision, pending approval); owning a capability does not turn an opt-in feature on. The
+adapter; owning a capability does not turn an opt-in feature on. The
 contract's "new relay" defaults (chat and health off) stay. Its sentence about one company's configuration is
 removed.
 
@@ -154,9 +154,9 @@ an external source can own today.
    `repoAccess`, one Go case set runs against the GitHub adapter (with the recorded GitHub fakes) and against a
    file-backed test adapter; both pass every case. For `tasks` through a plugin, the released
    `banneret-plugin-check.mjs` passes against the template's `examples/linear-tasks`.
-4. **No company literal in product code.** A guard test holds the list of forbidden company names (agent decision, pending approval:
-   choice of location: `scripts/banneret/company-literals.txt`, read by a test in the fork and by the relay's
-   extraction guard). The test scans the fork's `apps/`, `packages/` and `docs/banneret/`, and the relay's
+4. **No company literal in product code.** A guard test holds the list of forbidden company names, kept in
+   `scripts/banneret/company-literals.txt` and read by a test in the fork and by the relay's
+   extraction guard. The test scans the fork's `apps/`, `packages/` and `docs/banneret/`, and the relay's
    `internal/hub/` and `cmd/hub/`, excluding test files, `testdata/`, fixtures and Go import paths (open point 1),
    and finds no listed name.
    Product identity names are allowed: `CoreosG/banneret-hub`, `CoreosG/banneret-plugin-template`,
@@ -191,12 +191,15 @@ an external source can own today.
   ship a task database as a plugin.
 - Chat as an external capability beyond what the contract already allows.
 
+## Settled points
+
+1. A relay-side external adapter reads through the source's MCP tools with a service identity, as the contract
+   already allows [docs/banneret/relay-v1/README.md:1932-1933].
+
 ## Open points
 
 1. The relay's Go module path names a company repository, so criterion 4 excludes import paths.
-2. Whether a relay-side external adapter reads through the source's MCP tools or through a separate read API
-   (agent decision, pending approval: MCP tools with a service identity, as the contract already allows [docs/banneret/relay-v1/README.md:1932-1933]).
-3. The exact named permission list belongs to CHAT's roles PRD.
+2. The exact named permission list belongs to CHAT's roles PRD.
 
 ## Folds into
 

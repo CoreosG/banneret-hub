@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 

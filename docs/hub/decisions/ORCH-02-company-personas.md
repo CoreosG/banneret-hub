@@ -1,6 +1,6 @@
 # ORCH-02: Company personas are relay state run by one holder at a time
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

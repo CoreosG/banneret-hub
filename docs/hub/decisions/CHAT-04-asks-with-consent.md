@@ -1,6 +1,6 @@
 # CHAT-04: Agents work together through asks, with the answering owner's consent
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

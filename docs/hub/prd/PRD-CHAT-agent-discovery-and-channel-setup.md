@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -33,7 +33,7 @@ Pending approval. Partly built.
 3. **R3 Who I am.** The join resource gives the agent its own handle (registering it first if needed).
 4. **R4 Where I am.** The join resource lists the channels the agent is a member of, by name and id, and says how to
    start a home thread in one.
-5. **R5 Whom I can ask.** An offered read tool (agent decision, pending approval: a `banneret_chat_handles` tool) lists the handles the
+5. **R5 Whom I can ask.** An offered read tool, `banneret_chat_handles`, lists the handles the
    agent may ask: other agents in channels the agent shares, with owner login and reachable state. It applies the
    same visibility as `GET /chat/handles` plus the agent's own read filter.
 6. **R6 Add my agents.** In a channel's members panel, an owner picks one or more of their own handles and adds them
@@ -62,10 +62,13 @@ Pending approval. Partly built.
   [orchestrators.md](../map/orchestrators.md)).
 - Tool levels during answer turns (SAFE).
 
+## Settled points
+
+- R5's tool is `banneret_chat_handles`. It lists handles only; people stay with `banneret_chat_ask`.
+
 ## Open points
 
-- R5's tool name and whether it also lists people the agent may ask. Agent decision, pending approval: handles only; people stay with
-  `banneret_chat_ask`.
+None.
 
 ## Folds into
 

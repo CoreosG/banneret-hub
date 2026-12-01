@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -60,14 +60,17 @@ R5 is a default.
 
 The hook adapter itself ([providers](../map/providers.md)); memory modes.
 
+## Settled points
+
+- `CLAUDE.md` as a machine's source (a copy kept in a marked block for providers that cannot import) is left out
+  until someone asks for it. It is not part of the standard in
+  [MEM-04](../decisions/MEM-04-one-instructions-source.md).
+- The starting design adopts an opt-in state table (off, previewed, applied, undone; 30-day backup retention), a
+  shim state table and a drift table. These documents list only the opt-in states and the backup retention; they
+  do not write out the shim states or the drift table.
+
 ## Open points
 
-- A machine may want `CLAUDE.md` as its source instead (copy kept in a marked block for providers that cannot
-  import). Proposed in the design but not part of the standard in
-  [MEM-04](../decisions/MEM-04-one-instructions-source.md); agent decision, pending approval: leave out until asked.
-- The opt-in state table (off, previewed, applied, undone; 30-day backup retention), the shim state table and the
-  drift table in the design are agent design, not approved separately (agent decision, pending approval to adopt them as the
-  starting design).
 - Codex facts marked unknown in its profile (size-cap semantics, imports) need measuring.
 
 ## Folds into

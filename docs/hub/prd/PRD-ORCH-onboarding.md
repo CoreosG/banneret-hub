@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -22,7 +22,7 @@ Pending approval. Not built.
 - **R2.** The card is one screen and says, in plain words, what a main orchestrator does: it coordinates the
   person's project orchestrators, receives tasks the person hands it, and keeps the person's memory and rules.
 - **R3.** The card offers a recommended setup, each value editable before confirming:
-  - model (preselected, see Open points);
+  - model (preselected, see Settled points);
   - who can wake it (the existing wake setting, see [chat](../map/chat.md)), preselected to its owner only;
   - tool access level (the existing levels, see [safety](../map/safety.md));
   - memory on (see [memory](../map/memory.md)).
@@ -73,14 +73,17 @@ fork's defaults and may be changed by a company template.
 The settings themselves (wake, tool levels, memory) belong to their areas. Moving threads and replacing
 orchestrators: [PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md).
 
-## Open points
+## Settled points
 
 - **Which model to preselect.** The aim is to preselect the strongest available model. The Hub has no ranking of
-  models. Agent decision, pending approval: preselect the model from
-  [PRD-ORCH-default-model-resolution](PRD-ORCH-default-model-resolution.md) R1, and let a company template name
-  a preferred model.
-- Where the per-person choice is stored for a company workspace when the person uses several machines (same
-  question as PRD-ORCH-move-thread-to Open points).
+  models, so the card preselects the model from
+  [PRD-ORCH-default-model-resolution](PRD-ORCH-default-model-resolution.md) R1, and a company template may name a
+  preferred model.
+
+## Open points
+
+- Where the per-person choice is stored for a company workspace when the person uses several machines. This is
+  related to where the main designation is stored, which the settled points of PRD-ORCH-move-thread-to cover.
 
 ## Folds into
 

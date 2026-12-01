@@ -1,6 +1,6 @@
 # UI-01: No tracking of human activity
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

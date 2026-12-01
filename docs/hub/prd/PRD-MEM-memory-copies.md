@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -40,9 +40,13 @@ safety limit.
 
 Encryption with a recovery phrase; persona memory.
 
+## Settled points
+
+- The relay copy handles conflicts by reusing the Git copy's per-note baseline and proposals.
+
 ## Open points
 
-- Conflict handling for the relay copy; agent decision, pending approval: reuse the Git copy's per-note baseline and proposals.
+None.
 
 ## Folds into
 

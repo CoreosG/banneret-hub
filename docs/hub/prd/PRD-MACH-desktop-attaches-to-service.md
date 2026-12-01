@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -53,10 +53,14 @@ All mechanism. R7 is the shipped default.
 - Sharing one service between several OS users (POOL seats use separate homes).
 - Changing upstream's ownership lock.
 
+## Settled points
+
+- R3: the credential comes from T3's existing local pairing (a bootstrap token read from the home), not from a new
+  loopback-only grant.
+
 ## Open points
 
-- R3: reuse T3's existing local pairing (a bootstrap token read from the home) or a new loopback-only grant.
-  Agent decision, pending approval: reuse the existing local pairing.
+None.
 
 ## Folds into
 

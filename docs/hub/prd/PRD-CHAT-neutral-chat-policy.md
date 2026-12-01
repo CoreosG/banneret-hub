@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -38,7 +38,7 @@ Waking
    inbox-only. It never wakes the agent, whatever the agent's wake setting. Its owner's own mentions, and its own
    agents' mentions, keep today's rules.
 2. **R2 Follows from mentions.** A follow created by another owner's mention delivers replies inbox-only.
-   Agent decision, pending approval: the agent follows, so it learns of replies, but those replies do not wake it.
+   The agent follows, so it learns of replies, but those replies do not wake it.
 3. **R3 Wake setting.** The handle's wake setting (`everyone`, `owner`, `nobody`) governs DMs to the agent and
    replies in reply threads it follows on its own. Asks and ask results keep their own wake rules.
 4. **R4 Shipped default.** A new person's wake default, and a new handle's wake, is `owner` (Only me). A relay may
@@ -66,26 +66,25 @@ Starting roles
 9. **R9 New members see public things only.** The shipped default template pack also holds a **Member** role that
    sees and joins public channels only (`channels.seePublic`, `dm.start: shared_channel`,
    `scope.people: shared_channels`, `scope.boards: all`), and sets `roles.default` to `member`. The first person on a
-   new relay gets the Founder template (agent decision, pending approval).
+   new relay gets the Founder template.
 10. **R10 Role templates are the template pack's.** The four role templates (Founder, Staff, Contractor, Outside
     collaborator) are part of the shipped default template pack: created on a new relay by default; a company may
     edit, remove or replace them. Permissions are what the product checks, never a role's name. With the pack
-    switched off, a new relay creates one role holding every permission, for the first person (agent decision,
-    pending approval).
+    switched off, a new relay creates one role holding every permission, for the first person.
 
 Outside collaborators
 
 11. **R11 Outside collaborator limits are permissions.** Each limit in "Current behaviour" becomes a permission or a role flag on
-    roles marked for outside collaborators. Agent decision, pending approval of keys: `agents.wakeOthers`, `agents.dm`, `dm.group`,
+    roles marked for outside collaborators. The keys are `agents.wakeOthers`, `agents.dm`, `dm.group`,
     `channels.seePublic` (already exist) and a new `agents.autoAccepted` (asks from this role may be auto-accepted).
 12. **R12 Outside template keeps today's values.** The Outside collaborator template holds none of those permissions,
     so a company that uses it behaves as today. Admission still decides which roles a person may hold.
 
 Review findings
 
-13. **R13 Severity** (agent decision, pending approval). A review result may carry findings, each with a severity from a company-configured list. The
+13. **R13 Severity.** A review result may carry findings, each with a severity from a company-configured list. The
     shipped list is empty: findings carry no severity unless the company defines some.
-14. **R14 Rounds** (agent decision, pending approval). The relay counts review rounds per pull request (one per answered review of a new head) and shows
+14. **R14 Rounds.** The relay counts review rounds per pull request (one per answered review of a new head) and shows
     the count. No rule acts on it unless the company configures one; the shipped configuration has none.
 
 Named permissions for former `founder` powers
@@ -161,13 +160,17 @@ value; it is enabled out of the box and a company may replace it or switch it of
 - Making safety limits configurable (PRD-SAFE-configurable-safety-limits).
 - Answer turns being read-only (SAFE; that stays a safety limit).
 
+## Settled points
+
+- In R9, the Member role also holds `dm.start: shared_channel` and `scope.people: shared_channels`. The rule in
+  [CHAT-02](../decisions/CHAT-02-roles-named-permissions.md) itself only says the role sees public things.
+- R7: the Founder template holds `chat.deleteOthers`; other templates do not.
+- A company configuration that lets colleagues wake agents also lets colleagues' DMs and followed replies wake
+  them, as R3 says.
+
 ## Open points
 
-- R9's Member permissions beyond `channels.seePublic` (`dm.start: shared_channel`, `scope.people: shared_channels`)
-  are agent decision, pending approval; the rule in [CHAT-02](../decisions/CHAT-02-roles-named-permissions.md) only says the role sees public things.
-- R7: the Founder template holds `chat.deleteOthers`; other templates do not. Agent decision, pending approval.
-- Whether a company configuration that lets colleagues wake agents should also let colleagues' DMs and followed replies wake them.
-  R3 answers yes; agent decision, pending approval.
+None.
 
 ## Folds into
 

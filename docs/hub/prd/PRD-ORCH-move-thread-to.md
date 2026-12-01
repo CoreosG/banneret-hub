@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -96,12 +96,14 @@ All of this is mechanism. No company setting changes it. T3's own auto-settle wi
 
 Moving a thread to another machine (that stays `banneret_move_task` and `delegate_task`). Company personas.
 
+## Settled points
+
+- **One main per person across machines.** Designation is stored per machine today. In a company workspace, the
+  relay keeps each person's designation (machine id and thread id), and other machines show it as "on
+  `<machine>`"; in Personal, which has no relay, it stays per machine.
+
 ## Open points
 
-- **One main per person across machines.** Designation is stored per machine today. Enforcing "one per person per
-  workspace" across a person's machines needs a shared record. Agent decision, pending approval: in a company workspace, the relay
-  keeps each person's designation (machine id and thread id), and other machines show it as "on `<machine>`"; in
-  Personal, which has no relay, it stays per machine.
 - Whether a designated main orchestrator counts as an addressable company agent for asks. The code
   already gives it the company tools [apps/server/src/banneret/agents/AgentRelays.ts:113-123].
 

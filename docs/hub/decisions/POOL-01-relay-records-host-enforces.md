@@ -1,6 +1,6 @@
 # POOL-01: The relay records the pool; the host enforces it
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

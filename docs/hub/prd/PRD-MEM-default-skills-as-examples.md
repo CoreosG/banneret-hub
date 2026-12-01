@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -49,10 +49,13 @@ a company may replace it or switch it off. The defaults are presented as replace
 
 The template pack's contents (PRD-PLUG-neutral-1-provider-seams, [providers](../map/providers.md)); a `hub-ux` default skill.
 
+## Settled points
+
+- `move-and-release-a-task` is split into two skills. This PRD lists no other wording fixes.
+
 ## Open points
 
-- Splitting `move-and-release-a-task` into two skills and other wording fixes are
-  agent suggestions, pending approval.
+None.
 
 ## Folds into
 

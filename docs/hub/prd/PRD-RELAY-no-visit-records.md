@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -45,9 +45,13 @@ Pending approval. Not built.
 Agent session facts (start and last-seen times of agent sessions) stay, within the R5 retention; they are agent facts. No screen may derive a
 person's presence from them ([team-and-office.md](../map/team-and-office.md)).
 
+## Settled points
+
+- The value of R4's fixed look-back belongs with the task poll (tasks-and-leases.md); this PRD does not set it.
+
 ## Open points
 
-- Agent decision, pending approval: R4's fixed look-back value; it belongs with the task poll (tasks-and-leases.md).
+None.
 
 ## Folds into
 

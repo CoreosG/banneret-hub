@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -28,9 +28,13 @@ A setting; the shipped default is the fork's issues page.
 
 Finding the company channel by id instead of the name `feedback` (not approved; listed in MEM gaps).
 
+## Settled points
+
+The setting is per relay, read from capabilities.
+
 ## Open points
 
-Whether the setting is per relay or per machine; agent decision, pending approval: per relay, read from capabilities.
+None.
 
 ## Folds into
 

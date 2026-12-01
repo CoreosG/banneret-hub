@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval.
+Approved decision · 2026-12-01
 
 ## Context
 
@@ -19,7 +19,6 @@ of a special role, which ties a power to a role name. Agents and people also wor
   goes stale or expires (no rule); a zero or negative clock fails start-up.
 - On a stale or expired lease, anyone who may take tasks may post a takeover notice. The holder may object within
   the objection window; a comment or a release by the holder ends the attempt. After the window, the taker holds the lease.
-  (These takeover steps are an agent decision, pending approval.)
 - No role name lets someone end another person's lease.
 
 ## Boundaries

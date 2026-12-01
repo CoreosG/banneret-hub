@@ -1,6 +1,6 @@
 # PRD-POOL: Per-host switches instead of the staff/community level
 
-**Status:** Pending approval. Not built.
+**Status:** Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -22,7 +22,7 @@
 ## Acceptance criteria
 
 1. A host with `workspaces: on` and `showNames: off` accepts seat requests and shows the queue as counts only.
-2. A host with `workspaces: off` returns 403 `level_not_offered` to a seat request, and the Pool card has no request button.
+2. A host with `workspaces: off` returns 403 `not_offered` to a seat request, and the Pool card has no request button.
 3. A relay asking `workspaces: on` for a host whose file says `off` gets `off` as effective value.
 4. A config with sizes `{gpu: …}` validates, and the Pool page offers "gpu".
 5. No string `staff` or `community` remains in pool code paths.
@@ -35,9 +35,13 @@ Both switches are mechanisms. The mechanism holds no value. The shipped default 
 
 A stronger isolation tier for strangers (gVisor validation, VMs). That is not approved.
 
+## Settled points
+
+- The error code `level_not_offered` is renamed to `not_offered`, with the field.
+
 ## Open points
 
-- The error code `level_not_offered` may be renamed with the field. Agent decision, pending approval: rename to `not_offered`.
+None.
 
 ## Folds into
 

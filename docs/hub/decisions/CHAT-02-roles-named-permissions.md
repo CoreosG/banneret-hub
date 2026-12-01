@@ -1,6 +1,6 @@
 # CHAT-02: Roles are named sets of permissions; the role templates are replaceable
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

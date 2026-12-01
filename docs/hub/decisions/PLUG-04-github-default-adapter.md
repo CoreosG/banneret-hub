@@ -1,6 +1,6 @@
 # PLUG-04: GitHub is the shipped adapter, not an assumption
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

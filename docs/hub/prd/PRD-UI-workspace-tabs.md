@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour (the known gap)
 
@@ -34,12 +34,12 @@ Pending approval. Not built.
   Selecting the tab returns there.
 - **R6.** When the remembered chat is gone (deleted, archived, or its machine is not connected), selecting the tab
   opens the workspace's default instead: Today for a company that offers it, else the newest chat of that
-  workspace, else a new draft. (Agent decision, pending approval for the order.)
+  workspace, else a new draft.
 - **R7.** Opening a thread that belongs to another workspace's project moves to that workspace's tab, as the
   switcher already does [apps/web/src/banneret/workspaces.logic.ts:164-178].
 - **R8.** A workspace tab cannot be closed while the workspace exists. It leaves the bar when the workspace is
-  deleted or left. (Agent decision, pending approval: the switcher already lists every workspace, so a hidden-tab state and the
-  sidebar workspace list add nothing.)
+  deleted or left. The switcher already lists every workspace, so a hidden-tab state and the
+  sidebar workspace list add nothing.
 - **R9.** Chats mode stays the default and behaves as today. Switching between the modes keeps the chat tabs and
   the chat in front [docs/banneret/enterprise.md:276, 289].
 - **R10.** The per-project mode is removed: its store `banneret.tabs.workspaces.v1`, the sidebar workspace list

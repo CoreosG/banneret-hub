@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour (the known gap)
 
@@ -30,7 +30,7 @@ Pending approval. Not built.
 **One page, one primary view**
 
 - **R1.** Team has two views: **Office** (drawn) and **List** (text). Office is the default. Floor is removed; its
-  room grouping becomes a "Group by room" option of List. (Agent decision, pending approval to fold rather than drop.)
+  room grouping becomes a "Group by room" option of List.
 - **R2.** The view choice is kept on this device per workspace. Reduced motion or forced colours open List.
 - **R3.** The page header holds the title, the view toggle and Search; nothing else
   ([PRD-UI-ux-guide](PRD-UI-ux-guide.md) placement rules).
@@ -44,7 +44,7 @@ Pending approval. Not built.
   are small robots beside them.
 - **R6.** A person's character grows with the number of their agents **working at the same time**, in four steps:
   none working, 1, 2–3, 4 or more. The largest step is capped so a full room still fits its footprint.
-  (Agent decision, pending approval: scale 1.0, 1.25, 1.5, 1.75; "working" means the relay state `working`.)
+  The scales are 1.0, 1.25, 1.5 and 1.75. "Working" means the relay state `working`.
 - **R7.** Robots show the agent states the relay sends (working, waiting, idle, not heard from, stopped) as they do
   today [apps/web/src/banneret/offices/office/layout.ts:60-70].
 - **R8.** Running agents appear. An agent whose task is on no board appears in the hallway beside its owner, never

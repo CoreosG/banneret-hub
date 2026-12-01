@@ -1,6 +1,6 @@
 # PRD-PLUG: Plugin contract version and deprecation policy
 
-**Status:** Pending approval. Not built.
+**Status:** Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -22,7 +22,7 @@ R3. **Supported range.** The Hub, the relay and the checker each publish the low
 `contractVersion` they accept. A plugin outside the range is refused with a message naming both numbers.
 
 R4. **Deprecation policy.** A published page in the fork docs states the rule: a version is announced as
-deprecated with a removal date at least a fixed notice window ahead (agent decision, pending approval: 6 months). During the
+deprecated with a removal date at least a fixed notice window ahead (6 months). During the
 window the relay source check, the Hub's Solo plugin list and the checker show a warning with the removal date.
 After the date the version leaves the supported range.
 
@@ -47,7 +47,7 @@ Versioning relay-v1 or provider profiles; version negotiation; a plugin store.
 
 ## Open points
 
-1. Notice window length (agent decision, pending approval: 6 months).
+None.
 
 ## Folds into
 

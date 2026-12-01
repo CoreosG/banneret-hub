@@ -1,6 +1,6 @@
 # ORCH-01: Main orchestrators are personal; orchestrators are designated, never settled automatically
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 
@@ -28,7 +28,7 @@ them would mix companies' memory.
 
 ## Boundaries
 
-- It does not say where the designation is stored. See PRD-ORCH-move-thread-to (open point there).
+- It does not say where the designation is stored. See PRD-ORCH-move-thread-to (settled points there).
 - It does not decide whether a designated main is an addressable company agent for asks (open).
 - It does not cover company personas (ORCH-02).
 

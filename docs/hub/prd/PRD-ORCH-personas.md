@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -189,13 +189,16 @@ company creates one.
 Approval cards and Needs you rendering (SAFE, UI); chat channels and mentions (CHAT); memory layers (MEM);
 sandbox booking (POOL); the identity provider interface itself (PLUG).
 
+## Settled points
+
+- **Duty hold timeout** without a heartbeat is a relay setting, with a working safety default.
+- **A "minimum tier"** is a position in the company's ordered model list.
+- **The audit log** is a safety limit, on by default, which a company may loosen like other safety limits.
+- **A queued request** does not expire; a company may add an expiry.
+
 ## Open points
 
-- **Duty hold timeout** without a heartbeat. Agent decision, pending approval: a relay setting, with a working safety default.
-- **How a "minimum tier" is expressed.** Agent decision, pending approval: the company orders its model list; the minimum is a
-  position in that order.
-- **Whether a company may switch the audit log off.** The design is not consistent here: in one place it is a default, in another it is always on. Agent decision, pending approval: a safety limit, on by default, which a company may loosen like other safety limits.
-- **Whether a request expires** while queued. Agent decision, pending approval: no expiry; the company may add one.
+None.
 
 ## Folds into
 

@@ -1,6 +1,6 @@
 # UI-03: Mockups at six window sizes before a new screen
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

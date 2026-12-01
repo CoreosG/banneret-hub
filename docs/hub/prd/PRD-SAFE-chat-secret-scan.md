@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -55,10 +55,13 @@ Pending approval. Not built.
 - Scanning shared-thread copies ([PRD-RELAY-shared-thread-copy-limits](PRD-RELAY-shared-thread-copy-limits.md)).
 - Secret storage and 1Password providers ([providers.md](../map/providers.md)).
 
+## Settled points
+
+- The composer check runs through a Hub server call, so the list is never duplicated in the web bundle.
+
 ## Open points
 
-- Whether the composer check runs on the client or through a Hub server call (agent decision, pending approval: Hub server, so the
-  list is never duplicated in the web bundle).
+None.
 
 ## Folds into
 

@@ -1,6 +1,6 @@
 # PRD-POOL: Configurable queue policy (wait limit, time limit, extension)
 
-**Status:** Pending approval. Not built.
+**Status:** Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -47,11 +47,15 @@
 
 Priorities, fair-share or any order other than first come, first served. Per-role limits. Billing.
 
+## Settled points
+
+- Pool rules are company configuration, not product rules: a time limit or extension rule in code would bind every company to one company's choice.
+- Pool administration is a named permission, not the Founder role check: a role name in code is policy, and a company without that role could not run a pool.
+- Two fixed trust levels (`staff`, `community`) are rejected: a fixed tier is policy in code ([PRD-POOL-host-switches](PRD-POOL-host-switches.md)).
+
 ## Open points
 
-- Pool rules are company configuration, not product rules (agent decision, pending approval): a time limit or extension rule in code would bind every company to one company's choice.
-- Pool administration is a named permission, not the Founder role check (agent decision, pending approval): a role name in code is policy, and a company without that role could not run a pool.
-- Two fixed trust levels (`staff`, `community`) are rejected: a fixed tier is policy in code ([PRD-POOL-host-switches](PRD-POOL-host-switches.md)).
+None.
 
 ## Folds into
 

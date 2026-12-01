@@ -2,9 +2,9 @@
 
 ## Status
 
-Pending approval.
+Approved decision · 2026-12-01
 
-An agent decision, kept as a record because it is hard to reverse: the home folder, app id, link scheme and service names
+Kept as a record because it is hard to reverse: the home folder, app id, link scheme and service names
 are written into every installed machine's data paths and OS registrations; changing them later strands that
 state.
 

@@ -1,6 +1,6 @@
 # POOL-02: Seats are personal OS accounts; sandboxes are booked on request
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

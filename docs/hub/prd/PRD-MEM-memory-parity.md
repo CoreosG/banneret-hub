@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -72,7 +72,7 @@ Banneret-only mode ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md))
 ## Open points
 
 - Whether agents follow a confirmed rule delivered as a turn note as firmly as an instruction-file line. If not,
-  the index moves into the session instructions (agent decision, pending approval: measure with `evals/banneret/memory-cases.ts`).
+  the index moves into the session instructions. Measure this with `evals/banneret/memory-cases.ts`.
 - On Codex each note entry is cut at 4,000 bytes, so the index may need two entries.
 
 ## Folds into

@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
@@ -51,10 +51,14 @@ R1–R5 are mechanisms. R6 is the shipped default. R5 and R7 are safety limits.
 - Signing releases with a fork key (no key exists; releases are unsigned).
 - Hosting a mirror.
 
+## Settled points
+
+- A mirror may carry the release notes the desktop shows. They are optional; the desktop shows none when they
+  are missing.
+
 ## Open points
 
-- Whether a mirror must also carry the release notes the desktop shows. Agent decision, pending approval: optional; show none when
-  missing.
+None.
 
 ## Folds into
 

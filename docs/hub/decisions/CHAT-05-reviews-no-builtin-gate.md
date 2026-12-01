@@ -1,6 +1,6 @@
 # CHAT-05: A review is information, never a built-in gate
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

@@ -1,6 +1,6 @@
 # Banneret Hub glossary
 
-Pending approval. Describes fork `dc78f29f` and relay `1b83753c`.
+Approved · 2026-12-01. Describes fork `dc78f29f` and relay `1b83753c`.
 
 One word per concept, for Banneret Hub and its relay. Each row cites where the fork defines or shows the term.
 Fork paths are relative to the fork root. Paths that start with `relay` point into the relay's code. Where shipped text still uses a retired word, the row says so.

@@ -1,6 +1,6 @@
 # PRD-PLUG: Integrations for the most popular agent providers
 
-**Status:** Pending approval. Partly built.
+**Status:** Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -17,8 +17,8 @@
 ## Requirements
 
 R1. **Supported providers.** The fork ships a full provider integration (profile, hook translation, company
-servers, own-copy guard, answer turns, activity facts) only for the most popular agent providers (agent decision,
-pending approval, see PLUG-03): Claude Code
+servers, own-copy guard, answer turns, activity facts) only for the most popular agent providers (see
+PLUG-03): Claude Code
 (driver `claudeAgent`), Codex (`codex`), Cursor (`cursor`), OpenCode (`opencode`) and Antigravity
 (`antigravity`) [apps/server/src/provider/Drivers/AntigravityDriver.ts:86; packages/provider-cursor/src/server/driver.ts:47]. Every other
 driver is "not integrated" and gets [the notice](PRD-PLUG-unsupported-provider-notice.md).
@@ -53,17 +53,20 @@ files takes the paths from that provider's profile, never from fixed home-folder
 
 ## Mechanism vs default
 
-Mechanism: registry, hook translation, profile-driven paths. The list of supported providers is the five in R1
-(agent decision, pending approval).
+Mechanism: registry, hook translation, profile-driven paths. The list of supported providers is the five in R1.
 
 ## Out of scope
 
 Integrations for any other provider (they get the notice); a Gemini CLI driver (none exists in the fork).
 
+## Settled points
+
+1. A provider whose hooks cannot block a call (per its profile) may be "supported" with native permission prompts
+   only. The thread shows that limit.
+
 ## Open points
 
-1. Whether a provider whose hooks cannot block a call (per its profile) may be "supported" with native
-   permission prompts only. Agent decision, pending approval: yes, with the limit shown in the thread.
+None.
 
 ## Folds into
 

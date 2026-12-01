@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -59,10 +59,14 @@ Pending approval. Partly built.
 - Who should hold `relay.admin`: roles are company configuration.
 - Pausing turns a person runs by hand.
 
+## Settled points
+
+- A paused machine that is offline when the person resumes drains on reconnect without asking, as today's start-up
+  drain does.
+
 ## Open points
 
-- Whether a paused machine that is offline when the person resumes should drain on reconnect without asking
-  (agent decision, pending approval: yes, as today's start-up drain).
+None.
 
 ## Folds into
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour (the known gap)
 
@@ -27,7 +27,7 @@ Pending approval. Not built.
   stopped and not-heard-from sessions from this block. (Team still shows them.)
 - **R2.** A row's title is, in order: the task title; else the thread's own title when this app holds that thread
   (read locally from the deep link, never sent by the relay); else "Agent session on <machine label>". A branch name
-  is never the title. (Agent decision, pending approval for the last fallback.)
+  is never the title.
 - **R3.** Each row shows how long the agent has been in its state ("working · 4 min"). The contract's working item
   gains an optional `since` (UTC), the time the agent entered its state. It is an agent fact, allowed under
   [UI-01](../decisions/UI-01-no-human-activity-tracking.md).
@@ -37,13 +37,13 @@ Pending approval. Not built.
 - **R4.** A health tile shows: the source's display name, the state word, the summary, and "checked <time> ago" or
   "Not checked yet". It never shows a source id or kind.
 - **R5.** A health source in `hub.json` gains an optional `label` (plain words, at most 80 characters). Tiles,
-  alarms and not-measured lines use it; without one, the Hub shows the humanized id. (Agent decision, pending approval.)
+  alarms and not-measured lines use it; without one, the Hub shows the humanized id.
 
 **Stuck**
 
 - **R6.** Stuck items older than a cutoff fold into one line "N older items" that expands in place. The cutoff is
   a relay setting. The mechanism holds no value. The shipped default template sets 7 days; it is enabled out of the
-  box and a company may replace it or switch it off. (Agent decision, pending approval for the value.)
+  box and a company may replace it or switch it off.
 - **R7.** When the company has more than one board, Stuck offers a board filter in its section header; with one
   board it offers none.
 
@@ -75,10 +75,14 @@ Pending approval. Not built.
 - Which health lines the relay emits on its own (the fixed host and GitHub lines): PRD-PLUG-neutral-1-provider-seams.
 - Which stuck rules exist and their timers: TASK, [PRD-TASK-configurable-board-and-lease-rules](PRD-TASK-configurable-board-and-lease-rules.md).
 
+## Settled points
+
+- "Waiting" means waiting on anyone, as the relay state `waiting` means today
+  [docs/banneret/relay-v1/README.md:803].
+
 ## Open points
 
-- Whether "waiting" means only waiting on the viewer or on anyone. Agent decision, pending approval: on anyone, as the relay state
-  `waiting` means today [docs/banneret/relay-v1/README.md:803].
+None.
 
 ## Folds into
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## What an approval request is
 
@@ -39,7 +39,7 @@ The relay has one implementation, built for one company:
    title, the permission that may approve it, and its handling: `human` (a person approves), `persona` (the
    persona judges), or `auto` (accepted from named roles). The list is empty by default.
 2. **R2. Named permission.** Approving checks the type's permission on the approver's current role, never a role
-   name. The four-role template grants `requests.approve` to its admin role (agent decision, pending approval of key name).
+   name. The four-role template grants `requests.approve` to its admin role.
 3. **R3. Stored on the relay.** Requests and decisions are relay records. Recording them on the work tracker is
    an optional provider step (GitHub comment today), not the record.
 4. **R4. Exact binding kept.** A request binds to an exact revision, a steps digest and a fingerprint. Any change
@@ -81,9 +81,14 @@ The relay has one implementation, built for one company:
   ([plugins-and-capabilities.md](../map/plugins-and-capabilities.md)).
 - Pull-request approvals by the repository's own rules (branch protection, code owners): unchanged.
 
+## Settled points
+
+- Each request type names one approving permission. The key the four-role template grants is `requests.approve`
+  (R2).
+
 ## Open points
 
-- The permission key name and whether each type may name several permissions (agent decision, pending approval: one).
+None.
 
 ## Folds into
 

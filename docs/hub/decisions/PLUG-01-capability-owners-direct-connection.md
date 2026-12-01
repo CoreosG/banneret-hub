@@ -1,6 +1,6 @@
 # PLUG-01: Capability owners, and agents connect directly to company servers
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

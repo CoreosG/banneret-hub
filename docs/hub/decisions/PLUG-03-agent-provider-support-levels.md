@@ -1,6 +1,6 @@
 # PLUG-03: Agent provider support levels
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 
@@ -12,7 +12,7 @@ maintaining hook translation for every provider is not affordable.
 - **Runs:** every built-in driver and any ACP agent can run a thread.
 - **Integrated:** only the most popular providers get a full provider integration (profile, hook translation,
   company servers, own-copy guard, answer turns, activity facts). The list is Claude Code, Codex, Cursor, OpenCode
-  and Antigravity (agent decision, pending approval). The integration requirements are in
+  and Antigravity. The integration requirements are in
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md). Reason for these five: they were judged the
   most used coding agents; no usage data is cited.
 - **Not integrated:** any other provider, wherever it is used, gets a notice listing what is missing and a

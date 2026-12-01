@@ -1,6 +1,6 @@
 # CHAT-01: The relay holds chat; the work tracker holds the work record
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 

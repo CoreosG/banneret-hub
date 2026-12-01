@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Partly built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -30,7 +30,7 @@ most of them:
    it does today. No client keeps its own copy of a limit.
 3. **R3. Validation.** Each value must be a positive integer (or a positive duration). The relay refuses to start
    on an invalid value with an error that names the key. Upper bounds exist only where the store or memory needs
-   them (agent decision, pending approval: `maxTextBytes` at most 1 MiB, the signed body cap).
+   them (`maxTextBytes` is at most 1 MiB, the signed body cap).
 4. **R4. Answer mode.** The relay config gains `chat.agentAsks.answerMode`: `read_only` (default) or
    `owner_policy`. With `owner_policy`, an answer turn runs under the answering thread's own permission mode and
    tool levels. Hub writes still go through exact-call approvals.
@@ -69,10 +69,13 @@ most of them:
   change them): [PRD-RELAY-shared-thread-copy-limits](PRD-RELAY-shared-thread-copy-limits.md).
 - When Hub writes wait for approval in a person's own turns as a setting. → no PRD.
 
+## Settled points
+
+- The per-owner posting rate is loosened at company level only: an owner cannot loosen it for their own agents.
+
 ## Open points
 
-- Whether an owner may also loosen the per-owner posting rate for their own agents below a company ceiling
-  (agent decision, pending approval: company level only).
+None.
 
 ## Folds into
 

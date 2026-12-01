@@ -1,6 +1,6 @@
 # CHAT-03: Waking is optional; a mention is information
 
-**Status:** Pending approval.
+**Status:** Approved decision · 2026-12-01
 
 ## Context
 
