@@ -5,6 +5,8 @@ import * as BanneretFacts from "./relay/Facts.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as WorktreeJanitor from "./worktrees/Janitor.ts";
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 
 export const files = Layer.merge(
   WorkspaceFiles.layerUploadRoute,
@@ -16,4 +18,5 @@ export const services = Orchestrator.lifecycle.pipe(
   Layer.provideMerge(BanneretRelayFeed.layer),
   Layer.provideMerge(LeaseService.layer),
   Layer.provideMerge(BanneretEnrolment.layer.pipe(Layer.provide(BanneretFacts.layer))),
+  Layer.provideMerge(WorktreeJanitor.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
 );

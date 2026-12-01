@@ -1,5 +1,6 @@
 import { useServerConfigs } from "../state/entities";
 import { MachineResources, usePoolResources } from "./ui/MachineResources";
+import { WorktreeDiskLine } from "./WorktreeDiskLine";
 import { useEnvironmentFeed } from "./relayFeedStore";
 import type { BanneretRelayMachine, EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
@@ -111,6 +112,7 @@ export function MachinesPanel(props: { readonly origin: string; readonly onClose
                             : "Visibility follows the office sharing default."}
                     </p>
                   )}
+                  <WorktreeDiskLine environmentId={environmentId} />
                 </div>
                 {pending && view && (
                   <CopyDetails target={{ environmentId, relayOrigin: props.origin }} view={view} />

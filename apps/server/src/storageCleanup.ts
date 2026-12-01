@@ -65,6 +65,7 @@ import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { AutomaticRemovalGuard } from "./banneret/worktrees/guard.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
 
@@ -958,6 +959,8 @@ const make = Effect.gen(function* () {
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
     const hidden = yield* hiddenTrackedChange(cwd);
     if (hidden !== null) return hidden;
+    const unsafe = yield* (yield* AutomaticRemovalGuard)(git, cwd);
+    if (unsafe !== null) return unsafe;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
     const ignored = yield* git.execute({
       operation: "StorageCleanup.ignoredFiles",

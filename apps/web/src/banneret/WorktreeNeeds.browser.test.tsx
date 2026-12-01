@@ -1,0 +1,143 @@
+import appCss from "../index.css?inline";
+import { EnvironmentId, ThreadId, type KeptWorktree } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render } from "../../test/render";
+import { Dialog, DialogPopup } from "../components/ui/dialog";
+import { SidebarProvider } from "../components/ui/sidebar";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { MachinesPanel } from "./MachinesDialog";
+import { NeedsPage } from "./NeedsPage";
+import { keepBrowserStorage } from "./test/browserStorage";
+import {
+  expectClickable,
+  expectNoOverlap,
+  expectReadableLines,
+  expectUnclipped,
+  forEachViewport,
+  numbered,
+} from "./test/viewports";
+import { worktreeDiskRpc } from "./WorktreeDiskLine";
+import { WorktreeNeedCard, worktreeRpc } from "./WorktreeNeeds";
+import { useWorkspacesStore } from "./workspacesStore";
+
+vi.mock(import("~/environments/primary/target"), async (original) => ({
+  ...(await original()),
+  readPrimaryEnvironmentTarget: () => null,
+}));
+vi.mock("../state/environments", { spy: true });
+
+const LOCAL = EnvironmentId.make("local");
+const ITEM: KeptWorktree = {
+  path: "/home/ada/.banneret/worktrees/example-application-service/t3-fix-the-upload-retry-handling-for-very-large-files",
+  threadId: ThreadId.make("thread-1"),
+  threadTitle: "Fix the upload retry handling so very large files survive a dropped connection",
+  branch: "t3/fix-the-upload-retry-handling-for-very-large-files",
+  reason: "Has commits that no remote-tracking ref holds",
+  idleDays: 12,
+  fingerprint: "f1",
+};
+const PATCH = "/home/ada/.banneret/archive/worktrees/t3-fix-the-upload-20261201T120000000Z.patch";
+
+it("keeps, archives, and deletes only after a confirmation", async () => {
+  const resolve = vi.fn().mockResolvedValue({ archivePath: PATCH, deletedBranch: "t3/fix" });
+  await using screen = await render(
+    <WorktreeNeedCard item={ITEM} machine="Ada laptop" resolve={resolve} />,
+  );
+  await screen.getByRole("button", { name: "Delete", exact: true }).click();
+  expect(resolve).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await screen.getByRole("button", { name: "Delete", exact: true }).click();
+  await screen.getByRole("button", { name: "Delete worktree" }).click();
+  expect(resolve).toHaveBeenCalledExactlyOnceWith("delete");
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(
+      `Removed the worktree. Deleted the local branch t3/fix. The unsaved work is saved at ${PATCH}. Restore it with git am --keep-cr.`,
+    );
+  expect(screen.getByRole("button").elements()).toHaveLength(0);
+});
+
+it.each([
+  ["Keep", "keep", "Kept. You will be asked again if it changes."],
+  [
+    "Archive patch",
+    "archive",
+    `Removed the worktree. The unsaved work is saved at ${PATCH}. Restore it with git am --keep-cr.`,
+  ],
+] as const)("sends %s and says what happened", async (button, action, said) => {
+  const resolve = vi.fn().mockResolvedValue({ archivePath: PATCH, deletedBranch: null });
+  await using screen = await render(
+    <WorktreeNeedCard item={ITEM} machine={null} resolve={resolve} />,
+  );
+  await screen.getByRole("button", { name: button }).click();
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(action);
+  await expect.element(screen.getByRole("status")).toHaveTextContent(said);
+});
+
+it("shows why an action was refused and offers the actions again", async () => {
+  const resolve = vi.fn().mockRejectedValue(new Error("A running process is inside it."));
+  await using screen = await render(
+    <WorktreeNeedCard item={ITEM} machine={null} resolve={resolve} />,
+  );
+  await screen.getByRole("button", { name: "Archive patch" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("A running process is inside it.");
+  await expect.element(screen.getByRole("button", { name: "Archive patch" })).toBeEnabled();
+});
+
+function prepare(stack: DisposableStack) {
+  stack.use(keepBrowserStorage());
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  useWorkspacesStore.setState({ byEnvironment: {}, local: [], activeId: null, dialog: null });
+  const connected = [LOCAL];
+  const identities = [{ environmentId: LOCAL, label: "Ada laptop" }] as never;
+  stack.use(vi.mocked(useConnectedEnvironmentIds).mockReturnValue(connected));
+  stack.use(vi.mocked(useEnvironmentIdentities).mockReturnValue(identities));
+}
+
+forEachViewport("Needs you shows a kept worktree with its three actions", async (at) => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  stack.use(vi.spyOn(worktreeRpc, "needs")).mockResolvedValue([ITEM]);
+  await using screen = await render(
+    <SidebarProvider>
+      <NeedsPage />
+    </SidebarProvider>,
+  );
+  const card = screen.getByRole("region", { name: `Worktree of ${ITEM.threadTitle}` });
+  await expect.element(card).toBeVisible();
+  const buttons = card.getByRole("button").elements();
+  expect(buttons.map((button) => button.textContent)).toEqual(["Keep", "Archive patch", "Delete"]);
+  for (const button of buttons) expectClickable(button, button.textContent!);
+  expectNoOverlap(numbered("action", buttons));
+  expectUnclipped(card.element().querySelector("code")!, "the worktree path", "x");
+  expectUnclipped(card.element(), "the card", "x");
+  expectReadableLines(card.element().querySelector("p")!, "the reason", 110);
+  await at.screenshot();
+});
+
+forEachViewport("the Machines dialog shows each machine's worktree disk", async (at) => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  stack.use(vi.spyOn(worktreeDiskRpc, "disk")).mockResolvedValue({
+    ok: true,
+    value: { freeBytes: 41 * 2 ** 30, worktreesBytes: 3.2 * 2 ** 30, measuring: false },
+  });
+  await using _screen = await render(
+    <Dialog open>
+      <DialogPopup>
+        <MachinesPanel origin="https://relay.example.com" onClose={() => {}} />
+      </DialogPopup>
+    </Dialog>,
+  );
+  const line = page.getByText("Worktrees: 3.2 GiB · 41.0 GiB free on their disk");
+  await expect.element(line).toBeVisible();
+  expectUnclipped(line.element(), "the disk line");
+  await at.screenshot();
+});

@@ -1,0 +1,601 @@
+// @effect-diagnostics nodeBuiltinImport:off - deletes exactly the files a saved patch holds.
+// Banneret Hub: the part of worktree cleanup upstream does not have. It turns the shipped cleanup
+// rules on once, writes every automatic removal to the server log, asks the owner about idle
+// worktrees that hold unsaved work, and measures the disk worktrees use. Removal rules stay in
+// storage cleanup; `guard.ts` is what keeps it away from unsaved work.
+//
+// One Needs you item per worktree. It is worked out on each read; only Keep is saved.
+//
+// | state     | when                                              | saved          |
+// | not asked | in use, not idle long enough, or nothing unsaved  | nothing        |
+// | asking    | idle past the idle rule with unsaved work         | nothing        |
+// | quiet     | Keep, while the worktree's fingerprint stays      | kept[path]     |
+// Any change to the worktree changes the fingerprint: quiet goes back to asking.
+//
+// Archive patch and Delete run one at a time under the workspace lease, in this order. A step
+// that fails stops the rest; after a restart the item is worked out again from the disk.
+//
+// | step           | before it runs                              | if it stops here               |
+// | check          | same fingerprint, idle, no process inside   | nothing changed                |
+// | save patch     | everything fits in a patch                  | worktree untouched             |
+// | check again    | patch replays to the same files             | worktree untouched, patch kept |
+// | clean          | each deleted file is in the patch           | patch holds what was cleaned   |
+// | remove         | `git worktree remove` without --force       | clean worktree stays           |
+// | delete branch  | Delete only; never pushed, still at saved   | branch stays                   |
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import {
+  BANNERET_WORKTREES_WS_METHODS,
+  BanneretWorktreeError,
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2ProviderSessionJson,
+  type KeptWorktree,
+  type KeptWorktreeAction,
+  type KeptWorktreeResult,
+  type OrchestrationV2ThreadShell,
+  type ServerSettings,
+  type StorageCleanupReport,
+  type WorktreeDiskUsage,
+  type ThreadId,
+  type ProjectId,
+} from "@t3tools/contracts";
+import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../config.ts";
+import * as GitManager from "../../git/GitManager.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
+import { forkParked } from "../../serverActivation.ts";
+import * as Settings from "../../serverSettings.ts";
+import * as StorageCleanup from "../../storageCleanup.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import { isLinkedWorktree, removeLinkedWorktree } from "../../vcs/worktreeRemoval.ts";
+import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
+import { isFilesystemRoot, managedWorktreesDirectories } from "../../worktreesDirectory.ts";
+import { savePatch, unarchivableReason } from "./archive.ts";
+import { createDiskReader } from "./disk.ts";
+import { runningProcessReason, unsavedWorkReason } from "./guard.ts";
+import { makeJanitorState } from "./state.ts";
+
+const DAY_MS = 86_400_000;
+
+/** The cleanup rules Banneret Hub ships on. A person or project may change any of them. */
+export const SHIPPED_CLEANUP_RULES = {
+  worktreeOnMerge: true,
+  worktreeSettledAfterDays: 0,
+  worktreeAfterDays: 7,
+  worktreeOnDelete: true,
+} as const;
+
+const decodeThread = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2AppThreadJson),
+);
+const decodeSession = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ProviderSessionJson),
+);
+const isWorktreeError = Schema.is(BanneretWorktreeError);
+const refuse = (message: string) => new BanneretWorktreeError({ message });
+
+interface Candidate {
+  /** As the thread stored it; also the workspace lease's key. */
+  readonly path: string;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+  readonly projectId: ProjectId;
+  readonly idleSince: number;
+  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+}
+
+interface JanitorShape {
+  readonly seedRules: Effect.Effect<void>;
+  readonly needs: Effect.Effect<ReadonlyArray<KeptWorktree>, BanneretWorktreeError>;
+  readonly resolve: (input: {
+    readonly path: string;
+    readonly fingerprint: string;
+    readonly action: KeptWorktreeAction;
+  }) => Effect.Effect<KeptWorktreeResult, BanneretWorktreeError>;
+  readonly disk: Effect.Effect<WorktreeDiskUsage, BanneretWorktreeError>;
+}
+
+const notRunning = Effect.fail(refuse("Worktree cleanup is not running on this machine."));
+
+// A reference, like the other fork services, so upstream's server tests need no new layer.
+// serverWiring.test.ts boots the real server to catch a dropped provide line.
+export class WorktreeJanitor extends Context.Reference<JanitorShape>(
+  "t3/banneret/worktrees/Janitor/WorktreeJanitor",
+  {
+    defaultValue: () => ({
+      seedRules: Effect.void,
+      needs: notRunning,
+      resolve: () => notRunning,
+      disk: notRunning,
+    }),
+  },
+) {}
+
+export const logRemovals = (report: StorageCleanupReport) =>
+  Effect.forEach(
+    report.entries.filter((entry) => entry.kind === "worktree" && entry.outcome === "removed"),
+    (entry) =>
+      Effect.logInfo("banneret worktree removed by cleanup", {
+        path: entry.path,
+        reason: entry.reason,
+        trigger: report.trigger,
+        threadId: entry.threadId,
+      }),
+    { discard: true },
+  );
+
+export const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const settingsService = yield* Settings.ServerSettingsService;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const sql = yield* SqlClient.SqlClient;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const gitManager = yield* GitManager.GitManager;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
+  const state = yield* makeJanitorState(config.stateDir);
+  const actions = yield* Semaphore.make(1);
+  const clock = yield* Clock.Clock;
+  const disk = createDiskReader(() => clock.currentTimeMillisUnsafe());
+  const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+    effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+
+  const realPath = (target: string) =>
+    fs.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
+  const within = (root: string, target: string) => {
+    const relative = path.relative(root, target);
+    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  // As in storage cleanup: a git worktree's dev home is seeded from real data, so only its own
+  // worktree folder is ever touched or measured.
+  const worktreeDirectories = Effect.fnUntraced(function* (settings: ServerSettings) {
+    const devHome =
+      (yield* withFiles(resolveWorktreeT3Home(config.baseDir))) === path.resolve(config.baseDir);
+    return devHome
+      ? [config.worktreesDir]
+      : managedWorktreesDirectories(settings, config.worktreesDir, path, home);
+  });
+
+  const boundThreads = Effect.fnUntraced(function* () {
+    const snapshot = yield* projections.getShellSnapshot().pipe(NodeSqliteClient.readOnly);
+    return [...snapshot.threads, ...snapshot.archivedThreads].filter(
+      (thread) => thread.worktreePath !== null && thread.deletedAt === null,
+    );
+  });
+
+  /** Worktrees whose threads have all been quiet for longer than the idle rule. */
+  const candidates = Effect.fnUntraced(function* (settings: ServerSettings, now: number) {
+    const found = new Map<string, Candidate>();
+    const groups = new Map<string, OrchestrationV2ThreadShell[]>();
+    for (const thread of yield* boundThreads()) {
+      const key = yield* realPath(thread.worktreePath!);
+      groups.set(key, [...(groups.get(key) ?? []), thread]);
+    }
+    const idle = (projectId: ProjectId, since: number) => {
+      const days = resolveWorktreeCleanup(settings, projectId).worktreeAfterDays;
+      return days !== null && since < now - days * DAY_MS;
+    };
+    for (const [key, threads] of groups) {
+      const owner =
+        threads.find((thread) => thread.lineage.relationshipToParent !== "subagent") ?? threads[0]!;
+      const since = Math.max(...threads.map(StorageCleanup.storageCleanupActivityAt));
+      if (!idle(owner.projectId, since)) continue;
+      if (
+        !threads.every((thread) => StorageCleanup.storageCleanupThreadIdle(thread, now, settings))
+      )
+        continue;
+      found.set(key, {
+        path: path.resolve(owner.worktreePath!),
+        threadId: owner.id,
+        threadTitle: owner.title,
+        projectId: owner.projectId,
+        idleSince: since,
+        threads,
+      });
+    }
+    // A deleted thread's worktree with unsaved work has nobody else to ask about it.
+    const rows = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NOT NULL AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of rows) {
+      const thread = yield* decodeThread(row.payload_json);
+      if (thread.worktreePath === null || thread.deletedAt === null) continue;
+      const key = yield* realPath(thread.worktreePath);
+      if (groups.has(key) || found.has(key)) continue;
+      const since = DateTime.toEpochMillis(thread.deletedAt);
+      if (
+        !idle(thread.projectId, since) ||
+        !resolveWorktreeCleanup(settings, thread.projectId).worktreeOnDelete
+      )
+        continue;
+      found.set(key, {
+        path: path.resolve(thread.worktreePath),
+        threadId: thread.id,
+        threadTitle: thread.title,
+        projectId: thread.projectId,
+        idleSince: since,
+        threads: [],
+      });
+    }
+    return [...found.values()];
+  });
+
+  const run = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
+    const result = yield* git.execute({
+      operation: "BanneretWorktrees.janitor",
+      cwd,
+      args,
+      maxOutputBytes: 8 * 1024 * 1024,
+      appendTruncationMarker: true,
+    });
+    return result.stdout;
+  });
+  const branchOf = (cwd: string) =>
+    run(cwd, ["branch", "--show-current"]).pipe(Effect.map((text) => text.trim() || null));
+
+  /** What an owner saw: the commit, the branch, and each changed file's size and time. */
+  const fingerprintOf = Effect.fnUntraced(function* (cwd: string) {
+    const head = yield* run(cwd, ["rev-parse", "HEAD"]);
+    const branch = yield* branchOf(cwd);
+    const status = yield* run(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    const hash = NodeCrypto.createHash("sha256").update(`${head}\0${branch}\0${status}`);
+    for (const record of status.split("\0").filter(Boolean)) {
+      const file = /^.. /.test(record) ? record.slice(3) : record;
+      const stat = yield* Effect.promise(() =>
+        NodeFSP.lstat(NodePath.join(cwd, file)).then(
+          (info) => `${info.size}:${info.mtimeMs}`,
+          () => "gone",
+        ),
+      );
+      hash.update(`\0${stat}`);
+    }
+    return hash.digest("hex");
+  });
+
+  const managedRoots = Effect.fnUntraced(function* (settings: ServerSettings) {
+    const roots: string[] = [];
+    for (const directory of yield* worktreeDirectories(settings)) {
+      const root = yield* fs.realPath(directory).pipe(Effect.orElseSucceed(() => null));
+      if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
+    }
+    return roots;
+  });
+
+  /** The item for a candidate, or null when there is nothing to ask. */
+  const inspect = Effect.fnUntraced(
+    function* (candidate: Candidate, roots: ReadonlyArray<string>, now: number) {
+      const real = yield* fs.realPath(candidate.path);
+      const parent = yield* fs.realPath(path.dirname(candidate.path));
+      if (real !== path.join(parent, path.basename(candidate.path))) return null;
+      if (!roots.some((root) => root !== real && within(root, real))) return null;
+      // Task folders with several repositories are not linked worktrees and are not asked about.
+      if (!(yield* withFiles(isLinkedWorktree(candidate.path)))) return null;
+      const reason = yield* unsavedWorkReason(git, candidate.path);
+      if (reason === null) return null;
+      return {
+        path: candidate.path,
+        threadId: candidate.threadId,
+        threadTitle: candidate.threadTitle,
+        branch: yield* branchOf(candidate.path),
+        reason: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`,
+        idleDays: Math.floor((now - candidate.idleSince) / DAY_MS),
+        fingerprint: yield* fingerprintOf(candidate.path),
+      } satisfies KeptWorktree;
+    },
+    // Gone, or not readable as a worktree: there is nothing to ask about.
+    Effect.orElseSucceed(() => null),
+  );
+
+  const asFailure = (message: string) => (cause: unknown) =>
+    isWorktreeError(cause)
+      ? Effect.fail(cause)
+      : Effect.logWarning(message, { cause }).pipe(
+          Effect.andThen(
+            Effect.fail(refuse(cause instanceof Error ? `${message}: ${cause.message}` : message)),
+          ),
+        );
+
+  const needs = Effect.gen(function* () {
+    const settings = yield* settingsService.getSettings;
+    const now = yield* Clock.currentTimeMillis;
+    const roots = yield* managedRoots(settings);
+    const { kept } = yield* state.read;
+    const items: KeptWorktree[] = [];
+    for (const candidate of yield* candidates(settings, now)) {
+      const item = yield* inspect(candidate, roots, now);
+      if (item !== null && kept[item.path] !== item.fingerprint) items.push(item);
+    }
+    return items.toSorted((a, b) => b.idleDays - a.idleDays);
+  }).pipe(Effect.catch(asFailure("Worktrees could not be checked")));
+
+  /** Why the worktree cannot be removed right now, whatever it holds. */
+  const inUseReason = Effect.fnUntraced(function* (worktreePath: string, settings: ServerSettings) {
+    const real = yield* realPath(worktreePath);
+    const now = yield* Clock.currentTimeMillis;
+    const bound: OrchestrationV2ThreadShell[] = [];
+    for (const thread of yield* boundThreads())
+      if ((yield* realPath(thread.worktreePath!)) === real) bound.push(thread);
+    if (!bound.every((thread) => StorageCleanup.storageCleanupThreadIdle(thread, now, settings)))
+      return "A thread in it is running or has pending work.";
+    if (
+      bound.filter(
+        (thread) =>
+          thread.lineage.relationshipToParent !== "subagent" && thread.lineage.sideChat !== true,
+      ).length > 1
+    )
+      return "Several threads share it.";
+    for (const project of yield* projectStore.listShells())
+      if (within(real, yield* realPath(project.workspaceRoot)))
+        return "It contains a project checkout.";
+    const sessions = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_provider_sessions
+      WHERE status != 'stopped'
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of sessions) {
+      const session = yield* decodeSession(row.payload_json);
+      if (
+        within(real, yield* realPath(session.cwd)) &&
+        (yield* providerSessions.isLive(session.id))
+      )
+        return "A provider session is still open in it.";
+    }
+    const running = yield* runningProcessReason(worktreePath);
+    return running === null ? null : `It cannot be removed: ${running}.`;
+  });
+
+  /** True when the branch was never pushed and may go with its worktree. */
+  const deleteLocalBranch = Effect.fnUntraced(function* (
+    repository: string,
+    branch: string,
+    savedHead: string,
+  ) {
+    const pushed = yield* run(repository, [
+      "for-each-ref",
+      "--format=%(refname)",
+      `refs/remotes/*/${branch}`,
+    ]);
+    const remoteHeads = yield* run(repository, [
+      "for-each-ref",
+      "--format=%(symref:lstrip=3)",
+      "refs/remotes/*/HEAD",
+    ]);
+    const defaults = new Set(["main", "master", ...remoteHeads.split("\n")]);
+    if (pushed.trim() !== "" || defaults.has(branch)) return false;
+    const tip = yield* run(repository, ["rev-parse", `refs/heads/${branch}`]);
+    if (tip.trim() !== savedHead) return false;
+    // Git still refuses a branch that another worktree or the project has checked out.
+    yield* run(repository, ["branch", "-D", "--", branch]);
+    return true;
+  });
+
+  const remove = Effect.fnUntraced(function* (
+    item: KeptWorktree,
+    action: "archive" | "delete",
+    settings: ServerSettings,
+    projectRoot: string | undefined,
+  ) {
+    const cwd = item.path;
+    const changed = Effect.gen(function* () {
+      if ((yield* fingerprintOf(cwd)) !== item.fingerprint)
+        return "The worktree changed. Look at it again before deciding.";
+      return yield* inUseReason(cwd, settings);
+    });
+    const before = yield* changed;
+    if (before !== null) return yield* refuse(before);
+    const unarchivable = yield* unarchivableReason(git, cwd);
+    if (unarchivable !== null) return yield* refuse(`Nothing was removed. ${unarchivable}`);
+    const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[-:.]/g, "");
+    const name = (item.branch ?? path.basename(cwd)).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
+    const saved = yield* savePatch(git, {
+      cwd,
+      directory: path.join(config.baseDir, "archive", "worktrees"),
+      name: `${name}-${stamp}`,
+    });
+    yield* Effect.logInfo("banneret worktree patch saved", { path: cwd, patch: saved.path });
+    const kept = (why: string) => refuse(`${why} The patch is saved at ${saved.path}.`);
+
+    const again = yield* changed;
+    if (again !== null) return yield* kept(`Nothing was removed. ${again}`);
+    const branch = yield* branchOf(cwd);
+    const commonDir = path.resolve(
+      cwd,
+      (yield* run(cwd, ["rev-parse", "--git-common-dir"])).trim(),
+    );
+    const repository = path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir;
+
+    // Make the tree clean by deleting only what the patch holds, so the removal needs no --force.
+    // A file that appeared meanwhile stays, and Git then refuses to remove the worktree.
+    yield* Effect.gen(function* () {
+      const untracked = (yield* run(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
+        .split("\0")
+        .filter(Boolean);
+      const held = new Set(
+        (yield* run(cwd, ["ls-tree", "-r", "--name-only", "-z", saved.tree])).split("\0"),
+      );
+      if (!untracked.every((file) => held.has(file)))
+        return yield* refuse("A new file appeared while the patch was saved.");
+      yield* run(cwd, ["reset", "--hard", "--quiet", "HEAD"]);
+      yield* Effect.promise(() =>
+        Promise.all(untracked.map((file) => NodeFSP.rm(NodePath.join(cwd, file), { force: true }))),
+      );
+      yield* withFiles(
+        removeLinkedWorktree({
+          operation: "BanneretWorktrees.remove",
+          cwd: repository,
+          worktreePath: cwd,
+          force: false,
+          execute: git.execute,
+          run: (args) => run(repository, args),
+        }),
+      );
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("banneret worktree removal failed", { path: cwd, cause }).pipe(
+          Effect.andThen(
+            Effect.fail(kept(`The worktree could not be removed: ${(cause as Error).message}.`)),
+          ),
+        ),
+      ),
+    );
+
+    const deletedBranch =
+      action === "delete" && branch !== null
+        ? yield* deleteLocalBranch(repository, branch, saved.head).pipe(
+            Effect.map((deleted) => (deleted ? branch : null)),
+            Effect.catch((cause) =>
+              Effect.logWarning("banneret worktree branch was kept", { branch, cause }).pipe(
+                Effect.as(null),
+              ),
+            ),
+          )
+        : null;
+    yield* Effect.logInfo("banneret worktree removed", {
+      path: cwd,
+      action,
+      branch,
+      deletedBranch,
+      patch: saved.path,
+    });
+    if (projectRoot !== undefined) yield* gitManager.invalidateStatus(projectRoot);
+    return { archivePath: saved.path, deletedBranch } satisfies KeptWorktreeResult;
+  });
+
+  const decide = Effect.fn("BanneretWorktrees.decide")(function* (input: {
+    readonly path: string;
+    readonly fingerprint: string;
+    readonly action: KeptWorktreeAction;
+  }) {
+    const settings = yield* settingsService.getSettings;
+    const now = yield* Clock.currentTimeMillis;
+    // The client names a path; only a worktree that is being asked about can be acted on.
+    const candidate = (yield* candidates(settings, now)).find((entry) => entry.path === input.path);
+    const item =
+      candidate === undefined
+        ? null
+        : yield* inspect(candidate, yield* managedRoots(settings), now);
+    if (candidate === undefined || item === null)
+      return yield* refuse("This worktree no longer waits for a decision.");
+    if (item.fingerprint !== input.fingerprint)
+      return yield* refuse("The worktree changed. Look at it again before deciding.");
+    if (input.action === "keep") {
+      yield* state.update((current) => ({
+        ...current,
+        kept: { ...current.kept, [item.path]: item.fingerprint },
+      }));
+      return { archivePath: null, deletedBranch: null };
+    }
+    const project = (yield* projectStore.listShells()).find(
+      (entry) => entry.id === candidate.projectId,
+    );
+    const result = yield* withWorkspaceLease(
+      item.path,
+      remove(item, input.action, settings, project?.workspaceRoot),
+    );
+    yield* state.update((current) => {
+      const { [item.path]: _removed, ...kept } = current.kept;
+      return { ...current, kept };
+    });
+    return result;
+  });
+
+  const seedRules = Effect.gen(function* () {
+    if ((yield* state.read).rulesSeeded) return;
+    const rules = (yield* settingsService.getSettings).storageCleanup;
+    // Rules someone already turned on are theirs; they stay as they are.
+    if (
+      rules.worktreeAfterDays === null &&
+      rules.worktreeSettledAfterDays === null &&
+      !rules.worktreeOnMerge &&
+      !rules.worktreeOnDelete &&
+      !rules.worktreeUnchanged
+    ) {
+      yield* settingsService.updateSettings({ storageCleanup: SHIPPED_CLEANUP_RULES });
+      yield* Effect.logInfo("banneret worktree cleanup turned on", SHIPPED_CLEANUP_RULES);
+    }
+    yield* state.update((current) => ({ ...current, rulesSeeded: true }));
+  }).pipe(
+    // Tried again at the next start.
+    Effect.catchCause((cause) =>
+      Effect.logWarning("banneret worktree cleanup rules were not set", { cause }),
+    ),
+  );
+
+  const diskUsage = Effect.gen(function* () {
+    const settings = yield* settingsService.getSettings;
+    const directories = yield* worktreeDirectories(settings);
+    // The current location is where new worktrees go; its disk is the one that fills.
+    const current =
+      managedWorktreesDirectories(
+        { worktreesDirectory: settings.worktreesDirectory, previousWorktreesDirectories: [] },
+        config.worktreesDir,
+        path,
+        home,
+      ).at(-1) ?? config.worktreesDir;
+    return yield* Effect.promise(() =>
+      disk.read(directories.includes(current) ? current : config.worktreesDir, directories),
+    );
+  }).pipe(Effect.catch(asFailure("Disk use could not be read")));
+
+  return {
+    seedRules,
+    needs,
+    resolve: Effect.fn("BanneretWorktrees.resolve")(function* (input) {
+      return yield* actions
+        .withPermit(decide(input))
+        .pipe(Effect.catch(asFailure("The action failed")));
+    }),
+    disk: diskUsage,
+  } satisfies JanitorShape;
+});
+
+export const layer = Layer.effect(
+  WorktreeJanitor,
+  Effect.gen(function* () {
+    const janitor = yield* make;
+    const cleanup = yield* StorageCleanup.StorageCleanup;
+    yield* forkParked(janitor.seedRules);
+    yield* forkParked(
+      Stream.runForEach(cleanup.reports, (report) =>
+        report === null ? Effect.void : logRemovals(report),
+      ),
+    );
+    return janitor;
+  }),
+);
+
+export const rpcHandlers = {
+  [BANNERET_WORKTREES_WS_METHODS.needs]: () =>
+    Effect.flatMap(WorktreeJanitor, (janitor) => janitor.needs),
+  [BANNERET_WORKTREES_WS_METHODS.resolve]: (input: {
+    readonly path: string;
+    readonly fingerprint: string;
+    readonly action: KeptWorktreeAction;
+  }) => Effect.flatMap(WorktreeJanitor, (janitor) => janitor.resolve(input)),
+  [BANNERET_WORKTREES_WS_METHODS.disk]: () =>
+    Effect.flatMap(WorktreeJanitor, (janitor) => janitor.disk),
+};

@@ -1,0 +1,193 @@
+// Banneret Hub: Needs you cards for idle worktrees that cleanup keeps because they hold unsaved
+// work. Each connected machine answers for its own worktrees.
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  BANNERET_WORKTREES_WS_METHODS,
+  type EnvironmentId,
+  type KeptWorktree,
+  type KeptWorktreeAction,
+  type KeptWorktreeResult,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { FolderGit2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Button } from "../components/ui/button";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+
+const needsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret:worktree-needs",
+  tag: BANNERET_WORKTREES_WS_METHODS.needs,
+});
+const resolveCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret:worktree-resolve",
+  tag: BANNERET_WORKTREES_WS_METHODS.resolve,
+});
+
+export const worktreeRpc = {
+  /** Null when this machine cannot answer, such as an older server. */
+  needs: async (environmentId: EnvironmentId): Promise<ReadonlyArray<KeptWorktree> | null> => {
+    const reply = await runAtomCommand(appAtomRegistry, needsCommand, { environmentId, input: {} });
+    return reply._tag === "Success" ? reply.value : null;
+  },
+  resolve: async (
+    environmentId: EnvironmentId,
+    item: KeptWorktree,
+    action: KeptWorktreeAction,
+  ): Promise<KeptWorktreeResult> => {
+    const reply = await runAtomCommand(appAtomRegistry, resolveCommand, {
+      environmentId,
+      input: { path: item.path, fingerprint: item.fingerprint, action },
+    });
+    if (reply._tag === "Success") return reply.value;
+    const error = Cause.squash(reply.cause);
+    throw new Error(error instanceof Error ? error.message : "The action failed.");
+  },
+};
+
+type CardState =
+  | { readonly step: "asking"; readonly problem?: string }
+  | { readonly step: "confirmingDelete" }
+  | { readonly step: "working" }
+  | { readonly step: "done"; readonly message: string };
+
+function doneMessage(action: KeptWorktreeAction, result: KeptWorktreeResult) {
+  if (action === "keep") return "Kept. You will be asked again if it changes.";
+  const branch =
+    result.deletedBranch === null ? "" : ` Deleted the local branch ${result.deletedBranch}.`;
+  return `Removed the worktree.${branch} The unsaved work is saved at ${result.archivePath}. Restore it with git am --keep-cr.`;
+}
+
+export function WorktreeNeedCard(props: {
+  readonly item: KeptWorktree;
+  readonly machine: string | null;
+  readonly resolve: (action: KeptWorktreeAction) => Promise<KeptWorktreeResult>;
+}) {
+  const { item } = props;
+  const [state, setState] = useState<CardState>({ step: "asking" });
+  const act = async (action: KeptWorktreeAction) => {
+    setState({ step: "working" });
+    try {
+      setState({ step: "done", message: doneMessage(action, await props.resolve(action)) });
+    } catch (error) {
+      setState({
+        step: "asking",
+        problem: error instanceof Error ? error.message : "The action failed.",
+      });
+    }
+  };
+  const busy = state.step === "working";
+  return (
+    <section
+      aria-label={`Worktree of ${item.threadTitle}`}
+      className="my-2 grid min-w-0 gap-2 rounded-lg border border-warning/40 bg-card p-3 text-sm"
+    >
+      <header className="flex min-w-0 items-center gap-2">
+        <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-warning" />
+        <strong className="min-w-0 truncate">{item.threadTitle}</strong>
+        <span className="ml-auto shrink-0 text-xs">
+          {state.step === "done" ? "Done" : "Waiting for you"}
+        </span>
+      </header>
+      <p>
+        {item.reason}. Idle for {item.idleDays} {item.idleDays === 1 ? "day" : "days"}, so cleanup
+        asks before it touches this worktree.
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {[props.machine, item.branch].filter(Boolean).join(" · ")}
+      </p>
+      <code className="min-w-0 break-all text-xs">{item.path}</code>
+      {state.step === "done" ? (
+        <p role="status" className="break-words">
+          {state.message}
+        </p>
+      ) : state.step === "confirmingDelete" ? (
+        <>
+          <p>
+            Delete this worktree and its branch, if the branch was never pushed? A patch of the
+            unsaved work is kept. Ignored files are not saved.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="destructive" onClick={() => void act("delete")}>
+              Delete worktree
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setState({ step: "asking" })}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void act("keep")}>
+            Keep
+          </Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("archive")}>
+            Archive patch
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive-outline"
+            disabled={busy}
+            onClick={() => setState({ step: "confirmingDelete" })}
+          >
+            Delete
+          </Button>
+        </div>
+      )}
+      {state.step === "asking" && state.problem !== undefined && (
+        <p role="alert" className="break-words text-destructive">
+          {state.problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function MachineWorktreeNeeds(props: {
+  readonly environmentId: EnvironmentId;
+  readonly machine: string | null;
+}) {
+  const { environmentId } = props;
+  const [items, setItems] = useState<ReadonlyArray<KeptWorktree>>([]);
+  const show = (reply: ReadonlyArray<KeptWorktree> | null) => {
+    if (reply !== null) setItems(reply);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine when its cards open
+  useEffect(() => {
+    let current = true;
+    void worktreeRpc.needs(environmentId).then((reply) => {
+      if (current && reply !== null) setItems(reply);
+    });
+    return () => {
+      current = false;
+    };
+  }, [environmentId]);
+  return items.map((item) => (
+    <WorktreeNeedCard
+      key={item.path}
+      item={item}
+      machine={props.machine}
+      resolve={(action) =>
+        worktreeRpc.resolve(environmentId, item, action).catch((error: unknown) => {
+          // The worktree may have changed: read it again so the next decision sees it.
+          void worktreeRpc.needs(environmentId).then(show);
+          throw error;
+        })
+      }
+    />
+  ));
+}
+
+export function LocalWorktreeNeeds() {
+  const environmentIds = useConnectedEnvironmentIds();
+  const identities = useEnvironmentIdentities();
+  return environmentIds.map((environmentId) => (
+    <MachineWorktreeNeeds
+      key={environmentId}
+      environmentId={environmentId}
+      machine={identities.find((entry) => entry.environmentId === environmentId)?.label ?? null}
+    />
+  ));
+}

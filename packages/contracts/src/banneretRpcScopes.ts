@@ -21,4 +21,7 @@ export const banneretRpcScopes = {
   ...BANNERET_RELAY_RPC_SCOPES,
   "banneretPause.status": AuthOrchestrationReadScope,
   "banneretPause.change": AuthOrchestrationOperateScope,
+  "server.banneretWorktreeNeeds": AuthOrchestrationReadScope,
+  "server.banneretWorktreeResolve": AuthOrchestrationOperateScope,
+  "server.banneretWorktreeDisk": AuthOrchestrationReadScope,
 } as const;
