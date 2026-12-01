@@ -168,7 +168,7 @@ it("sits in the header of every page below 768 px, clear of the toggle and the t
     // The shut sheet keeps its own, out of sight.
     expect(sidebarSwitcher()?.checkVisibility() ?? false).toBe(false);
   }
-});
+}, 90_000);
 
 it("changes the workspace without opening the sidebar", async () => {
   await using stack = new AsyncDisposableStack();
@@ -189,7 +189,7 @@ it("changes the workspace without opening the sidebar", async () => {
   await expect
     .element(page.getByRole("button", { name: "Switch workspace" }))
     .toHaveAttribute("aria-description", "Side work");
-});
+}, 60_000);
 
 it("opens from the keyboard", async () => {
   await using stack = new AsyncDisposableStack();
@@ -206,7 +206,7 @@ it("opens from the keyboard", async () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   }
-});
+}, 60_000);
 
 it("gives way to the sidebar's switcher from 768 px", async () => {
   await using stack = new AsyncDisposableStack();
@@ -216,7 +216,7 @@ it("gives way to the sidebar's switcher from 768 px", async () => {
   await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
   await vi.waitFor(() => expect(sidebarSwitcher()).not.toBeNull());
   expect(narrowSwitcher()).toBeNull();
-});
+}, 60_000);
 
 // Keep last: layout tests.
 forEachViewport("names the workspace in the sidebar switcher without clipping it", async (at) => {

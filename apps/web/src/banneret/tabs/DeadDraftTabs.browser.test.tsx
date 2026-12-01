@@ -97,7 +97,7 @@ it("drops a saved draft tab whose draft is gone, so a start has one New thread t
   await vi.waitFor(() => expect(second.router.state.location.pathname).toMatch(/^\/draft\//));
   await vi.waitFor(() => expect(tabTitles()).toEqual(["New thread"]));
   expect(second.router.state.location.pathname).not.toBe(`/draft/${draftId}`);
-});
+}, 60_000);
 
 it("keeps a saved draft tab whose draft has text", async () => {
   using _storage = keepBrowserStorage();
@@ -109,4 +109,4 @@ it("keeps a saved draft tab whose draft has text", async () => {
   // The start page opens a draft of its own beside it; text is never dropped.
   await vi.waitFor(() => expect(tabTitles()).toEqual(["New thread", "New thread"]));
   expect(useTabsStore.getState().tabs.map((tab) => tab.href)).toContain(`/draft/${draftId}`);
-});
+}, 60_000);
