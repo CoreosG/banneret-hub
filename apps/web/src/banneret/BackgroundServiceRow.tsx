@@ -1,29 +1,9 @@
 // Banneret Hub: in Settings, Environments, says when the desktop app uses a server it did not
-// start. A server the app starts always reports `desktop-managed`, so anything else is another.
-import type { ServerConfig } from "@t3tools/contracts";
-
+// start.
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { usePrimaryEnvironment } from "../state/environments";
-
-interface AttachedServer {
-  /** The background service, or another server such as `banneret serve`. */
-  readonly service: boolean;
-  readonly version: string;
-}
-
-type ServerEnvironment = Pick<ServerConfig, "environment">;
-
-const attachedServerOf = (config: ServerEnvironment | null): AttachedServer | null => {
-  if (window.desktopBridge === undefined || config === null) return null;
-  const { capabilities, serverVersion } = config.environment;
-  if (capabilities.serverSelfUpdate === "desktop-managed") return null;
-  return { service: capabilities.serverSelfUpdate === "boot-service", version: serverVersion };
-};
-
-/** Network, Tailscale and WSL controls change only a server this app starts itself. */
-export const ownsBackend = (config: ServerEnvironment | null): boolean =>
-  !isLocalEnvironmentDisabled() && attachedServerOf(config) === null;
+import { attachedServerOf } from "./attachedServer";
 
 export function BackgroundServiceRow() {
   const primary = usePrimaryEnvironment();

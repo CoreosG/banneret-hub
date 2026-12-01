@@ -31,7 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 
-import { BackgroundServiceRow, ownsBackend } from "../../banneret/BackgroundServiceRow";
+import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
   connectDeviceName,
@@ -45,6 +45,8 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { BackgroundServiceRow } from "../../banneret/BackgroundServiceRow";
+import { ownsBackend } from "../../banneret/attachedServer";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -436,7 +438,7 @@ function ConnectionsSettingsContent({
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
-  const canManageLocalBackend = isPrimaryAccess && ownsBackend(primaryServerConfig) && canMaintain;
+  const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null
@@ -1387,7 +1389,7 @@ function ConnectionsSettingsContent({
                 }
               />
             ) : null}
-            {canManageLocalBackend && desktopBridge ? (
+            {canManageLocalBackend && desktopBridge && ownsBackend(primaryServerConfig) ? (
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}

@@ -11,6 +11,7 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { type SkippedMachines, withoutSkipped } from "~/banneret/updateSelection";
+import { isAttachedPrimary } from "~/banneret/attachedServer";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
@@ -44,6 +45,7 @@ export function isHostedByThisApp(
 ) {
   return (
     isElectron &&
+    !isAttachedPrimary(environment) &&
     (environment.entry.target._tag === "PrimaryConnectionTarget" ||
       isDesktopLocalConnectionTarget(environment.entry.target))
   );
