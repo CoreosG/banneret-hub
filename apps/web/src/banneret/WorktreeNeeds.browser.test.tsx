@@ -76,6 +76,19 @@ it.each([
   await expect.element(screen.getByRole("status")).toHaveTextContent(said);
 });
 
+it("says there was nothing to save when a remote holds every commit", async () => {
+  const resolve = vi.fn().mockResolvedValue({ archivePath: null, deletedBranch: null });
+  await using screen = await render(
+    <WorktreeNeedCard item={ITEM} machine={null} resolve={resolve} />,
+  );
+  await screen.getByRole("button", { name: "Archive patch" }).click();
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(
+      "Removed the worktree. A remote holds all its commits, so there was nothing to save.",
+    );
+});
+
 it("shows why an action was refused and offers the actions again", async () => {
   const resolve = vi.fn().mockRejectedValue(new Error("A running process is inside it."));
   await using screen = await render(

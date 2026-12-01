@@ -57,7 +57,11 @@ function doneMessage(action: KeptWorktreeAction, result: KeptWorktreeResult) {
   if (action === "keep") return "Kept. You will be asked again if it changes.";
   const branch =
     result.deletedBranch === null ? "" : ` Deleted the local branch ${result.deletedBranch}.`;
-  return `Removed the worktree.${branch} The unsaved work is saved at ${result.archivePath}. Restore it with git am --keep-cr.`;
+  const saved =
+    result.archivePath === null
+      ? "A remote holds all its commits, so there was nothing to save."
+      : `The unsaved work is saved at ${result.archivePath}. Restore it with git am --keep-cr.`;
+  return `Removed the worktree.${branch} ${saved}`;
 }
 
 export function WorktreeNeedCard(props: {
@@ -106,8 +110,8 @@ export function WorktreeNeedCard(props: {
       ) : state.step === "confirmingDelete" ? (
         <>
           <p>
-            Delete this worktree and its branch, if the branch was never pushed? A patch of the
-            unsaved work is kept. Ignored files are not saved.
+            Delete this worktree, and its branch if the branch was never pushed? Work that no remote
+            holds is first saved as a patch. Ignored files are not saved.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="destructive" onClick={() => void act("delete")}>

@@ -136,13 +136,51 @@ export const unarchivableReason = Effect.fn("BanneretWorktrees.unarchivable")(fu
   return nested === null ? null : `It holds another Git repository (${nested}).`;
 });
 
-export interface SavedPatch {
-  readonly path: string;
+const temporaryFolder = Effect.acquireRelease(
+  io("Could not make a temporary folder.", () =>
+    NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "banneret-archive-")),
+  ),
+  (folder) => Effect.promise(() => NodeFSP.rm(folder, { recursive: true, force: true })),
+);
+
+/** The commit, the staged files and every file as it is now. The worktree stays untouched. */
+const takeSnapshot = Effect.fnUntraced(function* (git: Git, cwd: string, scratch: string) {
+  const run = runner(git, cwd);
+  const head = yield* run(["rev-parse", "HEAD"]);
+  const headTree = yield* run(["rev-parse", "HEAD^{tree}"]);
+  // A copy of the index, so staging everything never touches the worktree's own.
+  const index = NodePath.join(scratch, "index");
+  const realIndex = NodePath.resolve(cwd, yield* run(["rev-parse", "--git-path", "index"]));
+  yield* io("Could not copy the Git index.", () => NodeFSP.copyFile(realIndex, index));
+  const staging = { ...CARRIER_IDENTITY, GIT_INDEX_FILE: index };
+  const stagedTree = yield* run(["write-tree"], staging);
+  yield* run(["add", "--all"], staging);
+  const tree = yield* run(["write-tree"], staging);
+  return { head, headTree, stagedTree, tree, staging };
+});
+
+export interface WorktreeContents {
+  readonly head: string;
+  readonly stagedTree: string;
+  /** Every tracked and untracked file as it was. */
+  readonly tree: string;
+}
+
+/** Whether every file, staged or not, and the commit are still as they were. */
+export const stillHolds = Effect.fn("BanneretWorktrees.stillHolds")(function* (
+  git: Git,
+  cwd: string,
+  saved: WorktreeContents,
+) {
+  const now = yield* takeSnapshot(git, cwd, yield* temporaryFolder);
+  return now.head === saved.head && now.stagedTree === saved.stagedTree && now.tree === saved.tree;
+}, Effect.scoped);
+
+export interface SavedPatch extends WorktreeContents {
+  /** Null when the worktree held nothing a remote does not already hold. */
+  readonly path: string | null;
   /** The commit the patch applies onto; null when it starts from an empty repository. */
   readonly base: string | null;
-  readonly head: string;
-  /** Every file the patch restores. */
-  readonly tree: string;
 }
 
 export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
@@ -150,22 +188,15 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
   input: { readonly cwd: string; readonly directory: string; readonly name: string },
 ) {
   const run = runner(git, input.cwd);
-  const scratch = yield* Effect.acquireRelease(
-    io("Could not make a temporary folder.", () =>
-      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "banneret-archive-")),
-    ),
-    (folder) => Effect.promise(() => NodeFSP.rm(folder, { recursive: true, force: true })),
-  );
-  const head = yield* run(["rev-parse", "HEAD"]);
-  const headTree = yield* run(["rev-parse", "HEAD^{tree}"]);
-  // A copy of the index, so staging everything never touches the worktree's own.
-  const index = NodePath.join(scratch, "index");
-  const realIndex = NodePath.resolve(input.cwd, yield* run(["rev-parse", "--git-path", "index"]));
-  yield* io("Could not copy the Git index.", () => NodeFSP.copyFile(realIndex, index));
-  const staging = { ...CARRIER_IDENTITY, GIT_INDEX_FILE: index };
-  const stagedTree = yield* run(["write-tree"], staging);
-  yield* run(["add", "--all"], staging);
-  const fullTree = yield* run(["write-tree"], staging);
+  const scratch = yield* temporaryFolder;
+  const {
+    head,
+    headTree,
+    stagedTree,
+    tree: fullTree,
+    staging,
+  } = yield* takeSnapshot(git, input.cwd, scratch);
+  const contents = { head, stagedTree, tree: fullTree };
 
   let tip = head;
   let tipTree = headTree;
@@ -180,6 +211,8 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
 
   const lines = (text: string) => text.split("\n").filter(Boolean);
   const unpushed = lines(yield* run(["rev-list", "--first-parent", head, "--not", "--remotes"]));
+  if (unpushed.length === 0 && stagedTree === headTree && fullTree === headTree)
+    return { ...contents, path: null, base: head } satisfies SavedPatch;
   const oldest = unpushed.at(-1) ?? head;
   const parents = (yield* run(["rev-list", "--parents", "--max-count=1", oldest])).split(" ");
   // With nothing unpushed the patch starts at HEAD, which a remote holds.
@@ -269,5 +302,5 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
       await file.close();
     }
   });
-  return { path: target, base, head, tree: fullTree } satisfies SavedPatch;
+  return { ...contents, path: target, base } satisfies SavedPatch;
 }, Effect.scoped);

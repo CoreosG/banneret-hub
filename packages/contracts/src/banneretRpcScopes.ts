@@ -3,6 +3,7 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
 } from "./auth.ts";
 import { WORKSPACE_FILES_WS_METHODS } from "./workspaceFiles.ts";
 import { BANNERET_PORTS_WS_METHODS } from "./banneretPorts.ts";
@@ -22,6 +23,7 @@ export const banneretRpcScopes = {
   "banneretPause.status": AuthOrchestrationReadScope,
   "banneretPause.change": AuthOrchestrationOperateScope,
   "server.banneretWorktreeNeeds": AuthOrchestrationReadScope,
-  "server.banneretWorktreeResolve": AuthOrchestrationOperateScope,
+  // As strict as storage cleanup's "Delete now": it removes worktrees and branches.
+  "server.banneretWorktreeResolve": AuthSettingsWriteScope,
   "server.banneretWorktreeDisk": AuthOrchestrationReadScope,
 } as const;

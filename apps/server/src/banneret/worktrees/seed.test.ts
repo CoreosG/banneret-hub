@@ -94,6 +94,14 @@ test(
 );
 
 test(
+  "turning the rules on never lets cleanup start deleting untracked files",
+  Effect.gen(function* () {
+    const world = yield* upgrade('{"storageCleanup":{"worktreeKeepWhen":"tracked-changes"}}\n');
+    expect(yield* world.rules).toMatchObject(shipped);
+  }),
+);
+
+test(
   "rules a person turned on in the previous release stay exactly as they were",
   Effect.gen(function* () {
     const world = yield* upgrade('{"storageCleanup":{"worktreeAfterDays":30}}\n');

@@ -189,25 +189,95 @@ describe("automatic cleanup never removes unsaved work", () => {
     ),
   );
 
-  it.live("removes the pushed worktree of a thread its closed pull request settled", () =>
+  /** A thread its pull request settled, with the feature branch pushed. */
+  const settledWithPushedWork = Effect.fnUntraced(function* (
+    world: World,
+    state: "closed" | "merged",
+    idleDays = 8,
+  ) {
+    yield* world.commit("change.txt", "the change\n");
+    yield* world.command(world.worktree, ["push", "origin", "feature"]);
+    const head = (yield* world.command(world.worktree, ["rev-parse", "HEAD"])).trim();
+    world.setPullRequests({ feature: pullRequest(state, head) });
+    // ThreadSettlementService settles a thread when its pull request closes or merges.
+    const settledAt = ago(120_000);
+    world.setThreads([
+      threadShell({ worktreePath: world.worktree, settledAt, updatedAt: settledAt }, idleDays),
+    ]);
+    return head;
+  });
+
+  const squashMerge = Effect.fnUntraced(function* (world: World) {
+    yield* world.command(world.repo, ["merge", "--squash", "feature"]);
+    yield* world.command(world.repo, ["commit", "-m", "squashed (#7)"]);
+    yield* world.command(world.repo, ["push", "origin", "main"]);
+  });
+
+  it.live("keeps pushed work its closed pull request never merged, and asks about it", () =>
     run(
       Effect.gen(function* () {
         const world = yield* janitorWorld();
-        yield* world.commit("change.txt", "never merged\n");
-        yield* world.command(world.worktree, ["push", "origin", "feature"]);
-        const head = (yield* world.command(world.worktree, ["rev-parse", "HEAD"])).trim();
-        world.setPullRequests({ feature: pullRequest("closed", head) });
-        // ThreadSettlementService settles a thread when its pull request closes or merges.
-        const settledAt = ago(120_000);
-        world.setThreads([
-          threadShell({ worktreePath: world.worktree, settledAt, updatedAt: settledAt }, 1),
-        ]);
+        yield* settledWithPushedWork(world, "closed");
+        expect(yield* world.sweep).toMatchObject({
+          outcome: "kept",
+          reason: "Has commits that are not merged into the default branch",
+        });
+        expect(yield* world.fs.exists(`${world.worktree}/change.txt`)).toBe(true);
+        expect(yield* onlyItem(world)).toMatchObject({
+          reason: "Has commits that are not merged into the default branch",
+        });
+      }),
+    ),
+  );
+
+  it.live("removes the worktree of a settled thread whose commits are on the default branch", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        const head = yield* settledWithPushedWork(world, "merged", 1);
+        yield* world.command(world.worktree, ["push", "origin", "feature:main"]);
         expect(yield* world.sweep).toMatchObject({
           outcome: "removed",
           reason: "Settled for 0 days",
         });
         // The branch keeps its commits.
         expect((yield* world.command(world.repo, ["rev-parse", "feature"])).trim()).toBe(head);
+      }),
+    ),
+  );
+
+  it.live("removes a squash-merged worktree whose remote branch still holds its commits", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* settledWithPushedWork(world, "merged");
+        yield* squashMerge(world);
+        expect(yield* world.sweep).toMatchObject({ outcome: "removed" });
+      }),
+    ),
+  );
+
+  it.live("keeps a squash-merged worktree once the default branch rewrote the same lines", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* settledWithPushedWork(world, "merged");
+        yield* squashMerge(world);
+        yield* world.fs.writeFileString(`${world.repo}/change.txt`, "rewritten\n");
+        yield* world.command(world.repo, ["commit", "-am", "rewrite"]);
+        yield* world.command(world.repo, ["push", "origin", "main"]);
+        expect(yield* world.sweep).toMatchObject({ outcome: "kept" });
+      }),
+    ),
+  );
+
+  it.live("keeps a worktree when no remote says which branch is its default", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* world.command(world.repo, ["remote", "set-head", "origin", "--delete"]);
+        expect(yield* world.sweep).toMatchObject({ outcome: "kept" });
+        expect(yield* world.fs.exists(world.worktree)).toBe(true);
       }),
     ),
   );
@@ -546,6 +616,50 @@ describe("Archive patch and Delete", () => {
         );
         expect(yield* world.fs.readFileString(`${world.worktree}/late.txt`)).toBe("late\n");
         expect(yield* world.fs.readFileString(`${world.worktree}/notes.txt`)).toBe("first\n");
+      }),
+    ),
+  );
+
+  it.live.each(["tracked.txt", "notes.txt"])(
+    "keeps an edit to %s made after the last check, before anything is discarded",
+    (file) =>
+      run(
+        Effect.gen(function* () {
+          const world = yield* janitorWorld();
+          yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "saved\n");
+          let edited = false;
+          world.setBeforeCommand((args) =>
+            args.includes("--others") && !args.includes("--ignored") && !edited
+              ? Effect.suspend(() => {
+                  edited = true;
+                  return world.fs
+                    .writeFileString(`${world.worktree}/${file}`, "late edit\n")
+                    .pipe(Effect.orDie);
+                })
+              : Effect.void,
+          );
+          const error = yield* act(world, "delete").pipe(Effect.flip);
+          expect((error as Error).message).toMatch(
+            /A file changed while the patch was saved\..*The patch is saved at /,
+          );
+          expect(yield* world.fs.readFileString(`${world.worktree}/${file}`)).toBe("late edit\n");
+          expect(world.forcedRemovals()).toEqual([]);
+        }),
+      ),
+  );
+
+  it.live("removes a clean worktree whose commits a remote holds, with no patch to save", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* world.commit("change.txt", "pushed\n");
+        yield* world.command(world.worktree, ["push", "origin", "feature"]);
+        expect(yield* act(world, "delete")).toEqual({ archivePath: null, deletedBranch: null });
+        expect(yield* world.fs.exists(world.worktree)).toBe(false);
+        expect((yield* world.command(world.repo, ["branch", "--list", "feature"])).trim()).toBe(
+          "feature",
+        );
+        expect(world.forcedRemovals()).toEqual([]);
       }),
     ),
   );

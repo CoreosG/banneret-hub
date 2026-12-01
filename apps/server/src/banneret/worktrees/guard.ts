@@ -9,7 +9,35 @@ import { processInside } from "./processes.ts";
 
 type Git = GitVcsDriver.GitVcsDriver["Service"];
 
-/** Uncommitted, untracked or unpushed work. Ignored files (build output) do not count. */
+/**
+ * Whether a remote's default branch already holds everything HEAD adds: the commits themselves,
+ * or, after a squash or rebase merge, the same files (merging HEAD would change nothing).
+ * Any doubt answers no: no known default branch, a conflict, or a Git error.
+ */
+const isMerged = Effect.fn("BanneretWorktrees.isMerged")(function* (git: Git, cwd: string) {
+  const read = (args: string[]) =>
+    git.execute({
+      operation: "BanneretWorktrees.merged",
+      cwd,
+      args,
+      allowNonZeroExit: true,
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+    });
+  const defaults = yield* read(["for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD"]);
+  if (defaults.exitCode !== 0) return false;
+  for (const ref of defaults.stdout.split("\n").filter(Boolean)) {
+    if ((yield* read(["merge-base", "--is-ancestor", "HEAD", ref])).exitCode === 0) return true;
+    // Needs Git 2.38; an older Git fails here and the worktree stays.
+    const merged = yield* read(["merge-tree", "--write-tree", ref, "HEAD"]);
+    if (merged.exitCode !== 0) continue;
+    const tree = yield* read(["rev-parse", "--verify", `${ref}^{tree}`]);
+    if (tree.exitCode === 0 && merged.stdout.split("\n")[0] === tree.stdout.trim()) return true;
+  }
+  return false;
+});
+
+/** Uncommitted, untracked, unpushed or unmerged work. Ignored files (build output) do not count. */
 export const unsavedWorkReason = Effect.fn("BanneretWorktrees.unsavedWork")(function* (
   git: Git,
   cwd: string,
@@ -28,7 +56,10 @@ export const unsavedWorkReason = Effect.fn("BanneretWorktrees.unsavedWork")(func
     cwd,
     args: ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"],
   });
-  return unpushed.stdout.trim() === "" ? null : "has commits that no remote-tracking ref holds";
+  if (unpushed.stdout.trim() !== "") return "has commits that no remote-tracking ref holds";
+  return (yield* isMerged(git, cwd))
+    ? null
+    : "has commits that are not merged into the default branch";
 });
 
 export const runningProcessReason = Effect.fn("BanneretWorktrees.runningProcess")(function* (

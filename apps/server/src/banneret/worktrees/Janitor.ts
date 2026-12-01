@@ -5,6 +5,7 @@
 // storage cleanup; `guard.ts` is what keeps it away from unsaved work.
 //
 // One Needs you item per worktree. It is worked out on each read; only Keep is saved.
+// "Unsaved work" is what `guard.ts` keeps: uncommitted, untracked, unpushed or unmerged.
 //
 // | state     | when                                              | saved          |
 // | not asked | in use, not idle long enough, or nothing unsaved  | nothing        |
@@ -18,8 +19,9 @@
 // | step           | before it runs                              | if it stops here               |
 // | check          | same fingerprint, idle, no process inside   | nothing changed                |
 // | save patch     | everything fits in a patch                  | worktree untouched             |
+//   (no patch when a remote holds every commit and the tree is clean)
 // | check again    | patch replays to the same files             | worktree untouched, patch kept |
-// | clean          | each deleted file is in the patch           | patch holds what was cleaned   |
+// | clean          | every file still reads as the patch has it  | patch holds what was cleaned   |
 // | remove         | `git worktree remove` without --force       | clean worktree stays           |
 // | delete branch  | Delete only; never pushed, still at saved   | branch stays                   |
 import * as NodeCrypto from "node:crypto";
@@ -68,7 +70,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "../../vcs/worktreeRemoval.ts";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "../../worktreesDirectory.ts";
-import { savePatch, unarchivableReason } from "./archive.ts";
+import { savePatch, stillHolds, unarchivableReason } from "./archive.ts";
 import { createDiskReader } from "./disk.ts";
 import { runningProcessReason, unsavedWorkReason } from "./guard.ts";
 import { makeJanitorState } from "./state.ts";
@@ -416,8 +418,10 @@ export const make = Effect.gen(function* () {
       directory: path.join(config.baseDir, "archive", "worktrees"),
       name: `${name}-${stamp}`,
     });
-    yield* Effect.logInfo("banneret worktree patch saved", { path: cwd, patch: saved.path });
-    const kept = (why: string) => refuse(`${why} The patch is saved at ${saved.path}.`);
+    const savedAt = saved.path === null ? "" : ` The patch is saved at ${saved.path}.`;
+    if (saved.path !== null)
+      yield* Effect.logInfo("banneret worktree patch saved", { path: cwd, patch: saved.path });
+    const kept = (why: string) => refuse(`${why}${savedAt}`);
 
     const again = yield* changed;
     if (again !== null) return yield* kept(`Nothing was removed. ${again}`);
@@ -434,11 +438,9 @@ export const make = Effect.gen(function* () {
       const untracked = (yield* run(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
         .split("\0")
         .filter(Boolean);
-      const held = new Set(
-        (yield* run(cwd, ["ls-tree", "-r", "--name-only", "-z", saved.tree])).split("\0"),
-      );
-      if (!untracked.every((file) => held.has(file)))
-        return yield* refuse("A new file appeared while the patch was saved.");
+      // Last before anything is discarded: every file still reads as the patch holds it.
+      if (!(yield* stillHolds(git, cwd, saved)))
+        return yield* refuse("A file changed while the patch was saved.");
       yield* run(cwd, ["reset", "--hard", "--quiet", "HEAD"]);
       yield* Effect.promise(() =>
         Promise.all(untracked.map((file) => NodeFSP.rm(NodePath.join(cwd, file), { force: true }))),
@@ -534,7 +536,16 @@ export const make = Effect.gen(function* () {
       !rules.worktreeOnDelete &&
       !rules.worktreeUnchanged
     ) {
-      yield* settingsService.updateSettings({ storageCleanup: SHIPPED_CLEANUP_RULES });
+      yield* settingsService.updateSettings({
+        storageCleanup: {
+          ...SHIPPED_CLEANUP_RULES,
+          // "Edited tracked files" also deletes the files of scratch folders, which Git does not
+          // hold. Turning the rules on must not start that.
+          ...(rules.worktreeKeepWhen === "tracked-changes"
+            ? { worktreeKeepWhen: "uncommitted-changes" as const }
+            : {}),
+        },
+      });
       yield* Effect.logInfo("banneret worktree cleanup turned on", SHIPPED_CLEANUP_RULES);
     }
     yield* state.update((current) => ({ ...current, rulesSeeded: true }));
