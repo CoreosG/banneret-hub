@@ -13,7 +13,13 @@ import {
   windowsShimTarget,
 } from "../../cloud/pinnedRuntime.ts";
 import { SERVICE_UNIT_ENV } from "../../cloud/serviceProtocol.ts";
-import { ASKED_FILE, offerPathSetup, type PathOfferPrompt } from "./pathOffer.ts";
+import {
+  ASKED_FILE,
+  askedMarkerFailed,
+  offerPathSetup,
+  type PathOfferPrompt,
+  writeAskedMarker,
+} from "./pathOffer.ts";
 
 /** `<home>/runtime` when this is an installed runtime, `<home>/runtime/versions/<v>/t3`. */
 const installedRuntimeDir = Effect.gen(function* () {
@@ -84,6 +90,7 @@ export const offerPathOnFirstRun = Effect.fn("banneret.pathOffer.firstRun")(func
   const environment = yield* HostProcess.Environment;
   // In the service or an agent's thread no person asked, and there is only one question.
   if (environment[SERVICE_UNIT_ENV] || environment.T3CODE_THREAD_ID) return true;
+  if (yield* askedMarkerFailed) return true;
   if ((yield* resolveCommandPath("banneret", { env: environment })) !== null) return true;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -111,7 +118,7 @@ export const offerPathOnFirstRun = Effect.fn("banneret.pathOffer.firstRun")(func
     yield* Console.log(`Add ${binDir} to your PATH to run \`t3\` from any folder.`);
   }
   // Also when nothing was asked, so what was printed is not printed before every command.
-  yield* fs.writeFileString(asked, "").pipe(Effect.ignore);
+  yield* writeAskedMarker(asked);
   yield* Console.log("");
   return !quit;
 });

@@ -9,11 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
-import {
-  hintArguments,
-  installedCommand,
-  rootOffPathCommand,
-} from "../banneret/service/publicCommand.ts";
+import * as PublicCommand from "../banneret/service/publicCommand.ts";
 import {
   findPosixLauncher,
   readPosixLauncherTarget,
@@ -194,8 +190,19 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  if (Option.isSome(yield* installedCommand(yield* resolveEntryPath)))
-    return { command: withArgs(command), launcher: false };
+  const installed = yield* PublicCommand.installedCommand(yield* resolveEntryPath);
+  if (Option.isSome(installed)) {
+    const link = installed.value.offPath;
+    // A command PATH lacks is named by path, as the launcher below is.
+    return Option.isNone(link)
+      ? { command: withArgs(command), launcher: false }
+      : {
+          command: withArgs(
+            `${platform === "win32" ? "& " : ""}${hostShellWord(platform, link.value)} ${subcommand}`,
+          ),
+          launcher: true,
+        };
+  }
   const onPath = yield* resolveCommandPath("t3");
   if (onPath !== null) {
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
@@ -238,7 +245,7 @@ export const resolveHostCliHint = (
   baseDir: Option.Option<string>,
   args: ReadonlyArray<string> = [],
 ) =>
-  hintArguments(baseDir, args).pipe(
+  PublicCommand.hintArguments(baseDir, args).pipe(
     Effect.flatMap((all) => resolveHostCliCommand(subcommand, all)),
     Effect.map(({ command }) => command),
   );
@@ -255,8 +262,6 @@ export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand
 ) {
   const { command, launcher } = yield* resolveHostCliCommand(subcommand, args);
   if (launcher) return `sudo ${command}`;
-  const named = yield* rootOffPathCommand(yield* resolveEntryPath, command);
-  if (Option.isSome(named)) return named.value;
   const executablePath = yield* HostProcess.ExecutablePath;
   const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
     executablePath.startsWith(`${directory}/`),

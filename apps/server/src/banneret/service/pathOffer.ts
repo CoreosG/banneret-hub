@@ -5,6 +5,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetup, pathSetupCommand } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -53,15 +54,48 @@ $result = [System.UIntPtr]::Zero
 export const windowsPathCommand = (directory: string) =>
   `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $d = '${directory.replaceAll("'", "''")}'; $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (@($p -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\', '/') }) -notcontains $d.TrimEnd('\\', '/')) { $t = if ($k.GetValueNames() -contains 'Path') { $k.GetValueKind('Path') } else { 'ExpandString' }; $k.SetValue('Path', ("$p".TrimEnd(';') + ";$d").TrimStart(';'), $t) }`;
 
+/** A reference so a test can give each case its own; a process shares the default. */
+export const MarkerState = Context.Reference<{ failed: boolean }>(
+  "banneret/pathOffer/MarkerState",
+  {
+    defaultValue: () => ({ failed: false }),
+  },
+);
+
+/**
+ * Writes the marker that the question was asked. A marker that cannot be written would mean the
+ * question comes back before every command, so the first failed write is logged and the process
+ * asks nothing more. False then, and for a write that failed before.
+ */
+export const writeAskedMarker = Effect.fn("banneret.pathOffer.writeMarker")(function* (
+  file: string,
+) {
+  const state = yield* MarkerState;
+  if (state.failed) return false;
+  const fs = yield* FileSystem.FileSystem;
+  const written = yield* fs.writeFileString(file, "").pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!written) {
+    state.failed = true;
+    yield* Effect.logWarning(`Could not write ${file}, so the PATH question is not asked.`);
+  }
+  return written;
+});
+
+export const askedMarkerFailed = Effect.map(MarkerState, (state) => state.failed);
+
 /** Remembers, for an installed runtime, that its home's person has had the question. */
 const recordAsked = Effect.gen(function* () {
-  if (!(yield* HostProcess.IsExecutable)) return;
-  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* HostProcess.IsExecutable)) return true;
   const path = yield* Path.Path;
   const versionsDir = path.dirname(path.dirname(yield* HostProcess.ExecutablePath));
   const runtimeDir = path.dirname(versionsDir);
-  if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") return;
-  yield* fs.writeFileString(path.join(runtimeDir, ASKED_FILE), "").pipe(Effect.ignore);
+  if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") {
+    return true;
+  }
+  return yield* writeAskedMarker(path.join(runtimeDir, ASKED_FILE));
 });
 
 /** The startup file and line for this shell, including bash on macOS. */
@@ -137,7 +171,7 @@ export const terminalPrompt = <E, R>(foreground: Effect.Effect<boolean, E, R>) =
 
 const ask = <E, R, TerminalR>(prompt: PathOfferPrompt<E, R, TerminalR>, message: string) =>
   recordAsked.pipe(
-    Effect.andThen(prompt.confirm(message)),
+    Effect.flatMap((recorded) => (recorded ? prompt.confirm(message) : Effect.succeed(false))),
     Effect.timeoutOption(PROMPT_TIMEOUT),
     Effect.map((answer) => Option.isSome(answer) && answer.value === true),
     Effect.orElseSucceed(() => false),

@@ -43,17 +43,37 @@ const setup = Effect.fn("test.public_command_setup")(function* (
 });
 
 it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) => {
-  it.effect.each([
-    ["the command is on PATH", true],
-    ["its folder is not on PATH", false],
-  ] as const)("names the command, never the version folder, when %s", ([, onPath]) =>
+  it.effect("names the command, never the version folder, when it is on PATH", () =>
     Effect.gen(function* () {
       const harness = yield* setup();
       assert.equal(
         yield* harness.run(resolveHostCliHint("service start", Option.none()), {
-          PATH: onPath ? harness.binDir : "/nonexistent",
+          PATH: harness.binDir,
         }),
         "t3 service start",
+      );
+    }),
+  );
+
+  it.effect("names the command by path when its folder is not on PATH", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      assert.equal(
+        yield* harness.run(resolveHostCliHint("service start", Option.none())),
+        `${harness.link} service start`,
+      );
+    }),
+  );
+
+  it.effect("names the command by path inside the background service, whose PATH is its own", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup();
+      assert.equal(
+        yield* harness.run(resolveHostCliHint("service start", Option.none()), {
+          PATH: harness.binDir,
+          T3_BOOT_SERVICE_UNIT: "t3-code.service",
+        }),
+        `${harness.link} service start`,
       );
     }),
   );
@@ -78,7 +98,10 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
     Effect.gen(function* () {
       const harness = yield* setup();
       const hint = (baseDir: string, env: NodeJS.ProcessEnv = {}) =>
-        harness.run(resolveHostCliHint("service start", Option.some(baseDir)), env);
+        harness.run(resolveHostCliHint("service start", Option.some(baseDir)), {
+          PATH: harness.binDir,
+          ...env,
+        });
       assert.equal(yield* hint(harness.baseDir), "t3 service start");
       assert.equal(yield* hint(`${harness.baseDir}/`), "t3 service start");
       assert.equal(yield* hint("/srv/other"), "t3 service start --base-dir /srv/other");

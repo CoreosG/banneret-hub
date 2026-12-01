@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { readPosixLauncherTarget } from "../../cloud/pinnedRuntime.ts";
+import { SERVICE_UNIT_ENV } from "../../cloud/serviceProtocol.ts";
 import { resolveBaseDir } from "../../os-jank.ts";
 
 const INSTALLED_RUNTIME = /[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)?$/;
@@ -17,7 +18,8 @@ const INSTALLED_RUNTIME = /[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)
 /**
  * For the CLI running from `entry`: none unless it is an installed runtime with a `banneret`
  * command, on PATH or in the folder the installers link into. `offPath` is that command's path
- * when PATH does not have it.
+ * when PATH does not have it. Inside the background service PATH is the service's, not the
+ * terminal the hint is for, so the command's own path is named whenever it exists.
  */
 export const installedCommand = Effect.fn("banneret.publicCommand.installed")(function* (
   entry: string,
@@ -28,7 +30,8 @@ export const installedCommand = Effect.fn("banneret.publicCommand.installed")(fu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
-  const onPath = yield* resolveCommandPath("banneret", { env: environment });
+  const insideService = (environment[SERVICE_UNIT_ENV] ?? "") !== "";
+  const onPath = insideService ? null : yield* resolveCommandPath("banneret", { env: environment });
   if (onPath !== null) {
     // The command that runs first has to be this install's, not another one's.
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => file));
@@ -73,21 +76,4 @@ export const hintArguments = Effect.fn("banneret.publicCommand.hintArguments")(f
     ...Option.match(hinted, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
     ...args,
   ];
-});
-
-/**
- * A command for `sudo` when the install's `banneret` is not on PATH: root's PATH cannot find
- * it, so it names the launcher in the install folder. `command` is the public command.
- */
-export const rootOffPathCommand = Effect.fn("banneret.publicCommand.rootOffPath")(function* (
-  entry: string,
-  command: string,
-) {
-  const offPath = Option.flatMap(yield* installedCommand(entry), (installed) => installed.offPath);
-  const quoted = (value: string) =>
-    /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
-  return Option.map(
-    offPath,
-    (link) => `sudo ${quoted(link)}${command.slice(command.indexOf(" "))}`,
-  );
 });

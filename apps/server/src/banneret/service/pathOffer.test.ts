@@ -12,7 +12,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { posixLauncherScript } from "../../cloud/pinnedRuntime.ts";
 import { offerPathOnFirstRun } from "./firstRun.ts";
-import { offerPathSetup, shellPathSetup, windowsPathCommand } from "./pathOffer.ts";
+import { MarkerState, offerPathSetup, shellPathSetup, windowsPathCommand } from "./pathOffer.ts";
 
 const setup = Effect.fn("test.path_offer_setup")(function* (
   options: {
@@ -307,6 +307,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
       assert.isTrue(yield* harness.firstRun(env));
       assert.deepEqual(harness.questions, []);
       assert.isFalse(yield* harness.asked);
+    }),
+  );
+
+  it.effect("asks nothing again, and does not block, when the marker cannot be written", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const harness = yield* updatedInPlace();
+      const runtimeDir = path.join(harness.home, ".banneret/runtime");
+      // A folder that cannot be written to; opened again so the temporary home can be removed.
+      yield* fs.chmod(runtimeDir, 0o555);
+      yield* Effect.addFinalizer(() => fs.chmod(runtimeDir, 0o755).pipe(Effect.ignore));
+      const state = { failed: false };
+      const attempt = harness.firstRun().pipe(Effect.provideService(MarkerState, state));
+      assert.isTrue(yield* attempt);
+      assert.isTrue(state.failed);
+      assert.isTrue(yield* attempt);
+      assert.isUndefined(yield* harness.read(".zshrc"));
+      // The question comes after the marker, so a marker that cannot be kept means no question.
+      assert.deepEqual(harness.questions, []);
     }),
   );
 
