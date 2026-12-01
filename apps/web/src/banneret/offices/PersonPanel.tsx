@@ -8,6 +8,7 @@ import type {
   OfficeSummary,
   PoolResources,
 } from "@t3tools/contracts";
+import { XIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import type { RelayTarget } from "../enrolmentStore";
 import { Claims } from "./DeskDetails";
@@ -16,6 +17,8 @@ import { Message } from "./OfficeChat";
 import { SharedMachine } from "./DeskDetails";
 import { useRoomSessions } from "./useRoomSessions";
 import { PersonAvatar, SpriteCanvas } from "./SpriteCanvas";
+import { Button } from "../../components/ui/button";
+import { QuietLine } from "../ui/QuietLine";
 import { toneProps, type Tone } from "../ui/tokens";
 import { useAgentIndex, type AgentIndex } from "./agentIndex";
 import { personName } from "./office/rooms";
@@ -93,7 +96,11 @@ function AgentRow(props: {
       <SpriteCanvas sprite={robot} scale={1.25} px={30} />
       <div className="min-w-0">
         <div className="truncate text-sm font-medium">
-          {props.task ?? <span className="text-muted-foreground">Task not on a board</span>}
+          {props.task ?? (
+            <span className="text-muted-foreground">
+              {s.taskId ? "Task title unavailable" : "No task"}
+            </span>
+          )}
         </div>
         <div className="truncate text-xs text-muted-foreground">
           {[s.provider, props.where, activity && activityText(activity)]
@@ -115,7 +122,7 @@ function AgentRow(props: {
   );
 }
 
-/** Rows for one room's file; renders nothing until the file is read. */
+/** Rows for one room's file; renders nothing until the file is read, and one line with Retry if it cannot be. */
 function RoomAgents(props: {
   target: RelayTarget;
   board: string | null;
@@ -125,7 +132,20 @@ function RoomAgents(props: {
   viewer: string | undefined;
   taskTitle: (taskId: string | undefined) => string | undefined;
 }) {
-  const { sessions } = useRoomSessions(props.target, props.board, props.revision, true);
+  const { sessions, retry } = useRoomSessions(props.target, props.board, props.revision, true);
+  if (sessions === null)
+    return (
+      <li className="py-1.5">
+        <QuietLine
+          fact={`Could not read ${props.title}.`}
+          action={
+            <Button size="xs" variant="outline" onClick={retry}>
+              Retry
+            </Button>
+          }
+        />
+      </li>
+    );
   return (
     <>
       {sessions
@@ -159,6 +179,7 @@ export function PersonPanel(props: {
   boardTitle: (board: string) => string;
   taskTitle: (taskId: string | undefined) => string | undefined;
   pool: PoolResources | null;
+  close: () => void;
 }) {
   const { person, flags, target, office } = props;
   const { byPerson } = useAgentIndex(props.index);
@@ -195,55 +216,71 @@ export function PersonPanel(props: {
             <div className="mt-0.5 text-sm text-muted-foreground">{person.status.text}</div>
           )}
         </div>
+        {/* The tab's own × shows only on hover; this is the visible way out. */}
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          className="-me-1.5 -mt-1 shrink-0"
+          aria-label="Close panel"
+          onClick={props.close}
+        >
+          <XIcon aria-hidden />
+        </Button>
       </header>
       <div className="flex gap-2 px-4 pb-3 empty:hidden">
         <Message person={person} target={target} primary />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto border-t px-4 pb-4">
-        <section className="pt-3.5">
-          <h3 className="mb-1.5 flex items-baseline gap-1.5 text-sm font-semibold">
-            Agents <span className="font-normal text-muted-foreground tabular-nums">{agents}</span>
-          </h3>
-          {agents === 0 && <p className="text-sm text-muted-foreground">No agents running.</p>}
-          <ul>
-            {rooms.map((r) => (
-              <RoomAgents
-                key={r.board}
-                target={target}
-                board={r.board}
-                title={props.boardTitle(r.board)}
-                revision={office.files["team.room." + r.board]}
-                person={person}
-                viewer={props.viewer}
-                taskTitle={props.taskTitle}
-              />
-            ))}
-            {showHallway && (
-              <RoomAgents
-                target={target}
-                board={null}
-                title="Hallway"
-                revision={hallway}
-                person={person}
-                viewer={props.viewer}
-                taskTitle={props.taskTitle}
-              />
-            )}
-          </ul>
-        </section>
-        <section className="pt-3.5">
-          <h3 className="mb-1.5 flex items-baseline gap-1.5 text-sm font-semibold">
-            Claimed tasks{" "}
-            <span className="font-normal text-muted-foreground tabular-nums">{claims.length}</span>
-          </h3>
-          {claims.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No tasks claimed.</p>
-          ) : (
+        {agents === 0 ? (
+          <QuietLine fact="No agents running." className="mt-3.5" />
+        ) : (
+          <section className="pt-3.5">
+            <h3 className="mb-1.5 flex items-baseline gap-1.5 text-sm font-semibold">
+              Agents{" "}
+              <span className="font-normal text-muted-foreground tabular-nums">{agents}</span>
+            </h3>
+            <ul>
+              {rooms.map((r) => (
+                <RoomAgents
+                  key={r.board}
+                  target={target}
+                  board={r.board}
+                  title={props.boardTitle(r.board)}
+                  revision={office.files["team.room." + r.board]}
+                  person={person}
+                  viewer={props.viewer}
+                  taskTitle={props.taskTitle}
+                />
+              ))}
+              {showHallway && (
+                <RoomAgents
+                  target={target}
+                  board={null}
+                  title="Hallway"
+                  revision={hallway}
+                  person={person}
+                  viewer={props.viewer}
+                  taskTitle={props.taskTitle}
+                />
+              )}
+            </ul>
+          </section>
+        )}
+        {claims.length === 0 ? (
+          <QuietLine fact="No tasks claimed." className="mt-3.5" />
+        ) : (
+          <section className="pt-3.5">
+            <h3 className="mb-1.5 flex items-baseline gap-1.5 text-sm font-semibold">
+              Claimed tasks{" "}
+              <span className="font-normal text-muted-foreground tabular-nums">
+                {claims.length}
+              </span>
+            </h3>
             <div className="flex flex-col items-start gap-2 text-sm">
               <Claims cards={claims} login={person.login} target={target} />
             </div>
-          )}
-        </section>
+          </section>
+        )}
         {flags.includes("sharing") && person.machines.length > 0 && (
           <section className="pt-3.5">
             <h3 className="mb-1.5 text-sm font-semibold">Machines</h3>

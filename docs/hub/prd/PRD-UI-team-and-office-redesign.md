@@ -135,7 +135,7 @@ Each is an agent decision pending approval, not an approved decision. They were 
 
 1. **Size steps are 1.0, 1.35, 1.7 and 2.0**, not R6's 1.0, 1.25, 1.5 and 1.75. Basis: at 900 × 700 the narrower
    steps drew within a few pixels of each other. The steps are still none, 1, 2 to 3, and 4 or more working agents,
-   and each step is drawn at whole device pixels so no two merge.
+   and each step is drawn in whole art pixels (a merged step grows by one art pixel) so no two merge.
 2. **Wake is unbuilt** (R9). Waking an agent is a chat message that mentions it, which CHAT owns and this PRD puts
    out of scope; the relay has no wake call of its own.
 3. **The usage percentage is unbuilt** (R13). The relay advertises no flag for it, so there is nothing to turn on.
@@ -148,6 +148,13 @@ Each is an agent decision pending approval, not an approved decision. They were 
    default in a community, so a shared machine is listed in the person panel.
 7. **Below a fit of 22 %** (a company of dozens of rooms) rooms draw without labels; zoom in to read them.
 8. **Rooms with no desk** draw as a full room with only their name.
+9. **A person who never set a presence has none**: the relay stores no value (absent, not Off) and the Hub shows
+   nothing for them (no dot, no word, an occupied chair). The relay contract changes with it
+   (`docs/banneret/relay-v1/`). A chosen Off shows as Off everywhere. Basis: UI-01 (presence is only what a person
+   sets) cannot hold while the Hub reads a stored Off as a choice, and there is no compatibility to keep before
+   launch.
+10. **`/team?person=<login>` opens the person's panel**, in either view, and sets no filter, so a search result
+    in a company of two to four people leaves nothing hidden that the page offers no way to clear.
 
 ## Folds into
 

@@ -243,7 +243,7 @@ Your company's relay decides which of presence, status, machine sharing and meet
 shows no controls for them. When any is on, choose **My presence…** in the workspace switcher to set Available,
 Focusing, Away or Off and a short status line, and to choose what to share from the machine you are on. Clearing the
 line and saving removes it. In a company, opening the Hub while Away or Off gives you a private reminder. Your
-presence stays as you set it until you save a change. Relay administrators can add, edit or clear the office and room
+presence stays as you set it until you save a change. Until you choose one, Team shows no presence for you. Relay administrators can add, edit or clear the office and room
 meeting links from a room's ⋯ menu. Links open in your browser.
 
 In **My presence…**, **Agents only** is the company default. Communities start with **Hidden**. **Shared** also shows

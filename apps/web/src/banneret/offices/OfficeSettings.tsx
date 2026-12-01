@@ -40,8 +40,9 @@ function PresenceForm({
   enterprise: EnterpriseFeed;
 }) {
   const flags = enterprise.feed.team?.value?.office?.flags ?? [];
-  const [presence, setPresence] = useState(
-    OfficePresence.literals.find((value) => value === person.presence) ?? "off",
+  // A person who never set one starts on "Not set", which is not a choice.
+  const [presence, setPresence] = useState<(typeof OfficePresence.literals)[number] | "">(
+    OfficePresence.literals.find((value) => value === person.presence) ?? "",
   );
   const [status, setStatus] = useState(person.status?.text ?? "");
   const { busy, message, save } = useSave(enterprise.target);
@@ -54,7 +55,7 @@ function PresenceForm({
         e.preventDefault();
         void save({
           kind: "presence",
-          ...(changed.presence && flags.includes("presence") && { presence }),
+          ...(changed.presence && presence !== "" && flags.includes("presence") && { presence }),
           ...(changed.status &&
             flags.includes("status") && { status: status ? { text: status } : null }),
         }).then((ok) => {
@@ -70,10 +71,15 @@ function PresenceForm({
             className="rounded-md border bg-background px-2 py-1"
             value={presence}
             onChange={(e) => {
-              setPresence(e.target.value as typeof presence);
+              setPresence(e.target.value as Exclude<typeof presence, "">);
               setChanged({ ...changed, presence: true });
             }}
           >
+            {presence === "" && (
+              <option value="" disabled>
+                Not set
+              </option>
+            )}
             {OfficePresence.literals.map((p) => (
               <option key={p} value={p}>
                 {p[0]?.toUpperCase()}

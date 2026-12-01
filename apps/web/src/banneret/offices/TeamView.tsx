@@ -9,7 +9,7 @@ import {
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { ExternalLinkIcon } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { Switch } from "../../components/ui/switch";
@@ -50,10 +50,10 @@ type Props = {
   status: ReactNode;
 };
 const value = (v: unknown) => (typeof v === "string" ? v : "");
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const DOCS = "https://github.com/CoreosG/banneret-hub/blob/main/docs/banneret/enterprise.md";
 const HOW_JOINING_WORKS = DOCS + "#joining-a-relay";
-const ADD_A_BOARD =
-  "https://github.com/CoreosG/banneret-hub/blob/main/docs/hub/map/boards-and-maps.md#boards-advertisement-and-configuration";
+const ADD_A_BOARD = DOCS + "#board";
 
 function openExternal(url: string) {
   return (event: { preventDefault: () => void }) => {
@@ -160,7 +160,10 @@ function PersonRow(props: {
   open: () => void;
 }) {
   const { person: p, flags } = props;
-  const sub = [flags.includes("presence") && p.presence, flags.includes("status") && p.status?.text]
+  const sub = [
+    flags.includes("presence") && p.presence && capital(p.presence),
+    flags.includes("status") && p.status?.text,
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -172,6 +175,7 @@ function PersonRow(props: {
     >
       <button
         type="button"
+        data-person-target={p.id}
         onClick={props.open}
         className="flex min-w-0 flex-1 items-center gap-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
@@ -179,7 +183,7 @@ function PersonRow(props: {
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5 font-medium">
             <span className="truncate">{personName(p)}</span>
-            {flags.includes("presence") && p.presence && p.presence !== "off" && (
+            {flags.includes("presence") && p.presence && (
               <span
                 aria-hidden
                 {...toneProps(
@@ -221,10 +225,11 @@ export function TeamView({ enterprise, office, people, status }: Props) {
   );
   const [raw, set] = useUrlSearch();
   const filters = {
-    q: value(raw.q) || value(raw.person),
+    q: value(raw.q),
     board: value(raw.board),
     state: value(raw.state),
-    presence: value(raw.presence),
+    // A presence filter from the URL means nothing while the company has presence off.
+    presence: flags.includes("presence") ? value(raw.presence) : "",
   };
   const update = (patch: Partial<typeof filters>) => {
     rememberFilters(enterprise.workspace.id, "team", { ...filters, ...patch });
@@ -240,7 +245,7 @@ export function TeamView({ enterprise, office, people, status }: Props) {
   const list =
     raw.view === "list" ||
     (raw.view !== "office" &&
-      (!!raw.person || simple || preferred === "List" || (narrow && preferred !== "Office")));
+      (simple || preferred === "List" || (narrow && preferred !== "Office")));
   const grouped = raw.group === "room";
   const { summary } = office;
   const [cached, setCached] = useState(() => ({
@@ -377,10 +382,27 @@ export function TeamView({ enterprise, office, people, status }: Props) {
           boardTitle={(board) => boardById.get(board)?.title ?? board}
           taskTitle={(id) => (id ? taskTitles.get(id) : undefined)}
           pool={pool}
+          close={dock.close}
         />,
       )
     : null;
   const panel = { selected: dock.person?.id ?? null, select: dock.select };
+  // A link to `/team?person=<login>`, from search, opens that person's panel. The address is cleared once it
+  // has, so closing the panel does not open it again.
+  const linked = value(raw.person);
+  const arrived = linked ? people.find((p) => p.login === linked) : undefined;
+  const opened = useRef<string | undefined>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the linked person's panel once, then clears the address
+  useEffect(() => {
+    if (!arrived) {
+      opened.current = undefined;
+      return;
+    }
+    if (opened.current === arrived.id) return;
+    opened.current = arrived.id;
+    dock.select(arrived);
+    set({ person: undefined }, { replace: true });
+  }, [arrived, dock, set]);
 
   return (
     <OfficeChat enterprise={enterprise}>

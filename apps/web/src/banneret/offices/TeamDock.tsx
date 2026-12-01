@@ -61,7 +61,18 @@ export function useTeamDock(args: { target: RelayTarget; people: readonly Person
       : undefined;
   const open = !!person && state?.isOpen === true;
   const store = useRightPanelStore.getState;
-  const close = () => store().closeAllSurfaces(TEAM_PANEL_REF);
+  // Closing from inside the panel unmounts the focused control, so focus goes back to the person's label
+  // (Office) or row (List) once the panel is gone.
+  const close = () => {
+    const id = person?.id;
+    store().closeAllSurfaces(TEAM_PANEL_REF);
+    if (id)
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(`[data-person-target="${CSS.escape(id)}"]`)
+          ?.focus({ preventScroll: true }),
+      );
+  };
   const select = (next: Person) => {
     store().closeAllSurfaces(TEAM_PANEL_REF);
     store().openTask(

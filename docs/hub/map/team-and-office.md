@@ -61,8 +61,9 @@ them. A company with none turned on sees an office of rooms, people and agents a
   seats everyone with no desk in any room, and holds the agents whose task is on no board beside their owner, so a
   person's agents are never hidden. The Hallway is drawn only when it holds someone, or when a relay admin has
   meeting links on and can add the office link.
-- With presence off everyone with a desk is seated. With presence on, a person is seated only while their presence
-  is available or focusing [apps/web/src/banneret/offices/office/rooms.ts:29].
+- With presence off everyone with a desk is seated, and so is a person who never set a presence. With presence on, a
+  person who chose Away or Off leaves the chair empty; available and focusing sit
+  [apps/web/src/banneret/offices/office/rooms.ts:29].
 - A person's own room choice (`seatBoard`) wins when they have a desk there; otherwise the first room in board order
   [apps/web/src/banneret/offices/TeamView.tsx:297-310] [docs/banneret/relay-v1/README.md:803].
 - A room with no desks is drawn as a full room with only its name; a room shows at most twelve desks, then "N more",
@@ -95,13 +96,15 @@ the four steps always differ [apps/web/src/banneret/offices/office/stage.ts:80-1
 
 ### Presence and status
 
-Presence is self-set. The relay stores `off`, `available`, `focusing` or `away` and a status line of at most 80
-UTF-8 bytes; person objects carry no timestamps [docs/banneret/relay-v1/README.md:805-806]
+Presence is self-set. The relay stores `off`, `available`, `focusing` or `away` once the person chooses one, and a
+status line of at most 80 UTF-8 bytes; a person who never chose has no presence value, and the Hub shows nothing
+for them: no dot, no word, an occupied chair. A chosen Off shows as Off on every surface (a hollow dot on the
+label, "Off" in List and in the panel); person objects carry no timestamps [docs/banneret/relay-v1/README.md:805-806]
 [relay internal/hub/store/relay_team.go:15].
 
 | Event                                      | Stored result                                                             | Source                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------ |
-| New person or store wipe                   | off, empty status, no chosen room                                         | [docs/banneret/relay-v1/README.md:797-803] |
+| New person or store wipe                   | no presence, empty status, no chosen room                                 | [docs/banneret/relay-v1/README.md:797-803] |
 | `PUT /team/me`                             | only the supplied fields change; null clears; `team.changed` is broadcast | same                                       |
 | Hub closes, machine sleeps, relay restarts | values kept                                                               | same                                       |
 | Chosen room gone, or no desk there         | first desk in board order shown; obsolete choice cleared on next edit     | same                                       |
@@ -140,25 +143,29 @@ are on, in **My presence…**; other people's machines are listed in the person 
   drag pans; **Fit** returns to the fitted view. Rooms use the column count that fits largest.
   [apps/web/src/banneret/offices/office/stage.ts:379-495] [apps/web/src/banneret/offices/office/camera.ts:1-70]
 - Each room has a name chip above it (name, a link mark when it has a meeting link, a ⋯ menu when the menu has
-  anything in it). A person has a label on their desk: full name, first name, initials, then initials only, the
-  longest in which no two labels touch; a label hangs 4 px above the top of its own desk's sprites, and a label that
-  would touch another label or any sprite goes up above it, so in a crowded room labels stack above the people and
-  initials say which is whose by position; hover or focus shows the name. Initials show the full name on hover and focus. Below a fit of 22 % (a very
-  large company) rooms draw without labels; zoom in to read them
+  anything in it). A person has a label on their desk, and each room picks its own wording: full name, first name,
+  initials, then initials only, the longest that costs no label more height than the shortest does and keeps the
+  room's labels clear of every other room's sprites, chips and labels. A label hangs 4 px above the top of its own
+  desk's sprites, and a label that would touch another label or any sprite goes up above it, so in a crowded room
+  labels stack above the people; hover or focus shows the full name. Below a fit of 22 % (a very large company)
+  rooms draw without labels, and each person's sprite stays clickable; zoom in to read the names
   [apps/web/src/banneret/offices/office/stage.ts:160-230, 497-531].
-- Clicking a person, or pressing Enter on their label, opens the person panel and selects the label; Escape closes
-  it and returns focus to the label. Arrow keys move among labels, robots and room menus.
+- Clicking a person, or pressing Enter on their label, opens the person panel and selects the label; Escape, the
+  panel's **Close panel** button or the tab's × closes it and returns focus to the person's label (or List row).
+  Arrow keys move among labels, robots and room menus. A link to `/team?person=<login>`, which a search result
+  opens, opens that person's panel in either view and is then removed from the address; it sets no filter.
 - **List** is a virtual list with 48 px rows, 25 drawn: character, name, presence dot and status when on, claims,
   agent activity, agent counts, **Message**. **Group by room** (a switch in the list's own header) adds a 48 px
   heading row per room, then the Hallway. The card stops at its rows and fades at the bottom while more is below.
   [apps/web/src/banneret/offices/TeamView.tsx:312-358, 526-600]
 - The header holds the title, a one-line summary, the Office/List toggle and Search, nothing else. Filters (find a
   person, rooms, agent states, presence when on) appear in one row under it for a company of five or more people
-  only; with no match one quiet line offers **Clear filters**. Filters live in the URL
+  only; with no match one quiet line offers **Clear filters**. A presence filter in the address is ignored while
+  presence is off. Filters live in the URL
   [apps/web/src/banneret/offices/TeamView.tsx:360-400].
 - Empty states are one sentence and one action above the canvas: "Only you so far." with **Invite people** (the
   relay address, **Copy**, and a "How joining works" link); "No rooms yet. Rooms come from boards." with **Add a
-  board** (a link to the board help); with both, the rooms line wins. "Nobody is here yet." when the directory is
+  board** (a link to the Board section of the Enterprise guide); with both, the rooms line wins. "Nobody is here yet." when the directory is
   empty. There is no "0 desks".
 
 The choice of view is kept per workspace on this device under `banneret.team.view.<workspace>`. The URL wins, then
@@ -173,7 +180,9 @@ A `person` tab of the right panel, docked beside the whole page at 980 px and wi
 choosing another replaces the tab. It shows the person's character and name, the presence and status they set (when
 those features are on), **Message** (the one primary button, when direct messages are on), their **Agents** (state,
 task, room, and how long a waiting agent has waited), their **Claimed tasks** (each opens the Task tab) and, when
-they share, their **Machines**. Agent facts only: nothing on it says when a person was last active
+they share, their **Machines**. A section with nothing in it (no agents, no claimed tasks) is one quiet line with no
+heading and no count; a room whose file cannot be read is one quiet line with **Retry**. A **Close panel** button
+sits in the header, since the tab's own × shows only on hover. Agent facts only: nothing on it says when a person was last active
 [apps/web/src/banneret/offices/PersonPanel.tsx:151-267]. A canvas next to the docked panel refits to the space left.
 
 ## Interactions

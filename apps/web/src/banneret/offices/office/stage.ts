@@ -70,14 +70,16 @@ export const metrics = (ui: number) => ({
 export const uiScale = (width: number) => Math.min(1.5, Math.max(1, width / 1500));
 
 export type SnapPlan = "art-pixel" | "height";
-const snapPlan = (zoom: number, dpr: number): SnapPlan =>
+export const snapPlan = (zoom: number, dpr: number): SnapPlan =>
   Math.round(FURNITURE_SCALE * 2 * zoom * dpr) >= 2 ? "art-pixel" : "height";
 
 /**
- * Whole art pixels (device pixels per art pixel) for the four size steps, strictly increasing so the steps
- * always look different. Rounding each step on its own would merge them at a small zoom.
+ * The four size steps in device pixels, always different. In the art-pixel plan every size is a whole
+ * multiple of the art and a merged step grows by one whole art pixel; in the height plan (a zoom too small
+ * for whole art pixels) a merged step grows by one device pixel. Rounding each step on its own would merge
+ * them at a small zoom.
  */
-function personSizes(zoom: number, dpr: number, plan: SnapPlan) {
+export function personSizes(zoom: number, dpr: number, plan: SnapPlan) {
   const base = FURNITURE_SCALE * 2 * zoom * dpr;
   const out: number[] = [];
   SIZE_STEPS.forEach((step, i) => {
@@ -85,7 +87,8 @@ function personSizes(zoom: number, dpr: number, plan: SnapPlan) {
       plan === "art-pixel"
         ? Math.round(base * step) * spriteSize
         : Math.round(spriteSize * base * step);
-    out.push(Math.max(wanted, i ? out[i - 1]! + 1 : 1));
+    const least = i ? out[i - 1]! + (plan === "art-pixel" ? spriteSize : 1) : 1;
+    out.push(Math.max(wanted, least));
   });
   return out;
 }
@@ -490,40 +493,67 @@ export function planStage(input: StageInput) {
   };
 }
 
+const LABEL_MODES = ["full", "first", "initials", "tiny"] as const;
+
 /**
- * The richest wording in which no label has to move off the spot above its desk. If even the shortest
- * wording crowds, its labels go up one above another.
+ * Each room picks its own wording: the richest that costs no label more height than the shortest does. Labels
+ * of desks in front of one another stack in every wording, and a longer one identifies them better. A room
+ * steps down when its labels would meet its chip or another room's sprites, chips or labels.
  */
 export function placeLabels(stage: ReturnType<typeof planStage>, input: StageInput) {
   const { measure, ui, width } = input;
-  if (stage.zoom < LABEL_MIN_ZOOM) return { labels: [] as Label[], mode: "tiny" as LabelMode };
+  if (stage.zoom < LABEL_MIN_ZOOM) return { labels: [] as Label[] };
   const clampX = (box: Box) => ({
     ...box,
     x: Math.min(Math.max(box.x, 2), Math.max(2, width - box.w - 2)),
   });
-  const build = (mode: LabelMode) => {
-    const rooms = stage.places.map((place) =>
-      stackLabels(place.room, place.sprites, mode, ui, measure),
-    );
+  const build = (place: RoomPlace, mode: LabelMode) => {
+    const r = stackLabels(place.room, place.sprites, mode, ui, measure);
     return {
-      moved: rooms.some((r) => r.moved),
-      labels: rooms.flatMap((r) =>
-        r.labels.map((l) => ({
-          ...l,
-          box: clampX(l.box),
-          ...(l.bubble ? { bubble: { ...l.bubble, ...clampX(l.bubble) } } : {}),
-        })),
-      ),
+      labels: r.labels.map((l) => ({
+        ...l,
+        box: clampX(l.box),
+        ...(l.bubble ? { bubble: { ...l.bubble, ...clampX(l.bubble) } } : {}),
+      })),
     };
   };
-  let chosen = build("full");
-  let mode: LabelMode = "full";
-  for (const next of ["first", "initials", "tiny"] as const) {
-    if (!chosen.moved) break;
-    chosen = build(next);
-    mode = next;
-  }
-  return { labels: chosen.labels, mode };
+  // Labels come in the same order in every wording, so they compare one to one.
+  const modes = stage.places.map((place) => {
+    const tiny = build(place, "tiny").labels;
+    let at = 0;
+    while (
+      at < LABEL_MODES.length - 1 &&
+      build(place, LABEL_MODES[at]!).labels.some((l, i) => l.box.y < tiny[i]!.box.y - 0.5)
+    )
+      at++;
+    return at;
+  });
+  const boxesOf = (labels: readonly Label[]) =>
+    labels.flatMap((l) => (l.bubble ? [l.box, l.bubble] : [l.box]));
+  const chips: Box[] = stage.places.map((p) => ({
+    x: p.chip.cx - p.chip.w / 2,
+    y: p.chip.top,
+    w: p.chip.w,
+    h: p.chip.h,
+  }));
+  let built = stage.places.map((place, i) => build(place, LABEL_MODES[modes[i]!]!));
+  stage.places.forEach((_, i) => {
+    const clear = () => {
+      const mine = boxesOf(built[i]!.labels);
+      return !stage.places.some((other, j) =>
+        [
+          ...(j === i ? [] : other.sprites.map((s) => s.box)),
+          chips[j]!,
+          ...(j === i ? [] : boxesOf(built[j]!.labels)),
+        ].some((b) => mine.some((a) => overlaps(a, b))),
+      );
+    };
+    while (modes[i]! < LABEL_MODES.length - 1 && !clear()) {
+      modes[i] = modes[i]! + 1;
+      built = built.map((b, k) => (k === i ? build(stage.places[i]!, LABEL_MODES[modes[i]!]!) : b));
+    }
+  });
+  return { labels: built.flatMap((b) => b.labels) };
 }
 
 /** Whether two boxes share any area. */

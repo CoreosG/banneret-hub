@@ -796,13 +796,13 @@ that cursor continues the same list. A reader that needs the whole directory rea
 
 | Presence event | Stored values and live result |
 |---|---|
-| New staff member or store wipe | Off, empty status, no chosen room |
+| New staff member or store wipe | No presence, empty status, no chosen room |
 | Signed `PUT /team/me` | Set only the supplied fields on the caller's row. Null clears status or chosen board. Broadcast the resulting person values in `team.changed`. |
 | Hub closes, machine sleeps, or relay restarts | Keep the stored values. The next directory snapshot restores missed live changes. |
 | Chosen room disappears or person has no desk there | Display the first desk in board order. Clear an obsolete choice on the next edit. |
 | Staff removed | Delete the row. |
 
-Presence is self-set: available, focusing, away or off. A status line holds up to 80 UTF-8 bytes.
+Presence is self-set: available, focusing, away or off. A person who never set one has no `presence` value; the relay never stores Off for them. A status line holds up to 80 UTF-8 bytes.
 Person objects contain no timestamps. Machine heartbeats never change a person's state.
 Founders set or clear `meetingUrl` with `PUT /team/office` or `PUT /team/rooms/{board}`. Accept HTTPS URLs up
 to 300 UTF-8 bytes without credentials. Store the link without fetching it. The Hub opens it in the system browser.
@@ -1823,7 +1823,7 @@ On the existing `GET /events` stream:
 
 | Event | To | Payload |
 |---|---|---|
-| `team.changed` | enrolled staff, live only | `{person:{id,presence,status?,seatBoard?}}` |
+| `team.changed` | enrolled staff, live only | `{person:{id,presence?,status?,seatBoard?}}` |
 | `team.rooms_changed` | enrolled staff, live only | `{}` |
 | `chat.changed` | every person who may see the change, on all their machines | `{seq, change?}`. `change` is the full change (message with text) when it fits in 8 KiB and is not about task content (see Who may read task content). Otherwise it is absent and the Hub reads `/chat/changes` |
 | `chat.delivery` | the handle's machine only | `{deliveryId, handleId}` |

@@ -2213,7 +2213,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       .filter((p) => !p.removed && peopleAllowed(viewer, p.id))
       .sort((a, b) => a.login.localeCompare(b.login))
       .map((p) => {
-        const { seatBoard, ...state } = presence.get(p.id) ?? { presence: "off" as const };
+        const { seatBoard, ...state } = presence.get(p.id) ?? {};
         return {
           ...account(p),
           ...(p.displayName && { displayName: p.displayName }),
@@ -6565,7 +6565,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (method === "PUT" && route === "/team/me") {
         const id = caller.person.id;
         const edit = parseJson(body, "TeamEdit") as TeamPresenceEdit;
-        const current = presence.get(id) ?? { presence: "off" };
+        const current = presence.get(id) ?? {};
         const needsClear =
           current.seatBoard &&
           edit.seatBoard === undefined &&

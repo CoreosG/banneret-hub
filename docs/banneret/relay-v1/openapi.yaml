@@ -7481,7 +7481,6 @@ components:
       additionalProperties: false
       required:
       - id
-      - presence
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -7515,7 +7514,6 @@ components:
       - login
       - admission
       - role
-      - presence
       properties:
         id:
           $ref: '#/components/schemas/Id'

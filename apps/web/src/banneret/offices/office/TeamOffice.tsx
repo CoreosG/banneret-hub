@@ -560,10 +560,12 @@ export default function TeamOffice(props: Props) {
                 edit={() => edit({ board: model.boardId, url: links[i] ?? room.meetingUrl })}
                 retry={model.loaded === false ? () => retry(model.key) : undefined}
               />
-              {(stage.zoom >= LABEL_MIN_ZOOM ? place.sprites : []).map((s) => {
+              {place.sprites.map((s) => {
                 const tile = s.tile;
                 const owner = props.people.find((p) => p.id === tile.owner);
                 if (!owner || tile.sprite.kind === "object") return null;
+                // Below the label zoom the rooms stay clickable through their people; agents need a closer look.
+                if (stage.zoom < LABEL_MIN_ZOOM && tile.sprite.kind !== "person") return null;
                 const item =
                   tile.sprite.kind === "agent"
                     ? model.desks

@@ -1,6 +1,6 @@
 import type { OfficeSummary } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { catalog, createSpriteCache } from "../sprites";
+import { catalog, createSpriteCache, spriteSize } from "../sprites";
 import { FITTED, clampPan, zoomed } from "./camera";
 import { SIZE_STEPS, dimensions, layout, sizeStep, type Person, type Session } from "./layout";
 import { officePaint } from "./paint";
@@ -8,8 +8,10 @@ import { roomInput, roomModels, seatedBy } from "./rooms";
 import { roomCache } from "./roomCache";
 import {
   overlaps,
+  personSizes,
   placeLabels,
   planStage,
+  snapPlan,
   stageMargin,
   uiScale,
   type Box,
@@ -19,10 +21,30 @@ import {
 type Room = OfficeSummary["rooms"][number];
 const counts = { working: 0, waiting: 0, idle: 0, notHeardFrom: 0, stopped: 0 };
 
+const FIRST = [
+  "Ada",
+  "Bo",
+  "Cleo",
+  "Dara",
+  "Emil",
+  "Fay",
+  "Gus",
+  "Hana",
+  "Ivo",
+  "June",
+  "Kai",
+  "Lena",
+];
+const LAST = ["Brandt", "Okafor", "Silva", "Tanaka", "Moreau", "Novak", "Haddad", "Lindqvist"];
+/** Distinct names, so a capture shows whether a label tells one person from the next. */
+const nameOf = (id: string) => {
+  const n = Number(id.replace(/\D/g, "")) || 0;
+  return `${FIRST[n % FIRST.length]} ${LAST[Math.floor(n / FIRST.length) % LAST.length]}`;
+};
 const person = (id: string, over: Partial<Person> = {}): Person => ({
   id,
   login: id,
-  displayName: id[0]!.toUpperCase() + id.slice(1) + " Example",
+  displayName: nameOf(id),
   role: { id: "staff", name: "Staff" },
   admission: "member",
   sessions: [],
@@ -134,6 +156,54 @@ it("draws the four size steps at four different heights at every size", () => {
   }
 });
 
+it("keeps neighbouring size steps a whole art pixel apart at every zoom", () => {
+  for (const dpr of [1, 2]) {
+    for (let zoom = 0.2; zoom <= 2.5; zoom += 0.01) {
+      const plan = snapPlan(zoom, dpr);
+      const sizes = personSizes(zoom, dpr, plan);
+      const where = `zoom ${zoom.toFixed(2)} at scale ${dpr} (${plan})`;
+      expect(sizes, where).toHaveLength(4);
+      for (let i = 1; i < sizes.length; i++) {
+        const before = sizes[i - 1]!;
+        // One art pixel of the smaller size: a whole `spriteSize` once the art draws in whole pixels.
+        expect(sizes[i]! - before, where).toBeGreaterThanOrEqual(
+          plan === "art-pixel" ? spriteSize : before / spriteSize,
+        );
+      }
+      if (plan === "art-pixel")
+        for (const size of sizes) expect(size % spriteSize, `${where}: ${size}`).toBe(0);
+    }
+  }
+});
+
+it("picks each room's label wording on its own, and keeps full names where they cost no height", () => {
+  const wording = (people: number, rooms: number, width: number, height: number, dpr = 1) => {
+    const input = stageInput(company(people, rooms), width, height, dpr);
+    const { labels } = placeLabels(planStage(input), input);
+    const byRoom = new Map<string, typeof labels>();
+    for (const l of labels) byRoom.set(l.room, [...(byRoom.get(l.room) ?? []), l]);
+    return byRoom;
+  };
+  // A roomy office reads full names at every size, and each name tells its person apart.
+  for (const [width, height] of [
+    [3840, 2160],
+    [1920, 1080],
+    [900, 700],
+  ] as const) {
+    for (const [room, labels] of wording(12, 1, width, height)) {
+      expect(new Set(labels.map((l) => l.mode)), `${room} at ${width}x${height}`).toEqual(
+        new Set(["full"]),
+      );
+      expect(new Set(labels.map((l) => l.text)).size).toBe(labels.length);
+    }
+  }
+  // Rooms of one office do not share a wording: a crowded room shortens its own names only.
+  const rooms = wording(30, 6, 1900, 900, 2);
+  const used = [...rooms.values()].map((labels) => new Set(labels.map((l) => l.mode)));
+  for (const modes of used) expect(modes.size).toBe(1);
+  expect(new Set(used.map((m) => [...m][0])).size).toBeGreaterThan(1);
+});
+
 it("keeps every label and room chip clear of sprites, and of each other", () => {
   for (const [width, height, dpr] of SIZES) {
     for (const [people, rooms] of [
@@ -156,11 +226,12 @@ it("keeps every label and room chip clear of sprites, and of each other", () => 
         const chip = chips[stage.places.indexOf(place)]!;
         for (const s of place.sprites)
           expect(overlaps(chip, s.box), `a chip meets a sprite, ${where}`).toBe(false);
-        for (const label of labels.filter((l) => l.room === place.room.key))
+        // Every room's labels against every room's sprites: a label shifted into the next room meets them.
+        for (const label of labels)
           for (const s of place.sprites)
             expect(
               overlaps(label.box, s.box) || (label.bubble ? overlaps(label.bubble, s.box) : false),
-              `${label.text} meets a ${s.tile.sprite.kind}, ${where}`,
+              `${label.text} (${label.room}) meets a ${s.tile.sprite.kind} of ${place.room.key}, ${where}`,
             ).toBe(false);
       }
       const boxes = [...chips, ...labels.flatMap((l) => (l.bubble ? [l.box, l.bubble] : [l.box]))];
@@ -168,10 +239,9 @@ it("keeps every label and room chip clear of sprites, and of each other", () => 
         boxes
           .slice(i + 1)
           .forEach((b) =>
-            expect(
-              overlaps(a, b),
-              `two boxes meet, ${where}: ${JSON.stringify([a, b])} in mode ${placeLabels(stage, input).mode}`,
-            ).toBe(false),
+            expect(overlaps(a, b), `two boxes meet, ${where}: ${JSON.stringify([a, b])}`).toBe(
+              false,
+            ),
           ),
       );
       // Clear space: the label's bottom is at least 4 px above its desk's topmost sprite.
@@ -191,6 +261,7 @@ it("keeps every label and room chip clear of sprites, and of each other", () => 
 it("seats everyone with a desk when presence is off, and by presence when it is on", () => {
   expect(seatedBy("away", [])).toBe(true);
   expect(seatedBy(undefined, [])).toBe(true);
+  expect(seatedBy(undefined, ["presence"]), "never set: not an empty chair").toBe(true);
   expect(seatedBy("available", ["presence"])).toBe(true);
   expect(seatedBy("focusing", ["presence"])).toBe(true);
   expect(seatedBy("away", ["presence"])).toBe(false);

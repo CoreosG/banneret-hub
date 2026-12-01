@@ -25,9 +25,15 @@ export type RoomRules = {
 
 const MAX_DESKS = 12;
 
-/** Whether a person sits in their chair: with presence off everyone with a desk sits. */
+/**
+ * Whether a person sits in their chair: with presence off everyone with a desk sits, and so does a person who
+ * never set one. Away and Off, when a person chose them, leave the chair empty.
+ */
 export const seatedBy = (presence: string | undefined, flags: readonly string[]) =>
-  !flags.includes("presence") || presence === "available" || presence === "focusing";
+  !flags.includes("presence") ||
+  presence === undefined ||
+  presence === "available" ||
+  presence === "focusing";
 
 const firstName = (name: string) => name.split(/\s+/)[0] || name;
 const initialsOf = (name: string) =>
@@ -111,8 +117,7 @@ export function roomInput(
       full: name,
       first: firstName(name),
       initials: initialsOf(name),
-      // A person who never set one is stored as off, and gets no dot.
-      presence: d.presence === "off" ? undefined : d.presence,
+      presence: d.presence,
       agents: d.sessions.length,
       bubble: d.person.login === viewer && d.sessions.some((s) => s.state === "waiting"),
     };

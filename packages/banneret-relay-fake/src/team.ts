@@ -6,8 +6,9 @@ export function editPresence(
 ): TeamPresenceValues {
   const status = edit.status === undefined ? current.status : edit.status;
   const seatBoard = edit.seatBoard === undefined ? current.seatBoard : edit.seatBoard;
+  const presence = edit.presence ?? current.presence;
   return {
-    presence: edit.presence ?? current.presence,
+    ...(presence && { presence }),
     ...(status && { status }),
     ...(seatBoard && { seatBoard }),
   };

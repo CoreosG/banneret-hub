@@ -404,10 +404,29 @@ const extra = (id: string): BanneretTeam["people"][number] => ({
   machines: [],
   sessions: [],
 });
+const FIRST = [
+  "Ada",
+  "Bo",
+  "Cleo",
+  "Dara",
+  "Emil",
+  "Fay",
+  "Gus",
+  "Hana",
+  "Ivo",
+  "June",
+  "Kai",
+  "Lena",
+];
+const LAST = ["Brandt", "Okafor", "Silva", "Tanaka", "Moreau", "Novak", "Haddad", "Lindqvist"];
+/** Distinct names, so a capture shows whether a label tells one person from the next. */
+const crowdName = (i: number) =>
+  `${FIRST[i % FIRST.length]} ${LAST[Math.floor(i / FIRST.length) % LAST.length]}`;
 /** `n` people in the Platform room, person i running i % 7 agents (five, six and none among them). */
 function crowd(n: number) {
   const people = Array.from({ length: n }, (_, i) => ({
     ...extra("w" + String(i).padStart(2, "0")),
+    displayName: crowdName(i),
     presence: "available",
   }));
   const sessions = people.flatMap((p, i) =>
@@ -773,8 +792,24 @@ describe("Team page", () => {
       .toHaveAttribute("data-hit", "person:p_bo");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/team"));
-    expect(router.state.location.search).toMatchObject({ person: "bo-example" });
-    await expect.element(page.getByRole("listitem").getByText("bo-example")).toBeVisible();
+    // The person's panel opens, and nothing is left in the address that filters the team.
+    const panel = page.getByTestId("person-panel");
+    await expect.element(panel.getByRole("heading", { name: "bo-example" })).toBeVisible();
+    await vi.waitFor(() => expect(router.state.location.search).not.toHaveProperty("person"));
+    expect(router.state.location.search).not.toHaveProperty("q");
+    // All three people stay in both views, and closing the panel does not open it again.
+    await page.getByRole("button", { name: "List", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(
+        page.getByRole("list", { name: "Team members" }).getByRole("listitem").elements(),
+      ).toHaveLength(3),
+    );
+    await page.getByRole("button", { name: "Close panel" }).click();
+    await expect.element(panel).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Office", exact: true }).click();
+    const map = page.getByRole("group", { name: /Office map/ });
+    await vi.waitFor(() => expect(deskLabels(map.element()).length).toBe(3));
+    expect(page.getByTestId("person-panel").elements()).toHaveLength(0);
   });
 
   it("is hidden when the relay does not advertise a team", async () => {
@@ -1194,9 +1229,12 @@ it("opens a 500-person, 50-room office with no desk labels at the fit, and makes
     ),
   );
   expect(Math.max(surface.width, surface.height)).toBeLessThanOrEqual(4096);
-  // At this zoom a room is too small to carry names: the rooms stay, the labels and sprite boxes go.
+  // At this zoom a room is too small to carry names: the rooms stay, the labels go. The people stay
+  // clickable, and a click opens the panel.
   expect(deskLabels(map.element())).toHaveLength(0);
   expect(map.element().querySelectorAll("button").length).toBeLessThanOrEqual(250);
+  const hit = map.element().querySelector<HTMLElement>('[data-office-sprite="person"]');
+  expect(hit, "a person's click target at the smallest zoom").not.toBeNull();
   {
     using _frames = fakeTimers();
     using requests = vi.spyOn(window, "requestAnimationFrame");
@@ -1205,6 +1243,8 @@ it("opens a 500-person, 50-room office with no desk labels at the fit, and makes
     expect(requests).toHaveBeenCalledTimes(0);
     expect(paints).toHaveBeenCalledTimes(0);
   }
+  hit!.click();
+  await expect.element(page.getByTestId("person-panel")).toBeVisible();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect.element(page.getByRole("list", { name: "Team members" })).toBeVisible();
 });
@@ -1320,6 +1360,136 @@ it("explores desks with the keyboard, opens the person's panel, and returns focu
   await expect.element(page.getByRole("dialog", { name: "Task" })).toBeVisible();
 });
 
+/** Three people seated in Platform; ada and bo run agents, cy none. */
+async function openSeated(
+  stack: DisposableStack,
+  path: string,
+  mark: (p: BanneretTeam["people"][number]) => Partial<BanneretTeam["people"][number]>,
+  flags = office.flags,
+) {
+  const { emit, screen } = await openTeam(stack, path);
+  const people = TEAM().people.map((p) => ({ ...p, seatBoard: "platform", ...mark(p) }));
+  vi.mocked(feedRpc.room).mockImplementation(async (_target, board) => ({
+    sessions:
+      board === "platform"
+        ? people.flatMap((p) => p.sessions.slice(0, 2).map((x) => ({ ...x, personId: p.id })))
+        : [],
+    nextCursor: null,
+  }));
+  const agents = people.map((p) => ({
+    personId: p.id,
+    counts: { ...counts, working: p.sessions.length ? 1 : 0 },
+    rooms: p.sessions.length ? [{ board: "platform", waiting: 0 }] : [],
+  }));
+  await emit(
+    state(
+      ALL,
+      teamRead({
+        people,
+        office: { ...office, flags, summary: { ...office.summary, agents } },
+      }),
+    ),
+  );
+  return { emit, screen, people };
+}
+
+it("shows a person who never set presence as nothing, and a chosen Off as Off, the same in Office, List and the panel", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openSeated(stack, "/team?view=office", (p) => ({
+    ...(p.id === "p_bo" && { presence: "off" }),
+    ...(p.id === "p_cy" && { presence: "away" }),
+  }));
+  await using _screen = screen;
+  const map = page.getByRole("group", { name: /Office map/ });
+  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBe(3));
+  const dotOf = (login: string) =>
+    deskLabels(map.element())
+      .find((l) => l.getAttribute("aria-label")?.startsWith(login))
+      ?.querySelector("span.rounded-full") ?? null;
+  expect(dotOf("ada-example"), "never set: no dot").toBeNull();
+  expect(dotOf("bo-example")?.className, "chosen Off: a hollow dot").toContain("border");
+  expect(dotOf("cy-example")?.className, "Away: a filled dot").toContain("bg-current");
+  // The panel: nothing for never set, the word for a choice.
+  await userEvent.click(map.getByRole("button", { name: /^ada-example/ }));
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).toBeVisible();
+  expect(panel.element().textContent).not.toMatch(/\b(Off|Away|Available|Focusing)\b/);
+  await userEvent.click(map.getByRole("button", { name: /^bo-example/ }));
+  await expect.element(panel.getByText("Off", { exact: true })).toBeVisible();
+  // The List: the same words, capitalised.
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await vi.waitFor(() => expect(personRow("cy-example")?.textContent).toContain("Away"));
+  expect(personRow("bo-example")?.textContent).toContain("Off");
+  expect(personRow("ada-example")?.textContent).not.toMatch(/Off|Away|Available|Focusing/i);
+  expect(personRow("ada-example")?.querySelector('span[class*="size-1.5"]')).toBeNull();
+});
+
+it("ignores a presence filter in the address while the company has presence off", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openSeated(stack, "/team?view=list&presence=away", () => ({}), []);
+  await using _screen = screen;
+  await vi.waitFor(() =>
+    expect(
+      page.getByRole("list", { name: "Team members" }).getByRole("listitem").elements(),
+    ).toHaveLength(3),
+  );
+});
+
+it("opens the person's panel from a link, and closing it from inside returns focus to the person", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openSeated(stack, "/team?view=office&person=ada-example", () => ({}));
+  await using _screen = screen;
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).toBeVisible();
+  const map = page.getByRole("group", { name: /Office map/ });
+  const label = () => map.getByRole("button", { name: /^ada-example/ });
+  // Close with the panel's own button, then with the tab's ×, then in List.
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.activeElement).toBe(label().element()));
+  await userEvent.click(label());
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).toBeVisible();
+  const tab = page.getByRole("button", { name: /^Close / }).first();
+  await tab.click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.activeElement).toBe(label().element()));
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  const row = () => personRow("ada-example")!.querySelector("button")!;
+  await vi.waitFor(() => expect(personRow("ada-example")).not.toBeNull());
+  await userEvent.click(row());
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).toBeVisible();
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await vi.waitFor(() => expect(document.activeElement).toBe(row()));
+});
+
+it("says in one quiet line when a person has no agents or tasks, and when a room cannot be read", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openSeated(stack, "/team?view=list", () => ({}));
+  await using _screen = screen;
+  await vi.waitFor(() => expect(personRow("cy-example")).not.toBeNull());
+  // Nothing to count: one line each, no headings, no zeros.
+  await userEvent.click(personRow("cy-example")!.querySelector("button")!);
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel.getByText("No agents running.")).toBeVisible();
+  await expect.element(panel.getByText("No tasks claimed.")).toBeVisible();
+  expect(panel.getByRole("heading", { name: /^(Agents|Claimed tasks)/ }).elements()).toHaveLength(
+    0,
+  );
+  expect(panel.element().textContent).not.toMatch(/\b0\b/);
+  // A room that cannot be read says so, with Retry, instead of an empty list under a count.
+  vi.mocked(feedRpc.room).mockResolvedValue(null as never);
+  await userEvent.click(personRow("bo-example")!.querySelector("button")!);
+  await expect.element(panel.getByRole("heading", { name: "bo-example" })).toBeVisible();
+  await expect.element(panel.getByText("Could not read Platform.")).toBeVisible();
+  vi.mocked(feedRpc.room).mockImplementation(async (_target, board) => ({
+    sessions: board === "platform" ? [{ ...TEAM().people[1]!.sessions[0]!, personId: "p_bo" }] : [],
+    nextCursor: null,
+  }));
+  await panel.getByRole("button", { name: "Retry" }).first().click();
+  await expect.element(panel.getByText("Could not read Platform.")).not.toBeInTheDocument();
+  await expect.element(panel.getByText("Profile blocks").first()).toBeVisible();
+});
+
 it("puts an agent whose task is on no board in the Hallway beside its owner, and counts match the relay", async () => {
   using stack = new DisposableStack();
   const { emit, screen } = await openTeam(stack, "/team?view=office");
@@ -1390,7 +1560,7 @@ it("puts an agent whose task is on no board in the Hallway beside its owner, and
   // The page's count is the relay's count for this person.
   await expect.element(panel.getByRole("heading", { name: /Agents\s*2/ })).toBeVisible();
   await vi.waitFor(() => expect(panel.element().textContent).toContain("Hallway"));
-  await expect.element(panel.getByText("Task not on a board")).toBeVisible();
+  await expect.element(panel.getByText("No task", { exact: true })).toBeVisible();
 });
 
 it("shows the same people, presence, claims and agent counts in List and in the person panel", async () => {
@@ -1428,7 +1598,7 @@ it("shows the same people, presence, claims and agent counts in List and in the 
     await vi.waitFor(() => {
       const row = personRow(login);
       for (const fact of [login, ...facts.filter((f) => !/^[A-Z]/.test(f))])
-        expect(row?.textContent).toContain(fact);
+        expect(row?.textContent?.toLowerCase()).toContain(fact);
       const chips = Array.from(
         row!.querySelectorAll('[data-slot="lease-chip"]'),
         (c) => c.textContent,
@@ -1803,11 +1973,9 @@ forEachViewport(
     const map = page.getByRole("group", { name: /Office map/ });
     await vi.waitFor(() => expect(deskLabels(map.element()).length).toBe(12), { timeout: 5000 });
     const before = map.element().getBoundingClientRect().width;
-    await userEvent.click(map.getByRole("button", { name: /^w01-example/ }));
+    await userEvent.click(map.getByRole("button", { name: /^Bo Brandt/ }));
     const panel = page.getByTestId("person-panel");
-    await expect
-      .element(panel.getByRole("heading", { name: /w01 Example|w01-example/ }))
-      .toBeVisible();
+    await expect.element(panel.getByRole("heading", { name: /Bo Brandt/ })).toBeVisible();
     await expect.element(panel.getByText("Reviewing the invites")).toBeVisible();
     const docked = window.innerWidth > 980;
     const frame = panel.element().getBoundingClientRect();
