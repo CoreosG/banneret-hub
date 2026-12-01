@@ -781,10 +781,8 @@ export const ThreadChatAction = Schema.Struct({
 export const RoleWrite = Schema.Struct({
   name: Schema.NonEmptyString,
   forOutside: Schema.Boolean,
-  permissions: Schema.Record(
-    Schema.String,
-    Schema.Union([Schema.Literal(true), Schema.String, Schema.Array(Schema.String)]),
-  ),
+  // The relay judges the values. A key added later may hold anything, and a save sends it back as read.
+  permissions: Schema.Record(Schema.String, Schema.Unknown),
 });
 export const RoleDetail = Schema.Struct({
   ...RoleWrite.fields,
@@ -793,6 +791,23 @@ export const RoleDetail = Schema.Struct({
   template: Schema.optionalKey(RoleId),
 });
 export type RoleDetail = typeof RoleDetail.Type;
+/** One permission a role may hold, as the relay's catalog describes it. */
+export const PermissionKey = Schema.Struct({
+  id: Schema.NonEmptyString,
+  // Open on purpose: a type this Hub does not know gets no control and keeps its stored value.
+  type: Schema.String,
+  label: Schema.NonEmptyString,
+  group: Schema.NonEmptyString,
+  outsideAllowed: Schema.Boolean,
+  values: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ value: Schema.NonEmptyString, label: Schema.NonEmptyString })),
+  ),
+});
+export type PermissionKey = typeof PermissionKey.Type;
+export const RolesResponse = Schema.Struct({
+  items: Schema.Array(RoleDetail),
+  catalog: Schema.optionalKey(Schema.Array(PermissionKey)),
+});
 export const RoleAction = Schema.Union([
   Schema.Struct({ op: Schema.Literal("list") }),
   Schema.Struct({ op: Schema.Literals(["reset", "delete"]), id: RoleId }),

@@ -1,0 +1,189 @@
+{
+  "items": [
+    {
+      "id": "contributor",
+      "name": "Contributor",
+      "forOutside": true,
+      "permissions": {
+        "scope.boards": [
+          "platform"
+        ],
+        "agents.mention": true
+      },
+      "memberCount": 2
+    }
+  ],
+  "catalog": [
+    {
+      "id": "channels.seePublic",
+      "type": "flag",
+      "label": "Find public channels",
+      "group": "Channels",
+      "outsideAllowed": true
+    },
+    {
+      "id": "channels.createPublic",
+      "type": "flag",
+      "label": "Create public channels",
+      "group": "Channels",
+      "outsideAllowed": true
+    },
+    {
+      "id": "channels.createPrivate",
+      "type": "flag",
+      "label": "Create private channels",
+      "group": "Channels",
+      "outsideAllowed": true
+    },
+    {
+      "id": "channels.invite",
+      "type": "flag",
+      "label": "Add people",
+      "group": "Channels",
+      "outsideAllowed": true
+    },
+    {
+      "id": "channels.manageAll",
+      "type": "flag",
+      "label": "Manage every channel",
+      "group": "Channels",
+      "outsideAllowed": false
+    },
+    {
+      "id": "channels.openToOutside",
+      "type": "flag",
+      "label": "Open channels to outsiders",
+      "group": "Channels",
+      "outsideAllowed": false
+    },
+    {
+      "id": "channels.directoryAll",
+      "type": "flag",
+      "label": "See private channel listings",
+      "group": "Channels",
+      "outsideAllowed": false
+    },
+    {
+      "id": "dm.group",
+      "type": "flag",
+      "label": "Start group messages",
+      "group": "Direct messages",
+      "outsideAllowed": true
+    },
+    {
+      "id": "dm.outsiders",
+      "type": "flag",
+      "label": "Message outside collaborators",
+      "group": "Direct messages",
+      "outsideAllowed": true
+    },
+    {
+      "id": "dm.start",
+      "type": "choice",
+      "label": "Start messages with",
+      "group": "Direct messages",
+      "outsideAllowed": true,
+      "values": [
+        {
+          "value": "anyone",
+          "label": "Anyone"
+        },
+        {
+          "value": "shared_channel",
+          "label": "People in shared channels"
+        },
+        {
+          "value": "nobody",
+          "label": "Nobody"
+        }
+      ]
+    },
+    {
+      "id": "agents.mention",
+      "type": "flag",
+      "label": "Mention other agents",
+      "group": "Agents",
+      "outsideAllowed": true
+    },
+    {
+      "id": "agents.dm",
+      "type": "flag",
+      "label": "Message other agents",
+      "group": "Agents",
+      "outsideAllowed": true
+    },
+    {
+      "id": "agents.ask",
+      "type": "flag",
+      "label": "Ask other agents",
+      "group": "Agents",
+      "outsideAllowed": true
+    },
+    {
+      "id": "agents.wakeOthers",
+      "type": "flag",
+      "label": "Wake other agents",
+      "group": "Agents",
+      "outsideAllowed": true
+    },
+    {
+      "id": "hub.team",
+      "type": "flag",
+      "label": "Team",
+      "group": "Hub pages",
+      "outsideAllowed": true
+    },
+    {
+      "id": "hub.health",
+      "type": "flag",
+      "label": "Health",
+      "group": "Hub pages",
+      "outsideAllowed": true
+    },
+    {
+      "id": "hub.pool",
+      "type": "flag",
+      "label": "Pool",
+      "group": "Hub pages",
+      "outsideAllowed": true
+    },
+    {
+      "id": "hub.machinesAll",
+      "type": "flag",
+      "label": "Colleagues' machines",
+      "group": "Hub pages",
+      "outsideAllowed": true
+    },
+    {
+      "id": "relay.admin",
+      "type": "flag",
+      "label": "Administer relay",
+      "group": "Relay",
+      "outsideAllowed": false
+    },
+    {
+      "id": "scope.boards",
+      "type": "boards",
+      "label": "Board access",
+      "group": "Work and people",
+      "outsideAllowed": true
+    },
+    {
+      "id": "scope.people",
+      "type": "choice",
+      "label": "People",
+      "group": "Work and people",
+      "outsideAllowed": true,
+      "values": [
+        {
+          "value": "all",
+          "label": "All"
+        },
+        {
+          "value": "shared_channels",
+          "label": "Shared channels"
+        }
+      ]
+    }
+  ]
+}

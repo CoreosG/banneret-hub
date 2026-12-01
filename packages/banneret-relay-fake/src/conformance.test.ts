@@ -3331,6 +3331,80 @@ describe("chat access and role administration", () => {
     (await call(machine, "GET", base + "/capabilities")).body as {
       me: { id: string; role: { id: string }; permissions: string[] };
     };
+  type Catalog = {
+    id: string;
+    type: "flag" | "choice" | "boards";
+    outsideAllowed: boolean;
+    values?: { value: string }[];
+  }[];
+  const rolesAndCatalog = async () => {
+    const reply = await call(await enrol(), "GET", base + "/roles");
+    expectSchema("Roles", reply.body);
+    return reply.body as { items: { permissions: object }[]; catalog?: Catalog };
+  };
+  // Until a relay serves the optional catalog, this runs against the fake.
+  it.skipIf(external)(
+    "serves the permission catalog (pending relay change, role permission catalog)",
+    async () => {
+      expect((await rolesAndCatalog()).catalog).toBeDefined();
+    },
+  );
+  it("describes each key in a served catalog as roles accept it", async (context) => {
+    const { items, catalog } = await rolesAndCatalog();
+    if (!catalog) return context.skip();
+    const ids = catalog.map((key) => key.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(
+      expect.arrayContaining(items.flatMap((role) => Object.keys(role.permissions))),
+    );
+    for (const key of catalog) {
+      const samples =
+        key.type === "choice"
+          ? key.values!.map((choice) => choice.value)
+          : key.type === "boards"
+            ? ["all", ["platform"]]
+            : [true];
+      for (const sample of samples) {
+        const write = (forOutside: boolean) => ({
+          name: "Catalog check",
+          forOutside,
+          permissions: { [key.id]: sample },
+        });
+        expectSchema("RoleWrite", write(false));
+        expect(spec.check("RoleWrite", write(true)) === null, key.id + " on an outside role").toBe(
+          key.outsideAllowed,
+        );
+      }
+    }
+  });
+  it("offers the ask tool to the holder of a role saved with agents.ask", async (context) => {
+    const admin = await enrol(),
+      worker = await enrol({ role: "staff" });
+    const offered = async () => {
+      const capabilities = (await call(worker, "GET", base + "/capabilities")).body as {
+        me: { permissions: string[] };
+        mcpTools: { name: string; requires?: string }[];
+      };
+      const tool = capabilities.mcpTools.find((t) => t.name === "banneret_agent_ask");
+      return tool && (!tool.requires || capabilities.me.permissions.includes(tool.requires));
+    };
+    if ((await offered()) === undefined) return context.skip();
+    const id = "asks_" + randomText(6).toLowerCase();
+    const save = (permissions: object) =>
+      call(admin, "PUT", base + "/roles/" + id, {
+        name: "Asks",
+        forOutside: false,
+        permissions,
+      });
+    expect((await save({})).status).toBe(200);
+    const workerId = (await me(worker)).me.id;
+    await call(admin, "PUT", base + "/staff/" + workerId + "/role", { roleId: id });
+    expect(await offered()).toBe(false);
+    expect((await save({ "agents.ask": true })).status).toBe(200);
+    expect(await offered()).toBe(true);
+    await call(admin, "PUT", base + "/staff/" + workerId + "/role", { roleId: "staff" });
+    expect((await call(admin, "DELETE", base + "/roles/" + id)).status).toBe(204);
+  });
   it("applies role edits to existing sessions and serves private metadata until a manager joins", async () => {
     const founder = await enrol(),
       worker = await enrol({ role: "staff" }),

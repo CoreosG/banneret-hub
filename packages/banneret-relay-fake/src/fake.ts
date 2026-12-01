@@ -58,7 +58,7 @@ import type {
 import { createPool } from "./pool.ts";
 import { openAlarmStore, type Alarm } from "./alarms.ts";
 import { rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
-import { loadSpec, offersOwnedTool, ownershipError, type SchemaName } from "./spec.ts";
+import { loadSpec, offersOwnedTool, ownershipError, readExample, type SchemaName } from "./spec.ts";
 import { checkStagePlan, type StagePlan } from "./stage-plan.ts";
 
 /**
@@ -969,6 +969,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const identityHeader = options.networkIdentityHeader;
 
   const roles = new Map(Object.entries(templates));
+  const { catalog: roleCatalog } = readExample("roles.json") as { catalog: unknown };
   const roleOf = (p: Person) => roles.get(p.role)!;
   const has = (p: Person, key: string) => roleOf(p).permissions[key] === true;
   const roleRef = (p: Person) => ({ id: p.role, name: roles.get(p.role)?.name ?? p.role });
@@ -4081,7 +4082,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         memberCount: holders(id).length,
       });
       if (route === "/roles" && method === "GET")
-        return sendJson(response, 200, "Roles", { items: [...roles.keys()].map(detail) });
+        return sendJson(response, 200, "Roles", {
+          items: [...roles.keys()].map(detail),
+          catalog: roleCatalog,
+        });
       if (!id) throw new RelayError("not_found", "Unknown role.");
       if (resource === "staff" && method === "PUT") {
         const { roleId } = parseJson(body, "RoleAssignment") as { roleId: string };

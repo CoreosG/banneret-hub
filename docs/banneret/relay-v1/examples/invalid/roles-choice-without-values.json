@@ -1,0 +1,12 @@
+{
+  "items": [],
+  "catalog": [
+    {
+      "id": "dm.start",
+      "type": "choice",
+      "label": "Start messages with",
+      "group": "Direct messages",
+      "outsideAllowed": true
+    }
+  ]
+}

@@ -311,6 +311,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "outside-pending.json": "Error",
   "outside-revoked.json": "Error",
   "role-detail.json": "RoleDetail",
+  "roles.json": "Roles",
   "chat-join-request.json": "ChatJoinRequest",
   "chat-act.json": "ChatAct",
   "chat-refuse.json": "ChatRefuse",
@@ -419,6 +420,7 @@ const baseInvalidExampleSchema = (file: string): SchemaName =>
 
 export const invalidExampleSchema = (file: string): SchemaName => {
   if (file.startsWith("ownership-")) return "Capabilities";
+  if (file.startsWith("roles-")) return "Roles";
   if (file.startsWith("source-")) return "CapabilitySource";
   if (file.startsWith("owners-")) return "CapabilityOwners";
   if (file.startsWith("team-edit-")) return "TeamEdit";
