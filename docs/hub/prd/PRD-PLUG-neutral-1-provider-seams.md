@@ -1,0 +1,213 @@
+# PRD-PLUG: Provider seams, company workflow document and named permissions
+
+The Hub and relay must work for a company that does not use GitHub, and must hold no value that is only true for
+one company. GitHub stays the adapter the fork ships and enables. This PRD is the umbrella for that work.
+Other areas list their own instances; this PRD states the rule and lists the plugins and
+providers instances.
+
+## Status
+
+Approved PRD · 2026-12-01. Partly built.
+
+## Current behaviour
+
+What is a seam already:
+
+- Capability owners (`banneret`, `external`, `off`) exist in the contract, the fake relay and the Hub [docs/banneret/relay-v1/README.md:1917-1954; apps/server/src/banneret/sources/ownership.ts].
+- A company's own tasks server can own tasks with `leases: provider` [docs/banneret/agents.md:226-262].
+- Task refs, people and projects are opaque on the wire [docs/banneret/relay-v1/README.md:901-906].
+- Upstream T3 has neutral `IssueTrackerApi` and `PullRequestProviderApi` interfaces with eight host drivers and Linear [packages/source-control-core/src/server/IssueTracker.ts; apps/server/src/sourceControl/sourceControlDefinitions.ts:15-24].
+
+What is GitHub-literal or company-literal (plugins and providers area):
+
+| Where                                                                                                                                     | What                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| relay `internal/hub/config/config.go:88-196`                                                                                              | No `owners` or `sources` key; unknown keys are refused, so the shipped relay cannot name an external owner          |
+| relay `cmd/hub/main.go:543-547`                                                                                                           | Adapters are a fixed list: `work_tracker: github`, `staff_directory: github`, `knowledge: markdown`                 |
+| relay `internal/hub/source/github/poll_work.go:249, 574`                                                                                  | The work reader works only for one hard-coded organisation name                                                     |
+| relay `internal/hub/source/github/work_batch.go:22, 74`                                                                                   | The same organisation name is written into GraphQL and REST paths                                                   |
+| relay `internal/hub/source/github/collector.go:29`                                                                                        | Default config hard-codes one organisation, three repository names, a delivery repository and 3000 included minutes |
+| relay `internal/hub/github/purpose.go:41, 62, 66`                                                                                         | Purpose client refuses any organisation but the hard-coded one; one more repository name is special-cased           |
+| relay `internal/hub/policy/policy.go:53-54`, `reads.go:30-32`                                                                             | `WorkRepo` is a fixed list of three repository names; knowledge reads are fixed to one of them                      |
+| relay `cmd/hub/phase3_gateway.go:24-29`; `internal/hub/gateway/*`                                                                         | Unserved `/mcp` gateway, wired to `policy.WorkRepo`                                                                 |
+| relay `internal/hub/relayviews/board.go:192, 198`                                                                                         | Board cards always `Tracker: "github"`, `https://github.com/` links                                                 |
+| relay `internal/hub/relayviews/stageplan.go:56`                                                                                           | Stage-plan tasks on another tracker are dropped                                                                     |
+| relay `internal/hub/store/durable.go:212`                                                                                                 | Staff keyed by `github_id`; the role column accepts only two fixed role names                                       |
+| relay `cmd/hub/repoaccess.go:13-40`                                                                                                       | Repository access is GitHub's permission per person                                                                 |
+| relay `internal/hub/contract/relay-v1/sources.go:89-104`                                                                                  | Tools mapped to capabilities by name prefix                                                                         |
+| relay contract `README.md:823-858`                                                                                                        | Approval facts defined as GitHub branch protection, rulesets, CODEOWNERS                                            |
+| relay contract `README.md:1926`                                                                                                           | A sentence about one company's configuration inside the product contract                                            |
+| fork `apps/server/src/banneret/lease/LeaseTracker.ts:20-29, 71-72, 108-112`                                                               | Only the `github` driver; `paused` label                                                                            |
+| fork `lease/CommentEdits.ts:47`; `relay/RelayFeed.ts:1820`; `chat/PostReview.ts:53`; `chat/Promote.ts:48`; `chat/ReviewCheckout.ts:33-34` | `github` driver or `github.com` host by name                                                                        |
+| fork `apps/web/src/banneret/accountIdentity.ts:12`; `leaseRoute.logic.ts:97`                                                              | `github` auth and tracker only                                                                                      |
+| fork `packages/banneret-plugin-kit/src/index.ts:43-52`                                                                                    | Release reasons are a closed list in the plugin contract                                                            |
+| fork `docs/banneret/enterprise.md:388-406`                                                                                                | Says adapters are chosen in config and messages are not an adapter                                                  |
+
+Join approval checks the `relay.admin` permission, with a fresh sign-in, through `RequireFounderFresh`
+[relay internal/hub/enrolment/server.go:232-233; internal/hub/auth/member.go:17-28; internal/hub/auth/boundary.go:69-70;
+internal/hub/store/durable.go:311]: a permission, but not one named for approval.
+
+Checks of a fixed role name instead of a permission, in the relay (the other areas list the rest): a release by
+that role freeing another's lease
+[relay internal/hub/claims/claims.go:340], pool controls [relay internal/hub/enrolment/pool.go:87;
+internal/hub/enrolment/needs.go:165], critical alarms [relay internal/hub/enrolment/needs.go:267].
+
+## Requirements
+
+### Seams
+
+**R1. Capability owners on the relay.** The relay config takes `owners` (one per capability) and `sources`
+(id, title, url, prefix, provides, auth). The relay publishes both in the joined machine's capabilities response, bumps
+`capabilitiesVersion` on change, filters `mcpTools` by owner, and runs the source check with the states in the
+contract (`unchecked`, `checking`, `ok`, `shape_missing`, `degraded` after 5 s, `auth_failed`, `reachable`,
+`down`). The last check result per source is persistent; the interval timer is in memory.
+
+**R2. Extended capability list.** The capability list gains three capabilities beside the six:
+
+| Capability                             | Operations the product needs                                                                                                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `changes` (change requests and checks) | list a task's linked change requests; read one (base, head, state, draft, author, mergeability); check state of the head; approval state (`required`, `have`, `stale`, code-owner and last-push conditions as neutral facts, or null when unmeasurable); eligible approvers; request a review |
+| `identity` (identity and directory)    | sign a person in; stable opaque subject id; display login; "is a member"; "second factor on"; list members                                                                                                                                                                                    |
+| `repoAccess` (repository access)       | the company's repository list (`owner/name`, url); may person X read repository Y; grant and revoke outside access where the provider supports it                                                                                                                                             |
+
+`tasks` keeps its operations: list boards, list tasks, read task, claim, release, current holder.
+
+**R3. One interface per capability on the relay.** Each capability is an interface that takes and returns plain
+data and opaque ids. No GitHub type or numeric GitHub id crosses it. GitHub is one adapter per interface. Every
+hard-coded organisation check, repository list and `github.com` URL in relay code moves inside the GitHub adapter and
+reads its values from config.
+
+**R4. Driver selection on the relay.** Config names the adapter per capability: `banneret` (the built-in
+adapter, GitHub for `tasks`, `changes`, `identity` and `repoAccess`), `external:<source>` (a plugin, through the
+source's MCP tools with a read-only service identity for relay reads), or `off`. Every capability, identity
+included, takes `banneret`, `external:<source>` or `off`. A missing adapter hides its sections. With identity
+`off`, the relay signs no one in by itself, and its sign-in pages say that identity is switched off.
+
+**R5. Driver selection in the Hub.** Every Hub path that reads or writes a task, change request, review or
+account picks the source-control or issue-tracker driver from the task ref's `tracker` and `host`, or from the
+project's repository host. No path finds a driver by the literal `github`. Buttons and messages name the tracker
+the driver reports. When no driver can serve a ref, the message names the tracker and the missing sign-in.
+
+**R6. Release reasons as configuration.** The plugin contract carries the release reason as an open token. The
+relay serves the company's list of `{id, label, freeToContinueDefault}` in the workflow document (R7). The Hub
+and plugins accept any token on that list plus `other` with free text.
+
+### Company workflow document
+
+**R7. One workflow document, served by the relay.** The relay serves one document, read with the capabilities,
+holding every company policy value the product needs. Keys (each area's PRD gives the content):
+
+| Key                                                                  | Content                                                                                                                                               | Owning area |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `board.columns`                                                      | ordered rows of conditions over tracker facts, each naming a column and status                                                                        | TASK        |
+| `board.stuck`                                                        | stuck rules: condition type, threshold, severity, order                                                                                               | TASK        |
+| `leases`                                                             | clocks, settle window, label names, whether an assignee counts as a hold                                                                              | TASK        |
+| `release.reasons`                                                    | R6 list                                                                                                                                               | TASK, PLUG  |
+| `needs.classes`                                                      | which item kind lands in which Needs-you class                                                                                                        | UI          |
+| `chat.reviews`, `chat.asks`, `chat.handoffs`                         | review and ask rules, limits, same-owner rule, hand-off note fields                                                                                   | CHAT        |
+| `chat.agents.wakeDefault`                                            | whether colleagues may wake a new agent                                                                                                               | CHAT        |
+| `admission.approval`, `admission.approver`, `admission.approvalWait` | `required` or `none`; the permission an approver must hold (default `enrolment.approve`, which the shipped Founder role template holds); waiting time | RELAY       |
+| `branches`                                                           | per repository: integration branch, release branches                                                                                                  | TASK        |
+
+The code keeps only condition types, counters, permission checks and the safety limits listed in each area's
+map. Policy keys absent from the document mean "no rule" in the product mechanism.
+
+**R8. Named permissions replace role-name checks.** Every check of a role id becomes a named
+permission that any role can hold. At least: `enrolment.approve`, `leases.releaseOthers`, `board.signOff`,
+`pool.manage`, `alarms.critical`, `requests.approve` (CHAT owns the final list). The
+staff table stores an opaque subject and a role id, with no fixed role values. The unserved relay `/mcp`
+gateway and its `policy.WorkRepo` wiring are removed (no backwards compatibility before public launch).
+
+### Defaults and literals
+
+**R9. The shipped default template pack.** The mechanism holds no value: an R7 key absent from the workflow
+document means "no rule". The fork ships one default template pack: role templates, default skills and
+agent-facing texts (join rules, review and ask prompts, skill and memory rules), board and stuck rules, release
+reasons, Needs-you classes, review and ask rules, lease clocks and pool queue rules. It is enabled out of the box.
+A company may replace it or switch any part off. It sets today's values for the R7 keys, including the same-owner
+reviewer refusal and the 7-day approval wait, with two exceptions it never switches on:
+
+- `chat.agents.wakeDefault` is absent: the pack never sets it, so a new agent wakes only for its owner until its
+  owner turns waking on.
+- Opt-in features stay off on a new relay, including one started from the configuration the fork ships: chat,
+  the four office features (presence, status, sharing, meeting links), health, the usage display, outside
+  access and the pool. A company turns each on in its relay configuration. Memory copies and Banneret-only
+  memory mode are a person's own opt-in: never switched on by the template pack; a company may forbid a memory
+  copy in its relay configuration.
+
+It holds no organisation, repository, host, person, board, domain, label, link keyword or branch name that one
+company created for its own use. A company's own values live only in that company's own configuration. In the
+pack, the six original capabilities are owned by the built-in provider and the three new ones by the GitHub
+adapter; owning a capability does not turn an opt-in feature on. The
+contract's "new relay" defaults (chat and health off) stay. Its sentence about one company's configuration is
+removed.
+
+**R10. Documentation matches the seam.** `enterprise.md` "Adapters" and `plugins.md` "This slice specifies…"
+describe what exists: built-in adapters per capability, external sources per capability, and which capabilities
+an external source can own today.
+
+## Acceptance criteria
+
+1. A relay configured with `owners.tasks = external:acme` and a source `acme` publishes both in
+   `GET /relay/v1/capabilities`, omits the tasks tools from `mcpTools`, and reports a source check state.
+2. Changing `owners` in config changes `capabilitiesVersion`; a Hub heartbeat then shows the new owners within one
+   heartbeat.
+3. **A second adapter passes the same conformance cases.** For each of `tasks`, `changes`, `identity` and
+   `repoAccess`, one Go case set runs against the GitHub adapter (with the recorded GitHub fakes) and against a
+   file-backed test adapter; both pass every case. For `tasks` through a plugin, the released
+   `banneret-plugin-check.mjs` passes against the template's `examples/linear-tasks`.
+4. **No company literal in product code.** A guard test holds the list of forbidden company names, kept in
+   `scripts/banneret/company-literals.txt` and read by a test in the fork and by the relay's
+   extraction guard. The test scans the fork's `apps/`, `packages/` and `docs/banneret/`, and the relay's
+   `internal/hub/` and `cmd/hub/`, excluding test files, `testdata/`, fixtures and Go import paths (open point 1),
+   and finds no listed name.
+   Product identity names are allowed: `CoreosG/banneret-hub`, `CoreosG/banneret-plugin-template`,
+   `banneret_*` tool names, `banneret://join`, the reserved `banneret*` source-id prefix and the config value
+   `banneret`.
+5. The relay's `TestExtractionGuards` [docs/banneret/relay-v1/README.md:908-911] is extended to the whole of
+   `internal/hub` and `cmd/hub` with the list in criterion 4, and fails on a planted literal.
+6. With the Founder role template renamed and given the same permissions, every power it held still
+   works. A role without `enrolment.approve` cannot approve a new person.
+7. A Hub thread linked to a GitLab issue can Take and Release it through the GitLab driver with the person's own
+   `glab` login, and Post review goes to GitLab.
+8. A relay whose workflow document has no `board.stuck` key shows no stuck items; with the default
+   configuration it shows today's stuck items.
+9. The plugin checker accepts a release reason `waiting_on_vendor` when the workflow document lists it.
+
+## Mechanism vs default
+
+- Mechanism: capability interfaces, owner selection, source check, workflow document keys, named permissions.
+- The mechanism holds no value. The shipped default template pack sets built-in owners, GitHub adapters,
+  today's workflow values and the four role templates; it is enabled out of the box and a company may replace
+  it or switch any part off.
+- Off (never switched on by the template pack): waking another person's agent, and the opt-in features listed in
+  R9. A person or a company turns each on.
+- Fixed rule (no setting changes it): sign-ins never pass through the relay.
+- Safety (ships on with working values; a company may loosen it): rate and size limits that protect the relay;
+  new-person approval required unless a company sets `none`.
+
+## Out of scope
+
+- A runtime loader for adapter code in the relay or app (no Go plugins, no WASM).
+- Own SSO, SCIM or identity provider; a hosted multi-tenant relay; a task database in core. A third party may
+  ship a task database as a plugin.
+- Chat as an external capability beyond what the contract already allows.
+
+## Settled points
+
+1. A relay-side external adapter reads through the source's MCP tools with a service identity, as the contract
+   already allows [docs/banneret/relay-v1/README.md:1932-1933].
+
+## Open points
+
+1. The relay's Go module path names a company repository, so criterion 4 excludes import paths.
+2. The exact named permission list belongs to CHAT's roles PRD.
+
+## Folds into
+
+`map/providers.md` (work record table), `map/plugins-and-capabilities.md` (owners), `map/relay.md` (config),
+`map/roles-and-permissions.md` (permissions).
+
+## Sources
+
+Code and contract citations above; [map/providers.md](../map/providers.md); [map/plugins-and-capabilities.md](../map/plugins-and-capabilities.md).

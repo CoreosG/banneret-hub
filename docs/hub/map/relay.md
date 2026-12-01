@@ -1,0 +1,287 @@
+# The relay
+
+**Status:** Approved · 2026-12-01
+
+> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+
+## What it is
+
+A **relay** is a small server one company runs for its own people. Every Banneret Hub machine that joined the
+company talks to it through the open `/relay/v1` contract [docs/banneret/enterprise.md:351-354].
+
+- Every call starts from a Banneret Hub or a shared machine's pool service. The relay never dials a machine and
+  cannot run anything on one [relay-v1/README.md:14; internal/hub/enrolment/server.go:1-3].
+- The contract lives in the fork at `docs/banneret/relay-v1/` and is canonical. Any compatible server is a relay
+  [relay-v1/README.md:1-12].
+- The reference relay is one Go program, `hub` (`cmd/hub`) [cmd/hub/main.go:1-12].
+- The relay holds chat and short-lived team state. The work tracker holds the work record (see
+  [tasks-and-leases.md](tasks-and-leases.md)). There is no hosted relay; each company runs its own
+  ([RELAY-01](../decisions/RELAY-01-self-hosted-outbound-only-relay.md)).
+
+## Parts
+
+| Part                             | Where                                                                                                   | Role                                                                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Process and commands             | relay `cmd/hub/main.go`, `backup.go`, `internal/hub/staffcmd/*`                                         | `hub serve`, backup, restore, operator commands                                                                                      |
+| Sign-in gate                     | relay `internal/hub/auth/*`                                                                             | Unix socket peer check, network identity header, browser sign-in, admission watch                                                    |
+| Relay API                        | relay `internal/hub/enrolment/*`                                                                        | `/relay/v1` handlers, signed calls, events, capabilities, snapshots                                                                  |
+| Stores                           | relay `internal/hub/store/*`, `internal/hub/store/cache`, `internal/hub/chat`                           | `durable.db`, `cache.db`, `chat.db` ([relay-data-and-config.md](relay-data-and-config.md))                                           |
+| Contract mirror                  | relay `internal/hub/contract/relay-v1/`                                                                 | Copy of the fork's contract, Go types, a drift test                                                                                  |
+| Status and watchdog              | relay `internal/hub/status`, `internal/hub/watchdog`                                                    | `status.json` for the user id named by `--watchdog-uid` [cmd/hub/main.go:108]; the `watchdog` package is built by no shipped command |
+| Relay web pages                  | relay `internal/hub/web`                                                                                | Pages at `/admin/hub`: sign-in, the people page and approvals                                                                        |
+| Hub client                       | fork `apps/server/src/banneret/relay/RelayClient.ts`, `RelaySigning.ts`, `Enrolment.ts`, `RelayFeed.ts` | Signs and sends every call; holds the token                                                                                          |
+| Contract                         | fork `docs/banneret/relay-v1/README.md`, `openapi.yaml`, `examples/`                                    | The spec                                                                                                                             |
+| Fake relay and conformance suite | fork `packages/banneret-relay-fake`                                                                     | Test double and the suite any relay must pass                                                                                        |
+
+## Behaviour
+
+### Process
+
+`hub serve --config <file>` (default `/etc/hub/config.json`; these docs call the file `hub.json`)
+[cmd/hub/main.go:105-118]. Start-up, in order:
+
+1. Load the config strictly: unknown keys, missing keys and relative paths are refused [config/config.go:331-351].
+2. Listen on the configured Unix socket [cmd/hub/main.go:119].
+3. Open `durable.db`. If it cannot be opened, serve only the fail-closed handler: `status.json` says
+   `durableStore: broken` to the `--watchdog-uid` user, and everyone else gets 503 "Sign-in is unavailable"
+   [cmd/hub/main.go:131-137, 501-515].
+4. Check that `roles.default` and `roles.outsideDefault` name stored roles, and that the outside one is for
+   outside collaborators [cmd/hub/main.go:139-147].
+5. Open `cache.db` (cap 500 MiB) [cmd/hub/main.go:57, 149-153].
+6. Load the GitHub App credentials and OAuth client from `appDir` [cmd/hub/main.go:156-173, 483-499].
+7. Open `chat.db` only when `chat.enabled` is true [cmd/hub/main.go:287-321].
+8. Start the background loops (below) and serve [cmd/hub/main.go:383-390].
+
+Background loops:
+
+| Loop                        | Interval           | What it does                                                                                                                                   | Source                                                          |
+| --------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Daily sweep                 | 24 h, and at start | Prune audit, sessions, ended pairings, pool expiry; forget the activity facts of revoked machines and of machines silent for more than 30 days | cmd/hub/main.go:228-248; source/workspaces/store.go:22, 263-271 |
+| Store health                | 30 s               | Reads the `staff` table; `status.json` shows `broken` on failure                                                                               | cmd/hub/main.go:409-436                                         |
+| Admission watch             | 10 min             | Re-reads identity-source membership and two-factor; revokes people who left                                                                    | auth/watch.go:260-306                                           |
+| Relay watch                 | 30 s               | Needs-you changes, removed people, snapshot freshness, section changes                                                                         | enrolment/watch.go:25-27                                        |
+| Directory and reads refresh | 4 min              | Logins, knowledge, platform reads                                                                                                              | cmd/hub/main.go:268-272                                         |
+
+On SIGTERM the server shuts down within 10 s [cmd/hub/main.go:124-129].
+
+### Commands
+
+| Command                                                                                                          | What it does                                            | Source                  |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------------------- |
+| `hub serve --config <file>`                                                                                      | Runs the relay                                          | cmd/hub/main.go:67-71   |
+| `hub backup --out <file>`                                                                                        | Writes an age-encrypted backup to a new file            | cmd/hub/backup.go:53-90 |
+| `hub restore --in <file> --identity <file>`                                                                      | Restores into an empty data directory                   | cmd/hub/backup.go:38-52 |
+| `hub staff add --github-id --tailscale --role` / `list`                                                          | Adds or lists staff; `add` creates the store if missing | staffcmd/run.go:15-79   |
+| `hub pairings list` / `approve <id> --as <id> [--add-staff]` / `refuse <id>`                                     | The operator decides waiting pairings                   | staffcmd/pairings.go:18 |
+| `hub facts show --machine <id>`                                                                                  | Prints one machine's stored facts                       | cmd/hub/main.go:8       |
+| `hub machines`, `hub lease`, `hub needs seed`, `hub work`, `hub feed`, `hub graveyard`, `hub checked`, `hub map` | Operator and test-relay seeds                           | cmd/hub/main.go:81-98   |
+
+Seed commands work only on a relay with `testInstance: true` [cmd/hub/main.go:6-12; config/config.go:185-187].
+
+### Routes
+
+| Path                                                           | Handler                                    | Source                                            |
+| -------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------- |
+| `/relay/v1/…`                                                  | Relay API                                  | cmd/hub/main.go:397                               |
+| `/admin/hub/enroll`, `/admin/hub/enroll/…`                     | Confirm and approval pages                 | cmd/hub/main.go:398-399                           |
+| `/admin/hub/auth/…`, `POST /admin/hub/staff/add\|edit\|remove` | Sign-in and staff writes                   | cmd/hub/main.go:400-403                           |
+| `/admin/hub/status.json`                                       | Status, for the `--watchdog-uid` user only | cmd/hub/main.go:404; auth/service.go:129, 170-178 |
+| everything else                                                | Relay web pages                            | cmd/hub/main.go:405                               |
+
+An unknown `/relay/v1` path gets 404 `not_found` [enrolment/server.go:226-228].
+
+### The gate (every request)
+
+The relay listens on a Unix socket behind a TLS proxy (for example Tailscale Serve). The gate runs before
+any handler [auth/service.go:154-197]:
+
+1. A request outside `/relay/v1` that carries device or signature headers is refused.
+2. Only the user id named by `--watchdog-uid` (default: the relay's own user) may read `status.json`
+   [cmd/hub/main.go:108].
+3. The peer must be uid 0 (the proxy); anything else is refused.
+4. The network login is read from the `Tailscale-User-Login` header. Without one, only `/relay/v1` calls pass,
+   and only when `networkIdentity` is `none`, or the call is a join call, a signed alarm hook, or an
+   anonymous `GET /capabilities`.
+
+### Signed calls
+
+Every call except the two join calls and an anonymous `GET /capabilities` sends `Authorization: Bearer
+<device token>`, `X-Banneret-Device`, `X-Banneret-Counter`, `X-Banneret-Sent-At` and an Ed25519
+`X-Banneret-Signature` [relay-v1/README.md:92-100]. The signed bytes, the counter rule and two test vectors are in
+[relay-v1/README.md:113-158].
+
+The relay checks in this order; the first failure decides the answer [enrolment/signed.go:96-206]:
+
+| #   | Check                                                             | Failure                                                                                                                                                                                                    |
+| --- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Signing headers present and well formed                           | 401 `bad_signature`                                                                                                                                                                                        |
+| 2   | Token present, at most 256 characters, known by digest            | 401 `unauthenticated`                                                                                                                                                                                      |
+| 3   | `X-Banneret-Device` names the token's machine                     | 401 `unauthenticated`                                                                                                                                                                                      |
+| 4   | Machine not revoked                                               | 401 `token_revoked` (outside collaborators: the outside reason)                                                                                                                                            |
+| 5   | Signature verifies with the machine key                           | 401 `signature_invalid`                                                                                                                                                                                    |
+| 6   | Sending time within 2 minutes                                     | 401 `clock_skew`                                                                                                                                                                                           |
+| 7   | Credential kind fits the call (shared machine or not)             | 403 `forbidden`                                                                                                                                                                                            |
+| 8   | Owner is still admitted; role allowed                             | 401 `token_revoked`, 403 `forbidden`, or 503 `unavailable` with `details.reason: outside_check_pending`                                                                                                    |
+| 9   | Network identity equals the machine owner's, when the check is on | 403 `network_identity_mismatch`. For an outside collaborator: after the counter is recorded, the machine is revoked and the answer is 401 `token_revoked` with `details.reason: outside_identity_mismatch` |
+| 10  | Counter is new and inside the window                              | 401 `counter_reused`                                                                                                                                                                                       |
+| 11  | Per-machine rate                                                  | 429 `rate_limited`                                                                                                                                                                                         |
+
+- **Counter window:** the relay keeps the 256 highest accepted counters per machine, refuses a repeat or one below
+  the lowest, and records the counter after the token, signature, clock, credential, admission and network checks
+  [relay-v1/README.md:142-148; store/relay.go:32, 668-706]. The per-machine rate check runs after the counter is
+  recorded, so a call refused with 429 has used its counter [enrolment/signed.go:178-204].
+- The first accepted counter marks the token as used, which stops token re-issue [store/relay.go:462-488].
+- The Hub's counter is Unix ms × 1000, or the last counter + 1 when the clock has not moved on. The Hub saves its
+  highest counter (`counterMark`) at most every 5 s. On start it waits up to 2 minutes for the clock to pass that
+  mark, or reports health `clock_wrong` [RelaySigning.ts:61-100; Enrolment.ts:325, 779, 803-829].
+
+### Errors, limits and sizes
+
+- One error shape: `{error: {code, message, retryable, details}}`. Codes and statuses are fixed in the contract
+  [relay-v1/README.md:239-252]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:342-347].
+- Retryable codes: `rate_limited`, `capacity`, `unavailable`, `internal`, `clock_skew` [enrolment/server.go:335].
+- Every answer sends `Cache-Control: no-store`, except snapshot files and heads [enrolment/server.go:328-333;
+  relay-v1/README.md:349-351].
+
+| Limit                     | Value                                                                    | Kind   | Source                                   |
+| ------------------------- | ------------------------------------------------------------------------ | ------ | ---------------------------------------- |
+| Request body              | 1 MiB (413 `too_large`)                                                  | safety | enrolment/server.go:30; signed.go:61-73  |
+| Signed calls per machine  | 600 a minute                                                             | safety | enrolment/server.go:96                   |
+| Join starts per source    | 10 a minute                                                              | safety | enrolment/server.go:96                   |
+| Polls per pairing         | 120 a minute                                                             | safety | enrolment/server.go:96                   |
+| Pending pairings          | 3 per source, 1000 in all (429 `capacity`)                               | safety | enrolment/server.go:96; enrol.go:141-145 |
+| Clock window              | 2 min                                                                    | safety | enrolment/server.go:31                   |
+| Open event streams        | 2 per machine (a new one closes the oldest), 256 in all (429 `capacity`) | safety | enrolment/events.go:27-30                |
+| Alarm hooks               | 60 a minute per source, 1 MiB, 300 s timestamp window                    | safety | relay-v1/README.md:928-935               |
+| Cache file                | 500 MiB                                                                  | safety | cmd/hub/main.go:57                       |
+| Hub reply cap and timeout | 1 MiB, 10 s; redirects refused                                           | safety | RelayClient.ts:7-8, 168-170              |
+
+Rate windows are fixed one-minute windows in memory; a restart clears them [enrolment/signed.go:208-247].
+
+### Event stream
+
+`GET /relay/v1/events` is a signed server-sent event stream [enrolment/events.go:218-309].
+
+| Rule                                 | Value                                                     | Source                                      |
+| ------------------------------------ | --------------------------------------------------------- | ------------------------------------------- |
+| Without `Last-Event-ID`              | live only                                                 | relay-v1/README.md:870                      |
+| Replay window                        | the smaller of the last 1000 events and 24 h              | enrolment/events.go:17-20                   |
+| Event ids                            | `<boot prefix>-<n>`; a new prefix every start             | enrolment/events.go:61-78, 100              |
+| Unknown or too old id                | one `reset` event, then live                              | enrolment/events.go:166-174, 261-266        |
+| Keep-alive                           | comment every 25 s; each re-checks the machine and person | enrolment/events.go:21-22, 303-306, 311-334 |
+| Slow reader                          | buffer 256; a full buffer closes the stream               | enrolment/events.go:23-25, 122-130          |
+| `Last-Event-ID` length               | at most 128                                               | enrolment/events.go:26, 224-231             |
+| Third stream from one machine        | the machine's oldest stream is closed                     | enrolment/events.go:135-159                 |
+| Over the relay-wide stream cap (256) | 429 `capacity`                                            | enrolment/events.go:156-158, 234-237        |
+
+- The log lives in memory. A restart always ends in `reset` for a resuming client [enrolment/events.go:61-62].
+- On `reset` the client refetches `GET /today`, `GET /needs` and `GET /capabilities` [relay-v1/README.md:870-873].
+- `chat.changed`, `chat.delivery`, `team.changed` and `team.rooms_changed` carry no id and are not replayed
+  [enrolment/events.go:101-104].
+- Events this page owns: `capabilities.changed` (per machine, with the new `capabilitiesVersion`),
+  `staff.removed` (to everyone, with the person id), `reset` [enrolment/machines.go:341-359;
+  events.go:341-347]. `bundle.changed` is in the contract. The reference relay emits it only from the conformance
+  control surface [enrolment/events.go:336-339; enrolment/conformance.go:307]. The other events belong to [chat.md](chat.md),
+  [today-and-needs-you.md](today-and-needs-you.md) and [team-and-office.md](team-and-office.md).
+
+### Capabilities
+
+`GET /relay/v1/capabilities` is how a relay tells a Hub what it offers [enrolment/machines.go:181-339].
+
+- **Anonymous** (no `Authorization`): `displayName`, `iconUrl` (or null), `enrolment {start, browser}`
+  [enrolment/machines.go:248-250].
+- **Joined:** also `me {id, login, role, admission, permissions, machineId}`, `sections`, `mcpTools`,
+  `adapters`, `dashboards`, and when offered `chat` limits, `team` and `snapshot` [enrolment/machines.go:251-300].
+- A request that sends a failing token gets its 401, never the public document [relay-v1/README.md:109-111].
+- Sections a person may not use are left out (`team`, `pool`, `health` by permission; `map` for an outside
+  collaborator without plan access). `roles` is added for `relay.admin` holders [enrolment/machines.go:267-298].
+- `mcpTools` are only the tools `hub.json` lists plus the tools of switched-on features, filtered by the caller's
+  permissions [enrolment/machines.go:212-246, 278-287; cmd/hub/relay_config_test.go:10-19].
+- `capabilitiesVersion` is `c-` + 16 hex of a hash of the caller's document; the `ETag` is the same value in
+  quotes. Each facts reply carries it, and `capabilities.changed` announces a new one [enrolment/machines.go:304-324,
+  337; relay-v1/README.md:891-893].
+- The Hub shows only sections it receives and knows; unknown kinds are skipped [enterprise.logic.ts:364-367;
+  relay-v1/README.md:885, 895-899].
+- Display name defaults to the `org` value; a test relay adds " (test)" [cmd/hub/main.go:559-564].
+
+The relay serves no `owners` or `sources` today; capability owners are in
+[plugins-and-capabilities.md](plugins-and-capabilities.md).
+
+### The contract and its versioning rule
+
+- `docs/banneret/relay-v1/` in the fork is canonical: `README.md` (rules), `openapi.yaml` (OpenAPI 3.1 shapes),
+  `examples/` (one valid payload per schema) and `examples/invalid/` (payloads a relay must refuse)
+  [relay-v1/README.md:3-12].
+- The Go relay keeps a byte-for-byte mirror at `internal/hub/contract/relay-v1/`; a drift test fails when the copy
+  differs [relay-v1/README.md:8-10; FAKE.md:163-167].
+- A change goes in the fork first, with the fake and the suite in the same pull request
+  [FAKE.md:165-167]. `scripts/banneret/sync-relay-spec.mjs` exists only for a one-off import from the platform
+  [scripts/banneret/sync-relay-spec.mjs:2-5].
+- The name `/relay/v1` and every `version` field are labels for the current shape. Before launch a contract
+  change moves the relay, the Hub, the fake and the spec together, with no compatibility kept
+  ([RELAY-02](../decisions/RELAY-02-no-backwards-compatibility-before-launch.md)).
+- Clients ignore unknown response fields and enum values; `kind`, section kinds, adapter kinds, role ids and error
+  codes are open strings. Request bodies are closed [relay-v1/README.md:895-899].
+- Ids are opaque, `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC ending in `Z` [relay-v1/README.md:901-906].
+- The contract names no organisation; examples use `example-org` [relay-v1/README.md:908-911].
+
+### The fake relay and the conformance suite
+
+- `packages/banneret-relay-fake` is a TypeScript test double for the contract. State is in memory; it has no
+  sign-in page; release builds leave it out [FAKE.md:1-5].
+- By default it approves every pairing as a fixed example login, a person holding the role template named Founder; `--manual-approval` makes pairings wait for the
+  control surface. `--network-identity-header` turns the network check on [FAKE.md:13-24].
+- The conformance suite runs against the fake, or against any relay at `BANNERET_RELAY_URL`. The relay under test
+  runs with the network identity check off and exposes the control surface [FAKE.md:48-67].
+- The control surface `/conformance/v1/…` replaces browser sign-in and approvals in tests. It is not part of the
+  contract and is never enabled in production [FAKE.md:86-113; enrolment/server.go:134-135, 235-237]. The Go
+  relay's test entry point is `internal/hub/enrolment/cmd/conformance-relay`.
+- Shared lease fold cases live in `relay-v1/fixtures/lease-fold/`; both implementations run them
+  [FAKE.md:151-161].
+
+## Interactions
+
+1. **Join:** see [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
+2. **Heartbeat:** the Hub posts `POST /facts` every 30 s. The reply carries `capabilitiesVersion` and
+   `snapshotEtag`; the Hub refetches capabilities or the snapshot head when they change
+   [Enrolment.ts:1175-1210; relay-v1/README.md:359-364].
+3. **Live updates:** the Hub keeps one `GET /events` stream per relay and resumes with `Last-Event-ID`
+   [apps/server/src/banneret/relay/RelayFeed.ts:1018; relay-v1/README.md:870-873].
+4. **Reads** go through the same signing ([apps/server/src/banneret/relay/RelayFeed.ts:1018]; snapshot in
+   relay-v1/README.md:330-387).
+5. **Status:** the relay serves `status.json` over the socket to the `--watchdog-uid` user
+   [status/status.go:1-3; cmd/hub/main.go:108]. No shipped command reads it (see Known gaps).
+
+## Mechanism and shipped defaults
+
+| Setting or rule                  | Kind      | Shipped value                                                            | Where it is set              | Source                                  |
+| -------------------------------- | --------- | ------------------------------------------------------------------------ | ---------------------------- | --------------------------------------- |
+| Relay never dials a machine      | mechanism | always                                                                   | design                       | relay-v1/README.md:14                   |
+| Config file strict               | mechanism | unknown keys refused                                                     | config                       | config/config.go:331-351                |
+| Body, rate, stream, clock limits | safety    | table above                                                              | `DefaultLimits`, constants   | enrolment/server.go:96; events.go:17-31 |
+| Event replay window              | mechanism | 1000 events / 24 h                                                       | constant                     | enrolment/events.go:17-20               |
+| Network identity source          | mechanism | `tailscale` unless `none`                                                | `hub.json` `networkIdentity` | config/config.go:183-184                |
+| Test instance                    | mechanism | off                                                                      | `hub.json` `testInstance`    | config/config.go:185-187                |
+| Conformance control surface      | mechanism | off in production                                                        | code flag                    | enrolment/server.go:134-135             |
+| Adapters reported                | mechanism | `work_tracker: github`, `staff_directory: github`, `knowledge: markdown` | compiled in                  | cmd/hub/main.go:543-547                 |
+
+## Known gaps
+
+- The reported adapters are a compiled-in list; the identity source, tracker and repository access are GitHub
+  only. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
+- The contract still promises "a new minor version" for new fields and carries persona and dispatcher items.
+  [PRD-RELAY-contract-current-shape](../prd/PRD-RELAY-contract-current-shape.md)
+- The network identity check is on unless switched off, and the browser pages need it.
+  [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
+- The `internal/hub/watchdog` package exists, and no shipped command builds or runs it: the relay snapshot has
+  only `cmd/hub`. The package would read `status.json` and file tracker issues [watchdog/watchdog.go:206-207];
+  it refuses any `watchdogRepo` other than one hard-coded repository name that belongs to a single company, and always labels issues `hub-down`
+  [watchdog/watchdog.go:37-39; watchdog/github.go:27-31]. → no PRD.
+- The public guide says adapters are chosen in config and the relay is "one SQLite file". → no PRD.
+
+## Decisions
+
+- [RELAY-01 Each company runs its own relay; the relay never dials a machine](../decisions/RELAY-01-self-hosted-outbound-only-relay.md)
+- [RELAY-02 No backwards compatibility before launch](../decisions/RELAY-02-no-backwards-compatibility-before-launch.md)
+- [RELAY-04 What the relay keeps, and backups](../decisions/RELAY-04-relay-data-and-backups.md)
+- [RELAY-05 Opt-in features ship off; default templates and safety limits ship on](../decisions/RELAY-05-opt-in-features-safety-on.md)

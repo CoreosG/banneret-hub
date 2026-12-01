@@ -2,6 +2,8 @@
 
 Banneret Hub is upstream T3 Code plus a thin layer of our own commits. Keep that layer thin: every line we change in an upstream file is a line that can conflict on the next sync.
 
+For how the Hub works and why, start at the [system map, decisions and requirements](../hub/INDEX.md).
+
 ## Rules for our changes
 
 - **New behaviour goes in new files.** Upstream files get only the hook-in lines (a route registration, an import, one JSX element).

@@ -1,0 +1,278 @@
+# Workspaces and joining a relay
+
+**Status:** Approved · 2026-12-01
+
+> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+
+## What it is
+
+A **workspace** is a named scope over the projects a person already has. The sidebar, threads, drafts and the
+command palette follow the active workspace [docs/banneret/enterprise.md:10-13].
+
+There are two kinds [packages/contracts/src/banneretWorkspaces.ts:16]:
+
+- **Solo**: plain T3 Code. It never contacts a relay. **Personal** is the default Solo workspace. It is implicit:
+  it holds every project that no other workspace claims [apps/web/src/banneret/workspaces.logic.ts:1-2, 14].
+- **Enterprise**: the workspace of one company **relay** this machine has joined. It adds the team screens the
+  relay advertises [docs/banneret/enterprise.md:15-16, 95-99].
+
+**Joining** (protocol name: enrolment) binds one **machine** (one Banneret Hub server, identified by T3's
+`environmentId`) to one relay and one person. The result is a machine key, a **device token** and one Enterprise
+workspace per relay [relay-v1/README.md:82-83; apps/server/src/banneret/relay/Enrolment.ts:3-7, 255-256]. A
+machine can join several relays; each keeps its own key, token and state [docs/banneret/enterprise.md:72-76].
+
+## Parts
+
+| Part                            | Where                                                                                                                         | What it does                                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Workspace record and merge rule | contracts `packages/contracts/src/banneretWorkspaces.ts`                                                                      | The `BanneretWorkspace` shape, `banneretWorkspaces.list` / `.put` calls, the newest-wins merge |
+| Workspace file                  | app server `apps/server/src/banneret/Workspaces.ts`                                                                           | Each machine's copy, `<stateDir>/banneret/workspaces.json`                                     |
+| Workspace state and switcher    | web `workspacesStore.ts`, `workspaces.logic.ts`, `WorkspaceSwitcher.tsx`, `WorkspaceDialog.tsx`, `WorkspaceProjectPicker.tsx` | Merges every machine's copy, filters the sidebar, stores the active workspace                  |
+| Join client                     | app server `apps/server/src/banneret/relay/Enrolment.ts`, `RelaySigning.ts`, `RelayClient.ts`                                 | One state machine per relay; holds the key and token; makes every relay call                   |
+| Join screens                    | web `EnterpriseWizard.tsx`, `enrolmentStore.ts`, `enterprise.logic.ts`, `OutsideWorkspace.tsx`                                | The wizard, status lines, Machines list, Leave                                                 |
+| Join server                     | relay `internal/hub/enrolment/enrol.go`, `browser.go`, `machines.go`; `internal/hub/store/relay.go`                           | `/enroll/start`, `/enroll/poll`, the confirm page, approval, machines, revocation              |
+| Sign-in and admission           | relay `internal/hub/auth/*`                                                                                                   | Browser sign-in, the admitted-people list (the `staff` table), admission checks                |
+| Operator commands               | relay `internal/hub/staffcmd/run.go`, `pairings.go`                                                                           | `hub staff add\|list`, `hub pairings list\|approve\|refuse`                                    |
+
+The relay as a server is in [relay.md](relay.md). Its stored tables and `hub.json` are in
+[relay-data-and-config.md](relay-data-and-config.md). Roles and permissions are in
+[roles-and-permissions.md](roles-and-permissions.md). Shared machines and seats are in
+[pool-and-shared-machines.md](pool-and-shared-machines.md). The workspace tabs and switcher layout are in
+[ui-layout.md](ui-layout.md).
+
+## Behaviour
+
+### Workspace record
+
+| Field         | Meaning                                                                          | Source                                                     |
+| ------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `id`          | Opaque. Enterprise: `ent-` + first 16 hex of SHA-256 of the relay origin         | contracts `banneretWorkspaces.ts:20`; Enrolment.ts:255-256 |
+| `name`        | Display name. Enterprise starts with the relay's display name and keeps a rename | Enrolment.ts:640-646                                       |
+| `kind`        | `solo` or `enterprise`                                                           | contracts `banneretWorkspaces.ts:16`                       |
+| `projectKeys` | `repo:<repository key>` or `path:<environment>:<folder>`                         | contracts `:23-24`; workspaces.logic.ts:23-27              |
+| `updatedAt`   | ISO time of the last change; the newest copy wins                                | contracts `:25-26`                                         |
+| `relay`       | `{origin, displayName}`, Enterprise only                                         | contracts `:27-28`                                         |
+| `deleted`     | Tombstone; keeps an older copy from bringing the workspace back                  | contracts `:29-30`                                         |
+
+Rules:
+
+- Every machine keeps its own copy in `workspaces.json` under its state directory. Writes are serialised and
+  atomic (write a staging file, then rename) [Workspaces.ts:20-25, 27-28, 47-58].
+- A missing or unreadable file reads as empty [Workspaces.ts:36-45].
+- `put` merges by `id`: the newest `updatedAt` wins; equal times break by comparing the JSON text, so every
+  client converges [contracts `banneretWorkspaces.ts:52-72`].
+- The web client merges its own writes with every connected machine's copy. When a machine loads, the client
+  sends it the records it lacks or holds older [workspacesStore.ts:147-162, 164-176; workspaces.logic.ts:181-190].
+- A machine that does not answer within 10 seconds counts as empty and never blocks the switcher
+  [workspacesStore.ts:33-47].
+- A project belongs to at most one workspace. Assigning projects removes them from every other workspace
+  [workspaces.logic.ts:135-157]. When two copies disagree, the newest workspace keeps the project
+  [workspaces.logic.ts:38-57].
+- Deleting a workspace leaves a tombstone; its projects go back to Personal [workspaces.logic.ts:159-162].
+- Scratch threads have no project; every workspace shows them [workspaces.logic.ts:79-90].
+- The active workspace is this device's choice, kept in browser storage under `banneret:active-workspace`. An
+  id that no longer names a live workspace falls back to Personal [workspacesStore.ts:61-69, 106-114;
+  workspaces.logic.ts:71-77].
+- Opening a thread of another workspace's project switches the active workspace to it
+  [workspaces.logic.ts:164-178].
+- Any project can be put in an Enterprise workspace. The join wizard pre-ticks the projects whose git remote
+  matches the relay's repository list; the person may change the selection [EnterpriseWizard.tsx:414-442;
+  WorkspaceDialog.tsx:171-186]. The relay is never told which projects a workspace holds. It hears only the
+  hashed `projectKey` of a thread's repository in activity facts [relay-v1/README.md:185-188, 273-276].
+
+### Joining: the relay's pairing record
+
+A pairing is stored in the relay database (`relay_pairings`). Its state is persistent.
+
+| State               | Entered when                                                                                       | Deadline                                  | Leaves to                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------- |
+| `pending`           | `POST /enroll/start` succeeds                                                                      | code life, 10 min [store/relay.go:29]     | `awaiting_approval`, `approved`, `refused`, `expired` |
+| `awaiting_approval` | a person not yet admitted types the right code [store/relay.go:356-357]                            | approval wait, 7 days [store/relay.go:30] | `approved`, `refused`, `expired`                      |
+| `approved`          | an admitted person types the right code, or an approver approves [store/relay.go:351-355, 367-418] | none                                      | (final)                                               |
+| `refused`           | see reasons below                                                                                  | none                                      | (final)                                               |
+| `expired`           | a deadline passes, or the 5th wrong code [store/relay.go:165-180, 330-333]                         | none                                      | (final)                                               |
+
+- Deadlines are applied on every read of the pairing; nothing runs on a timer [store/relay.go:163-180, 212-218].
+- Refused reasons: `declined`, `not_staff`, `network_identity_mismatch`, `environment_enrolled`. Expired reasons:
+  `code_expired`, `too_many_attempts`, `approval_expired` [relay-v1/openapi.yaml:6148-6159].
+- Ended pairings are deleted 8 days after their last deadline, by the daily sweep [store/relay.go:33, 725-729;
+  cmd/hub/main.go:240-242].
+
+### Joining: steps
+
+1. The Hub makes an Ed25519 key from 32 random bytes. It calls `POST /enroll/start` with the public key and the
+   machine facts: `environmentId`, label, kind, hostname, OS, Hub version, `policyFingerprint: null`, sandbox
+   off [Enrolment.ts:1348-1361, 295-309]. The call is signed with that key and counter `0`, and carries no token
+   [relay-v1/README.md:102-103; enrolment/enrol.go:86-98].
+2. The relay replies with a pairing id, an 8-character confirm code (`[A-Z2-7]{8}`), a browser URL on its own
+   origin and the deadline [enrolment/enrol.go:131-150; relay-v1/openapi.yaml:6085-6100].
+3. The Hub refuses the answer if the browser URL is on another origin, or carries the code
+   [Enrolment.ts:1363-1368]. Only then does it write the key and the `requested` state [Enrolment.ts:1372-1392].
+4. The person opens the browser URL, signs in through the relay's identity source and types the code. The page
+   shows the machine's label, hostname, OS and environment, the warning "Only confirm a code that your own
+   Banneret Hub is showing you right now", and a required "I recognise this machine" tick
+   [enrolment/browser.go:32-65, 147-150].
+5. The relay checks the code [store/relay.go:311-363]:
+   - a wrong code counts toward 5 attempts. With the network identity check on, only the machine's own network
+     identity uses up attempts;
+   - a shared-machine pairing confirmed by anyone without the role named Founder (a role-name check) is refused `not_staff` (see Known gaps);
+   - with the network identity check on, the start's network identity must equal the person's, or
+     `network_identity_mismatch`;
+   - an environment held by a live machine of another person is refused `environment_enrolled`;
+   - an admitted person is approved at once; anyone else goes to `awaiting_approval`.
+6. **Approval of a new person.** An approver decides on the relay's people page (`/admin/hub/staff`, "Waiting for
+   approval") or with `hub pairings approve|refuse` on the host [web/templates/staff.html:31-38;
+   staffcmd/pairings.go:18]. The page needs a sign-in younger than 5 minutes and the `relay.admin` permission
+   [auth/member.go:16-29; auth/boundary.go:69-70; store/durable.go:311]. Approving re-checks admission, adds
+   the person (a `staff` row) with the default role, and creates the machine in one transaction
+   [enrolment/browser.go:232-240; store/relay.go:391-416]. Declining ends the pairing `declined`
+   [enrolment/browser.go:224-230].
+7. The Hub polls `POST /enroll/poll` no sooner than `retryAfterMs` (relay value 2 s; Hub floor 1 s)
+   [cmd/hub/main.go:548; Enrolment.ts:322-328]. On `approved` every poll returns `machineId` and a fresh token
+   until a signed call with a token succeeds; each fresh token replaces the last [store/relay.go:462-488;
+   enrolment/enrol.go:193-205]. The relay stores only the SHA-256 digest of a token [enrolment/enrol.go:54-61;
+   signed.go:75-78].
+8. The Hub stores the token, then makes its first signed calls: `GET /relay/v1/capabilities` for `me`. It then
+   writes the Enterprise workspace and moves to `configured` [Enrolment.ts:1070-1112, 630-649].
+9. While `configured`, the Hub sends `POST /facts` every 30 s and refetches capabilities when
+   `capabilitiesVersion` changes [Enrolment.ts:1175-1210, 322-325].
+
+### Joining: the Hub's state per relay
+
+One state file per relay, `<stateDir>/banneret/relays/<hash>.json`, plus secrets `banneret-relay-key-<hash>`,
+`banneret-relay-token-<hash>` and, during a join again, `banneret-relay-key-next-<hash>` [Enrolment.ts:3-11,
+101-110]. `<hash>` is the first 16 hex of SHA-256 of the relay origin. The state is persistent; health is in
+memory only [Enrolment.ts:8-9].
+
+| State               | Means                                                             | Driver action        |
+| ------------------- | ----------------------------------------------------------------- | -------------------- |
+| `none`              | never joined, or ended; may carry the last `reason` and `message` | idle                 |
+| `requested`         | start answered; waiting for the code                              | poll                 |
+| `awaiting_approval` | code confirmed; waiting for an approver                           | poll                 |
+| `approved`          | token received; setup not finished                                | finish setup         |
+| `configured`        | joined; holds `me`, label, sharing, last OK time                  | heartbeat every 30 s |
+| `revoked`           | the relay answered `token_revoked`                                | idle                 |
+
+[Enrolment.ts:130-173, 1212-1230]
+
+Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
+
+| From                                                                      | Event                                             | To                                                     |
+| ------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------ |
+| `requested`, `awaiting_approval`                                          | poll `approved` with a token                      | `approved` (secret written, then state)                |
+| `requested`, `awaiting_approval`                                          | poll `approved` without a token                   | `none`, reason `token_lost`                            |
+| `requested`, `awaiting_approval`                                          | poll `refused` / `expired`                        | `none`, the relay's reason                             |
+| `requested`, `awaiting_approval`                                          | key secret missing                                | `none`, `key_lost`                                     |
+| `requested`, `awaiting_approval`                                          | person cancels                                    | `none`, `cancelled`                                    |
+| `approved`                                                                | capabilities call succeeds                        | `configured`                                           |
+| `approved`                                                                | 401 `unauthenticated`, then poll returns a token  | `approved`, new token                                  |
+| `approved`                                                                | person forgets the machine                        | `none`, `forgotten` (still listed on the relay)        |
+| `approved`, `configured`                                                  | 401 `token_revoked`                               | `revoked`                                              |
+| `configured`                                                              | Leave, relay confirms                             | `none`, `left`; workspace tombstoned                   |
+| `configured`                                                              | Leave, relay replies 404 or 401 `unauthenticated` | `none`, `unknown_machine`                              |
+| `configured` (relay unreachable)                                          | Forget                                            | `none`, `forgotten`; the relay still lists the machine |
+| `none`, `revoked`, `configured` with health `refused` / `unknown_machine` | Join again                                        | `requested` with a new key                             |
+
+- Writes go secrets first, then the state file; removals go state file first. Start-up deletes secrets no state
+  matches, and sets aside an unreadable state file [Enrolment.ts:9-11, 599-611].
+- Health values (memory only): `healthy`, `unreachable`, `outside_check_pending`, `clock_wrong`, `refused`,
+  `unknown_machine`, `forbidden`, `invalid_reply` [packages/contracts/src/banneretRelay.ts:90-100].
+- Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
+- Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
+- The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s
+  otherwise. Reading state never calls a relay [enrolmentStore.ts:1-3, 350-351].
+- Wizard screens: `address`, `code`, `awaiting`, `finishing`, `connected`, `revoked`
+  [enterprise.logic.ts:26-27].
+
+### One token per environment
+
+- A device token belongs to one `environmentId` and one person, not to a workspace [relay-v1/README.md:82-83].
+- At most one live machine per environment: a unique index on live `environment_id` [store/durable.go:223].
+- Re-joining by the same person replaces the old machine: the old one is revoked with `revoked_by = 'replaced'`
+  and its counters are deleted [store/relay.go:254-289]. Re-joining by another person is refused
+  `environment_enrolled` until the old machine is removed [store/relay.go:349-350].
+- Shared-machine pairings use a separate key space (`pool/<id>`, pairing ids `pr_host_…`), so a Hub cannot replace a
+  host credential [store/relay.go:243-252].
+
+### Machines list and revocation
+
+- `GET /machines` shows the caller's own machines. Holders of `hub.machinesAll` also see colleagues' live
+  machines that share their name (`agents_and_name`), or every live machine if they also hold `relay.admin`.
+  Revoked machines of others show only to `relay.admin`. Machines of people the caller may not see are left out.
+  Shared machines show only to their owner and `relay.admin` [enrolment/machines.go:73-88].
+- `DELETE /machines/{id}`: the machine's owner or a `relay.admin` holder. Unknown or hidden machines get 404; a visible
+  one the caller may not revoke gets 403 [enrolment/machines.go:148-179].
+- Revoking closes the machine's event streams, rebuilds snapshot heads and drops its activity facts
+  [enrolment/events.go:357-371].
+- "Connected" means heard within 90 s [enrolment/machines.go:92; relay-v1/README.md:357].
+
+### Removing a person
+
+- A `relay.admin` holder removes a person on the people page (fresh sign-in, 5 min) [auth/staff.go:25-34, 84-87].
+  The relay refuses to remove or demote the last holder of `relay.admin` (`last_founder`)
+  [store/durable.go:365-377; auth/staff.go:94-95].
+- Removal, in one transaction: their machines are revoked (`revoked_by = 'removed'`), their waiting pairings are
+  refused `not_staff`, Team presence is deleted, and the staff row goes [store/durable.go:385-400;
+  store/relay.go:586-600].
+- The relay's 30-second watch pass then emits `staff.removed`, closes the person's streams and drops their
+  snapshot heads [enrolment/watch.go:25-27, 130-167; events.go:341-347].
+- Leaving the identity source (not an org member any more) is caught by the admission watch, which re-reads
+  membership every 10 minutes. It ends the person's sessions, revokes their machines with the watch's reason,
+  refuses their waiting pairings and deletes Team presence. The `staff` row stays [auth/watch.go:146-166, 297-306;
+  store/relay.go:586-624].
+- Every later signed call from a removed person's machine gets 401 `token_revoked` [enrolment/signed.go:125-130,
+  158-159].
+
+## Interactions
+
+- **Contract calls:** `POST /relay/v1/enroll/start`, `POST /relay/v1/enroll/poll`, `GET /relay/v1/machines`,
+  `DELETE /relay/v1/machines/{machineId}`, `GET /relay/v1/capabilities` [relay-v1/openapi.yaml:2066, 2096,
+  2132, 2371, 2400]. Shapes: `EnrolStartRequest`, `EnrolStartResponse`, `EnrolPollRequest`, `EnrolPollResponse`,
+  `MachineFacts`, `Machine`, `MachinesPage` [relay-v1/openapi.yaml:6044-6200].
+- **Relay browser pages:** `GET /admin/hub/enroll?pairing=…`, `POST /admin/hub/enroll/confirm`,
+  `POST /admin/hub/enroll/approve`, `POST /admin/hub/enroll/decline` [enrolment/server.go:25-29, 229-234].
+- **Hub server calls (RPC):** `banneretWorkspaces.list`, `banneretWorkspaces.put`; `banneretRelay.probe`,
+  `.status`, `.start`, `.cancel`, `.leave`, `.machines`, `.revokeMachine`, `.matchProjects`
+  [contracts `banneretWorkspaces.ts:10-13`; `banneretRelay.ts:51-69`].
+- **Events:** `staff.removed`, `capabilities.changed` (see [relay.md](relay.md)).
+- **What leaves the machine** after joining: machine facts, activity facts for Enterprise projects only, usage
+  percentages, sharing choice [docs/banneret/enterprise.md:310-320; Facts.ts:3]. Solo projects send nothing.
+
+## Mechanism and shipped defaults
+
+| Setting or rule                      | Kind            | Shipped value                                             | Where it is set              | Source                                            |
+| ------------------------------------ | --------------- | --------------------------------------------------------- | ---------------------------- | ------------------------------------------------- |
+| Confirm code life                    | safety          | 10 min                                                    | constant                     | store/relay.go:29                                 |
+| Wrong codes before expiry            | safety          | 5                                                         | constant                     | store/relay.go:31                                 |
+| New person needs approval            | safety          | on                                                        | constant (no setting)        | store/relay.go:356-357                            |
+| Approval wait                        | shipped default | 7 days                                                    | constant (see Known gaps)    | store/relay.go:30                                 |
+| Who approves                         | mechanism       | `relay.admin`, fresh sign-in 5 min                        | constant                     | auth/member.go:16-29                              |
+| Default role for an approved person  | shipped default | `staff`                                                   | `hub.json` `roles.default`   | config/config.go:67-83                            |
+| Recognition tick on the confirm page | safety          | required                                                  | constant                     | enrolment/browser.go:56-59, 147-150               |
+| Network identity check               | mechanism       | on (`tailscale`) unless `none`                            | `hub.json` `networkIdentity` | config/config.go:183-184; cmd/hub/main.go:569-571 |
+| Starts per source                    | safety          | 10 a minute                                               | `DefaultLimits`              | enrolment/server.go:96                            |
+| Polls per pairing                    | safety          | 120 a minute                                              | `DefaultLimits`              | enrolment/server.go:96                            |
+| Pending pairings                     | safety          | 3 per source, 1000 in all                                 | `DefaultLimits`              | enrolment/server.go:96                            |
+| Join sign-ins                        | safety          | 5 per person and per network login every 10 min; 256 open | constant                     | auth/enrol.go:50-51, 67                           |
+| Ended pairings kept                  | mechanism       | 8 days                                                    | constant                     | store/relay.go:33                                 |
+| Hub heartbeat                        | mechanism       | 30 s                                                      | `DEFAULT_OPTIONS`            | Enrolment.ts:322-325                              |
+| Hub request timeout, reply cap       | safety          | 10 s, 1 MiB                                               | constant                     | RelayClient.ts:7-8                                |
+| Workspace RPC timeout                | mechanism       | 10 s                                                      | constant                     | workspacesStore.ts:34                             |
+
+## Known gaps
+
+- The approval wait is fixed at 7 days in code, and nothing lets a company change who approves or switch approval
+  off.
+  [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
+- The network identity check is on unless set to `none`, and the browser pages and approval need a Tailscale
+  login even then. [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
+- Shared-machine pairing [enrolment/browser.go:160; store/relay.go:345] and screen text use the role name
+  "founder"; approval itself checks `relay.admin` [enrolment/server.go:232-233].
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md).
+- Staff are keyed by GitHub id and sign in with GitHub OAuth; the identity source is not a seam yet.
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
+
+## Decisions
+
+- [RELAY-01 Each company runs its own relay; the relay never dials a machine](../decisions/RELAY-01-self-hosted-outbound-only-relay.md)
+- [RELAY-03 Approving new people is a safety limit](../decisions/RELAY-03-new-person-approval-is-safety.md)

@@ -1,0 +1,60 @@
+# PRD-SAFE: Signed machine policy with sandbox image pins
+
+## Status
+
+Approved PRD · 2026-12-01. Not built.
+
+## Current behaviour
+
+- Each machine has T3's local **managed policy** (a file or OS policy) and reports its fingerprint to the relay as
+  `policyFingerprint` [apps/server/src/banneret/relay/Facts.ts:74, 420-430; docs/user/managed-policy.md].
+- The relay publishes no policy and no sandbox image pins. The fork docs describe it as not built
+  [docs/banneret/enterprise.md:422-424].
+- Nothing tells a person or an admin that a machine runs a different policy than the company wants.
+
+## Requirements
+
+1. **R1. A company policy document.** The relay can serve one machine policy: managed-policy keys (for example
+   `limits.maxRuntimeMode`) and sandbox image pins (image references by digest). It is empty by default.
+2. **R2. Signed by a company admin key.** The policy is signed with a key held by a company admin, never with the
+   relay's own key. The public half is stored in each machine's join record at join time. A compromised relay
+   therefore cannot forge a policy.
+3. **R3. Machines pull.** A joined machine fetches the policy, verifies the signature with the stored public
+   key, and applies it as its managed policy for that workspace's work. A bad signature is refused and reported.
+4. **R4. Status.** Each machine reports the fingerprint it applied. The Machines list shows `policy outdated`
+   when it differs from the relay's current policy.
+5. **R5. Sandbox pins.** A sandbox on a shared machine starts only from a pinned image when pins are set. The pool
+   page owns how sandboxes start.
+6. **R6. Local policy stays stronger.** A machine's own OS-level managed policy still applies. Where both set a
+   limit, the stricter value wins.
+
+## Acceptance criteria
+
+1. A relay with no policy changes nothing on any machine.
+2. A signed policy setting `maxRuntimeMode: auto-accept-edits` stops a Full access thread from running in that
+   company's workspace until it is lowered.
+3. A policy signed with the relay's own key, or altered after signing, is refused by every machine.
+4. After the admin publishes a new policy, a machine that has not fetched it shows `policy outdated`.
+5. A sandbox request for an image that is not pinned is refused when pins are set.
+
+## Mechanism vs default
+
+- Mechanism: the signed document, verification, status, pins.
+- Default: no policy, no pins.
+
+## Out of scope
+
+- Sandbox isolation and the queue: [pool-and-shared-machines.md](../map/pool-and-shared-machines.md).
+- What a company puts in its policy.
+
+## Open points
+
+- How an admin's key is rotated, and how machines learn the new public half (needs a design).
+
+## Folds into
+
+[map/safety.md](../map/safety.md), Permission modes and managed policy; and the pool page for pins.
+
+## Sources
+
+Fork `relay/Facts.ts`, `docs/banneret/enterprise.md:422-424`, `docs/user/managed-policy.md`.
