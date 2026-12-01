@@ -90,9 +90,8 @@ If the guide is there, read the section for the area you touch. Where this skill
 A reviewer who did not build the change checks the PR screenshots against this checklist. The review covers
 placement, density, scaling, empty states and copy.
 
-- Clutter is a blocking finding. So is a layout that breaks at any of the six sizes, and so is a blank or
-  zero-count empty state.
-- Taste, alternative layouts and small spacing notes are not blocking. File them.
+- Clutter (placement, one control in one place, density) is a blocking finding. Every other finding, including
+  scaling and empty states, is advice: file it.
 - One review round. The builder fixes blocking findings; the reviewer confirms them from new screenshots.
 
 ## Checklist

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Approval check for a pull request.
 
-A pull request that adds or changes a record marked as approved needs an approving review, on its current head,
-from someone the CODEOWNERS file lists. A record is marked approved by a status line that starts "Approved:
+A pull request that adds, changes or deletes a record marked as approved needs an approving review, on its current
+head, from someone the CODEOWNERS file lists. A record is marked approved by a status line that starts "Approved:
 approving review" (see docs/hub/INDEX.md), by "Status: approved", or by "Kind: approved decision". Records
-pending approval and every other change pass without one.
+pending approval and every other change pass without one. A deleted record counts when its version on --base was
+marked approved.
 
     git diff --name-only "$BASE"...HEAD > changed.txt
     gh api "repos/$REPO/pulls/$PR/reviews" --paginate > reviews.json
     python3 scripts/banneret/approval_check.py --changed changed.txt --reviews reviews.json --head "$HEAD_SHA" \
-        --codeowners .github/CODEOWNERS --paths docs/hub/decisions docs/hub/prd
+        --base "$BASE_SHA" --codeowners .github/CODEOWNERS --paths docs/hub/decisions docs/hub/prd
 
 Team entries in CODEOWNERS (@org/team) must be expanded to logins by the workflow before this runs
 (--approvers a,b,c), because a team's members cannot be read from the file.
@@ -20,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,11 +33,24 @@ VERDICTS = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 
 
+def is_approved(text: str) -> bool:
+    return bool(APPROVED_RE.search(COMMENT_RE.sub("", text)))
+
+
+def base_text(base: str, name: str) -> str:
+    """The file's content on the base commit, or "" if it is not there. A git failure stops the check."""
+    def git(*command: str) -> str:
+        return subprocess.run(["git", *command], check=True, capture_output=True, encoding="utf-8").stdout
+
+    return git("show", f"{base}:{name}") if git("ls-tree", base, "--", name) else ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--changed", required=True)
     parser.add_argument("--reviews", required=True)
     parser.add_argument("--head", required=True)
+    parser.add_argument("--base", required=True, help="base commit, read for deleted records")
     parser.add_argument("--codeowners", default=".github/CODEOWNERS")
     parser.add_argument("--approvers", default="", help="extra logins, comma-separated (expanded teams)")
     parser.add_argument("--paths", nargs="+", required=True)
@@ -47,10 +62,10 @@ def main() -> int:
         path = Path(name)
         if path.suffix != ".md" or not any(name.startswith(prefix.rstrip("/") + "/") for prefix in args.paths):
             continue
-        if path.exists() and APPROVED_RE.search(COMMENT_RE.sub("", path.read_text(encoding="utf-8"))):
+        if is_approved(path.read_text(encoding="utf-8") if path.exists() else base_text(args.base, name)):
             needs.append(name)
     if not needs:
-        print("approval-check: no approved record is added or changed; no approval needed")
+        print("approval-check: no approved record is added, changed or deleted; no approval needed")
         return 0
 
     approvers = {a.strip().lower() for a in args.approvers.split(",") if a.strip()}
@@ -70,8 +85,8 @@ def main() -> int:
     if approved_by:
         print(f"approval-check: approved on this head by {', '.join(sorted(approved_by))}")
         return 0
-    print("approval-check: these records are marked approved, so this pull request needs an approving review "
-          "on its current head from someone with approval rights:")
+    print("approval-check: these records are or were marked approved, so this pull request needs an "
+          "approving review on its current head from someone with approval rights:")
     for name in needs:
         print(f"  {name}")
     return 1

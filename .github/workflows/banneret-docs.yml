@@ -1,6 +1,7 @@
 # Banneret Hub: checks for the fork's documents and shared skills (rules: docs/banneret/agent-rules.md).
 # Two checks can fail the job: shared skill copies, and approved records without an approving review.
-# The other three only warn: they print what they find as annotations and let the job pass.
+# The other three only warn: they print what they find as annotations and let the job pass. The public-safe
+# search still fails the job if it cannot run, for example on an invalid pattern.
 name: Banneret documents
 
 on:
@@ -57,9 +58,15 @@ jobs:
           if git cat-file -e "$BASE:.github/CODEOWNERS" 2>/dev/null; then
             git show "$BASE:.github/CODEOWNERS" > "$RUNNER_TEMP/CODEOWNERS"
           fi
-          python3 scripts/banneret/approval_check.py --changed "$RUNNER_TEMP/changed.txt" \
-            --reviews "$RUNNER_TEMP/reviews.json" --head "$HEAD" --codeowners "$RUNNER_TEMP/CODEOWNERS" \
-            --paths docs/hub/decisions docs/hub/prd
+          # So does the check itself. The head copy runs only while the base has none.
+          script=scripts/banneret/approval_check.py
+          if git cat-file -e "$BASE:$script" 2>/dev/null; then
+            git show "$BASE:$script" > "$RUNNER_TEMP/approval_check.py"
+            script="$RUNNER_TEMP/approval_check.py"
+          fi
+          python3 "$script" --changed "$RUNNER_TEMP/changed.txt" \
+            --reviews "$RUNNER_TEMP/reviews.json" --head "$HEAD" --base "$BASE" \
+            --codeowners "$RUNNER_TEMP/CODEOWNERS" --paths docs/hub/decisions docs/hub/prd
 
       - name: Map changes with behaviour (warns only)
         shell: bash
@@ -90,7 +97,18 @@ jobs:
         run: |
           folders=(docs/banneret)
           if [ -d docs/hub ]; then folders+=(docs/hub); fi
-          if grep -rnE "/srv/|\.scratch/|\.ts\.net${PRIVATE_PATTERNS:+|$PRIVATE_PATTERNS}" "${folders[@]}" \
-            --include='*.md' --exclude-dir=relay-v1; then
-            echo "::warning title=Public-safe documents::Check the matched lines for private paths or names. See the step log."
-          fi
+          status=0
+          grep -rnoE "/srv/|\.scratch/|\.ts\.net${PRIVATE_PATTERNS:+|$PRIVATE_PATTERNS}" "${folders[@]}" \
+            --include='*.md' --exclude-dir=relay-v1 > "$RUNNER_TEMP/matches.txt" || status=$?
+          case $status in
+            0)
+              # Logs are public: print where each match is, never the text.
+              cut -d: -f1,2 "$RUNNER_TEMP/matches.txt" | sort -u
+              echo "::warning title=Public-safe documents::Check the listed lines for private paths or names."
+              ;;
+            1) ;;
+            *)
+              echo "::error title=Public-safe documents::The search failed. Check the patterns."
+              exit 1
+              ;;
+          esac

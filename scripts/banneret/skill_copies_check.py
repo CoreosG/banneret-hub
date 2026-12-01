@@ -43,7 +43,7 @@ def main() -> int:
             print(f"skill-copies: {name} is in the lock but missing"); bad += 1
         elif digest(folder) != entry["sha256"]:
             print(f"skill-copies: {name} differs from its canonical copy in {entry['canonical']}; "
-                  f"change it there, then update this copy and its digest"); bad += 1
+                  f"if the change is on purpose, run `--write` and update the lock"); bad += 1
     print(f"skill-copies: {len(lock)} shared skill(s) checked, {bad} problem(s)")
     return 1 if bad else 0
 
