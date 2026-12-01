@@ -442,9 +442,14 @@ export const make = Effect.gen(function* () {
       if (!(yield* stillHolds(git, cwd, saved)))
         return yield* refuse("A file changed while the patch was saved.");
       yield* run(cwd, ["reset", "--hard", "--quiet", "HEAD"]);
-      yield* Effect.promise(() =>
-        Promise.all(untracked.map((file) => NodeFSP.rm(NodePath.join(cwd, file), { force: true }))),
-      );
+      yield* Effect.tryPromise({
+        try: () =>
+          Promise.all(
+            untracked.map((file) => NodeFSP.rm(NodePath.join(cwd, file), { force: true })),
+          ),
+        catch: (cause) =>
+          refuse(cause instanceof Error ? cause.message : "A saved file could not be deleted"),
+      });
       yield* withFiles(
         removeLinkedWorktree({
           operation: "BanneretWorktrees.remove",

@@ -648,6 +648,24 @@ describe("Archive patch and Delete", () => {
       ),
   );
 
+  it.live("says where the patch is when a saved file cannot be deleted", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        const folder = `${world.worktree}/sealed`;
+        yield* world.fs.makeDirectory(folder);
+        yield* world.fs.writeFileString(`${folder}/notes.txt`, "work\n");
+        yield* Effect.addFinalizer(() => world.fs.chmod(folder, 0o700).pipe(Effect.ignore));
+        yield* world.fs.chmod(folder, 0o500);
+        const error = yield* act(world, "archive").pipe(Effect.flip);
+        expect((error as Error).message).toMatch(
+          /The worktree could not be removed: .*EACCES.*The patch is saved at .*\.patch\./,
+        );
+        expect(yield* world.fs.readFileString(`${folder}/notes.txt`)).toBe("work\n");
+      }),
+    ),
+  );
+
   it.live("removes a clean worktree whose commits a remote holds, with no patch to save", () =>
     run(
       Effect.gen(function* () {
