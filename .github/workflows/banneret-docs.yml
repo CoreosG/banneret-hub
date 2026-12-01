@@ -49,7 +49,14 @@ jobs:
         run: python3 scripts/banneret/skill_copies_check.py
 
       - name: Approval check tests
-        run: python3 -m unittest scripts/banneret/test_approval_check.py
+        shell: bash
+        run: |
+          # The workflow comes from the merge ref, the files from the head, which may predate the tests.
+          if [ ! -f scripts/banneret/test_approval_check.py ]; then
+            echo "scripts/banneret/test_approval_check.py is not in this checkout, so there are no tests to run."
+            exit 0
+          fi
+          python3 -m unittest scripts/banneret/test_approval_check.py
 
       - name: Approved records
         shell: bash
