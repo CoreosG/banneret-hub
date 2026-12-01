@@ -781,10 +781,8 @@ export const ThreadChatAction = Schema.Struct({
 export const RoleWrite = Schema.Struct({
   name: Schema.NonEmptyString,
   forOutside: Schema.Boolean,
-  permissions: Schema.Record(
-    Schema.String,
-    Schema.Union([Schema.Literal(true), Schema.String, Schema.Array(Schema.String)]),
-  ),
+  // The relay judges the values. A key added later may hold anything, and a save sends it back as read.
+  permissions: Schema.Record(Schema.String, Schema.Unknown),
 });
 export const RoleDetail = Schema.Struct({
   ...RoleWrite.fields,

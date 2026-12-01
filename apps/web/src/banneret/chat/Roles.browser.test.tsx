@@ -102,7 +102,7 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
   await expect.element(button("Reviewer (0)")).not.toBeInTheDocument();
 });
 
-const role = (permissions: Record<string, true | string | string[]> = {}) => ({
+const role = (permissions: Record<string, unknown> = {}) => ({
   id: "helper",
   name: "Helper",
   forOutside: false,
@@ -267,6 +267,69 @@ it("disables and clears exactly the keys an outside role cannot hold", async () 
   });
   expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "relay.admin"]);
   expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "channels.manageAll"]);
+});
+
+it("keeps a number or an object under a key it does not know, and edits the rest", async () => {
+  const unknown = { "later.limit": 5, "later.rules": { max: 3, boards: ["platform"] } };
+  using relay = mockedRelay(undefined, { ...unknown, "agents.mention": true });
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  await screen.getByLabelText("Mention other agents").click();
+  await screen.getByLabelText("Ask other agents").click();
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toHaveProperty(["role", "permissions"], {
+    ...unknown,
+    "agents.ask": true,
+  });
+});
+
+it.each([true, { max: 3 }, [1], "platform"])(
+  "shows a board value that is no board list as stored, until replaced: %j",
+  async (stored) => {
+    using relay = mockedRelay(undefined, { "scope.boards": stored });
+    vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+    await using screen = await render(<WorkspaceRoles />);
+    await openEditor(screen);
+    const boards = screen.getByRole("textbox", { name: "Board access" });
+    const shown = typeof stored === "string" ? stored : JSON.stringify(stored);
+    await expect.element(boards).toHaveValue(shown + " (not a board list)");
+    await expect.element(boards).toHaveAttribute("readonly");
+    await screen.getByRole("button", { name: "Save role" }).click();
+    await expect.poll(() => relay.saved.length).toBe(1);
+    expect(relay.saved[0]).toHaveProperty(["role", "permissions"], { "scope.boards": stored });
+    await screen.getByRole("button", { name: "Replace Board access" }).click();
+    await expect.element(boards).toHaveValue("");
+    await boards.fill("platform, relay");
+    await screen.getByRole("button", { name: "Save role" }).click();
+    await expect.poll(() => relay.saved.length).toBe(2);
+    expect(relay.saved[1]).toHaveProperty(["role", "permissions"], {
+      "scope.boards": ["platform", "relay"],
+    });
+  },
+);
+
+it("shows a choice the catalog does not list, and saves what it shows", async () => {
+  const stored = { "dm.start": "teammates", "scope.people": { teams: ["core"] } };
+  using relay = mockedRelay(undefined, stored);
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  const choice = (name: RegExp) => screen.getByRole("combobox", { name });
+  const shown = (name: RegExp) =>
+    (choice(name).element() as HTMLSelectElement).selectedOptions[0]?.textContent;
+  expect(shown(/^Start messages with/)).toBe("teammates (not in list)");
+  expect(shown(/^People/)).toBe('{"teams":["core"]} (not in list)');
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toHaveProperty(["role", "permissions"], stored);
+  await choice(/^Start messages with/).selectOptions("Nobody");
+  await choice(/^People/).selectOptions("Off");
+  expect(screen.container.textContent).not.toContain("(not in list)");
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(2);
+  expect(relay.saved[1]).toHaveProperty(["role", "permissions"], { "dm.start": "nobody" });
 });
 
 const company = (id: string, name: string) => ({

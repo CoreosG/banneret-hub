@@ -2,10 +2,21 @@ import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
 import example from "../../../docs/banneret/relay-v1/examples/chat-system-lines.json" with { type: "json" };
-import { ChatMessage, ChatMessages, chatSearchFits, trimChatSearch } from "./banneretChat.ts";
+import {
+  ChatMessage,
+  ChatMessages,
+  chatSearchFits,
+  RoleAction,
+  RolesResponse,
+  trimChatSearch,
+} from "./banneretChat.ts";
 
 const decode = Schema.decodeUnknownSync(ChatMessages);
 const decodeLine = Schema.decodeUnknownSync(ChatMessage);
+const decodeRoles = Schema.decodeSync(RolesResponse);
+const roleWire = Schema.toCodecJson(RoleAction);
+const encodeRoleAction = Schema.encodeSync(roleWire);
+const decodeRoleAction = Schema.decodeUnknownSync(roleWire);
 
 it("keeps every system line's detail, for a person and for an agent", () => {
   expect(decode(example)).toEqual(example);
@@ -38,4 +49,20 @@ it("trims a search to whole terms from the start", () => {
     Array.from({ length: 16 }, (_, i) => "w" + i).join(" "),
   );
   expect(trimChatSearch(filters)).toBe(filters);
+});
+
+it("reads a role value it does not know, and carries it back in a save", () => {
+  const role = {
+    name: "Helper",
+    forOutside: false,
+    permissions: { "later.limit": 5, "later.rules": { max: 3, boards: ["platform"] } },
+  };
+  const listed = decodeRoles({
+    items: [{ ...role, id: "helper", memberCount: 0 }],
+  });
+  expect(listed.items[0]!.permissions).toEqual(role.permissions);
+  // The save crosses the Hub's own WebSocket as JSON before the relay sees it.
+  const save = { op: "save" as const, id: "helper", role };
+  const sent = JSON.stringify(encodeRoleAction(save));
+  expect(decodeRoleAction(JSON.parse(sent))).toEqual(save);
 });

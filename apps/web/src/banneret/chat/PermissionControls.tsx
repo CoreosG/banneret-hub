@@ -1,9 +1,16 @@
 // Banneret Hub: the roles editor's permission controls, built from the permission catalog.
 import type { PermissionKey, RoleDetail } from "@t3tools/contracts";
+import { Fragment } from "react";
+import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 
 type Permissions = RoleDetail["permissions"];
 const types = new Set(["flag", "choice", "boards"]);
+/** The select value for a stored choice the catalog does not list. */
+const UNLISTED = " not-in-list";
+const raw = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+const isBoardList = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((id) => typeof id === "string");
 
 /** What a save sends: the stored permissions, with each typed board list read as ids. */
 export function permissionValues(
@@ -48,6 +55,17 @@ export function PermissionControls({
     if (group) group.push(entry);
     else groups.set(entry.group, [entry]);
   }
+  // A board value this Hub cannot read stays as stored until the person replaces it.
+  const unreadable = ({ id, type }: PermissionKey) => {
+    const value = permissions[id];
+    return (
+      type === "boards" &&
+      boardText[id] === undefined &&
+      value !== undefined &&
+      value !== "all" &&
+      !isBoardList(value)
+    );
+  };
   function control(entry: PermissionKey) {
     const disabled = outside && !entry.outsideAllowed;
     const value = permissions[entry.id];
@@ -63,14 +81,16 @@ export function PermissionControls({
           {entry.label}
         </>
       );
-    if (entry.type === "choice")
+    if (entry.type === "choice") {
+      const listed = entry.values?.find((choice) => choice.value === value)?.value;
+      const unlisted = value !== undefined && listed === undefined;
       return (
         <>
           {entry.label}{" "}
           <select
             className="max-w-full"
             disabled={disabled}
-            value={String(value ?? "")}
+            value={unlisted ? UNLISTED : (listed ?? "")}
             onChange={(e) => set(entry.id, e.target.value || undefined)}
           >
             <option value="">Off</option>
@@ -79,17 +99,21 @@ export function PermissionControls({
                 {choice.label}
               </option>
             ))}
+            {unlisted && <option value={UNLISTED}>{raw(value)} (not in list)</option>}
           </select>
         </>
       );
-    const stored = typeof value === "object" ? value.join(", ") : String(value ?? "");
+    }
+    const stored = isBoardList(value) ? value.join(", ") : value === "all" ? value : "";
+    const asStored = unreadable(entry);
     return (
       <>
         {entry.label}
         <Input
           disabled={disabled}
+          readOnly={asStored}
           placeholder="all or comma-separated board IDs"
-          value={boardText[entry.id] ?? stored}
+          value={asStored ? raw(value) + " (not a board list)" : (boardText[entry.id] ?? stored)}
           onChange={(e) => setBoards(entry.id, e.target.value)}
         />
       </>
@@ -102,9 +126,21 @@ export function PermissionControls({
         <fieldset key={group}>
           <legend className="font-semibold">{group}</legend>
           {entries.map((entry) => (
-            <label className="block has-disabled:opacity-64" key={entry.id}>
-              {control(entry)}
-            </label>
+            <Fragment key={entry.id}>
+              <label className="block has-disabled:opacity-64">{control(entry)}</label>
+              {unreadable(entry) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={outside && !entry.outsideAllowed}
+                  aria-label={"Replace " + entry.label}
+                  onClick={() => setBoards(entry.id, "")}
+                >
+                  Replace
+                </Button>
+              )}
+            </Fragment>
           ))}
         </fieldset>
       ))}
