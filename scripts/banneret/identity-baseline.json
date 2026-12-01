@@ -5,7 +5,7 @@
   "apps/desktop/src/wsl/DesktopWslEnvironment.ts :: home-dir :: // A null t3Home means the distro's login shell has no absolute BANNERET_HOME, so ~/.t3 applies.": 1,
   "apps/server/src/auth/McpOAuth.ts :: home-dir :: 'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set \"linkedEnvironmentsEnabled\": true in userdata/settings": 1,
   "apps/server/src/cli/browser.ts :: home-dir :: /** Under sudo, an unspecified home uses the invoking user's ~/.t3. */": 1,
-  "apps/server/src/cli/config.ts :: home-dir :: // Bare `t3 pair` prefers a linked worktree's `.t3`, so always name this home.": 1,
+  "apps/server/src/cli/config.ts :: home-dir :: // Bare `banneret pair` prefers a linked worktree's `.t3`, so always name this home.": 1,
   "apps/server/src/cli/pair.ts :: home-dir :: // `.t3` counts. Minting opens the target database with this checkout's": 1,
   "apps/server/src/cli/uninstall.ts :: cli-name :: \"  This banneret runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t3`, or delete the checkout": 1,
   "apps/server/src/cloud/bootService.ts :: app-id :: // (com.t3tools.t3code), so launchd and TCC records never collide.": 1,
