@@ -3609,17 +3609,23 @@ describe("chat contract", () => {
     "banneret_chat_progress",
     "banneret_chat_ask",
   ];
-  // Until a relay offers these by itself, its `mcpTools` configuration has to list them.
-  const DISCOVERY = "(pending relay agent discovery, hub issue #193)";
+
+  it("offers the chat tools with chat on, with no tool configured", async () => {
+    const machine = await enrol();
+    const { flags, tools } = await chatFlags(machine);
+    expect(flags).toContain("search");
+    expect(tools).toEqual(expect.arrayContaining(AGENT_CHAT_TOOLS));
+    expect((await call(machine, "GET", "/relay/v1/capabilities")).body).toMatchObject({
+      mcpTools: expect.arrayContaining([
+        expect.objectContaining({ name: "banneret_chat_handles", requires: "agents.ask" }),
+      ]),
+    });
+  });
 
   it.skipIf(external)(
-    `offers the chat tools with chat on, with no tool configured ${DISCOVERY}`,
+    "marks banneret_chat_ask as needing agents.ask (pending relay requires on banneret_chat_ask, hub PR #253)",
     async () => {
-      const machine = await enrol();
-      const { flags, tools } = await chatFlags(machine);
-      expect(flags).toContain("search");
-      expect(tools).toEqual(expect.arrayContaining(AGENT_CHAT_TOOLS));
-      expect((await call(machine, "GET", "/relay/v1/capabilities")).body).toMatchObject({
+      expect((await call(await enrol(), "GET", "/relay/v1/capabilities")).body).toMatchObject({
         mcpTools: expect.arrayContaining([
           expect.objectContaining({ name: "banneret_chat_ask", requires: "agents.ask" }),
         ]),
@@ -3627,7 +3633,7 @@ describe("chat contract", () => {
     },
   );
 
-  it.skipIf(external)(`leaves out the search tool with search off ${DISCOVERY}`, async () => {
+  it.skipIf(external)("leaves out the search tool with search off", async () => {
     await onOwnFake({ chat: true, search: false }, async () => {
       const { tools } = await chatFlags(await enrol());
       expect(tools).not.toContain("banneret_chat_search");
