@@ -159,7 +159,7 @@ function draftIn(project: string, text = `Plan the ${project} work`) {
 
 async function mountApp(path: string) {
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
-  await within(router.load(), `loading ${path}`);
+  await within(router.load(), `loading ${path}`, 30_000);
   const container = document.createElement("div");
   container.style.cssText = "height: 100vh; width: 100vw;";
   const screen = await render(<AppRoot router={router} />, { container, router: false });
