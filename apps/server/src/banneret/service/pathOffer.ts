@@ -1,10 +1,11 @@
-// Banneret Hub: when the folder `install` linked into is not on PATH, an interactive install
-// asks once whether to add it. Safety: no startup file and no PATH value changes without a yes,
-// existing entries keep their order, and the folder goes last. Without a terminal it only prints
-// the command that would do it.
+// Banneret Hub: asks once to add the `banneret` folder to PATH: at an interactive install, or at
+// the first terminal run of a command updated in place. Safety: no startup file or PATH value
+// changes without a yes, existing entries keep their order, and the folder goes last. Without a
+// terminal an install only prints the command.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetup, pathSetupCommand } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,6 +19,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 /** Agents can run commands in a terminal that nobody answers; no answer counts as no. */
 const PROMPT_TIMEOUT = Duration.seconds(30);
 const ADDED_COMMENT = "# Added by Banneret Hub";
+/** In a home's `runtime` folder once the question was asked there, by this or an installer. */
+export const ASKED_FILE = "path-offer-asked";
 
 /**
  * Reads or appends to the user's own PATH value. It is written back with its registry kind, so
@@ -50,6 +53,50 @@ $result = [System.UIntPtr]::Zero
  */
 export const windowsPathCommand = (directory: string) =>
   `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $d = '${directory.replaceAll("'", "''")}'; $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if (@($p -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\', '/') }) -notcontains $d.TrimEnd('\\', '/')) { $t = if ($k.GetValueNames() -contains 'Path') { $k.GetValueKind('Path') } else { 'ExpandString' }; $k.SetValue('Path', ("$p".TrimEnd(';') + ";$d").TrimStart(';'), $t) }`;
+
+/** A reference so a test can give each case its own; a process shares the default. */
+export const MarkerState = Context.Reference<{ failed: boolean }>(
+  "banneret/pathOffer/MarkerState",
+  {
+    defaultValue: () => ({ failed: false }),
+  },
+);
+
+/**
+ * Writes the marker that the question was asked. A marker that cannot be written would mean the
+ * question comes back before every command, so the first failed write is logged and the process
+ * asks nothing more. False then, and for a write that failed before.
+ */
+export const writeAskedMarker = Effect.fn("banneret.pathOffer.writeMarker")(function* (
+  file: string,
+) {
+  const state = yield* MarkerState;
+  if (state.failed) return false;
+  const fs = yield* FileSystem.FileSystem;
+  const written = yield* fs.writeFileString(file, "").pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!written) {
+    state.failed = true;
+    yield* Effect.logWarning(`Could not write ${file}, so the PATH question is not asked.`);
+  }
+  return written;
+});
+
+export const askedMarkerFailed = Effect.map(MarkerState, (state) => state.failed);
+
+/** Remembers, for an installed runtime, that its home's person has had the question. */
+const recordAsked = Effect.gen(function* () {
+  if (!(yield* HostProcess.IsExecutable)) return true;
+  const path = yield* Path.Path;
+  const versionsDir = path.dirname(path.dirname(yield* HostProcess.ExecutablePath));
+  const runtimeDir = path.dirname(versionsDir);
+  if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") {
+    return true;
+  }
+  return yield* writeAskedMarker(path.join(runtimeDir, ASKED_FILE));
+});
 
 /** The startup file and line for this shell, including bash on macOS. */
 export const shellPathSetup = (input: Parameters<typeof pathSetup>[0]) => {
@@ -123,11 +170,25 @@ export const terminalPrompt = <E, R>(foreground: Effect.Effect<boolean, E, R>) =
 });
 
 const ask = <E, R, TerminalR>(prompt: PathOfferPrompt<E, R, TerminalR>, message: string) =>
-  prompt.confirm(message).pipe(
+  recordAsked.pipe(
+    Effect.flatMap((recorded) => (recorded ? prompt.confirm(message) : Effect.succeed(false))),
     Effect.timeoutOption(PROMPT_TIMEOUT),
     Effect.map((answer) => Option.isSome(answer) && answer.value === true),
     Effect.orElseSucceed(() => false),
   );
+
+/** bash at login reads only `~/.profile` here, and that never loads `~/.bashrc`. */
+const loginSkipsBashrc = Effect.fn("banneret.pathOffer.loginSkipsBashrc")(function* (home: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of [".bash_profile", ".bash_login"]) {
+    if (yield* fs.exists(path.join(home, name)).pipe(Effect.orElseSucceed(() => false))) {
+      return false;
+    }
+  }
+  const profile = yield* fs.readFileString(path.join(home, ".profile")).pipe(Effect.option);
+  return Option.isSome(profile) && !profile.value.includes(".bashrc");
+});
 
 /**
  * Offers to put `installed.binDir` on PATH. Returns false when there is nothing to offer, so
@@ -176,7 +237,7 @@ export const offerPathSetup = Effect.fn("banneret.pathOffer.offer")(function* <E
     return true;
   }
 
-  const setup = shellPathSetup({
+  const shellSetup = shellPathSetup({
     directory: binDir,
     home,
     shell: environment.SHELL,
@@ -184,7 +245,17 @@ export const offerPathSetup = Effect.fn("banneret.pathOffer.offer")(function* <E
     configHome: environment.XDG_CONFIG_HOME,
     zdotdir: environment.ZDOTDIR,
   });
-  if (setup === undefined) return false;
+  if (shellSetup === undefined) return false;
+  const exists = (name: string) =>
+    fs.exists(path.join(home, name)).pipe(Effect.orElseSucceed(() => false));
+  const setup =
+    shellSetup.file === "~/.bashrc" && (yield* loginSkipsBashrc(home))
+      ? {
+          ...shellSetup,
+          file: "~/.profile",
+          command: shellSetup.command.replace(shellSetup.file, "~/.profile"),
+        }
+      : shellSetup;
   const inHome = (file: string) =>
     file.startsWith("~/") ? path.join(home, file.slice("~/".length)) : file;
   const file = inHome(setup.file);
@@ -196,8 +267,6 @@ export const offerPathSetup = Effect.fn("banneret.pathOffer.offer")(function* <E
   if (yield* prompt.interactive) {
     // bash reads only the first of these at login, so a new ~/.bash_profile would hide the
     // one in use today. The new file loads it first.
-    const exists = (name: string) =>
-      fs.exists(path.join(home, name)).pipe(Effect.orElseSucceed(() => false));
     let hidden: string | undefined;
     if (setup.macBash && !(yield* exists(".bash_profile"))) {
       hidden = (yield* exists(".bash_login"))

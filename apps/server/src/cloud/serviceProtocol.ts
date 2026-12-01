@@ -1,3 +1,4 @@
+import { withoutLoginItem } from "../banneret/service/loginItemPlist.ts";
 import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
@@ -103,7 +104,7 @@ export function serviceUnitProgramOf(contents: string): string | undefined {
   const systemd = /^ExecStart=("(?:\\.|[^"\\])*"|\S+)/m.exec(contents)?.[1];
   if (systemd !== undefined) return unquoteSystemdValue(systemd);
   const plist = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(
-    contents,
+    withoutLoginItem(contents),
   )?.[1];
   if (plist !== undefined) return unescapeXmlText(plist);
   const task = /<Arguments>--headless "([^"]*)"/.exec(contents)?.[1];

@@ -27,6 +27,8 @@
       $answer = ''
       $unattended = [bool]([Environment]::GetCommandLineArgs() -match '^-noni')
       if ([Environment]::UserInteractive -and -not $unattended -and -not [Console]::IsInputRedirected -and -not $env:CI) {
+        # The command then does not ask again at its first run.
+        try { Set-Content -LiteralPath (Join-Path $t3Home 'runtime\path-offer-asked') -Value '' } catch { }
         Write-Host "  Add $binDir to the end of your user PATH (HKCU\Environment\Path)? [y/N] " -NoNewline
         # A host without a console cannot read keys; that is a no.
         try { $answer = Read-BanneretAnswer } catch { $answer = '' }

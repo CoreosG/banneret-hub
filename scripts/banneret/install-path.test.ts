@@ -117,6 +117,8 @@ describe.skipIf(!hasScript)("install.sh PATH offer", () => {
       `printf '\\n%s\\n' 'export PATH="$PATH:$HOME/.local/bin"' >> ~/.zshrc`,
     );
     expect(printed).not.toContain("[y/N]");
+    // Nothing was asked, so the command asks at its first run at a terminal.
+    expect(harness.read(".banneret/runtime/path-offer-asked")).toBeUndefined();
   });
 
   it("asks once, names the file, and on yes appends the folder last", () => {
@@ -126,6 +128,8 @@ describe.skipIf(!hasScript)("install.sh PATH offer", () => {
     expect(shown.split("[y/N]")).toHaveLength(2);
     expect(shown).toContain("This appends one line to ~/.zshrc.");
     expect(harness.read(".zshrc")).toBe(`mine\n${added}`);
+    // The command then does not ask again at its first run.
+    expect(harness.read(".banneret/runtime/path-offer-asked")).toBe("");
     // A reinstall in the same terminal finds the line and does not ask again.
     expect(harness.atTerminal("/bin/zsh", "y")).toContain("~/.zshrc already adds");
     expect(harness.read(".zshrc")).toBe(`mine\n${added}`);
@@ -157,6 +161,19 @@ describe.skipIf(!hasScript)("install.sh PATH offer", () => {
       '\n# Added by Banneret Hub\n[ -r ~/.profile ] && . ~/.profile\nexport PATH="$PATH:$HOME/.local/bin"\n',
     );
     expect(harness.read(".profile")).toBe("export MINE=1\n");
+  });
+
+  it.each([
+    ["never loads ~/.bashrc", "export MINE=1\n", ".profile"],
+    ["loads ~/.bashrc", ". ~/.bashrc\n", ".bashrc"],
+  ])("for Linux bash with a ~/.profile that %s, writes where login reads", (_, profile, file) => {
+    const harness = setup();
+    NodeFS.writeFileSync(NodePath.join(harness.home, ".profile"), profile);
+    expect(harness.atTerminal("/bin/bash", "y")).toContain(`This appends one line to ~/${file}.`);
+    expect(harness.read(file)).toContain(added);
+    expect(harness.read(file === ".profile" ? ".bashrc" : ".profile")).toBe(
+      file === ".profile" ? undefined : profile,
+    );
   });
 
   it("writes fish's own command into config.fish", () => {

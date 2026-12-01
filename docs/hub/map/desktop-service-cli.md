@@ -35,18 +35,19 @@ clients only.
 
 ### Identity
 
-| Item                | Value                                                                                                                   | Source                                                                                |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| App name            | Banneret Hub                                                                                                            | [maintaining.md:53]                                                                   |
-| App id              | `com.coreosg.banneret-hub`                                                                                              | [maintaining.md:54; scripts/build-desktop-artifact.ts:68]                             |
-| Home (base dir)     | `~/.banneret`, or `BANNERET_HOME`                                                                                       | [apps/server/src/os-jank.ts:277-280; apps/desktop/src/app/DesktopStatePaths.ts:13-20] |
-| Command             | `banneret`; the runtime file inside `~/.banneret/runtime/versions/<v>/` keeps the name `t3`                             | [maintaining.md:56]                                                                   |
-| Default port        | 3793                                                                                                                    | [apps/server/src/config.ts:30]                                                        |
-| Link scheme         | `banneret://` (`banneret-dev://` in development)                                                                        | [maintaining.md:58; scripts/banneret/brand.mjs:43]                                    |
-| Service names       | systemd `banneret-hub.service`; launchd `com.coreosg.banneret-hub.service`; Windows task `banneret-hub-<domain>-<user>` | [apps/server/src/cloud/bootService.ts:62-66; apps/server/src/serviceLauncher.ts:808]  |
-| Process title       | `banneret`                                                                                                              | [maintaining.md:61; brand.mjs:113-135]                                                |
-| Desktop data folder | `banneret-hub` under the user's data home                                                                               | [apps/desktop/src/banneret/dataDir.ts:2]                                              |
-| Discovery paths     | upstream's `/.well-known/t3/environment` and `/.well-known/t3/desktop-readiness`, kept on purpose                       | [maintaining.md:62-69]                                                                |
+| Item                  | Value                                                                                                                                                                                                  | Source                                                                                                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App name              | Banneret Hub                                                                                                                                                                                           | [maintaining.md:53]                                                                                                                                                                                                                                                                                   |
+| App id                | `com.coreosg.banneret-hub`                                                                                                                                                                             | [maintaining.md:54; scripts/build-desktop-artifact.ts:68]                                                                                                                                                                                                                                             |
+| Home (base dir)       | `~/.banneret`, or `BANNERET_HOME`                                                                                                                                                                      | [apps/server/src/os-jank.ts:277-280; apps/desktop/src/app/DesktopStatePaths.ts:13-20]                                                                                                                                                                                                                 |
+| Command               | `banneret`; the runtime file inside `~/.banneret/runtime/versions/<v>/` keeps the name `t3`                                                                                                            | [maintaining.md:56]                                                                                                                                                                                                                                                                                   |
+| Default port          | 3793                                                                                                                                                                                                   | [apps/server/src/config.ts:30]                                                                                                                                                                                                                                                                        |
+| Link scheme           | `banneret://` (`banneret-dev://` in development)                                                                                                                                                       | [maintaining.md:58; scripts/banneret/brand.mjs:43]                                                                                                                                                                                                                                                    |
+| macOS background item | `Banneret Hub`: the launch agent starts the script `<home>/runtime/Banneret Hub`, which runs the runtime in the same process, so Login Items lists that name; the plist also names the app's bundle id | [apps/server/src/banneret/service/loginItem.ts] [bootService.ts, `renderBootServicePlist`]. Only `service install` and `banneret update` write the plist; the launcher's own update repoints the version in it. A missing script makes the service not current, and `service install` writes it again |
+| Service names         | systemd `banneret-hub.service`; launchd `com.coreosg.banneret-hub.service`; Windows task `banneret-hub-<domain>-<user>`                                                                                | [apps/server/src/cloud/bootService.ts:62-66; apps/server/src/serviceLauncher.ts:808]                                                                                                                                                                                                                  |
+| Process title         | `banneret`                                                                                                                                                                                             | [maintaining.md:61; brand.mjs:113-135]                                                                                                                                                                                                                                                                |
+| Desktop data folder   | `banneret-hub` under the user's data home                                                                                                                                                              | [apps/desktop/src/banneret/dataDir.ts:2]                                                                                                                                                                                                                                                              |
+| Discovery paths       | upstream's `/.well-known/t3/environment` and `/.well-known/t3/desktop-readiness`, kept on purpose                                                                                                      | [maintaining.md:62-69]                                                                                                                                                                                                                                                                                |
 
 The build renames upstream variables that would point at official T3 state: `T3CODE_HOME` becomes
 `BANNERET_HOME`, and likewise the install bin dir, CLI path, thread id, LAN switch, release base URL, version,
@@ -110,21 +111,30 @@ service and has no setting [serviceAttach.ts:416-452].
   [apps/web/src/banneret/attachedServer.ts:22-24]. An attached server updates like any other machine
   [attachedServer.ts:31-48] [apps/web/src/components/sidebar/useUpdateEverything.ts:48].
 
-While attached, the app checks the home every 2 s [serviceAttach.ts:613-671]
-[apps/desktop/src/banneret/serviceWatch.ts:21-63]. The state is held in memory only.
+While attached, the app checks the home every second [apps/desktop/src/banneret/serviceAttach.ts, `poll`]
+[apps/desktop/src/banneret/serviceWatch.ts, `WATCH_POLL_MS`]. The state is held in memory only: connected, or
+disconnected with the time since every check found the home free and the time before which no offer is made.
 
-| Watch        | Event                                                                   | Next                                                                                                                              |
-| ------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Connected    | the home is free, or held with no owner record                          | Disconnected                                                                                                                      |
-| Connected    | another process or port answers                                         | Connected; the window reloads if the port moved                                                                                   |
-| Disconnected | a server on the home answers                                            | Connected; a new credential only if the attached server no longer accepts the app's session; the window reloads if the port moved |
-| Disconnected | the home is held, with no answer                                        | Disconnected; nothing is offered                                                                                                  |
-| Disconnected | the home is free and an offer is due (first after 8 checks, about 16 s) | a dialog with **Start the service**, **Run a server in the app** and **Keep waiting**, one at a time                              |
-| Disconnected | **Start the service**                                                   | if the home is still free, runs `service start`; offers again after 30 checks                                                     |
-| Disconnected | **Run a server in the app**                                             | if the home is still free, the app relaunches and starts its own server; otherwise it starts nothing                              |
-| Disconnected | **Keep waiting**                                                        | offers again after 150 checks, about 5 minutes                                                                                    |
+| Watch        | Event                                                                                | Next                                                                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connected    | the home is free, or held with no owner record                                       | Disconnected                                                                                                                                         |
+| Connected    | another process or port answers                                                      | Connected; the window reloads if the port moved                                                                                                      |
+| Disconnected | a server on the home answers                                                         | Connected; closes the dialog below if it is open; a new credential only if the server no longer accepts the app's session; reloads if the port moved |
+| Disconnected | the home is held, with no answer                                                     | Disconnected; nothing is offered, and the count of free checks starts again                                                                          |
+| Disconnected | the home was free at 9 checks in a row, one a second, and no choice asked it to wait | a dialog with **Start the service**, **Run a server in the app** and **Keep waiting**, one at a time; so 8 to 9 s after the home became free         |
+| Disconnected | **Start the service**                                                                | if the home is still free, runs `service start`; offers again after 60 s                                                                             |
+| Disconnected | **Run a server in the app**                                                          | if the home is still free, the app relaunches and starts its own server; otherwise it starts nothing                                                 |
+| Disconnected | **Keep waiting**                                                                     | offers again after 300 s                                                                                                                             |
 
-[serviceAttach.ts:552-660]
+The 8 s of checks is longer than the 5 s a service manager waits before it starts a service again (`RestartSec=5`, launchd's
+`ThrottleInterval`) plus the time the server takes to hold the home, so a restart shows no dialog. The count starts
+when the home is free, not when the server stopped answering: a slow stop does not shorten it. Checks are counted, not timed, so a computer that sleeps and wakes offers nothing early. The window's own
+banner ("<machine> is reconnecting") is upstream's and appears about 2 s after the connection drops. The dialog's text
+says the same, that the app keeps trying and reconnects by itself, and it closes itself when the server comes
+back. On macOS, Electron cannot close a dialog that has no window to belong to; a click after the server returned is
+ignored.
+
+[serviceAttach.ts, `carryOut`, `offerChoices`, `poll`] [serviceWatch.ts]
 
 With **Settings → Environments → Local environment** off, the desktop app starts no local server and works as a
 client of other environments [apps/desktop/src/settings/DesktopAppSettings.ts:72; docs/user/remote-access.md:95-97].
@@ -166,6 +176,17 @@ command reads the state of the machine first and stores nothing, so one that sto
 
 [serviceControl.ts:312-338]
 
+- **Printed commands.** A hint names the command a person types, `banneret <command>`, and never the runtime's
+  `runtime/versions/<v>/` folder. That holds when the running binary is an installed runtime and a `banneret` is on
+  PATH or in the install folder (`~/.local/bin`, or `BANNERET_INSTALL_BIN_DIR`); with neither, upstream's full path
+  is kept, because no public command exists. With the install folder's launcher off PATH, every hint, and the one for `sudo`, names that launcher by its path:
+  a default Mac shell does not have `~/.local/bin`, and root's PATH cannot find it. Inside the background service
+  PATH is the service's, not the terminal's, so a hint there names the launcher by path whenever it exists. `--base-dir` is repeated only for a home a bare command would not use: not
+  `~/.banneret`, and not when this process's `BANNERET_HOME` names another home
+  [apps/server/src/banneret/service/publicCommand.ts] [apps/server/src/cli/invocation.ts, `resolveHostCliCommand`,
+  `resolveHostCliHint`, `resolveRootCliCommand`]. Desktop and web copy that tells a person to run `t3 service`,
+  `t3 serve`, `t3 update`, `t3 pair`, `t3 auth`, `t3 triage`, `t3 doctor` or `t3 up` says `banneret` instead, rewritten at
+  build time [scripts/banneret/brand.mjs, `COMMAND_COPY_RULES`].
 - Both print the same report as `status` afterwards (a `stop` from inside the service does not). `start` waits up
   to 20 s for the service to run [serviceControl.ts:42-43, 339-351].
 - **Report.** A stopped service reads `Status: stopped`, with the `start` command. It adds that the service also
@@ -226,7 +247,7 @@ The fork adds no new commands. `banneret pair` prints a pairing link and code; i
 | Shell or system | What a yes changes                                                                                                                |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | zsh             | appends to `~/.zshrc`, or `$ZDOTDIR/.zshrc`                                                                                       |
-| bash on Linux   | appends to `~/.bashrc`                                                                                                            |
+| bash on Linux   | appends to `~/.bashrc`, or to `~/.profile` when that is the only login file and never loads `~/.bashrc`                           |
 | bash on macOS   | appends to `~/.bash_profile`; a new one first loads `~/.bash_login` or `~/.profile`, because bash would otherwise stop reading it |
 | fish            | appends to `config.fish` under `XDG_CONFIG_HOME` or `~/.config`                                                                   |
 | Windows         | adds the folder to the end of the user PATH, keeping the value's registry type                                                    |
@@ -236,6 +257,16 @@ within 30 s counts as no. With no one to ask (no terminal, `CI` set, `TERM=dumb`
 `-NonInteractive`), the installer prints the command and changes nothing
 [pathOffer.ts:18-19, 108-130] [install-path.sh:1-21] [install-path.ps1:8-33]. For a shell the table does not
 name, the installer asks nothing.
+
+A command no installer put on PATH, for example one updated in place with `banneret update`, asks the same question
+once, at its first run at a terminal. It asks only when no `banneret` is on PATH, the install folder holds a launcher
+for this home, and the question was not asked before. An installer or `banneret install` that asked records that in
+`runtime/path-offer-asked`, so it is not asked again. It does not ask in the service, in an agent's thread, for
+`--json`, `--yes`, `help` or `--version`, or when CI is set or the terminal is dumb. If the marker cannot be written, nothing is asked: it would come back before every command, so
+the first failed write logs a warning and the process asks nothing more. Quitting the question cancels the
+command that was typed. For bash on Linux with only a `~/.profile` that never loads `~/.bashrc`, a yes writes to
+`~/.profile`, the file a login shell reads [apps/server/src/banneret/service/firstRun.ts, `offerPathOnFirstRun`]
+[apps/server/src/cli/install.ts, `offerCliInstall`] [install-path.sh].
 
 A `banneret` found earlier on PATH wins; the installer says so [install.ts:153-177]. The desktop app sets up the
 command on first launch and offers **Add to PATH** under **Settings → About** [docs/user/install.md:64].
@@ -288,11 +319,12 @@ pairs, opens a company project thread, sends a message and answers a provider re
 | Port                                                  | default    | 3793                                                                           | `--port`, `service.env`             | [config.ts:30]                                        |
 | Bind address                                          | safety     | localhost                                                                      | `banneret up --lan`, `BANNERET_LAN` | [background-service.md:25]                            |
 | Local environment in desktop                          | default    | on                                                                             | Settings → Environments             | [DesktopAppSettings.ts:72]                            |
+| Desktop offers the choices after the home was free    | mechanism  | 9 checks in a row, one a second                                                | code                                | [serviceWatch.ts]                                     |
 | Desktop home release grace                            | mechanism  | quit timeout + 3 s, polled every 250 ms; not waited for the background service | code                                | [DesktopHomeOwner.ts:63-65; serviceAttach.ts:416-427] |
 | Desktop attach to the background service              | default    | on, automatic; no setting                                                      | code                                | [serviceAttach.ts:410-452]                            |
 | Desktop connects to `127.0.0.1` only                  | fixed rule | always                                                                         | code                                | [serviceAttach.ts:57-61]                              |
 | The desktop app never stops a server it did not start | safety     | always                                                                         | code                                | [serviceAttach.ts:713-714]                            |
-| PATH change                                           | safety     | only after a yes; folder last; no answer in 30 s is no                         | installer                           | [pathOffer.ts:1-4, 18-19]                             |
+| PATH change                                           | safety     | only after a yes; folder last; no answer in 30 s is no; asked once per home    | installer, first run                | [pathOffer.ts:1-4, 18-19]                             |
 | T3 Connect                                            | fixed rule | off in releases                                                                | build env                           | [banneret-release.yml:104-107]                        |
 
 ## Known gaps
@@ -307,8 +339,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
   lost, the one retry mints a new credential and a new session, so the first stays unused
   [apps/desktop/src/banneret/serviceAttach.ts:530-545].
 - While the app is attached, the WSL settings row is hidden. [ConnectionsSettings.tsx:1392-1401]
-- The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, and no
-  test runs the packaged desktop app.
+- The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, no
+  test shows macOS's Login Items list, and no test runs the packaged desktop app.
   → [PRD-MACH-service-stop-start-and-path](../prd/PRD-MACH-service-stop-start-and-path.md),
   [PRD-MACH-desktop-attaches-to-service](../prd/PRD-MACH-desktop-attaches-to-service.md)
 - The public user docs (`docs/user/*.md`) are upstream text: they say `t3`, `~/.t3`, `t3code-<domain>-<user>`,

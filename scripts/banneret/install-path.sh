@@ -38,6 +38,12 @@ banneret_offer_path() {
         profile_line="fish_add_path --append --path ${path_prefix}${path_rest}" ;;
     esac
   fi
+  # bash at login reads only ~/.profile here, and that never loads ~/.bashrc.
+  if [ "$profile" = "$HOME/.bashrc" ] && [ ! -e "$HOME/.bash_profile" ] &&
+    [ ! -e "$HOME/.bash_login" ] && [ -f "$HOME/.profile" ] &&
+    ! grep -qF .bashrc "$HOME/.profile" 2>/dev/null; then
+    profile="$HOME/.profile"
+  fi
   if [ -z "$profile" ]; then
     printf '  Add %s to your PATH, then run %sbanneret%s.\n\n' "$bin_dir" "$bold" "$reset"
     return 0
@@ -64,6 +70,8 @@ banneret_offer_path() {
     else
       change="This appends one line to ${shown}."
     fi
+    # The command then does not ask again at its first run.
+    : >"${t3_home}/runtime/path-offer-asked" 2>/dev/null || :
     printf '  %s is not on your PATH. Add it? %s [y/N] ' "$bin_dir" "$change" >&2
     answer="$(banneret_read_answer)" || answer=
     case "$answer" in

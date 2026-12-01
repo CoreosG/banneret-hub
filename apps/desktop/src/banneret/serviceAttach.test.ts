@@ -40,6 +40,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ServiceAttach from "./serviceAttach.ts";
 import * as ServiceAuth from "./serviceAuth.ts";
+import { WATCH_POLL_MS } from "./serviceWatch.ts";
 
 const ENVIRONMENT_ID = "env-this-home";
 const CREDENTIAL = "ONE-TIME-CREDENTIAL";
@@ -184,6 +185,8 @@ const withHarness = <A, E>(
     const events: Array<string> = [];
     const boxes: Array<{ message: string; buttons: ReadonlyArray<string>; detail: string }> = [];
     const errorBoxes: Array<string> = [];
+    /** The messages of the boxes the app closed itself. */
+    const closedBoxes: Array<string> = [];
     const answers = [...(options.answers ?? [])];
     const record = (event: string) => Effect.sync(() => void events.push(event));
     let pendingClick: ((response: number) => void) | undefined;
@@ -249,11 +252,16 @@ const withHarness = <A, E>(
               detail: box.detail ?? "",
             });
             const answer = answers.shift() ?? "never";
-            if (answer === "never") return Effect.never;
-            if (answer === "later") {
+            if (answer === "never" || answer === "later") {
               return Effect.callback<Electron.MessageBoxReturnValue>((resume) => {
-                pendingClick = (response) =>
+                const respond = (response: number) =>
                   resume(Effect.succeed({ response, checkboxChecked: false }));
+                if (answer === "later") pendingClick = respond;
+                // Electron answers an aborted box as if it was cancelled.
+                box.signal?.addEventListener("abort", () => {
+                  closedBoxes.push(box.message);
+                  respond(box.cancelId ?? 0);
+                });
               });
             }
             if (answer === "fail") return Effect.fail({ _tag: "NoDialog" } as never);
@@ -343,6 +351,7 @@ const withHarness = <A, E>(
         ownEvents,
         boxes,
         errorBoxes,
+        closedBoxes,
         requests,
         signIns,
         cli,
@@ -382,6 +391,7 @@ interface Harness {
   readonly ownEvents: Array<string>;
   readonly boxes: Array<{ message: string; buttons: ReadonlyArray<string>; detail: string }>;
   readonly errorBoxes: Array<string>;
+  readonly closedBoxes: Array<string>;
   readonly requests: Array<{ url: string; authorization: string | undefined }>;
   readonly signIns: {
     exchanged: Array<string>;
@@ -423,10 +433,30 @@ const settle = Effect.gen(function* () {
   for (let index = 0; index < 100; index++) yield* turn;
 });
 
-const pollTimes = (harness: Harness, times: number) =>
+/**
+ * Lets the watch that `start` began run `times` polls. Nothing else calls `poll`: two at once
+ * never happens in the app.
+ */
+const pollTimes = (times: number) =>
   Effect.gen(function* () {
-    for (let index = 0; index < times; index++) yield* harness.attach.poll;
+    for (let index = 0; index < times; index++) {
+      yield* settle;
+      yield* TestClock.adjust(Duration.millis(WATCH_POLL_MS));
+    }
     yield* settle;
+  });
+
+/** Lets the real watch run until a box appears or `limit` seconds pass. Returns the seconds. */
+const secondsUntilBox = (harness: Harness, limit: number) =>
+  Effect.gen(function* () {
+    const before = harness.boxes.length;
+    let seconds = 0;
+    while (seconds < limit && harness.boxes.length === before) {
+      yield* TestClock.adjust("1 second");
+      yield* settle;
+      seconds++;
+    }
+    return seconds;
   });
 
 const pairingRuns = (harness: Harness) =>
@@ -739,13 +769,13 @@ describe("while attached, when the service stops", () => {
   const stopAndAwaitOffer = (harness: Harness) =>
     Effect.gen(function* () {
       harness.stopServer();
-      yield* pollTimes(harness, 1);
+      yield* pollTimes(1);
       assert.include(harness.events, "not-ready");
       assert.isFalse((yield* harness.attach.primary.snapshot).ready);
       // Not at once: a restart takes a few seconds.
-      yield* pollTimes(harness, 7);
+      yield* pollTimes(7);
       assert.deepEqual(harness.boxes, []);
-      yield* pollTimes(harness, 1);
+      yield* pollTimes(1);
       yield* until(() => harness.boxes.length === 1);
       yield* settle;
     });
@@ -761,7 +791,8 @@ describe("while attached, when the service stops", () => {
           "Run a server in the app",
           "Keep waiting",
         ]);
-        yield* pollTimes(harness, 200);
+        // Past the time it would ask again.
+        yield* pollTimes(400);
         assert.equal(harness.boxes.length, 1);
         // It never starts anything by itself.
         assert.equal(startRuns(harness).length, 0);
@@ -830,7 +861,7 @@ describe("while attached, when the service stops", () => {
         assert.isFalse(harness.events.some((event) => event.startsWith("relaunch")));
         assert.notInclude(harness.events, "quit");
         assert.deepEqual(harness.ownEvents, []);
-        yield* pollTimes(harness, 1);
+        yield* pollTimes(1);
         assert.isTrue((yield* harness.attach.primary.snapshot).ready);
       }),
     ),
@@ -864,20 +895,86 @@ describe("while attached, when the service stops", () => {
     ),
   );
 
+  it.effect("offers the choices within 10 s of the home becoming free", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* attachedToService(harness);
+        harness.stopServer();
+        const seconds = yield* secondsUntilBox(harness, 30);
+        assert.isAtMost(seconds, 10);
+        // Not so soon that a restart would be offered the choices.
+        assert.isAtLeast(seconds, 8);
+      }),
+    ),
+  );
+
+  it.effect("counts from when a slow stop lets go of the home, not from when it stopped", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* attachedToService(harness);
+        harness.stopServer();
+        // Shutting down: the record is gone, nothing answers, and the lock is still held.
+        yield* harness.serve({ port: 3793, record: false, answers: false });
+        assert.equal(yield* secondsUntilBox(harness, 60), 60);
+        harness.stopServer();
+        const seconds = yield* secondsUntilBox(harness, 30);
+        assert.isAtMost(seconds, 10);
+        assert.isAtLeast(seconds, 8);
+      }),
+    ),
+  );
+
+  it.effect("offers nothing when a restart takes the home again after a few seconds", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* attachedToService(harness);
+        harness.stopServer();
+        assert.equal(yield* secondsUntilBox(harness, 7), 7);
+        yield* harness.serve({ port: 3793, record: false, answers: false });
+        assert.equal(yield* secondsUntilBox(harness, 60), 60);
+        assert.deepEqual(harness.boxes, []);
+        yield* harness.serve({ port: 3793 });
+        yield* TestClock.adjust("2 seconds");
+        yield* settle;
+        assert.isTrue((yield* harness.attach.primary.snapshot).ready);
+      }),
+    ),
+  );
+
+  it.effect("closes the box when the server comes back, and asks again after a new stop", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* attachedToService(harness);
+        yield* stopAndAwaitOffer(harness);
+        assert.deepEqual(harness.closedBoxes, []);
+        yield* harness.serve({ port: 3793 });
+        yield* pollTimes(1);
+        assert.deepEqual(harness.closedBoxes, ["The background service stopped"]);
+        assert.isTrue((yield* harness.attach.primary.snapshot).ready);
+        assert.equal(startRuns(harness).length, 0);
+        assert.notInclude(harness.events, "quit");
+        // The closed box's answer was not "Keep waiting": the next stop is offered as soon.
+        harness.stopServer();
+        yield* pollTimes(9);
+        yield* until(() => harness.boxes.length === 2);
+      }),
+    ),
+  );
+
   it.effect("reconnects by itself, with a new credential, when the service is back", () =>
     withHarness({}, (harness) =>
       Effect.gen(function* () {
         yield* attachedToService(harness);
         harness.stopServer();
-        yield* pollTimes(harness, 2);
+        yield* pollTimes(2);
         // Restarting: the home is held before anything answers.
         yield* harness.serve({ port: 3801, record: false, answers: false });
-        yield* pollTimes(harness, 20);
+        yield* pollTimes(20);
         assert.deepEqual(harness.boxes, [], "no choices while a server holds the home");
         assert.isFalse((yield* harness.attach.primary.snapshot).ready);
 
         yield* harness.serve({ port: 3801 });
-        yield* pollTimes(harness, 1);
+        yield* pollTimes(1);
         assert.isTrue((yield* harness.attach.primary.snapshot).ready);
         const config = Option.getOrThrow(yield* harness.attach.primary.currentConfig);
         assert.equal(config.httpBaseUrl.href, "http://127.0.0.1:3801/");
@@ -893,9 +990,9 @@ describe("while attached, when the service stops", () => {
       Effect.gen(function* () {
         yield* attachedToService(harness);
         harness.stopServer();
-        yield* pollTimes(harness, 1);
+        yield* pollTimes(1);
         yield* harness.serve({ port: 3793, answersOn: "[::1]" });
-        yield* pollTimes(harness, 3);
+        yield* pollTimes(3);
         assert.isFalse((yield* harness.attach.primary.snapshot).ready);
         assert.equal(pairingRuns(harness).length, 1);
         assertOnlyIpv4Loopback(harness);
@@ -916,9 +1013,9 @@ describe("while attached, when the service stops", () => {
         yield* signIn.getBearerToken;
         if (accepted) harness.signIns.sessions.add("signed-in");
         harness.stopServer();
-        yield* pollTimes(harness, 1);
+        yield* pollTimes(1);
         yield* harness.serve({ port: 3801 });
-        yield* pollTimes(harness, 1);
+        yield* pollTimes(1);
         assert.isTrue((yield* harness.attach.primary.snapshot).ready);
         assert.equal(pairingRuns(harness).length, credentials);
         assert.deepEqual(
