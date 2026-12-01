@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "map": "docs/hub/map",
+  "decisions": "docs/hub/decisions",
+  "prd": "docs/hub/prd",
+  "prdArchive": "docs/hub/prd/archive",
+  "glossary": "docs/hub/glossary.md",
+  "configuration": "docs/hub/configuration",
+  "entryPoints": ["AGENTS.md", "docs/banneret/agent-rules.md", "docs/hub/INDEX.md"],
+  "history": ["docs/hub/archive", "docs/hub/prd/archive"],
+  "codeowners": ".github/CODEOWNERS",
+  "roleWords": ["approver", "requester", "maintainer", "reviewer"]
+}

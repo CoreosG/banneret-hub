@@ -1,0 +1,4 @@
+{
+  "codePaths": ["apps/*", "packages/*", "scripts/banneret/*", "infra/*"],
+  "mapPaths": ["docs/hub/map/*", "docs/banneret/relay-v1/*"]
+}
