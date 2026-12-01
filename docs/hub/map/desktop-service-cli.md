@@ -242,7 +242,9 @@ command on first launch and offers **Add to PATH** under **Settings → About** 
 
 ### Desktop app specifics
 
-- Updating the desktop app does not restart a server it is attached to.
+- Updating the desktop app does not restart a server it is attached to: while attached, the app's stop, for quitting,
+  updating and restarting alike, does nothing to that server.
+  [apps/desktop/src/banneret/serviceAttach.ts:713-714; apps/desktop/src/updates/DesktopUpdates.ts:944-963]
 - Desktop updates come from GitHub releases (see [updates-and-releases.md](updates-and-releases.md)).
 - **Save As:** a download opens the system Save As dialog in the desktop app [docs/banneret/enterprise.md:307-308;
   apps/desktop/src/banneret/downloadSaveDialog.ts].
@@ -298,8 +300,12 @@ pairs, opens a company project thread, sends a message and answers a provider re
 - The desktop app can show upstream's "unavailable" box and quit although a service owns the home: when the service
   has not written its owner record by the end of the waits above, or when it takes the home just after the app
   found it free. Opening the app again attaches. [serviceAttach.ts:362-374, 416-429]
-- Every app start that attaches adds an entry under authorized clients; the app revokes none. A lost sign-in reply
-  can leave an unused one, and the web app's fallback sign-in is not retried.
+- Every app start that attaches adds an entry under authorized clients; the app revokes none. Each start mints a
+  pairing credential and exchanges it for a session labelled "T3 Code Desktop" that the app keeps until it quits
+  [apps/desktop/src/banneret/serviceAttach.ts:306-321; apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts:110-117,
+  133], and the app's code holds no call that revokes a session. When the server spent a credential and the reply was
+  lost, the one retry mints a new credential and a new session, so the first stays unused
+  [apps/desktop/src/banneret/serviceAttach.ts:530-545].
 - While the app is attached, the WSL settings row is hidden. [ConnectionsSettings.tsx:1392-1401]
 - The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, and no
   test runs the packaged desktop app.

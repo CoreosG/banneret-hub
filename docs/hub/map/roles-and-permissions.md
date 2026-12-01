@@ -150,6 +150,8 @@ See Known gaps.
 
 - Shown in Settings → Accounts, to a holder of `relay.admin`, while a company workspace is active.
   [apps/web/src/banneret/chat/Roles.tsx:40-63]
+- The section is blank when the connection lacks the maintain scope, or when the relay does not offer the `roles`
+  section in its feed. [apps/web/src/banneret/chat/Roles.tsx:50]
 - The editor shows one control per catalog key, grouped and labelled as the catalog says: a checkbox for a
   `flag`, a choice with **Off** for a `choice`, and a text field of `all` or board ids for `boards`. A type it
   does not know gets no control. [apps/web/src/banneret/chat/PermissionControls.tsx:36-149]
@@ -205,7 +207,7 @@ See Known gaps.
 
 ## Known gaps
 
-- A connection without the maintain scope, to a person who holds `relay.admin`, gets a blank Roles section.
+- A connection without the maintain scope, to a person who holds `relay.admin`, gets a blank Roles section; so does a relay that does not offer the `roles` section.
   [apps/web/src/banneret/chat/Roles.tsx:50, 91] → no PRD.
 - New members get `staff`, which sees more than public things; there is no public-only Member role. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R9

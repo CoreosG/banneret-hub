@@ -7,8 +7,9 @@
 ## What it is
 
 Today, Needs you and Feed are the company pages of an Enterprise workspace. They show what the active
-workspace's relay says. For Personal, only Needs you shows anything: this machine's own exact-call approvals,
-workflow review items and kept worktrees [apps/web/src/banneret/NeedsPage.tsx:39-55].
+workspace's relay says. For Personal, only Needs you shows anything: this machine's own exact-call approvals and
+workflow review items, and the kept worktrees of every connected machine
+[apps/web/src/banneret/NeedsPage.tsx:39-55; apps/web/src/banneret/WorktreeNeeds.tsx:206-213].
 
 - **Today** answers five questions on one page: what needs you, what is stuck, which agents work now, what shipped,
   and how things are (Health).
