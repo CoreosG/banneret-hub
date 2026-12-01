@@ -40,10 +40,14 @@ import systemLines from "../../../../../docs/banneret/relay-v1/examples/chat-sys
 import {
   expectCentred,
   expectClickable,
+  expectInside,
   expectNoOverlap,
+  expectNoPageScroll,
   expectReadableLines,
   expectUnclipped,
   forEachViewport,
+  numbered,
+  windowRect,
 } from "../test/viewports";
 const decodeConversation = Schema.decodeUnknownSync(ChatConversation);
 const decodeMessages = Schema.decodeUnknownSync(ChatMessages);
@@ -67,6 +71,7 @@ declare module "vite-plus/test/browser" {
       (op: "h1:agentAsk", key: string): Promise<{ ask: ChatAsk; item: BanneretFeedNeedsItem }>;
       (op: "h1:agentAnswer", id: string): Promise<ChatAsk>;
       (op: "ask"): Promise<BanneretFeedNeedsItem>;
+      (op: "membership:myAgents"): Promise<void>;
       (op: "stop" | `${ChatScenario | "roles" | "wake" | "h1"}:stop`): Promise<void>;
     };
   }
@@ -172,6 +177,10 @@ async function setupChannel(
     /** The channel's messages are the contract's system lines, with their detail or without it. */
     systemLines: undefined as "detail" | "text" | undefined,
     rights: "normal" as "normal" | "reply" | "readonly" | "hidden",
+    /** A member whose role or channel does not let them invite anyone. */
+    noInvite: false,
+    /** The relay refuses to add this agent. */
+    refusedAgent: "",
   };
   const emit = (sections: string[]) =>
     publish?.({
@@ -209,6 +218,9 @@ async function setupChannel(
       team: { value: { people }, fetchedAt: null },
     } as BanneretFeedState);
   const rpc = resources.use(vi.spyOn(chatRpc, "run")).mockImplementation(async (target, action) => {
+    if (action.kind === "addMember" && action.member === access.refusedAgent)
+      // As the relay words it: accounts and rules that a person need not read.
+      throw Object.assign(new Error("Refused for ada (staff): capacity"), { code: "capacity" });
     if (access.hiddenTask && (action.kind === "thread" || action.kind === "around"))
       throw Object.assign(new Error("Unknown thread."), { code: "not_found" });
     // The example lines carry sequence numbers the relay never gave out.
@@ -231,6 +243,16 @@ async function setupChannel(
       ].includes(action.kind)
     )
       emit(["chat"]);
+    if (action.kind === "list" && access.noInvite) {
+      const page = decodeConversations(result.value);
+      return {
+        ...page,
+        items: page.items.map((c) => ({
+          ...c,
+          me: { ...c.me, can: { ...c.me.can, invite: false } },
+        })),
+      };
+    }
     if (action.kind === "list" && access.rights !== "normal") {
       const page = decodeConversations(result.value);
       return {
@@ -641,7 +663,7 @@ it("adds a channel member and approves a community join request", async () => {
   await expect.element(sheet.getByText("Members of #platform")).toBeVisible();
   await expect.element(sheet.getByText("Manager", { exact: true }).first()).toBeVisible();
   await sheet.getByText("Add people", { exact: true }).click();
-  await sheet.getByLabelText("Find people or agents").fill("kim");
+  await sheet.getByLabelText("Find people").fill("kim");
   await sheet.getByRole("button", { name: "Add kim", exact: true }).click();
   await expect.element(sheet.getByText(/They will see [0-9]+ earlier messages/)).toBeVisible();
   await sheet.getByRole("button", { name: "Confirm add" }).click();
@@ -685,6 +707,61 @@ it("adds a channel member and approves a community join request", async () => {
       .not.toBeInTheDocument();
     expect(rpc).toHaveBeenCalledWith(target, expect.objectContaining({ kind: "approve" }));
   }
+});
+
+/** Opens #platform's members panel for a person who has three agents outside it. */
+async function openMyAgents(resources: AsyncDisposableStack, size: null | undefined = undefined) {
+  const channel = await setupChannel(resources, "membership", size);
+  await commands.companyChat("membership:myAgents");
+  channel.access.noInvite = true;
+  const screen = await render(<RouterProvider router={channel.router} />, { router: false });
+  resources.use(screen);
+  await channel.show(["chat"]);
+  await screen.getByRole("button", { name: /^platform\b/ }).click();
+  await screen
+    .getByRole("button", { name: /[0-9]+ people/ })
+    .first()
+    .click();
+  const sheet = page.getByRole("dialog", { name: "Members of #platform" });
+  await sheet.getByText("Add my agents", { exact: true }).click();
+  return { ...channel, sheet };
+}
+
+it("adds several of a member's own agents at once and names the one the relay refuses", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { sheet, access, rpc } = await openMyAgents(resources);
+  // Adding people needs the invite right; adding your own agents does not.
+  expect(sheet.getByText("Add people", { exact: true }).elements()).toHaveLength(0);
+  const box = (name: string) => sheet.getByRole("checkbox", { name });
+  await expect.element(sheet.getByRole("button", { name: "Add agents" })).toBeDisabled();
+  // Only your own agents are offered: leo/reviewer is not.
+  expect(sheet.getByRole("checkbox").elements()).toHaveLength(3);
+  access.refusedAgent = "h_ada_release";
+  await box("ada/builder").click();
+  await box("ada/release-notes-writer").click();
+  await sheet.getByRole("button", { name: "Add 2 agents" }).click();
+  await expect
+    .element(sheet.getByRole("alert"))
+    .toHaveTextContent("Could not add ada/release-notes-writer: The channel is full.");
+  // The added agent leaves the list for the roster; the refused one stays chosen.
+  await expect.element(box("ada/builder")).not.toBeInTheDocument();
+  await expect.element(sheet.getByText("ada/builder Agent of ada")).toBeVisible();
+  await expect.element(box("ada/release-notes-writer")).toBeChecked();
+  await expect.element(sheet.getByRole("alert")).not.toHaveTextContent("Refused for");
+  // Unticking the refused agent clears its message.
+  await box("ada/release-notes-writer").click();
+  await expect.element(sheet.getByRole("alert")).not.toBeInTheDocument();
+  await box("ada/release-notes-writer").click();
+  await expect.element(sheet.getByRole("alert")).not.toBeInTheDocument();
+  access.refusedAgent = "";
+  await box("ada/claude-9f3c2ab1").click();
+  await sheet.getByRole("button", { name: "Add 2 agents" }).click();
+  await expect.element(sheet.getByText("Add my agents")).not.toBeInTheDocument();
+  await expect.element(sheet.getByText("ada/release-notes-writer Agent of ada")).toBeVisible();
+  await expect.element(sheet.getByText("ada/claude-9f3c2ab1 Agent of ada")).toBeVisible();
+  expect(
+    rpc.mock.calls.flatMap(([, action]) => (action.kind === "addMember" ? [action.member] : [])),
+  ).toEqual(["h_ada_builder", "h_ada_release", "h_ada_release", "h_ada_claim"]);
 });
 
 it("opens group and agent DMs and shows who can read them", async () => {
@@ -883,4 +960,43 @@ it("hides Archive channel from non-managers and explains why a default channel k
   const button = screen.getByRole("button", { name: "Archive channel" });
   await expect.element(button).toBeDisabled();
   await expect.element(button).toHaveAccessibleDescription(/default channel.*cannot be archived/);
+});
+
+// The layout cases stay last: each takes the shared browser storage and gives it back.
+forEachViewport("the members panel adds your own agents", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const { sheet } = await openMyAgents(resources, null);
+  await sheet.getByRole("checkbox", { name: "ada/builder" }).click();
+  await sheet.getByRole("checkbox", { name: "ada/release-notes-writer" }).click();
+  const add = sheet.getByRole("button", { name: "Add 2 agents" });
+  await expect.element(add).toBeEnabled();
+  const panel = sheet.element();
+  const boxes = sheet.getByRole("checkbox").elements();
+  await vi.waitFor(() => {
+    expectNoPageScroll();
+    expectInside(panel, windowRect(), "the members panel");
+    expectNoOverlap({ ...numbered("checkbox", boxes), "the Add button": add.element() });
+  });
+  expectClickable(add.element(), "the Add button");
+  for (const [index, box] of boxes.entries()) expectClickable(box, "checkbox " + index);
+  expectReadableLines(panel, "the members panel");
+  await at.screenshot();
+});
+
+forEachViewport("the members panel once all your agents are in", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const { sheet } = await openMyAgents(resources, null);
+  for (const name of ["ada/builder", "ada/release-notes-writer", "ada/claude-9f3c2ab1"])
+    await sheet.getByRole("checkbox", { name }).click();
+  await sheet.getByRole("button", { name: "Add 3 agents" }).click();
+  await expect.element(sheet.getByText("Add my agents")).not.toBeInTheDocument();
+  const last = sheet.getByText("ada/claude-9f3c2ab1 Agent of ada");
+  await expect.element(last).toBeVisible();
+  const panel = sheet.element();
+  await vi.waitFor(() => {
+    expectNoPageScroll();
+    expectInside(panel, windowRect(), "the members panel");
+  });
+  expectUnclipped(last.element(), "the last added agent");
+  await at.screenshot();
 });

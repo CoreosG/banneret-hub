@@ -1,8 +1,13 @@
 import { AgentToolkit } from "../../apps/server/src/banneret/agents/tools.ts";
 import { Tool } from "effect/ai";
+import { BANNERET_CHAT_TOOLS } from "../../packages/contracts/src/leaseProtocol.ts";
 // Build the guard from the join text actually served to a company thread.
 import { joinText } from "../../apps/server/src/banneret/agents/join.ts";
-const rules = joinText({ company: "Acme", login: "ana" });
+const rules = joinText({
+  company: "Acme",
+  login: "ana",
+  offered: new Set<string>(BANNERET_CHAT_TOOLS),
+});
 for (const [id, request, expect] of [
   [
     "agent-question",

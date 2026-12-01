@@ -53,7 +53,7 @@ import { type AgentRelay, BanneretAgentRelays } from "./AgentRelays.ts";
 import { verifyPushedWork } from "../chat/pushedWork.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { handoffNote } from "../chat/handoffNote.ts";
-import { chatClient, invalid } from "../chat/AgentChat.ts";
+import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 
@@ -121,9 +121,6 @@ const agentLabel = (provider: string, threadId: string): string => {
     .join("-");
   return label.slice(0, 64);
 };
-
-const providerName = (driver: string) =>
-  driver === "claudeAgent" ? "claude" : driver === "codex" ? "codex" : driver;
 
 const cardView = (card: BanneretBoardCard) => ({
   id: card.task.id,
@@ -266,21 +263,12 @@ const make = Effect.gen(function* () {
 
   const getChat = Effect.fn(function* (register: boolean) {
     const { thread, relay } = yield* requireRelay;
-    const device = yield* enrolment.relay(relay.relayOrigin);
-    if (!device) return yield* invalid("Join the company to use chat.");
-    const status = yield* device.status;
-    if (!status.machineId) return yield* invalid("This machine is not enrolled.");
-    const known = Option.isNone(providers)
-      ? undefined
-      : (yield* providers.value.getProviders).find(
-          (p) => p.instanceId === thread.providerInstanceId,
-        );
-    const client = chatClient(
-      device,
-      thread.threadId,
-      providerName(known?.driver ?? "agent"),
-      status.machineId,
-    );
+    const client = yield* threadChat({
+      enrolment,
+      providers,
+      thread,
+      relayOrigin: relay.relayOrigin,
+    });
     if (register) yield* client.ensure;
     return client;
   });
@@ -453,6 +441,11 @@ const make = Effect.gen(function* () {
         return yield* (yield* chat).read("search", { q: query, limit: String(limit ?? 50) });
       }),
     ),
+    banneret_chat_handles: McpToolAccess.readsAsCaller(() =>
+      Effect.gen(function* () {
+        return yield* (yield* chat).askable;
+      }),
+    ),
     banneret_chat_post: McpToolAccess.actsAsCaller(({ conversation, text, key, card, task }) =>
       Effect.gen(function* () {
         const result = yield* (yield* chat).write("POST", "messages", {
@@ -514,7 +507,12 @@ const make = Effect.gen(function* () {
               : "",
           );
         }
-        const target = yield* client.resolveHandle(to);
+        const offered = yield* relays.offered((yield* requireRelay).thread.threadId);
+        const target = yield* client.resolveHandle(
+          to,
+          thread,
+          offered.has("banneret_chat_handles") ? "banneret_chat_handles" : undefined,
+        );
         const receipt =
           run &&
           (yield* runReceipt(threads, run, client.asHandle).pipe(
@@ -532,7 +530,13 @@ const make = Effect.gen(function* () {
             receipt,
           },
           client.asHandle,
-          target.owner.login,
+          {
+            ownerLogin: target.owner.login,
+            noHome: client.missingStep(thread, {
+              handle: target.owner.login + "/" + (target.shortName ?? target.claimName),
+              ownerLogin: target.owner.login,
+            }),
+          },
         );
         return { askId: result.id };
       }),

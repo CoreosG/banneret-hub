@@ -7,6 +7,7 @@ import { levelFor, toolkitSource, parkedMessage, allows, denied } from "../plugi
 import { mayPause } from "./pause.ts";
 import { defaults, skillCatalog } from "../skills/catalog.ts";
 import * as Schema from "effect/Schema";
+import { BANNERET_CHAT_TOOLS } from "@t3tools/contracts";
 import { knowledgeRevision } from "../memory/KbIndex.ts";
 import { memoryEnabled, soloSkillsEnabled } from "../memory/settings.ts";
 import { hubServes, memoryAccess, offersSkillProposals } from "../memory/access.ts";
@@ -23,11 +24,23 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
 import { renamedServersOf } from "../sources/ownCopies.ts";
-import { JOIN_URI, joinText, skillRules } from "./join.ts";
+import { JOIN_URI, type JoinAgent, joinText, skillRules } from "./join.ts";
+import { threadChat } from "../chat/AgentChat.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
+/** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
+const levelAllows = (level: Parameters<typeof allows>[0], name: string, tool: Tool.Any) =>
+  allows(level, {
+    name,
+    annotations: {
+      readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+      destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+    },
+  });
 const toolkitLevels = McpServer.visibility(
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
@@ -54,15 +67,7 @@ const toolkitLevels = McpServer.visibility(
           answering && target === "banneret_agent_answer" && level !== "none";
         const effective =
           answering && level === "read_write" && method !== "tools/call" ? "read" : level;
-        const allowed =
-          answeringThisAsk ||
-          allows(effective, {
-            name: target,
-            annotations: {
-              readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-              destructiveHint: Context.get(tool.annotations, Tool.Destructive),
-            },
-          });
+        const allowed = answeringThisAsk || levelAllows(effective, target, tool);
         if (method !== "tools/call") return allowed;
         if (!allowed)
           return yield* new McpSchema.InvalidParams({
@@ -155,9 +160,32 @@ const offeredOnly = McpServer.visibility(
   }),
 );
 
+/** The join resource also carries private memory, so a slow or failed chat read only leaves chat out. */
+const CHAT_READ_TIMEOUT = "5 seconds";
+
 const joinResource = Layer.effectDiscard(
   Effect.gen(function* () {
+    const tools = new Map(Object.entries(AgentToolkit.tools));
     const relays = yield* AgentRelays.BanneretAgentRelays;
+    const enrolment = yield* BanneretEnrolment;
+    const providers = yield* Effect.serviceOption(ProviderRegistry);
+    const levelContext = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
+    /** The agent's handle, registered first if needed, and its channels. Never fails. */
+    const joinAgent = Effect.fn("BanneretAgentRelays.joinAgent")(function* (
+      thread: NonNullable<McpInvocationContext.McpInvocationScope["thread"]>,
+      relayOrigin: string,
+    ) {
+      const client = yield* threadChat({ enrolment, providers, thread, relayOrigin });
+      const own = yield* client.identity.pipe(Effect.timeout(CHAT_READ_TIMEOUT));
+      const found = yield* client
+        .discover(CHAT_READ_TIMEOUT)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Banneret join channels failed", error).pipe(Effect.as(undefined)),
+          ),
+        );
+      return { handle: own.handle, ...found } satisfies JoinAgent;
+    });
     const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
     const skillResource = Effect.fn("BanneretSkills.resource")(function* (name: string) {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -239,13 +267,42 @@ const joinResource = Layer.effectDiscard(
           return yield* new McpSchema.InvalidParams({
             message: "No join resource for this thread.",
           });
+        const level = yield* levelFor(id, toolkitSource).pipe(
+          Effect.provideContext(levelContext),
+          Effect.orElseSucceed(() => "none" as const),
+        );
+        // The page names only what this thread may call, by the rule that refuses a call. An answer turn
+        // may return its answer at any access but None.
+        const callable = new Set(
+          [...offered].filter((name) => {
+            const tool = tools.get(name);
+            if (name === "banneret_agent_answer") return level !== "none";
+            return !tool || levelAllows(level, name, tool);
+          }),
+        );
+        // With no chat tool to call, as at None, nothing is registered or read at the relay.
+        const chats =
+          relay !== null &&
+          !elsewhere?.chat &&
+          BANNERET_CHAT_TOOLS.some((tool) => callable.has(tool));
+        const agent =
+          relay && chats
+            ? yield* joinAgent(scope.thread, relay.relayOrigin).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Banneret join handle failed", cause).pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
+              )
+            : undefined;
         return [
           relay &&
             joinText({
+              agent,
               company: relay.company,
               login: relay.me.login,
               elsewhere,
-              offered,
+              offered: callable,
               renamed: renamedServersOf(id),
             }),
           !relay && skillsOffered && skillRules,

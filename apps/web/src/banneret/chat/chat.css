@@ -56,7 +56,7 @@
   padding: 0.7rem 1rem;
   border-bottom: 1px solid var(--border);
 }
-[data-chat-members] button {
+[data-chat-members] button:not([data-slot]) {
   margin-left: 1rem;
   text-decoration: underline;
 }

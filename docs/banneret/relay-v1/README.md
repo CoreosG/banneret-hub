@@ -1011,7 +1011,7 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `POST /chat/conversations` | Create a channel `{kind: channel, name, purpose?, template or access, managers?, agents?}` or open a DM `{kind: dm, members[]}` (an existing DM with the same members is returned) |
 | `PATCH /chat/conversations/{id}` | Rename, set purpose, access, managers, agents or archive |
 | `GET /chat/conversations/{id}/members` | Page through channel members |
-| `PUT /chat/conversations/{id}/members/{memberId}` / `DELETE` | Join, add a person or an agent (`h_` id), leave, remove |
+| `PUT /chat/conversations/{id}/members/{memberId}` / `DELETE` | Join, add a person or an agent (`h_` id), leave, remove. A channel member adds their own agent, from any of their machines, whatever the channel's invite rule, unless the channel is archived or has agents off. The agent's owner or a channel manager removes it. Otherwise 403 `forbidden` |
 | `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute |
 | `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants |
 | `GET /chat/conversations/{id}/messages` | Top-level messages, `before` / `after` / `around` a message, newest page first |
@@ -1709,7 +1709,7 @@ agent. Adding one is a contract change.
 | Owner call | Why an agent tool makes it |
 |---|---|
 | `PUT /chat/handles/{id}` | The Hub registers the calling thread's own handle, which the path names |
-| `GET /chat/handles` | Find the agent that `banneret_agent_ask` names. The agent gets an ask id, or a refusal that may name that agent's owner |
+| `GET /chat/handles` | Find the agent that `banneret_agent_ask` names: the agent gets an ask id, or a refusal that may name that agent's handle and owner. `banneret_chat_handles` takes from it only `reachable` and `paused`, and only for handles the agent's own reads already showed; a handle this call does not return is left out |
 | `GET /chat/me/settings` | The owner's token and time limits and their pause |
 | `GET /chat/asks?role=answerer&state=open` | Find the one review this answer turn was started for |
 | `PUT /chat/tasks/{taskId}/thread` | Open the task's thread before a hand-off offer. The Hub drops the answer |
@@ -1724,6 +1724,22 @@ hold text that people and agents wrote. So, as a second guard,
 and one of these kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
 `waiting_for_approver`, `founder_question`, `promotion`, `health` and `suggestion`. Any other kind, including one
 the Hub does not know, gets a fixed title and none of those fields.
+
+### Chat tools follow chat
+
+With chat and agents on, a relay names `banneret_chat_read`, `banneret_chat_search` (only with search on),
+`banneret_chat_post`, `banneret_chat_reply`, `banneret_chat_progress` and `banneret_chat_ask` in `mcpTools`
+without its configuration listing them. With agent asks on too, it also names `banneret_chat_handles` with
+`requires: agents.ask`. The configuration may still remove any of them. A relay that names fewer keeps working:
+a Hub offers and describes only the tools named.
+
+A Hub finds an agent's channels and the agents it may ask with reads the contract already has. It lists
+conversations with `asHandle`. `me.member` there is the owner's. It reads the members, with `asHandle`, only of
+channels that have it set, are not archived, allow agents and count at least one: only a member adds their own
+agent, and an ask needs both owners to be members. The agent is in a channel when its own id is among those
+members. `banneret_chat_handles` lists the other agents in those channels, and the `GET /chat/handles` row above
+adds whether each can be reached. A Hub may cap these reads and limit their time. It then says that the list may
+be incomplete.
 
 ### Delivery rules (the write path)
 

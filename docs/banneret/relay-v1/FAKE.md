@@ -45,6 +45,9 @@ the event log, so a test can prove the 24-hour `Last-Event-ID` bound and its `re
 day. `handoffClock` replaces the clock that ages finished hand-offs, so a test can show their removal after 30
 days.
 
+With chat on, the fake names the chat tools in `mcpTools` by itself (README, "Chat tools follow chat"). It leaves
+out `banneret_chat_search` with `search: false`, and every chat tool with chat off.
+
 ## Run the conformance suite
 
 ```sh
