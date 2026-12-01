@@ -43,8 +43,12 @@ a short wait, offers:
 | Run a server in the app | Restarts the app, which then runs its own server. It does nothing if a server holds the home again. |
 | Keep waiting            | Asks again in about five minutes.                                                                   |
 
-The app reconnects by itself if the server comes back. It connects only on this computer, with a
-one-time credential written into your home folder, which other users of the computer cannot read.
+The app reconnects by itself if the server comes back. It signs in with a one-time credential
+written into your home folder, which other users of the computer cannot read. If the server
+rejects that sign-in, the app makes one new credential and tries again.
+
+The app connects only to `127.0.0.1`. It does not connect to a server that listens only on another
+address, for example one started with `--host ::1` or with a single network address.
 
 A WSL-only desktop app does not use this home, so it does not connect to a service.
 

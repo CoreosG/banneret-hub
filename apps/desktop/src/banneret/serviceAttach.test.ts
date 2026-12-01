@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Holds the real ownership lock a running server holds.
 import * as NodeSqlite from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { AuthAdministrativeClientScopes, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
@@ -17,7 +18,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Electron from "electron";
 
@@ -31,12 +32,14 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ServiceAttach from "./serviceAttach.ts";
+import * as ServiceAuth from "./serviceAuth.ts";
 
 const ENVIRONMENT_ID = "env-this-home";
 const CREDENTIAL = "ONE-TIME-CREDENTIAL";
@@ -62,26 +65,81 @@ const withHarness = <A, E>(
     yield* fs.makeDirectory(userdata, { recursive: true });
     yield* fs.writeFileString(`${userdata}/environment-id`, `${ENVIRONMENT_ID}\n`);
 
-    /** What answers on each loopback port. */
+    /** What answers at each `host:port`. */
     const servers = new Map<
-      number,
+      string,
       { environmentId: string; serverVersion: string; protocol: number }
     >();
-    const requests: Array<string> = [];
+    /** The home's server and the sign-ins it knows. A one-time credential is spent by its use. */
+    const signIns = {
+      exchanged: [] as Array<string>,
+      spent: new Set<string>(),
+      sessions: new Set<string>(),
+      /** How many replies to a successful exchange never arrive. */
+      lostReplies: 0,
+      rejectAll: false,
+    };
+    const requests: Array<{ url: string; authorization: string | undefined }> = [];
     const http = HttpClient.make((request, url) =>
-      Effect.sync(() => {
-        requests.push(url.href);
-        const server = url.hostname === "127.0.0.1" ? servers.get(Number(url.port)) : undefined;
-        return HttpClientResponse.fromWeb(
-          request,
-          server === undefined
-            ? new Response("", { status: 503 })
-            : Response.json({
-                environmentId: server.environmentId,
-                serverVersion: server.serverVersion,
-                orchestrationProtocolVersion: server.protocol,
+      Effect.suspend(() => {
+        const authorization = request.headers["authorization"];
+        requests.push({ url: url.href, authorization });
+        const reply = (body: unknown, status = 200) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+        if (url.pathname === "/oauth/token") {
+          const body = request.body as { readonly body: Uint8Array };
+          const credential = new URLSearchParams(new TextDecoder().decode(body.body)).get(
+            "subject_token",
+          )!;
+          signIns.exchanged.push(credential);
+          if (signIns.rejectAll || signIns.spent.has(credential)) {
+            return reply(
+              {
+                _tag: "EnvironmentAuthInvalidError",
+                code: "auth_invalid",
+                reason: "invalid_credential",
+                traceId: "trace",
+              },
+              401,
+            );
+          }
+          signIns.spent.add(credential);
+          signIns.sessions.add(`access-${credential}`);
+          if (signIns.lostReplies > 0) {
+            signIns.lostReplies--;
+            return Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({ request }),
               }),
-        );
+            );
+          }
+          return reply({
+            access_token: `access-${credential}`,
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: "orchestration:read",
+          });
+        }
+        if (url.pathname === "/api/auth/session") {
+          return reply({
+            authenticated: signIns.sessions.has(authorization?.replace("Bearer ", "") ?? ""),
+            auth: {
+              policy: "loopback-browser",
+              bootstrapMethods: ["one-time-token"],
+              sessionMethods: ["bearer-access-token"],
+              sessionCookieName: "session",
+            },
+          });
+        }
+        const server = servers.get(url.host);
+        return server === undefined
+          ? reply({}, 503)
+          : reply({
+              environmentId: server.environmentId,
+              serverVersion: server.serverVersion,
+              orchestrationProtocolVersion: server.protocol,
+            });
       }),
     );
 
@@ -236,6 +294,10 @@ const withHarness = <A, E>(
       protocol?: number;
       record?: boolean;
       answers?: boolean;
+      /** The only address that answers. */
+      answersOn?: string;
+      /** The address the server records as its own. */
+      origin?: string;
     }) {
       if (lock === undefined) {
         lock = new NodeSqlite.DatabaseSync(`${userdata}/server-owner.sqlite`);
@@ -249,7 +311,7 @@ const withHarness = <A, E>(
             version: 1,
             pid: process.pid,
             port: server.port,
-            origin: `http://127.0.0.1:${server.port}`,
+            origin: server.origin ?? `http://127.0.0.1:${server.port}`,
             startedAt: "2026-12-01T00:00:00.000Z",
             serverVersion: version,
             ...(server.serviceManaged === false ? {} : { serviceManaged: true }),
@@ -257,7 +319,7 @@ const withHarness = <A, E>(
         );
       }
       if (server.answers !== false) {
-        servers.set(server.port, {
+        servers.set(`${server.answersOn ?? "127.0.0.1"}:${server.port}`, {
           environmentId: server.environmentId ?? ENVIRONMENT_ID,
           serverVersion: version,
           protocol: server.protocol ?? ORCHESTRATION_PROTOCOL_VERSION,
@@ -282,6 +344,7 @@ const withHarness = <A, E>(
         boxes,
         errorBoxes,
         requests,
+        signIns,
         cli,
         click,
       });
@@ -311,13 +374,22 @@ interface Harness {
     protocol?: number;
     record?: boolean;
     answers?: boolean;
+    answersOn?: string;
+    origin?: string;
   }) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>;
   readonly stopServer: () => void;
   readonly events: Array<string>;
   readonly ownEvents: Array<string>;
   readonly boxes: Array<{ message: string; buttons: ReadonlyArray<string>; detail: string }>;
   readonly errorBoxes: Array<string>;
-  readonly requests: Array<string>;
+  readonly requests: Array<{ url: string; authorization: string | undefined }>;
+  readonly signIns: {
+    exchanged: Array<string>;
+    spent: Set<string>;
+    sessions: Set<string>;
+    lostReplies: number;
+    rejectAll: boolean;
+  };
   readonly cli: {
     runs: Array<{ command: string; args: ReadonlyArray<string>; env: unknown }>;
     exitCode: number;
@@ -361,6 +433,58 @@ const pairingRuns = (harness: Harness) =>
   harness.cli.runs.filter((run) => run.args.includes("pairing"));
 const startRuns = (harness: Harness) =>
   harness.cli.runs.filter((run) => run.args.includes("start"));
+
+/** Neither a credential nor a token was made for, or sent to, anything but 127.0.0.1. */
+const assertOnlyIpv4Loopback = (harness: Harness) => {
+  for (const request of harness.requests) {
+    assert.equal(new URL(request.url).hostname, "127.0.0.1", request.url);
+  }
+};
+
+/** The pool and the sign-in as `main.ts` composes them: the pool layer is provided into both. */
+const composedApp = (harness: Harness) =>
+  ServiceAuth.layer.pipe(
+    Layer.provideMerge(
+      ServiceAttach.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            // First, so the fakes below win over the real process spawner.
+            NodeServices.layer,
+            NodeCrypto.layerMac,
+            harness.dependencies,
+            Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {
+              resolvePrimaryLabel: Effect.succeed("This computer"),
+            }),
+            Layer.mock(DesktopObservability.DesktopBackendOutputLogFactory, {
+              forInstance: () => Effect.succeed({} as never),
+            }),
+            Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {
+              encoded: Stream.empty,
+            }),
+            DesktopBrowserHost.layer,
+            Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
+          ),
+        ),
+      ),
+    ),
+  );
+
+/** The app started against a running service, ready to sign in. */
+const signingInToService = <A, E, R>(
+  harness: Harness,
+  run: (
+    auth: DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"],
+  ) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    yield* harness.serve({ port: 3793 });
+    return yield* Effect.gen(function* () {
+      assert.equal(yield* drive(ServiceAttach.beforeStart), "attached");
+      const pool = yield* DesktopBackendPool.DesktopBackendPool;
+      yield* drive((yield* pool.primary).start);
+      return yield* run(yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth);
+    }).pipe(Effect.provide(composedApp(harness)));
+  });
 
 /** A running service, attached the way startup does it. */
 const attachedToService = (harness: Harness) =>
@@ -460,11 +584,48 @@ describe("the desktop app and a running background service", () => {
         assert.deepEqual(harness.events, ["quit"]);
         assert.deepEqual(harness.cli.runs, []);
         assert.deepEqual(harness.ownEvents, []);
-        assert.isTrue(
-          harness.requests.every((url) => /^http:\/\/(127\.0\.0\.1|\[::1\]):/.test(url)),
-        );
+        assertOnlyIpv4Loopback(harness);
       }),
     ),
+  );
+
+  // Another local account can hold any address the server does not, and the id is public.
+  const elsewhere = [
+    ["only [::1] answers", { answersOn: "[::1]" }],
+    ["only localhost answers", { answersOn: "localhost" }],
+    ["the server records [::1] as its address", { origin: "http://[::1]:3793" }],
+    ["the server records localhost as its address", { origin: "http://localhost:3793" }],
+    ["the server records a network address", { origin: "http://100.64.0.1:3793" }],
+  ] as const;
+
+  it.effect.each(elsewhere)(
+    "makes and sends no credential when %s, for the service",
+    ([, server]) =>
+      withHarness({}, (harness) =>
+        Effect.gen(function* () {
+          yield* harness.serve({ port: 3793, ...server });
+          assert.equal(yield* drive(harness.attach.hook.beforeStart), "quit");
+          assert.include(harness.errorBoxes[0], "127.0.0.1");
+          assert.deepEqual(harness.cli.runs, []);
+          assert.isTrue(Option.isNone(yield* harness.attach.primary.currentConfig));
+          assert.isTrue(harness.requests.every((request) => !request.authorization));
+          assertOnlyIpv4Loopback(harness);
+        }),
+      ),
+  );
+
+  it.effect.each(elsewhere)(
+    "offers no connection and makes no credential when %s, for another server",
+    ([, server]) =>
+      withHarness({ answers: [0] }, (harness) =>
+        Effect.gen(function* () {
+          yield* harness.serve({ port: 3793, serviceManaged: false, ...server });
+          assert.isUndefined(yield* drive(harness.attach.hook.beforeStart));
+          assert.deepEqual(harness.boxes, []);
+          assert.deepEqual(harness.cli.runs, []);
+          assertOnlyIpv4Loopback(harness);
+        }),
+      ),
   );
 
   it.effect("quits with the reason when the credential cannot be made", () =>
@@ -726,6 +887,101 @@ describe("while attached, when the service stops", () => {
       }),
     ),
   );
+
+  it.effect("stays disconnected, and makes no credential, when only [::1] answers", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* attachedToService(harness);
+        harness.stopServer();
+        yield* pollTimes(harness, 1);
+        yield* harness.serve({ port: 3793, answersOn: "[::1]" });
+        yield* pollTimes(harness, 3);
+        assert.isFalse((yield* harness.attach.primary.snapshot).ready);
+        assert.equal(pairingRuns(harness).length, 1);
+        assertOnlyIpv4Loopback(harness);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    ["keeps its sign-in, with no new credential, while the server still accepts it", true, 1],
+    ["makes a new credential when the server no longer knows the sign-in", false, 2],
+  ] as const)("on reconnect, %s", ([, accepted, credentials]) =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* attachedToService(harness);
+        const signIn = harness.attach.hook.signIn({
+          getBearerToken: Effect.succeed("signed-in"),
+        });
+        yield* signIn.getBearerToken;
+        if (accepted) harness.signIns.sessions.add("signed-in");
+        harness.stopServer();
+        yield* pollTimes(harness, 1);
+        yield* harness.serve({ port: 3801 });
+        yield* pollTimes(harness, 1);
+        assert.isTrue((yield* harness.attach.primary.snapshot).ready);
+        assert.equal(pairingRuns(harness).length, credentials);
+        assert.deepEqual(
+          harness.requests.filter((request) => request.authorization !== undefined),
+          [{ url: "http://127.0.0.1:3801/api/auth/session", authorization: "Bearer signed-in" }],
+        );
+      }),
+    ),
+  );
+});
+
+describe("signing in to a server the app did not start", () => {
+  it.effect("gets a new credential when the reply to the first sign-in was lost", () =>
+    withHarness({}, (harness) =>
+      signingInToService(harness, (auth) =>
+        Effect.gen(function* () {
+          harness.signIns.lostReplies = 1;
+          const token = yield* drive(auth.getBearerToken);
+          assert.equal(token, `access-${CREDENTIAL}-2`);
+          // The lost reply, upstream's retry that the spent credential fails, then the new one.
+          assert.deepEqual(harness.signIns.exchanged, [
+            `${CREDENTIAL}-1`,
+            `${CREDENTIAL}-1`,
+            `${CREDENTIAL}-2`,
+          ]);
+          assert.equal(yield* auth.getBearerToken, token);
+          assert.equal(pairingRuns(harness).length, 2);
+        }),
+      ),
+    ),
+  );
+
+  it.effect("tries one new credential each time, so a later call can still sign in", () =>
+    withHarness({}, (harness) =>
+      signingInToService(harness, (auth) =>
+        Effect.gen(function* () {
+          harness.signIns.rejectAll = true;
+          const error = yield* drive(Effect.flip(auth.getBearerToken));
+          assert.equal(error._tag, "DesktopLocalEnvironmentAuthSessionBootstrapError");
+          assert.deepEqual(harness.signIns.exchanged, [`${CREDENTIAL}-1`, `${CREDENTIAL}-2`]);
+          assert.equal(pairingRuns(harness).length, 2);
+
+          harness.signIns.rejectAll = false;
+          assert.equal(yield* drive(auth.getBearerToken), `access-${CREDENTIAL}-2`);
+        }),
+      ),
+    ),
+  );
+
+  it.effect("makes no new credential when only [::1] answers by then", () =>
+    withHarness({}, (harness) =>
+      signingInToService(harness, (auth) =>
+        Effect.gen(function* () {
+          harness.stopServer();
+          yield* harness.serve({ port: 3793, answersOn: "[::1]" });
+          harness.signIns.rejectAll = true;
+          yield* drive(Effect.flip(auth.getBearerToken));
+          assert.equal(pairingRuns(harness).length, 1);
+          assertOnlyIpv4Loopback(harness);
+        }),
+      ),
+    ),
+  );
 });
 
 describe("the pool main.ts builds", () => {
@@ -733,31 +989,6 @@ describe("the pool main.ts builds", () => {
     withHarness({}, (harness) =>
       Effect.gen(function* () {
         yield* harness.serve({ port: 3793 });
-        // As `main.ts` composes it: the pool layer is provided into the layers above it.
-        const app = Layer.empty.pipe(
-          Layer.provideMerge(
-            ServiceAttach.layer.pipe(
-              Layer.provideMerge(
-                Layer.mergeAll(
-                  // First, so the fakes below win over the real process spawner.
-                  NodeServices.layer,
-                  harness.dependencies,
-                  Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {
-                    resolvePrimaryLabel: Effect.succeed("This computer"),
-                  }),
-                  Layer.mock(DesktopObservability.DesktopBackendOutputLogFactory, {
-                    forInstance: () => Effect.succeed({} as never),
-                  }),
-                  Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {
-                    encoded: Stream.empty,
-                  }),
-                  DesktopBrowserHost.layer,
-                  Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
-                ),
-              ),
-            ),
-          ),
-        );
         yield* Effect.gen(function* () {
           assert.equal(yield* ServiceAttach.beforeStart, "attached");
           const pool = yield* DesktopBackendPool.DesktopBackendPool;
@@ -772,7 +1003,7 @@ describe("the pool main.ts builds", () => {
               "http://127.0.0.1:3793/",
             );
           }
-        }).pipe(Effect.provide(app));
+        }).pipe(Effect.provide(composedApp(harness)));
       }),
     ),
   );

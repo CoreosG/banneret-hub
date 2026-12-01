@@ -4,7 +4,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - Reads the server's native SQLite ownership lock.
 import * as NodeSqlite from "node:sqlite";
 
-import { AuthAdministrativeClientScopes, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { fetchRemoteSessionState } from "@t3tools/client-runtime/authorization";
+import {
+  AuthAdministrativeClientScopes,
+  EnvironmentAuthInvalidError,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -16,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
@@ -29,6 +35,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+import type * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -47,9 +54,13 @@ const PROBE_TIMEOUT = Duration.seconds(2);
 const CREDENTIAL_TIMEOUT = Duration.seconds(60);
 /** The CLI's own start waits for the service manager. */
 const START_TIMEOUT = Duration.minutes(3);
-const LOOPBACK_HOSTS = ["127.0.0.1", "[::1]"] as const;
+/**
+ * The only address the app connects to. Any local account can listen on an address the server
+ * does not, `[::1]` included, and answer with the environment id, which is public.
+ */
+const LOOPBACK_HOST = "127.0.0.1";
 
-/** A server on this machine that holds the app's home and answered on loopback. */
+/** A server on this machine that holds the app's home and answered on 127.0.0.1. */
 export interface AttachTarget {
   readonly pid: number;
   readonly port: number;
@@ -66,14 +77,23 @@ export type AttachDecision =
   /** Nothing to attach to: startup carries on as upstream's would. */
   | undefined;
 
-/** Read by the one hook in `DesktopApp`. The default attaches to nothing. */
+type LocalAuth = DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"];
+
+/** Read by the one hook in `DesktopApp` and by `serviceAuth.ts`. The default attaches to nothing. */
 class ServiceAttachHook extends Context.Reference<{
   readonly beforeStart: Effect.Effect<AttachDecision>;
+  /** Upstream's sign-in, able to replace a one-time credential the server rejects. */
+  readonly signIn: (upstream: LocalAuth) => LocalAuth;
 }>("@t3tools/desktop/banneret/ServiceAttachHook", {
-  defaultValue: () => ({ beforeStart: Effect.undefined }),
+  defaultValue: () => ({ beforeStart: Effect.undefined, signIn: (upstream) => upstream }),
 }) {}
 
 export const beforeStart = Effect.flatMap(ServiceAttachHook, (hook) => hook.beforeStart);
+
+export const withServiceSignIn = (upstream: LocalAuth) =>
+  Effect.map(ServiceAttachHook, (hook) => hook.signIn(upstream));
+
+const isInvalidCredential = Schema.is(EnvironmentAuthInvalidError);
 
 export class ServiceAttachError extends Schema.TaggedError<ServiceAttachError>()(
   "ServiceAttachError",
@@ -90,6 +110,9 @@ const Descriptor = Schema.Struct({
   orchestrationProtocolVersion: Schema.optional(Schema.Number),
 });
 const decodeDescriptor = Schema.decodeUnknownEffect(Schema.fromJsonString(Descriptor));
+const decodeOwnerOrigin = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, origin: Schema.String })),
+);
 const decodeCredential = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.NonEmptyString })),
 );
@@ -132,6 +155,9 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   /** At most one dialog with the two choices at a time. */
   const offering = yield* Ref.make(false);
   const watching = yield* Ref.make(false);
+  /** The access token the app last signed in with. Never logged or stored. */
+  const accessToken = yield* Ref.make(Option.none<string>());
+  const signingIn = yield* Semaphore.make(1);
 
   const readOwner = DesktopHomeOwner.readLiveHomeOwner().pipe(Effect.provide(ownerContext));
 
@@ -155,8 +181,9 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   });
 
   /**
-   * Asks the recorded port, on loopback only, who it is. The credential goes only to a server
-   * that names this home's environment id.
+   * Asks the recorded port on 127.0.0.1 who it is. A credential is made only for a server that
+   * records that address as its own, so it is the one listening there, and that names this
+   * home's environment id.
    */
   const probe = Effect.fn("banneret.serviceAttach.probe")(function* (
     owner: DesktopHomeOwner.HomeOwner,
@@ -169,37 +196,53 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
             new ServiceAttachError({ reason: "This home has no environment id yet.", cause }),
         ),
       )).trim();
-    let reason = `The server did not answer on this computer's loopback address, port ${owner.port}.`;
-    for (const host of LOOPBACK_HOSTS) {
-      const httpBaseUrl = new URL(`http://${host}:${owner.port}/`);
-      const descriptor = yield* httpClient
-        .get(new URL("/.well-known/t3/environment", httpBaseUrl).href)
-        .pipe(
-          Effect.flatMap((response) => response.text),
-          Effect.flatMap(decodeDescriptor),
-          Effect.timeout(PROBE_TIMEOUT),
-          Effect.option,
-        );
-      if (Option.isNone(descriptor)) continue;
-      if (descriptor.value.environmentId !== expected) {
-        reason = `A different server answers on port ${owner.port}.`;
-        continue;
-      }
-      const protocol = descriptor.value.orchestrationProtocolVersion ?? 1;
-      if (protocol !== ORCHESTRATION_PROTOCOL_VERSION) {
-        return yield* new ServiceAttachError({
-          reason: `The server (version ${descriptor.value.serverVersion}) speaks protocol ${protocol} and this app speaks protocol ${ORCHESTRATION_PROTOCOL_VERSION}. Update the older one: run \`banneret update\` for the server, or update this app.`,
-        });
-      }
-      return {
-        pid: owner.pid,
-        port: owner.port,
-        serviceManaged: owner.serviceManaged === true,
-        serverVersion: descriptor.value.serverVersion,
-        httpBaseUrl,
-      } satisfies AttachTarget;
+    const httpBaseUrl = new URL(`http://${LOOPBACK_HOST}:${owner.port}/`);
+    const recorded = yield* fs
+      .readFileString(path.join(environment.stateDir, "server-runtime.json"))
+      .pipe(Effect.flatMap(decodeOwnerOrigin), Effect.option);
+    if (
+      !Option.exists(
+        recorded,
+        (record) =>
+          record.pid === owner.pid && record.origin === `http://${LOOPBACK_HOST}:${owner.port}`,
+      )
+    ) {
+      return yield* new ServiceAttachError({
+        reason: `The server does not listen on ${LOOPBACK_HOST}, port ${owner.port}, the only address this app connects to.`,
+      });
     }
-    return yield* new ServiceAttachError({ reason });
+    const descriptor = yield* httpClient
+      .get(new URL("/.well-known/t3/environment", httpBaseUrl).href)
+      .pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.flatMap(decodeDescriptor),
+        Effect.timeout(PROBE_TIMEOUT),
+        Effect.mapError(
+          (cause) =>
+            new ServiceAttachError({
+              reason: `The server did not answer on ${LOOPBACK_HOST}, port ${owner.port}.`,
+              cause,
+            }),
+        ),
+      );
+    if (descriptor.environmentId !== expected) {
+      return yield* new ServiceAttachError({
+        reason: `A different server answers on port ${owner.port}.`,
+      });
+    }
+    const protocol = descriptor.orchestrationProtocolVersion ?? 1;
+    if (protocol !== ORCHESTRATION_PROTOCOL_VERSION) {
+      return yield* new ServiceAttachError({
+        reason: `The server (version ${descriptor.serverVersion}) speaks protocol ${protocol} and this app speaks protocol ${ORCHESTRATION_PROTOCOL_VERSION}. Update the older one: run \`banneret update\` for the server, or update this app.`,
+      });
+    }
+    return {
+      pid: owner.pid,
+      port: owner.port,
+      serviceManaged: owner.serviceManaged === true,
+      serverVersion: descriptor.serverVersion,
+      httpBaseUrl,
+    } satisfies AttachTarget;
   });
 
   /** Runs one of our own CLI commands. Its output is returned, never logged. */
@@ -444,6 +487,68 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     yield* electronApp.quit;
   });
 
+  /** Whether the server still accepts the token the app signed in with. */
+  const isSignedIn = Effect.fn("banneret.serviceAttach.isSignedIn")(function* (
+    target: AttachTarget,
+  ) {
+    const token = yield* Ref.get(accessToken);
+    if (Option.isNone(token)) return false;
+    return yield* fetchRemoteSessionState({
+      httpBaseUrl: target.httpBaseUrl.href,
+      bearerToken: token.value,
+      timeoutMs: Duration.toMillis(PROBE_TIMEOUT),
+    }).pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.map((session) => session.authenticated),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
+  /**
+   * Replaces the attachment's credential, only while the server that holds the home still
+   * answers at the address the app uses. False leaves it as it was.
+   */
+  const renewCredential = Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(attachment);
+    if (Option.isNone(current) || !(yield* isHomeLocked)) return false;
+    const owner = yield* readOwner;
+    if (Option.isNone(owner) || owner.value.port !== current.value.target.port) return false;
+    return yield* probe(owner.value).pipe(
+      Effect.flatMap(mintCredential),
+      Effect.flatMap((credential) =>
+        updateAttachment((value) => ({ ...value, credential })).pipe(Effect.as(true)),
+      ),
+      Effect.catch((error) =>
+        logWarning("could not renew this app's sign-in", { reason: error.message }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+  });
+
+  /**
+   * The credential works once. If the server spent it and the reply was lost, or it expired
+   * unused, upstream's exchange is rejected: one new credential, one more try. A later call
+   * does the same, so the app does not stay signed out. The app's own server is left alone.
+   */
+  const signIn = (upstream: LocalAuth): LocalAuth => ({
+    getBearerToken: signingIn.withPermits(1)(
+      upstream.getBearerToken.pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const rejected =
+              error._tag === "DesktopLocalEnvironmentAuthSessionBootstrapError" &&
+              isInvalidCredential(error.cause) &&
+              error.cause.reason === "invalid_credential";
+            if (!rejected || !(yield* renewCredential)) return yield* error;
+            return yield* upstream.getBearerToken;
+          }),
+        ),
+        Effect.tap((token) => Ref.set(accessToken, Option.some(token))),
+      ),
+    ),
+  });
+
   /** Each choice checks the home again first: the dialog may have been open for a long time. */
   const carryOut = Effect.fn("banneret.serviceAttach.carryOut")(function* (
     choice: ServiceWatch.OfferChoice,
@@ -512,14 +617,16 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     const observation = yield* observeHome(current.value);
     const next = observation._tag === "Answering" ? observation.target : target;
     const moved = next.port !== target.port;
-    // A server that came back may never have received the last credential. It is made before
-    // the watch says connected, so whoever waits for that reads the new one.
     const cameBack =
       observation._tag === "Answering" &&
       (!isConnected(current.value) || next.pid !== target.pid || moved);
-    const credential = cameBack
-      ? Option.some(yield* mintCredential(next).pipe(Effect.option))
-      : Option.none<Option.Option<string>>();
+    // A server that came back without the app's session may never have received the last
+    // credential. A new one is made before the watch says connected, so whoever waits for that
+    // reads it.
+    const credential =
+      cameBack && !(yield* isSignedIn(next))
+        ? yield* mintCredential(next).pipe(Effect.option)
+        : Option.none<string>();
     // One atomic step: a choice made while the home was being read is not overwritten.
     const step = yield* SubscriptionRef.modify(attachment, (latest) => {
       const value = Option.getOrElse(latest, () => current.value);
@@ -528,7 +635,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
         result,
         Option.some({
           target: next,
-          credential: Option.getOrElse(Option.flatten(credential), () => value.credential),
+          credential: Option.getOrElse(credential, () => value.credential),
           watch: result.watch,
         }),
       ];
@@ -636,7 +743,10 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
 
   return {
     primary,
-    hook: { beforeStart: decide.pipe(Effect.withSpan("banneret.serviceAttach.beforeStart")) },
+    hook: {
+      beforeStart: decide.pipe(Effect.withSpan("banneret.serviceAttach.beforeStart")),
+      signIn,
+    },
     poll,
     attachment: SubscriptionRef.get(attachment),
   };
