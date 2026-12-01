@@ -232,7 +232,11 @@ const task = (value: unknown) => {
   const source = fields(value);
   const title = text(source?.title, 300);
   if (title === undefined) return undefined;
-  return { title, ...optional("url", text(source?.url, 2048)) };
+  return {
+    title,
+    ...optional("id", text(source?.id, 64)),
+    ...optional("url", text(source?.url, 2048)),
+  };
 };
 
 /** The pull request behind a shipped item: `{number, url, repo}`, all required. */
@@ -332,8 +336,16 @@ const notMeasured = (value: unknown): BanneretFeedNotMeasured | undefined => {
         since,
         ...optional("kind", text(source?.kind, 32)),
         ...optional("detail", text(source?.detail, 240)),
+        ...optional("label", text(source?.label, 80)),
       };
 };
+
+const MAX_FOLD_SECONDS = 31_536_000; // one year
+
+const positiveInt = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) && value > 0
+    ? Math.min(value, MAX_FOLD_SECONDS)
+    : undefined;
 
 const block = <T>(value: unknown, item: (value: unknown) => T | undefined) => {
   const source = fields(value);
@@ -392,31 +404,35 @@ export const reshapeToday = (body: unknown, labelFor: LabelFor): BanneretFeedTod
             : undefined,
         ),
         ...optional("state", text(item?.state, 32)),
+        ...optional("since", text(item?.since, 64)),
         ...optional("deepLink", deepLink(item?.deepLink, labelFor)),
       };
     }),
-    stuck: block(source?.stuck, (value) => {
-      const item = fields(value);
-      const rules = [
-        ...new Set(
-          list(item?.rules, 16).flatMap((rule) => {
-            const name = text(rule, 64);
-            return name === undefined ? [] : [name];
-          }),
-        ),
-      ];
-      const since = text(item?.since, 64);
-      if (rules.length === 0 || since === undefined) return undefined;
-      const stuckTask = task(item?.task);
-      return {
-        rules,
-        since,
-        ...optional("task", stuckTask),
-        ...optional("subject", stuckTask === undefined ? stuckSubject(item?.subject) : undefined),
-        ...optional("owner", person(item?.owner)),
-        ...optional("deepLink", deepLink(item?.deepLink, labelFor)),
-      };
-    }),
+    stuck: {
+      ...block(source?.stuck, (value) => {
+        const item = fields(value);
+        const rules = [
+          ...new Set(
+            list(item?.rules, 16).flatMap((rule) => {
+              const name = text(rule, 64);
+              return name === undefined ? [] : [name];
+            }),
+          ),
+        ];
+        const since = text(item?.since, 64);
+        if (rules.length === 0 || since === undefined) return undefined;
+        const stuckTask = task(item?.task);
+        return {
+          rules,
+          since,
+          ...optional("task", stuckTask),
+          ...optional("subject", stuckTask === undefined ? stuckSubject(item?.subject) : undefined),
+          ...optional("owner", person(item?.owner)),
+          ...optional("deepLink", deepLink(item?.deepLink, labelFor)),
+        };
+      }),
+      ...optional("foldAfterSeconds", positiveInt(fields(source?.stuck)?.foldAfterSeconds)),
+    },
     ...optional(
       "health",
       !fields(source?.health)
@@ -447,6 +463,7 @@ export const reshapeToday = (body: unknown, labelFor: LabelFor): BanneretFeedTod
                   severity,
                   ...optional("detail", text(a?.detail, 500)),
                   ...optional("url", text(a?.url, 2048)),
+                  ...optional("sourceLabel", text(a?.sourceLabel, 80)),
                 } as const;
               }),
             ),

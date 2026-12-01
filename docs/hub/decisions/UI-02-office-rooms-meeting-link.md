@@ -40,4 +40,4 @@ needed a rule for what a room is, how people meet, and how far the drawing goes.
 
 ## Sources
 
-[docs/banneret/relay-v1/README.md:756, 772, 793-795] [relay internal/hub/enrolment/server.go:311-314]
+[docs/banneret/relay-v1/README.md:770, 786, 807-809] [relay internal/hub/enrolment/server.go:311-314]

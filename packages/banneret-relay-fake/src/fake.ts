@@ -171,6 +171,8 @@ export const parsePublicOrigin = (value: string): string => {
 interface HealthSource {
   readonly id: string;
   readonly kind: string;
+  /** Plain words for the source (at most 80 characters); a client shows it in place of the id. */
+  readonly label?: string;
   readonly secret?: string;
   readonly measurement?: {
     label: string;
@@ -228,6 +230,8 @@ export interface FakeRelayOptions extends RelayOwnershipFields {
   readonly criticalRecipients?: readonly string[];
   readonly dashboards?: ReadonlyArray<{ id: string; title: string; url: string; group?: string }>;
   readonly board?: { staleSeconds: number; expirySeconds: number };
+  /** Today's Stuck cutoff in seconds; unset sends none, so a client folds nothing. */
+  readonly stuckFoldSeconds?: number;
   readonly alarmDatabase?: string;
   /** 0 (the default) picks a free port. */
   readonly port?: number;
@@ -931,6 +935,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const board = options.board ?? { staleSeconds: 21600, expirySeconds: 86400 };
   if (spec.check("LeaseClocks", board) || board.expirySeconds <= board.staleSeconds)
     throw new Error("Invalid lease clocks.");
+  if (
+    options.stuckFoldSeconds !== undefined &&
+    !(
+      Number.isInteger(options.stuckFoldSeconds) &&
+      options.stuckFoldSeconds >= 1 &&
+      options.stuckFoldSeconds <= 31536000
+    )
+  )
+    throw new Error("Invalid stuck cutoff.");
   const leaseStaleMs = board.staleSeconds * 1000;
   const leaseExpiryMs = board.expirySeconds * 1000;
   const dashboards = options.dashboards ?? [];
@@ -947,6 +960,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (
       spec.check("Id", source.id) ||
       !/^[a-z][a-z0-9_]{0,31}$/.test(source.kind) ||
+      (source.label !== undefined &&
+        (typeof source.label !== "string" || source.label === "" || source.label.length > 80)) ||
       (source.secret !== undefined && (typeof source.secret !== "string" || !source.secret))
     )
       throw new Error("Invalid health source.");
@@ -961,6 +976,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     .filter((source) => source.measurement || !source.secret)
     .map((source) => ({
       ...(source.measurement ?? { label: source.id, state: "not_measured", observedAt: null }),
+      ...(source.label === undefined ? {} : { label: source.label }),
       source: source.id,
       id: source.id,
       kind: source.kind,
@@ -971,6 +987,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const rates = new Map<string, { until: number; count: number }>();
   const sourceIds = [...sources.keys()];
   const activeAlarms = () => alarms?.active(sourceIds) ?? [];
+  // Today serves each alarm with its source's plain-words name; a webhook body cannot carry it.
+  const alarmViews = () =>
+    activeAlarms().map((alarm) => {
+      const label = sources.get(alarm.sourceId)?.label;
+      return label === undefined ? alarm : { ...alarm, sourceLabel: label };
+    });
   const startedAt = Date.now();
   const log = options.log ?? (() => undefined);
   const autoApprove = options.autoApprove ?? true;
@@ -1628,22 +1650,28 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const working = liveMachines().flatMap((machine) => {
       if (!machine.facts.share || machine.facts.share === "hidden") return [];
       const owner = people.get(machine.personId);
+      const heard = machine.lastHeardAt !== null && now - machine.lastHeardAt <= NOT_HEARD_FROM_MS;
+      const stateOf = (session: ActivityFact) =>
+        machine.teamStates.get(session.sessionId)?.state ?? session.state;
+      // README, Working: only agents that are working or waiting on someone; a machine not heard from has none.
       const live = machine.sessions.filter(
         (session) =>
-          session.state !== "stopped" &&
+          heard &&
+          (stateOf(session) === "working" || stateOf(session) === "waiting") &&
           peopleAllowed(person, machine.personId) &&
           (unrestricted(person) ||
             recordAllowed(person, session.taskId ?? taskForBranch(session)?.id ?? null)),
       );
       const first = live[0];
       if (!owner || !first) return [];
-      const heard = machine.lastHeardAt !== null && now - machine.lastHeardAt <= NOT_HEARD_FROM_MS;
+      const since = machine.teamStates.get(first.sessionId)?.since;
       return [
         {
           person: { id: owner.id, login: owner.login },
           ...(first.branch === undefined ? {} : { branch: first.branch }),
           sessions: live.length,
-          state: heard ? first.state : "not_heard_from",
+          state: stateOf(first),
+          ...(since === undefined ? {} : { since: iso(since) }),
           deepLink: { environmentId: machine.facts.environmentId, threadId: first.threadId },
         },
       ];
@@ -1651,14 +1679,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return {
       needsYou: { state: "ok", ...page(own, 0, TODAY_BLOCK_MAX), notMeasured: [] },
       working: { state: "ok", items: working.slice(0, TODAY_BLOCK_MAX), notMeasured: [] },
-      stuck: notConfigured("work_tracker"),
+      stuck: {
+        ...notConfigured("work_tracker"),
+        ...(options.stuckFoldSeconds === undefined
+          ? {}
+          : { foldAfterSeconds: options.stuckFoldSeconds }),
+      },
       health:
         sources.size === 0 || !has(person, "hub.health")
           ? undefined
           : {
               state: "ok",
               items: measurements,
-              alarms: activeAlarms(),
+              alarms: alarmViews(),
               notMeasured: [],
             },
     };

@@ -216,7 +216,7 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
 - CI runs the matrix as its own step and uploads the `layout-screenshots` artifact; a PR that changes layout shows
   them [docs/banneret/maintaining.md:39-45].
 - About 40 layout cases exist, covering Today, Needs, Board, Map, Team office, Task dialog, channels, tabs, the
-  sidebar and settings [apps/web/src/banneret/EnterpriseFeed.browser.test.tsx:280]
+  sidebar and settings [apps/web/src/banneret/EnterpriseFeed.browser.test.tsx:285]
   [apps/web/src/banneret/TeamPage.browser.test.tsx:405] [apps/web/src/banneret/tabs/TabsLayout.browser.test.tsx:447].
 
 The mobile app has its own layered layout rule (router, workspace shell, feature screens, design system, native;

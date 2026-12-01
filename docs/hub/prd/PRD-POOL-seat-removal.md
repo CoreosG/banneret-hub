@@ -8,7 +8,7 @@ Approved PRD · 2026-12-01. Not built.
 
 - The host kit can create a seat but has no command to stop, lock or remove one [scripts/banneret/pool/banneret:21-37].
 - The host reports every seat as `ready_to_join`; nothing produces `active`, `suspended` or `removed` [scripts/banneret/pool/facts.py:86].
-- The web page has labels for all six states [apps/web/src/banneret/PoolPage.tsx:19-26]. The contract README describes suspension, a 7-day expiry of unused seats and a 14-day home purge; none of it is built [relay-v1/README.md:1869-1874].
+- The web page has labels for all six states [apps/web/src/banneret/PoolPage.tsx:19-26]. The contract README describes suspension, a 7-day expiry of unused seats and a 14-day home purge; none of it is built [relay-v1/README.md:1886-1891].
 
 ## Requirements
 
@@ -46,4 +46,4 @@ Suspension and automatic expiry of unused seats.
 
 ## Sources
 
-[scripts/banneret/pool/provision.py:78-143]; [relay-v1/README.md:1869-1874]
+[scripts/banneret/pool/provision.py:78-143]; [relay-v1/README.md:1886-1891]

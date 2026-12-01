@@ -25,7 +25,7 @@ status stay on the tracker.
 | Part                                           | Lives in                                                                                            | What it does                                                                                    | Source                                                                                                                                |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Lease protocol and fold                        | contracts package (shared by Hub, fake relay, fixtures); relay `claims` package (line-by-line port) | Parses comment line 1; folds comments, assignees and labels into a lease                        | [packages/contracts/src/leaseProtocol.ts:1-4], [relay internal/hub/claims/claims.go:1-5]                                              |
-| Fold fixtures                                  | fork docs                                                                                           | 30 cases every reader must pass                                                                 | [docs/banneret/relay-v1/fixtures/lease-fold/], [docs/banneret/relay-v1/README.md:575-581]                                             |
+| Fold fixtures                                  | fork docs                                                                                           | 30 cases every reader must pass                                                                 | [docs/banneret/relay-v1/fixtures/lease-fold/], [docs/banneret/relay-v1/README.md:589-595]                                             |
 | `LeaseService`                                 | app server                                                                                          | Writes take, release, finish and withdraw on the tracker; one operation per task in memory      | [apps/server/src/banneret/lease/LeaseService.ts:144-150]                                                                              |
 | `LeaseTracker`, `CommentEdits`                 | app server                                                                                          | Reads the issue, comments, edit times; writes comments, assignees, labels, `paused` on PRs      | [apps/server/src/banneret/lease/LeaseTracker.ts:12-35], [apps/server/src/banneret/lease/LeaseService.ts:182-190]                      |
 | Provider leases                                | app server                                                                                          | Take and Release through a company plugin's `tasks_claim` / `tasks_release`                     | [apps/server/src/banneret/sources/providerLeases.ts:1-4]                                                                              |
@@ -41,11 +41,11 @@ status stay on the tracker.
 ### What a task is
 
 - A task has the shape `{id, title, ref{tracker, host?, scope, key, url}, openedAt, closedAt}` everywhere in the
-  contract: board cards, map items, task reads, feed and graveyard [docs/banneret/relay-v1/README.md:422-424].
+  contract: board cards, map items, task reads, feed and graveyard [docs/banneret/relay-v1/README.md:436-438].
 - `id` is opaque and relay-wide. A task on two boards is the same task with the same lease
-  [docs/banneret/relay-v1/README.md:406-409]. The GitHub adapter forms it as `<repo>-<number>`
+  [docs/banneret/relay-v1/README.md:420-423]. The GitHub adapter forms it as `<repo>-<number>`
   [relay internal/hub/relayviews/board.go:50].
-- A card's `kind` is an open token: `issue`, `pull_request` or `draft` [docs/banneret/relay-v1/README.md:420-421].
+- A card's `kind` is an open token: `issue`, `pull_request` or `draft` [docs/banneret/relay-v1/README.md:434-435].
 - Which tracker entries become tasks is the board source's job (see [boards and maps](boards-and-maps.md)).
 
 ### The Task tab
@@ -61,20 +61,20 @@ status stay on the tracker.
   before any relay read [apps/web/src/banneret/taskSurface.ts:4-16].
 - The Hub reads a task from its `board.<id>` or `map` snapshot file. It calls `GET /tasks/{taskId}` only for other
   tasks. That call returns one board card plus optional `preview` and `checked`; an unknown or malformed id
-  returns 404 `not_found` [docs/banneret/relay-v1/README.md:808-821].
+  returns 404 `not_found` [docs/banneret/relay-v1/README.md:822-835].
 
 ### Lease protocol lines
 
-Only line 1 of a comment counts, trimmed. The separator is `·` with one space on each side [docs/banneret/relay-v1/README.md:480-481].
+Only line 1 of a comment counts, trimmed. The separator is `·` with one space on each side [docs/banneret/relay-v1/README.md:494-495].
 
 | Line 1                                                              | Meaning                                | Rule                                                                                                                                   |
 | ------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `claim: <login>/<agent>` or `claim: <login>`                        | A take                                 | `<login>` must be the comment author. `<agent>` matches `[A-Za-z0-9._-]{1,64}` [relay internal/hub/claims/claims.go:144, 198-205, 316] |
-| `release: <reason>[ · <text>][ · free to continue]`                 | A release                              | The rest of the comment is the note [docs/banneret/relay-v1/README.md:492]                                                             |
+| `release: <reason>[ · <text>][ · free to continue]`                 | A release                              | The rest of the comment is the note [docs/banneret/relay-v1/README.md:506]                                                             |
 | `release: lost_claim[ · <text>]`, `release: take_failed[ · <text>]` | A withdrawal of the author's own claim | Never a release [relay internal/hub/claims/claims.go:19-21]                                                                            |
 
 - Prefixes and reason ids match exactly and in lower case. `free to continue` and logins match without case
-  [docs/banneret/relay-v1/README.md:483-487].
+  [docs/banneret/relay-v1/README.md:497-501].
 - Reason ids: `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised`,
   `other`. An unknown id reads as `other` and keeps the raw text [relay internal/hub/claims/claims.go:17, 221-229].
 - `reasonText` is cut to 200 code points and the note to 2,048 UTF-8 bytes on read
@@ -90,7 +90,7 @@ Only line 1 of a comment counts, trimmed. The separator is `·` with one space o
 ### The fold
 
 Comments are read in `createdAt` order, then comment id (numeric when both are digits; on GitHub the REST id)
-[relay internal/hub/claims/claims.go:236-270]. Rules [docs/banneret/relay-v1/README.md:528-540]:
+[relay internal/hub/claims/claims.go:236-270]. Rules [docs/banneret/relay-v1/README.md:542-554]:
 
 1. A claim stands until its author withdraws it or a counted release ends it. A second claim by a standing
    claimant changes nothing.
@@ -103,12 +103,12 @@ Comments are read in `createdAt` order, then comment id (numeric when both are d
 6. An extra assignee next to a consistent standing claim does not make the lease incomplete.
 
 **Settle window: 60 seconds** [relay internal/hub/claims/claims.go:26]. After it, `incomplete` means the parts
-disagree in exactly one of three ways [docs/banneret/relay-v1/README.md:542-555]: a standing claim without the
+disagree in exactly one of three ways [docs/banneret/relay-v1/README.md:556-569]: a standing claim without the
 assignee or `claimed` label; `claimed` with no standing claim; a counted release or withdrawal while the ended
-claimant is still assigned. **A plain assignee is not a lease** [docs/banneret/relay-v1/README.md:557-561].
+claimant is still assigned. **A plain assignee is not a lease** [docs/banneret/relay-v1/README.md:571-575].
 
 `lastRelease` is the latest counted release, present only while no claim stands. Its `freeToContinue` is true only
-when line 1 said so **and** nobody is assigned now [docs/banneret/relay-v1/README.md:563-570].
+when line 1 said so **and** nobody is assigned now [docs/banneret/relay-v1/README.md:577-584].
 
 Fold state table, one row per fixture rule (time-based states are applied later):
 
@@ -145,7 +145,7 @@ Fixtures: [docs/banneret/relay-v1/fixtures/lease-fold/*.json].
 ### Lease state on the board
 
 The relay turns a fold result into a board lease `{holder{id, login}, state, since, lastSignalAt, staleAt,
-expiresAt}` [docs/banneret/relay-v1/README.md:429-430], [relay internal/hub/enrolment/board.go:224-240].
+expiresAt}` [docs/banneret/relay-v1/README.md:443-444], [relay internal/hub/enrolment/board.go:224-240].
 
 | Condition, first match              | State                     | Card                                  |
 | ----------------------------------- | ------------------------- | ------------------------------------- |
@@ -162,9 +162,9 @@ boards produce it [relay internal/hub/enrolment/board.go:31].
   [relay internal/hub/relayviews/board.go:226-243].
 - A heartbeat refreshes a lease only when the sending machine belongs to the holder, its session is running
   (`processRunning` or state not `stopped`), and it names the task by `taskId`, or by branch and project key
-  [docs/banneret/relay-v1/README.md:623-633], [relay internal/hub/enrolment/board.go:373].
+  [docs/banneret/relay-v1/README.md:637-647], [relay internal/hub/enrolment/board.go:373].
 - A relay that cannot read claims says so in the board's `notMeasured`, never as a lease state
-  [docs/banneret/relay-v1/README.md:429-430].
+  [docs/banneret/relay-v1/README.md:443-444].
 
 Heartbeat cache (in memory, bounded) [relay internal/hub/enrolment/board.go:278-359]:
 
@@ -180,7 +180,7 @@ restart never ages a live lease [relay internal/hub/enrolment/board.go:41-43, 30
 ### How the Hub writes (built-in tracker)
 
 Every step reads the issue again before it writes. The Hub never edits or deletes a protocol comment
-[docs/banneret/relay-v1/README.md:585-597].
+[docs/banneret/relay-v1/README.md:599-611].
 
 | From       | Event                                                                 | To                                                                               |
 | ---------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -198,7 +198,7 @@ Every step reads the issue again before it writes. The Hub never edits or delete
 | incomplete | Finish                                                                | taken or free                                                                    |
 | incomplete | Withdraw                                                              | free                                                                             |
 
-Sources: [docs/banneret/relay-v1/README.md:601-614], [apps/server/src/banneret/lease/LeaseService.ts:57-61,
+Sources: [docs/banneret/relay-v1/README.md:615-628], [apps/server/src/banneret/lease/LeaseService.ts:57-61,
 386-453, 503-707]. A retried release finds its own release comment and posts no second one
 [apps/server/src/banneret/lease/LeaseService.ts:619-621]. Issues with more than 50 pages of 100 comments are
 refused [apps/server/src/banneret/lease/LeaseService.ts:59-60, 170-176].
@@ -240,14 +240,14 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - Free-to-continue cards sit first in Free with the releaser's name and reason. **Continue** shows the note before
   it takes the task [docs/banneret/enterprise.md:171-173], [apps/web/src/banneret/lease.logic.ts:137-155].
 - The feed gets one `released` entry per counted release; withdrawals make none
-  [docs/banneret/relay-v1/README.md:572-573].
+  [docs/banneret/relay-v1/README.md:586-587].
 
 ### Take routing: which machine, and where the work goes
 
 - **Which machine writes.** The picker lists connected machines that have joined the same relay as the same person.
   It defaults to the machine the task was taken on, then the person's choice in this window, then the page's own
   machine. No checkout is needed [apps/web/src/banneret/leaseRoute.logic.ts:82-141],
-  [docs/banneret/relay-v1/README.md:616-621]. The claim's `<agent>` is the machine label, slugged
+  [docs/banneret/relay-v1/README.md:630-635]. The claim's `<agent>` is the machine label, slugged
   [apps/web/src/banneret/leaseRoute.logic.ts:62-70].
 - **Where the work goes.** A successful Take sends the task and last release note to the person's orchestrator
   on the chosen machine; **Just claim it** skips that [docs/banneret/enterprise.md:156-169],
@@ -309,24 +309,24 @@ task; `tasks_release` answered `released` unlinks it [docs/banneret/agents.md:26
 ### Task threads (link between a task and chat)
 
 - A task has at most one linked chat thread, in the channel `chat.boards` maps to a board that shows it. There is
-  no fallback channel [docs/banneret/relay-v1/README.md:1205-1213, 1239-1240].
+  no fallback channel [docs/banneret/relay-v1/README.md:1222-1230, 1256-1257].
 - Opening an unlinked task creates a `task_linked` root; counted takes, releases and hand-offs add system lines
-  `lease_taken`, `lease_released`, `lease_handed_over` [docs/banneret/relay-v1/README.md:1262-1266, 1371-1374].
+  `lease_taken`, `lease_released`, `lease_handed_over` [docs/banneret/relay-v1/README.md:1279-1283, 1388-1391].
 - Visibility, remapping and the link state tables are in [chat](chat.md).
 
 ## Interactions
 
 | Contract                                               | Where                                                                                             |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| Board card, `BoardLease`, `LeaseLastRelease`           | `SnapshotBoard` [docs/banneret/relay-v1/openapi.yaml]; [docs/banneret/relay-v1/README.md:414-439] |
-| `GET /tasks/{taskId}` → `TaskRead`                     | [docs/banneret/relay-v1/README.md:808-821]                                                        |
-| Heartbeat facts carry `taskId`, `branch`, `projectKey` | [docs/banneret/relay-v1/README.md:623-633]                                                        |
+| Board card, `BoardLease`, `LeaseLastRelease`           | `SnapshotBoard` [docs/banneret/relay-v1/openapi.yaml]; [docs/banneret/relay-v1/README.md:428-453] |
+| `GET /tasks/{taskId}` → `TaskRead`                     | [docs/banneret/relay-v1/README.md:822-835]                                                        |
+| Heartbeat facts carry `taskId`, `branch`, `projectKey` | [docs/banneret/relay-v1/README.md:637-647]                                                        |
 | Lease RPCs (scope: operate)                            | [packages/contracts/src/taskLeases.ts:197-228]                                                    |
 | Plugin `tasks_*` tools                                 | [docs/banneret/plugins.md:89-129]                                                                 |
-| Feed `taken`, `released`, `lease_expired`              | [docs/banneret/relay-v1/README.md:744-750]                                                        |
+| Feed `taken`, `released`, `lease_expired`              | [docs/banneret/relay-v1/README.md:758-764]                                                        |
 
 The relay has no write endpoint for takes or releases; every write comes from a Hub on the person's login
-[docs/banneret/relay-v1/README.md:411-412].
+[docs/banneret/relay-v1/README.md:425-426].
 
 Take flow (built-in):
 
@@ -351,7 +351,7 @@ Take flow (built-in):
 | Release reasons                  | default (hard-coded) | 8 ids                                                                                 | code                                                             | [packages/contracts/src/leaseProtocol.ts:7-16]                                                                |
 | Free-to-continue preset          | default (hard-coded) | on for blocked, handing_over, out_of_usage                                            | code                                                             | [apps/web/src/banneret/lease.logic.ts:41-43]                                                                  |
 | Who may release another's lease  | default (hard-coded) | Hub: permission `relay.admin`; relay: the role id `founder` (a shipped role template) | code                                                             | [apps/server/src/banneret/lease/LeaseService.ts:220-221], [relay internal/hub/source/github/poll_work.go:391] |
-| Assignee alone holds a lease     | mechanism            | no (only a claim holds)                                                               | fold                                                             | [docs/banneret/relay-v1/README.md:557-561]                                                                    |
+| Assignee alone holds a lease     | mechanism            | no (only a claim holds)                                                               | fold                                                             | [docs/banneret/relay-v1/README.md:571-575]                                                                    |
 | Note / reason text caps          | safety               | 2,048 bytes / 200 chars                                                               | code                                                             | [relay internal/hub/claims/claims.go:27-30]                                                                   |
 | Heartbeat cache cap              | safety               | 10,000 entries                                                                        | code                                                             | [relay internal/hub/enrolment/board.go:40]                                                                    |
 | Who may take                     | mechanism            | tracker rights (comment, label, assign)                                               | tracker                                                          | [apps/server/src/banneret/lease/LeaseService.ts:250-256]                                                      |

@@ -34,4 +34,4 @@ repository's or the company's rule.
 
 ## Sources
 
-relay `chat/reviews.go`; relay-v1/README.md:1597-1639.
+relay `chat/reviews.go`; relay-v1/README.md:1614-1656.

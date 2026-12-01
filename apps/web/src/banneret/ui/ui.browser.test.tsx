@@ -274,7 +274,7 @@ describe("page pieces", () => {
     const zero = screen.container.querySelector<HTMLElement>("li[data-status=planned]");
     expect(zero && getComputedStyle(zero).opacity).toBe("0.6");
     expect(screen.container.querySelector("[data-slot=attention-bar]")).not.toBeNull();
-    await expect.element(screen.getByText("As of 3 h ago")).toBeVisible();
+    await expect.element(screen.getByText("Checked 3 h ago")).toBeVisible();
     await expect.element(screen.getByText("Not checked yet")).toBeVisible();
     // A fact with no value keeps its row and says so quietly.
     expect(screen.container.querySelectorAll("dt")).toHaveLength(2);

@@ -6,7 +6,13 @@ import {
   healthSummary,
   initial,
   needsFigure,
+  sourceName,
+  splitStuck,
+  stuckBoards,
+  stuckOnBoard,
   todayCounts,
+  workingNow,
+  workingTitle,
   workingTone,
 } from "./today.logic";
 
@@ -68,5 +74,89 @@ describe("today blocks", () => {
     expect(workingTone(undefined)).toBe("muted");
     expect(initial("mira-dev")).toBe("M");
     expect(initial(" ")).toBe("?");
+  });
+});
+
+describe("Working now", () => {
+  it("lists agents that are working or waiting, and leaves out idle, stopped and not heard from", () => {
+    const rows = ["working", "waiting", "idle", "stopped", "not_heard_from"].map((state) => ({
+      state,
+    }));
+    expect(workingNow(rows).map((row) => row.state)).toEqual(["working", "waiting"]);
+    expect(workingNow([{ state: undefined, sessions: 1 }])).toHaveLength(1);
+  });
+
+  it("drops a row with no state and no sessions: a held claim without a running agent", () => {
+    expect(workingNow([{ state: undefined }])).toHaveLength(0);
+    expect(workingNow([{ state: undefined, sessions: 0 }])).toHaveLength(0);
+    expect(workingNow([{ sessions: 0 }, { sessions: 2 }, { state: "idle", sessions: 1 }])).toEqual([
+      { sessions: 2 },
+    ]);
+  });
+
+  it("titles a row by task, else thread, else the machine, and never by branch", () => {
+    const none = { taskTitle: undefined, threadTitle: undefined, machineLabel: undefined };
+    expect(workingTitle({ ...none, taskTitle: "Ship it", threadTitle: "A thread" })).toEqual({
+      kind: "task",
+      text: "Ship it",
+    });
+    expect(workingTitle({ ...none, taskTitle: " ", threadTitle: "A thread" }).text).toBe(
+      "A thread",
+    );
+    expect(workingTitle({ ...none, machineLabel: "Bo desktop" }).text).toBe(
+      "Agent session on Bo desktop",
+    );
+    expect(workingTitle(none).text).toBe("Agent session on another machine");
+  });
+});
+
+describe("source names", () => {
+  it("uses the relay's words, else the id spoken aloud; a label that repeats an id counts as none", () => {
+    expect(sourceName("CI queue", "github_checks")).toBe("CI queue");
+    expect(sourceName(undefined, "github_checks")).toBe("Github checks");
+    expect(sourceName("github_checks", "github_checks")).toBe("Github checks");
+    expect(sourceName("ci_queue", "ci_queue", "github_checks")).toBe("Ci queue");
+  });
+});
+
+describe("Stuck", () => {
+  const NOW = Date.parse("2026-12-01T12:00:00.000Z");
+  const day = 24 * 3600;
+  const at = (days: number) => new Date(NOW - days * day * 1000).toISOString();
+  const items = [{ since: at(1) }, { since: at(7) }, { since: at(10) }, { since: "nonsense" }];
+
+  it("folds what is older than the cutoff, and nothing without one", () => {
+    const { recent, older } = splitStuck(items, 7 * day, NOW);
+    expect(older.map((item) => item.since)).toEqual([at(10)]);
+    expect(recent).toHaveLength(3);
+    expect(splitStuck(items, undefined, NOW).older).toEqual([]);
+  });
+
+  const boards = {
+    boards: ["one", "two"].map((id, index) => ({
+      id,
+      title: id,
+      mode: "dev",
+      source: { kind: "filter" },
+      counts: {},
+      board:
+        index === 0
+          ? {
+              state: "ok",
+              notMeasured: [],
+              columns: [],
+              cards: [{ task: { id: "t1" } }],
+            }
+          : null,
+    })),
+  } as never;
+
+  it("offers a board filter only with more than one board, and keeps items by their task", () => {
+    expect(stuckBoards(boards).map((board) => board.id)).toEqual(["one", "two"]);
+    expect(stuckBoards({ boards: [] })).toEqual([]);
+    expect(stuckBoards(null)).toEqual([]);
+    const list = [{ task: { id: "t1" } }, { task: { id: "t2" } }, {}];
+    expect(stuckOnBoard(list, boards, "one")).toEqual([{ task: { id: "t1" } }]);
+    expect(stuckOnBoard(list, boards, "two")).toEqual([]);
   });
 });

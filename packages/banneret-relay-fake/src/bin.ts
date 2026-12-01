@@ -35,6 +35,7 @@ const settings: {
   | "healthSources"
   | "dashboards"
   | "board"
+  | "stuckFoldSeconds"
   | "criticalRecipients"
   | "alarmDatabase"
 > = values.config === undefined ? {} : JSON.parse(NodeFS.readFileSync(values.config, "utf8"));
@@ -46,6 +47,7 @@ const relay = await startFakeRelay({
   ...(settings.healthSources && { healthSources: settings.healthSources }),
   ...(settings.dashboards && { dashboards: settings.dashboards }),
   ...(settings.board && { board: settings.board }),
+  ...(settings.stuckFoldSeconds !== undefined && { stuckFoldSeconds: settings.stuckFoldSeconds }),
   ...(settings.criticalRecipients && { criticalRecipients: settings.criticalRecipients }),
   ...(settings.alarmDatabase && { alarmDatabase: settings.alarmDatabase }),
   chat: (values.chat || settings.chat?.enabled === true) && {

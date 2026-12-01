@@ -17,8 +17,7 @@ Approved PRD · 2026-12-01. Partly built.
 - Screens built without such rules show these problems: duplicated controls (the Team meeting link twice
   [apps/web/src/banneret/offices/OfficeViews.tsx:412-423, 260-263]), filters on tiny data (the Needs filters
   [apps/web/src/banneret/NeedsPage.tsx:101-114]; Team filters for one person), fixed-size art in a corner (the
-  office at 100 % [apps/web/src/banneret/offices/office/TeamOffice.tsx:418]), raw ids in copy (health tiles
-  [apps/web/src/banneret/ui/HealthTile.tsx:32-36]), and a row of thread controls in the orchestrator header.
+  office at 100 % [apps/web/src/banneret/offices/office/TeamOffice.tsx:418]), raw ids in copy, and a row of thread controls in the orchestrator header.
 - Layout screenshots are produced in CI; no CI check requires a mockup or a design review.
 - Citations in this section are at fork `3435387e59`.
 

@@ -51,12 +51,12 @@ import {
   taskRefLabel,
   workingStateLabel,
 } from "./relayFeed.logic";
-import { initial, workingTone } from "./today.logic";
+import { initial, sourceName, workingTitle, workingTone } from "./today.logic";
 import { ReasonChip } from "./ui/Chips";
 import { StatusPill } from "./ui/StatusPill";
 import { RelativeTime } from "./ui/RelativeTime";
+import { exactTimeLabel } from "./ui/relativeTime";
 import { SectionRow } from "./ui/Section";
-import { humanizeWord } from "./ui/status";
 import { LAYOUT_PAGE, TYPE, toneProps } from "./ui/tokens";
 
 type ShippedItem = BanneretFeedToday["shipped"]["items"][number];
@@ -335,10 +335,20 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
   const login = loginOrUnknown(item.person.login);
   const state = workingStateLabel(item.state);
   const atWork = item.state === "working";
-  const title =
-    item.task !== undefined && item.task.title.trim() !== ""
-      ? item.task.title
-      : (item.branch ?? "No task named");
+  const environmentId =
+    item.deepLink === undefined ? null : EnvironmentId.make(item.deepLink.environmentId);
+  const threadId = item.deepLink?.threadId;
+  const thread = useThreadShell(
+    environmentId === null || threadId === undefined
+      ? null
+      : scopeThreadRef(environmentId, ThreadId.make(threadId)),
+  );
+  const named = workingTitle({
+    taskTitle: item.task?.title,
+    threadTitle: thread?.title,
+    machineLabel: item.deepLink?.machineLabel,
+  });
+  const title = named.text;
   return (
     <li className="min-w-0" data-at-work={atWork ? "" : undefined}>
       <SectionRow className="gap-3">
@@ -353,7 +363,11 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className={cn(TYPE.cardTitle, "truncate")}>
-            {item.task === undefined ? title : <TitleLink title={title} url={item.task.url} />}
+            {named.kind === "task" && item.task !== undefined ? (
+              <TitleLink title={title} url={item.task.url} />
+            ) : (
+              title
+            )}
           </span>
           <span className={cn(TYPE.meta, "flex min-w-0 items-center gap-1.5")}>
             <span
@@ -361,9 +375,15 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
               className="size-1.5 shrink-0 rounded-full"
               {...toneProps(workingTone(item.state), "solid")}
             />
-            <span className="truncate">
+            <span className="line-clamp-2 break-words">
               {login}
               {state === null ? null : ` · agent ${state}`}
+              {item.since === undefined || exactTimeLabel(item.since) === "" ? null : (
+                <>
+                  {" · "}
+                  <RelativeTime at={item.since} kind="span" />
+                </>
+              )}
               {item.sessions === undefined
                 ? null
                 : ` · ${item.sessions} ${item.sessions === 1 ? "session" : "sessions"}`}
@@ -422,7 +442,7 @@ export function NotMeasuredLines(props: {
     <>
       {props.lines.map((line) => (
         <span key={`${line.source}:${line.since}`} className={cn("block", props.className)}>
-          {humanizeWord(line.source)}: {notMeasuredReason(line.reason)}
+          {sourceName(line.label, line.source)}: {notMeasuredReason(line.reason)}
           {line.detail === undefined ? "" : ` (${line.detail})`}{" "}
           <RelativeTime at={line.since} kind="duration" />.
         </span>
@@ -444,7 +464,7 @@ export function AlarmRow({
       </span>
       {alarm.detail && <span className={cn(TYPE.meta, "break-words")}>{alarm.detail}</span>}
       <span className={TYPE.meta}>
-        {alarm.sourceId} · <RelativeTime at={alarm.firedAt} />
+        {sourceName(alarm.sourceLabel, alarm.sourceId)} · <RelativeTime at={alarm.firedAt} />
       </span>
     </li>
   );

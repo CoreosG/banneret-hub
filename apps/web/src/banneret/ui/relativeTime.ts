@@ -45,10 +45,11 @@ export function durationLabel(at: string, nowMs: number): string {
   return `since ${(sameYear ? SHORT_DATE : SHORT_DATE_YEAR).format(ms)}`;
 }
 
-/** "7 h", "2 d": how long something has been quiet; "" for an unreadable time. */
+/** "<1 min", "7 h", "2 d": how long something has been quiet; "" for an unreadable time. */
 export function spanLabel(at: string, nowMs: number): string {
   const elapsed = elapsedMs(at, nowMs);
   if (elapsed === null) return "";
+  if (elapsed < MINUTE) return "<1 min";
   if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min`;
   if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} h`;
   return `${Math.floor(elapsed / DAY)} d`;

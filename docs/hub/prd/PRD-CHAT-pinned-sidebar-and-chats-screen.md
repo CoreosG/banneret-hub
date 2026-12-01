@@ -98,4 +98,4 @@ behaviour now; this PRD stays until the relay stores pins (R9).
 
 ## Sources
 
-relay `chat/store.go`, `chat/inbox.go`, `chat/conversations.go`; fork `apps/web/src/banneret/chat/ChannelRows.tsx`, `ChatsPage.tsx`, `chats.logic.ts`; relay-v1/README.md:997, 1031-1040, 1111-1140.
+relay `chat/store.go`, `chat/inbox.go`, `chat/conversations.go`; fork `apps/web/src/banneret/chat/ChannelRows.tsx`, `ChatsPage.tsx`, `chats.logic.ts`; relay-v1/README.md:1014, 1048-1057, 1128-1157.

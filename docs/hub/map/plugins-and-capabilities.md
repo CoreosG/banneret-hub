@@ -9,10 +9,10 @@
 A company workspace is made of six **capabilities**: tasks, skills, memory, chat, search and health. Each
 capability has exactly one **capability owner**: built-in (config value `banneret`), a company's own server
 (`external`, naming a **source**), or `off`. A relay may publish the owners in its capabilities document
-[docs/banneret/relay-v1/README.md:1956-1993]. The Hub reads them, offers agents only what is built-in, and
+[docs/banneret/relay-v1/README.md:1973-2010]. The Hub reads them, offers agents only what is built-in, and
 connects them straight to the company's server for the rest, with each person's own sign-in. The shipped relay
 cannot be configured with owners, so against it everything is built-in. The fake relay serves owners for tests
-[packages/banneret-relay-fake/src/bin.ts:31, 42] (see Known gaps).
+[packages/banneret-relay-fake/src/bin.ts:31, 43] (see Known gaps).
 
 A **plugin** is a separate MCP server plus a JSON manifest. Anyone can write one, in any language. The Hub never
 loads plugin code. The fork ships a plugin kit, a conformance checker and a public template repository. In a
@@ -26,7 +26,7 @@ through the Hub on their own machine.
 
 | Part                                    | Where                                                                                                                          | What it does                                                                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Capability owners and sources, contract | relay contract `README.md` "Capability owners and plugin sources"; `openapi.yaml`; `examples/capabilities-external.json`       | Shape of `owners` and `sources` in the joined machine's capabilities response [docs/banneret/relay-v1/README.md:1956-1993]                                                     |
+| Capability owners and sources, contract | relay contract `README.md` "Capability owners and plugin sources"; `openapi.yaml`; `examples/capabilities-external.json`       | Shape of `owners` and `sources` in the joined machine's capabilities response [docs/banneret/relay-v1/README.md:1973-2010]                                                     |
 | Owner parsing                           | web/server shared contracts `packages/contracts/src/banneretCapabilityOwners.ts`                                               | Reads `owners`/`sources` into "owned elsewhere" records; maps Banneret tool names to capabilities [packages/contracts/src/banneretCapabilityOwners.ts:50-129]                  |
 | Saved owners                            | app server `apps/server/src/banneret/sources/ownership.ts`                                                                     | Saves the last owners per relay in `capability-owners/<relay hash>.json` [apps/server/src/banneret/sources/ownership.ts:108-115]                                               |
 | Thread sources                          | app server `sources/ThreadSources.ts`, `sources/proxyGate.ts`, `sources/filters.ts`                                            | One `co-<source>` server per thread and source; per-thread connection state; tool filtering [apps/server/src/banneret/sources/ThreadSources.ts:1-109]                          |
@@ -58,12 +58,12 @@ semantics are TASK's: see [tasks and leases](tasks-and-leases.md).
 | `search`   | `banneret_kb_search`                                                                                 | The source's `search_query`                                                                            | No search tool          |
 | `health`   | Health tiles                                                                                         | A source may still send alarms to the relay                                                            | No health tiles         |
 
-Sources: [docs/banneret/agents.md:40-47; docs/banneret/relay-v1/README.md:1961-1977; apps/server/src/banneret/sources/filters.ts:42-55].
+Sources: [docs/banneret/agents.md:40-47; docs/banneret/relay-v1/README.md:1978-1994; apps/server/src/banneret/sources/filters.ts:42-55].
 
 Rules (the relay side is contract only; the shipped relay publishes no owners, see Known gaps):
 
-- A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1958; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
-- An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1962-1963; relay internal/hub/contract/relay-v1/sources.go:84-88].
+- A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1975; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
+- An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1979-1980; relay internal/hub/contract/relay-v1/sources.go:84-88].
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
 - The contract has the relay filter `mcpTools` by owner. A tool listed for a capability that is not built-in fails the relay's contract validation [relay internal/hub/contract/relay-v1/sources.go:89-106].
@@ -200,7 +200,7 @@ apps/server/src/banneret/sources/oauth.ts:37-38].
 ### Relay source check
 
 The contract describes a relay-side check of each source's tool shape (states `unchecked`, `checking`, `ok`,
-`shape_missing`, `degraded`, `auth_failed`, `reachable`, `down`) [docs/banneret/relay-v1/README.md:1979-1992].
+`shape_missing`, `degraded`, `auth_failed`, `reachable`, `down`) [docs/banneret/relay-v1/README.md:1996-2009].
 Neither the shipped relay nor the fake relay runs it. It is specified in
 [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R1.
 
@@ -311,13 +311,13 @@ the product: see Known gaps.
 
 **Capabilities read.** `GET /relay/v1/capabilities` (signed, joined) may carry `owners` and `sources`. A change
 bumps `capabilitiesVersion`; the Hub rereads on `capabilities.changed` or when a heartbeat shows a new version
-[docs/banneret/relay-v1/README.md:891-893, 1958-1959; docs/banneret/agents.md:331-333]. Running threads get
+[docs/banneret/relay-v1/README.md:905-907, 1975-1976; docs/banneret/agents.md:331-333]. Running threads get
 `notifications/tools/list_changed` within about 5 seconds [docs/banneret/agents.md:335-339].
 
 **Source entry shape:** `{id, title, url, prefix?, provides[], auth{kind, help?}, check{state, checkedAt?, shape?}}`
 [packages/contracts/src/banneretCapabilityOwners.ts:13-41]. Rules: id unique, not `t3-code`, `t3-code-direct`
 or starting with `banneret`; URL HTTPS, or HTTP to a private, Tailscale (`100.64.0.0/10`) or `.ts.net` address;
-prefix 1–32 of `a-z 0-9 _` ending in `_` [docs/banneret/relay-v1/README.md:1967-1972;
+prefix 1–32 of `a-z 0-9 _` ending in `_` [docs/banneret/relay-v1/README.md:1984-1989;
 relay internal/hub/contract/relay-v1/sources.go:42-60]. The Hub accepts source ids of at most 48 characters
 with no dots [apps/server/src/banneret/sources/ownership.ts:60-61].
 

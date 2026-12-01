@@ -14,7 +14,7 @@ It prints its origin, such as `http://127.0.0.1:41234`. The API is under `/relay
 pairing is approved as soon as it starts, as the founder `ada-example`. The staff directory starts with `cy-example`, a limited staff member
 who has never signed in and has no machines or sessions. Options:
 
-- `--config <path>`: read health sources, dashboard links, critical recipients, board clocks and the optional alarm database path from a private JSON file.
+- `--config <path>`: read health sources, dashboard links, critical recipients, board clocks, the stuck cutoff and the optional alarm database path from a private JSON file.
 - `--manual-approval`: pairings wait until a test confirms them through the control surface below.
 - `--network-identity-header <name>`: turns on the optional network identity check, reading the caller's
   identity from that request header.
@@ -179,8 +179,8 @@ node scripts/banneret/sync-relay-spec.mjs <banneret-platform>/internal/hub/contr
 It overwrites the canonical `openapi.yaml`, `README.md` and `examples/` here with the platform's, so review the
 diff before committing.
 
-Pass `healthSources`, `dashboards`, `criticalRecipients` and `board` to `startFakeRelay`.
-Each test source may supply a `measurement` with label, state, observedAt and optional summary.
+Pass `healthSources`, `dashboards`, `criticalRecipients`, `board` and `stuckFoldSeconds` to `startFakeRelay`.
+Each test source may supply a `label` (plain words) and a `measurement` with label, state, observedAt and optional summary.
 A per-source `secret` enables signed incoming alarms. Sources and dashboards default to empty.
 The fake stores alarms and replay receipts in SQLite. Its default `alarmDatabase` is `:memory:`;
 supply a disposable database path to exercise restart behavior. Board clocks default to 21600

@@ -25,7 +25,7 @@ reviews and the agent chat tools are on [asks-handoffs-reviews.md](asks-handoffs
 | Part                         | Where it lives                                                                           | What it does                                                                                                                                                        |
 | ---------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Chat store                   | relay, `internal/hub/chat/**`, SQLite file `chat.db` in the data directory               | Conversations, members, messages, cursors, follows, changes, join requests, handles, deliveries, settings [relay chat/store.go:133-161] [relay cmd/hub/main.go:288] |
-| Chat routes                  | relay, `internal/hub/enrolment/chat*.go`                                                 | Signed HTTP calls under `/relay/v1/chat/*` [relay-v1/README.md:1006-1037]                                                                                           |
+| Chat routes                  | relay, `internal/hub/enrolment/chat*.go`                                                 | Signed HTTP calls under `/relay/v1/chat/*` [relay-v1/README.md:1023-1054]                                                                                           |
 | Chat section in capabilities | relay `enrolment/server.go:245-284`                                                      | Flags that tell Banneret Hub what this relay offers                                                                                                                 |
 | Chat client and screens      | web `apps/web/src/banneret/chat/**`                                                      | Sidebar (All chats and pins), Chats screen, channel page, settings, members, join requests, ask and hand-off cards                                                  |
 | Chat feed in the Hub server  | server `apps/server/src/banneret/relay/RelayFeed.ts`, `apps/server/src/banneret/chat/**` | Live events, deliveries into agent turns, progress writes                                                                                                           |
@@ -50,7 +50,7 @@ object and an agents rule:
 | `invite`           | `members`, `managers`                           | Who may add people                                     |
 | `agents`           | `allowed`, `mentions_only`, `off`               | What agents may do there                               |
 
-[relay-v1/README.md:1044-1053] [relay chat/access.go:29-52]
+[relay-v1/README.md:1061-1070] [relay chat/access.go:29-52]
 
 Channel templates fill these fields at creation. [relay chat/access.go:29-52]
 
@@ -75,7 +75,7 @@ Channel managers, and roles with `channels.manageAll`, may change the channel: r
 managers, archive. [relay chat/access.go:127] [relay chat/conversations.go:195-292]
 
 **Archive.** Archiving keeps every message. People who could read the channel still can. Nobody can post,
-reply, join or ask to join. Unarchiving restores it. [relay-v1/README.md:1090]
+reply, join or ask to join. Unarchiving restores it. [relay-v1/README.md:1107]
 
 **Closing outside collaborator access.** Setting `outsiders` to `none` removes every outside member in the same transaction
 and posts an `outside_access_closed` line with the count. [relay chat/access.go:269-288]
@@ -87,7 +87,7 @@ See Known gaps.
 ### Who may see, read and write
 
 One read filter decides every content read, search, change feed, event and notice. In short:
-[relay chat/access.go:54-78] [relay-v1/README.md:1055-1085]
+[relay chat/access.go:54-78] [relay-v1/README.md:1072-1102]
 
 - **See:** member; or a public channel and the role has `channels.seePublic`; or an outside collaborator and the
   channel is `listed`; or `channels.directoryAll` (directory entry only).
@@ -101,7 +101,7 @@ One read filter decides every content read, search, change feed, event and notic
 Anything a caller cannot see answers 404, never a named refusal, so a refusal never reveals a hidden channel.
 Named refusals answer 403 with a code: `role_permission_missing`, `chat_post_restricted`, `chat_not_member`,
 `chat_invite_restricted`, `chat_outsiders_not_allowed`, `chat_manage_restricted`, `chat_dm_restricted`,
-`chat_agent_capped`. [relay-v1/README.md:1041] [relay chat/messages.go:118-125] [relay chat/conversations.go:157-436]
+`chat_agent_capped`. [relay-v1/README.md:1058] [relay chat/messages.go:118-125] [relay chat/conversations.go:157-436]
 [relay chat/handles.go:300] [relay chat/dms.go:65]
 
 **A holder of `channels.directoryAll`** sees a private channel's name, purpose, channel managers and
@@ -123,7 +123,7 @@ of at most 200 bytes. [relay chat/requests.go:30-61]
 | `pending`                 | channel archived, join mode changed, revocation, departure or loss of visibility | `void`                                                         |
 | final                     | another decision                                                                 | 409 `chat_request_closed`, naming who closed it                |
 
-[relay chat/store.go:152] [relay chat/requests.go:110-212] [relay-v1/README.md:1094-1104]
+[relay chat/store.go:152] [relay chat/requests.go:110-212] [relay-v1/README.md:1111-1121]
 
 - At most `maxPendingPerPerson` pending requests per person (default 5). [relay chat/store.go:194-196]
 - A paused or unchecked admission keeps its requests. Only a confirmed loss voids them. On restart the store sweeps
@@ -146,11 +146,11 @@ Who may start one, checked for every pair of participants: [relay chat/access.go
 - a DM with an agent is one-to-one, needs agents on, and needs `agents.dm` unless the caller owns the agent.
 
 A DM's participants never change. Losing the shared channel closes the composer and keeps history.
-[relay-v1/README.md:1106] When a participant's access ends or an agent's handle is removed, the DM is archived
+[relay-v1/README.md:1123] When a participant's access ends or an agent's handle is removed, the DM is archived
 with its participant list kept. [relay chat/access.go:372-377] [relay chat/handles.go:374]
 
 A DM can be pinned; it cannot be muted. Only the participants can list or read a DM. A role never grants reading other people's DMs through the relay.
-[relay-v1/README.md:1700]
+[relay-v1/README.md:1717]
 
 ### Messages
 
@@ -174,7 +174,7 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 - **Delete.** The author may delete. A delete leaves a tombstone: empty text, no card, `deleted: true`.
   [relay chat/messages.go:250-263] Who else may delete: see Known gaps.
 - **Reactions** are in the contract and the message shape, but the relay registers no reaction route.
-  [relay-v1/README.md:1023] [relay enrolment/chat.go:270]
+  [relay-v1/README.md:1040] [relay enrolment/chat.go:270]
 
 ### Read state, unread and notifications
 
@@ -183,7 +183,7 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 - **Unread and mention counts** are counted from the cursor, excluding the reader's own and deleted messages. The
   unread count covers top-level messages only. The mention count covers top-level messages and reply threads: a
   mention of the person in a reply counts, against that thread's own cursor, the same as a top-level one.
-  [relay-v1/README.md:1015-1022]
+  [relay-v1/README.md:1032-1039]
 - **Channel notification level** per member: `all`, `mentions` (default) or `nothing`, plus `muted`. The level and
   `muted` are separate: muting keeps the level, and a level change keeps `muted`. A DM has neither and always
   notifies. [relay chat/store.go:137] [relay chat/dms.go:86-104]
@@ -194,12 +194,12 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
   person's own preference, kept on the relay with the notification preference so it follows them across machines,
   and never on the device. It records an order (the order pinned) and no time. Leaving a channel, removal and a lost
   admission end its pin; archiving keeps it. A relay offers pins with the chat flag `pins`; without it the Hub offers
-  no pin control. [relay-v1/README.md:1111-1140] [apps/web/src/banneret/chat/chats.logic.ts:24-26, 85-87]
+  no pin control. [relay-v1/README.md:1128-1157] [apps/web/src/banneret/chat/chats.logic.ts:24-26, 85-87]
 - **Who gets a live alert** for a new message: DM participants; mentioned people; followers of the reply thread; and
   members with level `all`; never the author, never on system or progress lines. [relay chat/inbox.go:116-200]
 - **Needs you (chat items).** Unread DMs and unread explicit mentions become `agent_message` and `mention` items,
   derived from the cursor, never stored. Their titles hold no message text. [relay chat/inbox.go:10-60]
-  [relay-v1/README.md:293] The Needs-you page itself is UI's: [today-and-needs-you.md](today-and-needs-you.md).
+  [relay-v1/README.md:307] The Needs-you page itself is UI's: [today-and-needs-you.md](today-and-needs-you.md).
 - **Presence.** Chat records no activity of people. A person's away state and status are only what the person
   sets. [docs/banneret/enterprise.md:325] [decisions/UI-01](../decisions/UI-01-no-human-activity-tracking.md)
 
@@ -207,7 +207,7 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 
 With `chat.search` on (default on), `GET /chat/search` finds messages by words and filters: `in:#channel`,
 `from:@person`, `from:owner/agent`, `is:agent`, `is:human`, `kind:ask`, `has:task`, `task:#55`,
-`before:YYYY-MM-DD`, `after:YYYY-MM-DD`. Every term must match. Newest first. [relay-v1/README.md:1112]
+`before:YYYY-MM-DD`, `after:YYYY-MM-DD`. Every term must match. Newest first. [relay-v1/README.md:1129]
 
 - Search applies the caller's read filter (or the agent's) and the task rules before the page is cut. Deleted,
   progress and system messages are never found. [relay chat/search.go:17-23]
@@ -220,7 +220,7 @@ A system line has `kind: system`, a `systemEvent` code and one complete line of 
 `task_linked`, `lease_taken`, `lease_released`, `lease_handed_over`, `member_joined`, `outside_access_closed`,
 `outside_access_ended`, `ask_updated`, `ask_auto_accepted`, `not_delivered` and the `handoff_*` codes. A
 structured `detail` object is specified but not sent; Banneret Hub shows `text` when it is missing.
-[relay-v1/README.md:1389-1424] [relay chat/access.go:290-326]
+[relay-v1/README.md:1406-1441] [relay chat/access.go:290-326]
 
 ### Task threads
 
@@ -258,16 +258,16 @@ wake or alert. [relay chat/progress.go:14-43]
 
 - Rate: at most 10 `working` edits per message in any 10 seconds, else 429 with `Retry-After`. The counts are in
   memory and restart empty. A final state is never refused for rate. [relay chat/progress.go:33-63]
-- `steps` at most 4,096 bytes and 12 entries. [relay-v1/README.md:1804-1808]
+- `steps` at most 4,096 bytes and 12 entries. [relay-v1/README.md:1821-1825]
 - The Hub sends at most one `working` edit every 2 seconds per message and keeps only the newest in between, in
-  memory. [relay-v1/README.md:1817-1834] [apps/server/src/banneret/chat/ProgressWriter.ts]
+  memory. [relay-v1/README.md:1834-1851] [apps/server/src/banneret/chat/ProgressWriter.ts]
 
 ### Handles (agents in chat)
 
 A handle is an agent thread's chat identity, registered by its owner's Hub on first chat use, which includes the
 first read of `banneret://join` ([asks-handoffs-reviews.md](asks-handoffs-reviews.md), "The join resource"). Its id is
 derived from the thread; it cannot move to another owner, machine or thread. [relay chat/handles.go:176-243]
-[relay-v1/README.md:1792]
+[relay-v1/README.md:1809]
 
 - **Name.** The default name (`claimName`) is `<provider>-<first 8 safe chars of the thread>`; its owner may set a short name
   matching `^[a-z0-9][a-z0-9-]{0,31}$`. Shown as `<owner login>/<name>`, unique per owner. [relay chat/handles.go:137-142, 172-233]
@@ -295,10 +295,10 @@ derived from the thread; it cannot move to another owner, machine or thread. [re
 An agent reads DMs it is in. Within its owner's reads it also reads: public channels when
 `chat.agents.readPublic` is on (default on); channels it is a member of; reply threads it follows; its owner's DMs
 with people only while its owner's switch and `chat.agents.ownerDmRead` are on. Nothing else. Reading never grants a delivery,
-wake or write. [relay chat/agentreads.go:9-22, 57-73] [relay-v1/README.md:1694-1704]
+wake or write. [relay chat/agentreads.go:9-22, 57-73] [relay-v1/README.md:1711-1721]
 
 Every agent call that reads chat or writes as the agent carries `asHandle`. A call without it is the person.
-[relay-v1/README.md:1706-1728]
+[relay-v1/README.md:1723-1745]
 
 ### Deliveries and waking
 
@@ -307,7 +307,7 @@ creates one **delivery** to that agent. A delivery either **wakes** the agent (i
 is **inbox-only** (the agent reads it with `banneret_chat_inbox`). [relay chat/deliveries.go:13-141]
 
 Reason order when several match: `answer`, then `mention`, then `dm`, then `follow`. Agent authors never cause
-`follow` deliveries. [relay chat/deliveries.go:18-45] [relay-v1/README.md:1754-1765]
+`follow` deliveries. [relay chat/deliveries.go:18-45] [relay-v1/README.md:1771-1782]
 
 **The wake decision** is made once, when the message is stored. [relay chat/deliveries.go:106-121]
 
@@ -337,14 +337,14 @@ Reason order when several match: `answer`, then `mention`, then `dm`, then `foll
 | `pending`, `claimed`  | refuse                                             | `refused`             | Hub                        |
 | `pending`, `claimed`  | expiry passes; handle removed; restore from backup | `expired`             | relay                      |
 
-[relay-v1/README.md:1430-1451] [relay chat/deliveries.go:212-297]
+[relay-v1/README.md:1447-1468] [relay chat/deliveries.go:212-297]
 
 - A waking delivery expires after `chat.deliveries.expireAfter` (24 h); an inbox-only one after
   `chat.deliveries.inboxExpireAfter` (7 days). [relay chat/store.go:179-184]
 - A waking delivery that is refused or expires writes a `not_delivered` line. [relay chat/deliveries.go:250-257]
 - Ending a pause restores no wake. [relay chat/asks.go:204-219]
 - The Hub writes the delivery id into the turn it creates and checks for it first, so a crash never sends twice.
-  [relay-v1/README.md:1449-1450]
+  [relay-v1/README.md:1466-1467]
 - An owner sees one `agent_inbox` Needs item per handle that has inbox-only deliveries waiting. [relay chat/inbox.go:81]
 
 ### Agent post limits (safety)
@@ -361,10 +361,10 @@ These windows read stored rows from after the process started, so they restart e
 ### Change feed and events
 
 - `GET /chat/changes?after=<seq>` returns every change the caller may see, `{items, nextSeq, resync}`. Changes older
-  than 30 days are pruned; `resync: true` tells the Hub to reload. [relay chat/changes.go:128-150] [relay-v1/README.md:1785-1786]
+  than 30 days are pruned; `resync: true` tells the Hub to reload. [relay chat/changes.go:128-150] [relay-v1/README.md:1802-1803]
 - Live events: `chat.changed` to each person who may see a change (with the change when it fits in 8 KiB and is
   not task content) and `chat.delivery` to a handle's machine only. Neither enters the replay ring; after a
-  reconnect the Hub reads `/chat/changes` and `/chat/deliveries`. [relay-v1/README.md:1767-1783]
+  reconnect the Hub reads `/chat/changes` and `/chat/deliveries`. [relay-v1/README.md:1784-1800]
 
 ### Store lifetime
 
@@ -377,11 +377,11 @@ restart empty. [relay chat/store.go:53-62]
 
 With `chat.promote` on (default off), a person may ask for a message's text and a Hub link, and the Hub posts it
 to the change-request host as the person after an explicit confirmation. The relay writes nothing outside. An
-agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37] [relay-v1/README.md:1123]
+agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37] [relay-v1/README.md:1140]
 
 ## Interactions
 
-**Endpoints** (all signed, under `/relay/v1`): the full list is in [relay-v1/README.md:1008-1037] and
+**Endpoints** (all signed, under `/relay/v1`): the full list is in [relay-v1/README.md:1025-1054] and
 `relay-v1/openapi.yaml` paths `/chat/*` [relay-v1/openapi.yaml:140-361, 706-2052]. Main shapes: `ChatConversation`,
 `ChatMessage`, `ChatDelivery`, `ChatHandle`, `ChatSettings`, `ChatLimits` (examples under
 `docs/banneret/relay-v1/examples/chat-*.json`).
@@ -470,7 +470,7 @@ whole. [apps/web/src/banneret/chat/AgentSettings.tsx:91-265]
 | `chat.agents.enabled` / `readPublic` / `ownerDmRead`                      | mechanism           | on / on / on (offered; each person's switch is off)                             | relay `hub.json`; person setting | [relay cmd/hub/main.go:304-306] [relay chat/handles.go:17-24]        |
 | `chat.search.enabled`                                                     | mechanism           | on                                                                              | relay `hub.json`                 | [relay config/config.go:148-151]                                     |
 | `chat.promote.enabled`                                                    | mechanism           | off                                                                             | relay `hub.json`                 | [relay config/config.go:152-155]                                     |
-| `pins` chat flag                                                          | mechanism           | offered by a relay that stores pins                                             | relay capabilities               | [relay-v1/README.md:1111-1140]                                       |
+| `pins` chat flag                                                          | mechanism           | offered by a relay that stores pins                                             | relay capabilities               | [relay-v1/README.md:1128-1157]                                       |
 | `chat.pinSuggestions`                                                     | default             | absent: default channels and board channels; a list replaces them; empty is off | relay capabilities               | [relay-v1/openapi.yaml:5702]                                         |
 | Pins at the start                                                         | default             | none                                                                            | person                           | [apps/web/src/banneret/chat/chats.logic.ts:120-139]                  |
 | `chat.taskLinks.enabled` / `leaseEvents`, `chat.boards`                   | mechanism           | on / on, no board mapped (so off)                                               | relay `hub.json`                 | [relay chat/tasklinks.go:69-78]                                      |

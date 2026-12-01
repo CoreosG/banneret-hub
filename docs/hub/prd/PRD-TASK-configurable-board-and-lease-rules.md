@@ -99,7 +99,7 @@ company created for its own use.
 ## Open points
 
 - Whether the shipped default template refuses a checker who also reviewed. The shipped code lets the checker
-  have reviewed [docs/banneret/relay-v1/README.md:863-864]. The same-owner reviewer refusal is a separate review
+  have reviewed [docs/banneret/relay-v1/README.md:877-878]. The same-owner reviewer refusal is a separate review
   rule that the shipped default template sets ([CHAT-05](../decisions/CHAT-05-reviews-no-builtin-gate.md)).
 
 ## Folds into

@@ -202,6 +202,14 @@ The working block reports agent sessions and their owners. It has no human activ
 | Open within 30 minutes | Keep the boundary and update the open time | Same boundary |
 | Refresh or restart | Read the saved record for this workspace | Same boundary |
 
+### Working
+
+The working block lists only agents that are working or waiting on someone (`state` is `working` or `waiting`). Idle,
+stopped and not-heard-from sessions are left out; Team lists them. A row may carry `since`, the time the agent entered its
+state, which changes when the agent changes state. It is an agent fact. A row never names a person's own activity.
+A client titles a row by its task, else by the thread when it holds that thread, else by the machine, and never
+by `branch`.
+
 ### Shipped
 
 Each shipped item is one merged pull request: `{task{id, title, url?}, pr{number, url, repo}, ref?, summary, mergedAt,
@@ -224,6 +232,12 @@ and never repeats a rule. It is ordered most important first, in this fixed prio
 7. `checks_queued`
 
 A client shows the reasons in the order it receives them.
+
+The block may carry `foldAfterSeconds`, the relay's cutoff. A client folds the items stuck for longer into one line
+that opens in place. Without the field nothing folds. The relay holds no value of its own: its configuration key
+`stuckFoldSeconds` (an integer from 1 to 31536000, absent by default) sets it, and the relay's shipped default
+configuration sets 604800 (7 days). A company may change it or remove it. An item's `task` carries the task's `id`, so a
+client can place the item on a board.
 
 An item has exactly one of `task` or `subject`. Neither is refused, and so is both. A `subject` is
 `{ repo?, run?, job? }` and carries at least `repo` or `job`:
@@ -912,8 +926,11 @@ nothing from outside `internal/hub`, and `TestExtractionGuards` checks both.
 
 ### Optional health sources, dashboards and alarms
 
-Configure `healthSources` with a stable `id` and an open `kind` per source, such as
-`relay`, `http_check` or `webhook`. The default is an empty list. With zero sources omit the
+Configure `healthSources` with a stable `id`, an open `kind` per source, such as
+`relay`, `http_check` or `webhook`, and an optional `label` (plain words, at most 80 characters). The default is an
+empty list. A client never shows an `id` or a `kind`: it shows the label, else the id spoken aloud. The relay puts the
+label in the source's tile (`items[].label`), in `label` on its not-measured lines and in `sourceLabel` on its active
+alarms (`ActiveAlarm`: an `Alarm` plus `sourceLabel`; a webhook body stays `Alarm` and cannot set it). With zero sources omit the
 health section, `Today.health` and the snapshot head's `health` key. Otherwise advertise the section
 and include `source` and `kind` on every measurement. Health blocks carry an `alarms` array of
 active alarms alongside `items` and `notMeasured`. The relay keeps up to 20 active alarms per source and 100 in total.

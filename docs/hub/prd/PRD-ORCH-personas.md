@@ -8,7 +8,7 @@ Approved PRD · 2026-12-01. Not built.
 
 - **Fork:** no persona code. The contract still names persona items: Needs kinds `persona_ask`, `suggestion` (described as a
   dispatcher suggestion), `founder_question` (named after a role), and `ActivityFact.persona`
-  [docs/banneret/relay-v1/openapi.yaml:2528-2536, 6255, 6418-6420].
+  [docs/banneret/relay-v1/openapi.yaml:2528-2536, 6272, 6435-6437].
 - **Relay:** `internal/hub/personas` implements the older design and is not used. The catalogue is wired empty,
   so every persona is "not configured" [relay cmd/hub/phase3.go:189-190]. It does not fit the design in this PRD:
   - five persona names are compiled in: `dispatcher`, `kb-steward`, `code-reviewer`, `release-steward`,

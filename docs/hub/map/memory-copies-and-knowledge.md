@@ -96,7 +96,7 @@ A remote note with a bad name, key or scope stops the sync with an error [apps/s
 - Staff read it at `/admin/hub/knowledge` and `/admin/hub/kb/<document>` in the relay's own web pages
   [relay internal/hub/web/web.go:23, 151-153].
 - It is not part of the `/relay/v1` contract that the Hub reads. The contract only names a knowledge adapter
-  role and a stage plan file read through it [docs/banneret/relay-v1/README.md:890, 694-697].
+  role and a stage plan file read through it [docs/banneret/relay-v1/README.md:904, 708-711].
 
 ## Interactions
 

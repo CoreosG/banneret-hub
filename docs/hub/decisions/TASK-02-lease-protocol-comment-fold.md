@@ -38,5 +38,5 @@ two people pressing Take in the same second, without a lock server.
 
 ## Sources
 
-[docs/banneret/relay-v1/README.md:474-614]; [relay internal/hub/claims/claims.go:272-413];
+[docs/banneret/relay-v1/README.md:488-628]; [relay internal/hub/claims/claims.go:272-413];
 [docs/banneret/relay-v1/fixtures/lease-fold/].

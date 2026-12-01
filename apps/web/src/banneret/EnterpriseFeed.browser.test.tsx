@@ -37,6 +37,7 @@ import { useWorkspacesStore } from "./workspacesStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
   expectCentred,
+  expectClickable,
   expectNoOverlap,
   expectReadableLines,
   expectUnclipped,
@@ -194,7 +195,11 @@ function setup(
   );
   vi.mocked(useThreadShell).mockImplementation((ref) =>
     ref?.environmentId === LOCAL && ref.threadId === "th_1"
-      ? ({ environmentId: LOCAL, id: ref.threadId } as EnvironmentThreadShell)
+      ? ({
+          environmentId: LOCAL,
+          id: ref.threadId,
+          title: "Resumable uploads review",
+        } as EnvironmentThreadShell)
       : null,
   );
   // Each subscription with the relay it follows.
@@ -300,6 +305,245 @@ forEachViewport("Today lays out its two columns", async (at) => {
     expectUnclipped(section, `section ${section.textContent?.slice(0, 30)}`, "x");
   }
   expectReadableLines(content, "Today");
+  await at.screenshot();
+});
+
+/** Today's relative times and the Stuck cutoff read the clock, so these cases pin it. */
+const PINNED_NOW = Date.parse("2026-12-01T12:00:00.000Z");
+function pinClock(stack: DisposableStack) {
+  vi.setSystemTime(PINNED_NOW);
+  stack.defer(() => vi.useRealTimers());
+}
+
+const minutesAgo = (now: number, minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const daysAgo = (now: number, days: number) => minutesAgo(now, days * 24 * 60);
+
+const boardOf = (id: string, title: string, taskIds: ReadonlyArray<string>) => ({
+  id,
+  title,
+  mode: "dev",
+  source: { kind: "filter" },
+  counts: {},
+  board: {
+    state: "ok",
+    notMeasured: [],
+    columns: [],
+    cards: taskIds.map((taskId) => ({
+      task: {
+        id: taskId,
+        title: `Task ${taskId}`,
+        ref: {
+          tracker: "github",
+          scope: "example-org/app",
+          key: taskId,
+          url: `https://github.com/example-org/app/issues/${taskId.slice(1)}`,
+        },
+        openedAt: "2026-11-01T09:00:00.000Z",
+        closedAt: null,
+      },
+      kind: "issue",
+      column: "taken",
+      status: "taken",
+      statusWhy: "",
+      assignees: [],
+      prs: [],
+      restsOn: [],
+    })),
+  },
+});
+
+/** Two boards, so Stuck offers a filter. */
+const TWO_BOARDS = {
+  value: {
+    boards: [boardOf("product", "Product", ["t1", "t2"]), boardOf("platform", "Platform", ["t3"])],
+  },
+  fetchedAt: "2026-11-26T10:00:00.000Z",
+  atWork: [],
+  leases: false,
+  checked: false,
+};
+
+/**
+ * Today as a relay that sends the data gaps' fields serves it: sessions in every state (one per
+ * machine), a branch-only session, source ids, and stuck items of every age on two boards.
+ */
+function todayWithGaps(now: number): BanneretFeedToday {
+  const other = { environmentId: "env-bo", threadId: "th_9", machineLabel: "Bo desktop" };
+  return {
+    ...TODAY,
+    generatedAt: new Date(now).toISOString(),
+    working: {
+      ...block,
+      items: [
+        {
+          person: { login: "ada-example" },
+          task: {
+            title: "Ship resumable uploads",
+            url: "https://github.com/example-org/app/issues/7",
+          },
+          branch: "master",
+          state: "working",
+          since: minutesAgo(now, 4),
+          sessions: 2,
+          deepLink: { environmentId: "local", threadId: "th_1", machineLabel: "Ada laptop" },
+        },
+        {
+          person: { login: "ada-example" },
+          branch: "master",
+          state: "waiting",
+          since: minutesAgo(now, 12),
+          deepLink: { environmentId: "local", threadId: "th_1", machineLabel: "Ada laptop" },
+        },
+        {
+          person: { login: "bo-example" },
+          branch: "master",
+          state: "working",
+          since: minutesAgo(now, 95),
+          deepLink: other,
+        },
+        // A held claim with no running agent: the relay sends the row with no state and no sessions.
+        {
+          person: { login: "fay-example" },
+          task: { title: "Claimed, nobody running" },
+          branch: "main",
+          deepLink: other,
+        },
+        { person: { login: "cy-example" }, branch: "main", state: "idle", deepLink: other },
+        { person: { login: "di-example" }, branch: "main", state: "stopped", deepLink: other },
+        {
+          person: { login: "ed-example" },
+          branch: "main",
+          state: "not_heard_from",
+          deepLink: other,
+        },
+      ],
+    },
+    stuck: {
+      ...block,
+      foldAfterSeconds: 7 * 24 * 3600,
+      items: [
+        {
+          rules: ["check_failed"],
+          since: minutesAgo(now, 180),
+          task: { id: "t1", title: "Fix upload retries" },
+        },
+        {
+          rules: ["unreviewed"],
+          since: daysAgo(now, 10),
+          task: { id: "t2", title: "Migrate the sessions table" },
+        },
+        {
+          rules: ["claim_quiet"],
+          since: daysAgo(now, 12),
+          task: { id: "t3", title: "Rename the channels" },
+        },
+        {
+          rules: ["dev_red"],
+          since: daysAgo(now, 9),
+          subject: { repo: "example-org/app" },
+        },
+      ],
+    },
+    health: {
+      state: "partial",
+      items: [
+        {
+          source: "github_checks",
+          kind: "relay",
+          id: "ci_queue",
+          label: "CI queue",
+          state: "warning",
+          summary: "3 checks have waited more than 10 minutes.",
+          observedAt: minutesAgo(now, 2),
+        },
+        {
+          source: "host_snapshot",
+          kind: "relay",
+          id: "host_disk",
+          label: "Host disk",
+          state: "good",
+          summary: "61% used.",
+          observedAt: null,
+        },
+      ],
+      alarms: [
+        {
+          id: "queue",
+          sourceId: "alerts_hook",
+          sourceLabel: "Build alerts",
+          severity: "warning",
+          title: "Queue is long",
+          firedAt: minutesAgo(now, 20),
+        },
+      ],
+      notMeasured: [
+        {
+          source: "github_billing",
+          kind: "relay",
+          reason: "auth_failed",
+          since: minutesAgo(now, 300),
+        },
+      ],
+    },
+  };
+}
+
+forEachViewport("Today shows its data in plain words", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  pinClock(stack);
+  const { server, emit } = setup();
+  server.today = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    value: todayWithGaps(PINNED_NOW),
+  };
+  const router = createFeedRouter("/today");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit({ ...snapshot(["today", "needs", "health"], 4), board: TWO_BOARDS });
+  await expect.element(screen.getByText("Queue is long")).toBeVisible();
+  const rows = [...screen.getByRole("list", { name: "Working now items" }).element().children];
+  expect(rows.map((row) => row.querySelector("span.truncate")?.textContent)).toEqual([
+    "Ship resumable uploads",
+    "Resumable uploads review",
+    "Agent session on Bo desktop",
+  ]);
+  for (const row of rows) expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
+  const main = document.querySelector('[role="main"]')!;
+  expect(main.textContent).not.toMatch(
+    /master|github_checks|host_snapshot|alerts_hook|github_billing|· relay/,
+  );
+  await expect.element(screen.getByRole("button", { name: "3 older items" })).toBeVisible();
+  for (const section of main.querySelectorAll("section")) {
+    expectUnclipped(section, `section ${section.getAttribute("aria-label")}`, "x");
+  }
+  expectReadableLines(main.querySelector('[data-layout="page"]')!, "Today");
+  await at.screenshot();
+});
+
+forEachViewport("Today's Stuck opens its older items and narrows to a board", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  pinClock(stack);
+  const { server, emit } = setup();
+  const today = todayWithGaps(PINNED_NOW);
+  server.today = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    // Nobody is working: the block collapses to one quiet line.
+    value: { ...today, working: { ...today.working, items: [] } },
+  };
+  const router = createFeedRouter("/today");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit({ ...snapshot(["today", "needs", "health"], 4), board: TWO_BOARDS });
+  await expect.element(screen.getByText("No agent is working right now.")).toBeVisible();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Board" }), "Product");
+  await userEvent.click(screen.getByRole("button", { name: "1 older item" }));
+  const stuck = screen.getByRole("region", { name: "Stuck" });
+  await expect.element(stuck.getByText("Migrate the sessions table")).toBeVisible();
+  await expect.element(stuck.getByRole("button", { name: "Hide older items" })).toBeVisible();
+  expectUnclipped(stuck.element(), "section Stuck", "x");
+  expectClickable(screen.getByRole("combobox", { name: "Board" }).element(), "the board filter");
   await at.screenshot();
 });
 
@@ -701,7 +945,7 @@ describe("Enterprise Today and Needs you", () => {
       .element(page.getByText("Work tracker: not set up on this relay for", { exact: false }))
       .toBeVisible();
     // Empty blocks collapse into one quiet line each.
-    await expect.element(page.getByText("No agent sessions to show.")).toBeVisible();
+    await expect.element(page.getByText("No agent is working right now.")).toBeVisible();
     expect(page.getByRole("region", { name: "Working now" }).elements()).toHaveLength(0);
     // The header counts what needs you, what is stuck and what shipped.
     await expect.element(page.getByText("4 need you", { exact: true })).toBeVisible();
@@ -821,6 +1065,94 @@ describe("Enterprise Today and Needs you", () => {
     expect(
       blank.element().closest("li")?.querySelector("[data-reason=claim_quiet]"),
     ).not.toBeNull();
+  });
+
+  it("folds stuck items older than the relay's cutoff into one line that opens in place", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    pinClock(stack);
+    const { server, emit } = setup();
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: todayWithGaps(PINNED_NOW),
+    };
+    const router = createFeedRouter("/today");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await emit(snapshot(["today", "needs", "health"]));
+    const fold = screen.getByRole("button", { name: "3 older items" });
+    await expect.element(fold).toBeVisible();
+    const stuck = () => screen.getByRole("region", { name: "Stuck" }).element().textContent ?? "";
+    expect(stuck()).toContain("Fix upload retries");
+    expect(stuck()).not.toContain("Migrate the sessions table");
+    await userEvent.click(fold);
+    expect(stuck()).toContain("Migrate the sessions table");
+    expect(stuck()).toContain("Rename the channels");
+    await userEvent.click(screen.getByRole("button", { name: "Hide older items" }));
+    expect(stuck()).not.toContain("Migrate the sessions table");
+
+    // The cutoff is the relay's setting: without one, every item is listed.
+    const today = todayWithGaps(PINNED_NOW);
+    const { foldAfterSeconds: _cutoff, ...uncut } = today.stuck;
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: { ...today, stuck: uncut },
+    };
+    await emit(snapshot(["today", "needs", "health"], null, 2));
+    await vi.waitFor(() => expect(stuck()).toContain("Migrate the sessions table"));
+    expect(screen.getByRole("button", { name: /older item/ }).elements()).toHaveLength(0);
+  });
+
+  it("filters Stuck by board only when the company has several, and lets go of a board that goes away", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    pinClock(stack);
+    const { server, emit } = setup();
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: todayWithGaps(PINNED_NOW),
+    };
+    const router = createFeedRouter("/today");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await emit({ ...snapshot(["today", "needs", "health"]), board: TWO_BOARDS });
+    const filter = screen.getByRole("combobox", { name: "Board" });
+    await expect.element(filter).toBeVisible();
+    const options = [...(filter.element() as HTMLSelectElement).options].map((o) => o.text);
+    expect(options).toEqual(["All boards", "Product", "Platform"]);
+    const stuck = () => screen.getByRole("region", { name: "Stuck" }).element().textContent ?? "";
+
+    // The Platform board holds one old task: the recent item and the subject-only item leave.
+    await userEvent.selectOptions(filter, "Platform");
+    await expect.element(screen.getByRole("button", { name: "1 older item" })).toBeVisible();
+    expect(stuck()).not.toContain("Fix upload retries");
+    expect(stuck()).not.toContain("example-org/app");
+
+    // A board with nothing stuck keeps the filter, so the person can go back.
+    await emit({
+      ...snapshot(["today", "needs", "health"], null, 2),
+      board: {
+        ...TWO_BOARDS,
+        value: {
+          boards: [
+            boardOf("product", "Product", ["t1", "t2"]),
+            boardOf("platform", "Platform", []),
+          ],
+        },
+      },
+    });
+    await expect.element(screen.getByText("Nothing is stuck on this board.")).toBeVisible();
+    await expect.element(filter).toBeVisible();
+
+    // One board left: the filter goes, and Platform's choice is not kept.
+    await emit({
+      ...snapshot(["today", "needs", "health"], null, 3),
+      board: { ...TWO_BOARDS, value: { boards: [boardOf("product", "Product", ["t1", "t2"])] } },
+    });
+    await vi.waitFor(() => expect(screen.getByRole("combobox").elements()).toHaveLength(0));
+    expect(stuck()).toContain("Fix upload retries");
+    expect(stuck()).toContain("3 older items");
   });
 
   it("keeps showing the last-known data with its age when the relay is away", async () => {

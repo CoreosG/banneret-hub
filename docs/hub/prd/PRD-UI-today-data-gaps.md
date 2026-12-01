@@ -2,67 +2,41 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour (the known gap)
 
-1. **Working now lists stopped agents.** The relay adds every live session to Working now and maps every state
-   other than working, waiting, idle, uncertain and not heard from to `stopped`
-   [relay internal/hub/relayviews/relayviews.go:259-271, 316-327]. Idle sessions are also listed. The row is titled
-   by the task, else the **branch** ("master") [apps/web/src/banneret/TodayRows.tsx:338-341]. The row has no time,
-   because the contract's working item carries none
-   [relay internal/hub/contract/relay-v1/types.go:382-389].
-2. **Health tiles show raw source ids.** Each tile prints a second line "<source> · <kind>", e.g.
-   "github_checks · relay" [apps/web/src/banneret/ui/HealthTile.tsx:32-36]; an alarm prints its `sourceId`
-   [apps/web/src/banneret/TodayRows.tsx:447]; a not-measured tile is labelled with the humanized source id
-   [apps/web/src/banneret/TodayPage.tsx:206].
-3. **Stuck lists old items without bound.** Every stuck item up to 20 is listed, whatever its age or board
+The Hub and the contract are built ([map/today-and-needs-you.md](../map/today-and-needs-you.md); contract in
+`docs/banneret/relay-v1/`). The relay does not send what they accept:
+
+1. **Working now.** The relay adds every live session to Working now and maps every state other than working,
+   waiting, idle, uncertain and not heard from to `stopped`
+   [relay internal/hub/relayviews/relayviews.go:259-271, 316-327]. Idle sessions are also listed. A row carries no
+   `since`. The Hub drops the states itself and shows no duration.
+2. **Health names.** The relay sends no source `label`, `sourceLabel` or not-measured `label`. The Hub names a source
+   by its id spoken aloud.
+3. **Stuck.** The relay sends no cutoff, so Stuck lists every item up to 20, whatever its age
    [relay internal/hub/enrolment/needs.go:435-441].
 
 ## Requirements
 
-**Working now**
-
-- **R1.** Working now lists only agents that are working or waiting on a person. The relay leaves out idle,
-  stopped and not-heard-from sessions from this block. (Team still shows them.)
-- **R2.** A row's title is, in order: the task title; else the thread's own title when this app holds that thread
-  (read locally from the deep link, never sent by the relay); else "Agent session on <machine label>". A branch name
-  is never the title.
-- **R3.** Each row shows how long the agent has been in its state ("working · 4 min"). The contract's working item
-  gains an optional `since` (UTC), the time the agent entered its state. It is an agent fact, allowed under
-  [UI-01](../decisions/UI-01-no-human-activity-tracking.md).
-
-**Health**
-
-- **R4.** A health tile shows: the source's display name, the state word, the summary, and "checked <time> ago" or
-  "Not checked yet". It never shows a source id or kind.
-- **R5.** A health source in `hub.json` gains an optional `label` (plain words, at most 80 characters). Tiles,
-  alarms and not-measured lines use it; without one, the Hub shows the humanized id.
-
-**Stuck**
-
-- **R6.** Stuck items older than a cutoff fold into one line "N older items" that expands in place. The cutoff is
-  a relay setting. The mechanism holds no value. The shipped default template sets 7 days; it is enabled out of the
-  box and a company may replace it or switch it off.
-- **R7.** When the company has more than one board, Stuck offers a board filter in its section header; with one
-  board it offers none.
-
-**Empty blocks**
-
-- **R8.** (Removed: already ships; see [map/today-and-needs-you.md](../map/today-and-needs-you.md) "Block states".)
+- **R1.** The relay leaves out idle, stopped and not-heard-from sessions from Working now. (Team still shows them.)
+- **R3.** The working item carries `since` (UTC), the time the agent entered its state. It is an agent fact, allowed
+  under [UI-01](../decisions/UI-01-no-human-activity-tracking.md).
+- **R5.** A health source in `hub.json` gains an optional `label` (plain words, at most 80 characters). The relay
+  puts it in the source's tile `label`, in `sourceLabel` on its alarms and in `label` on its not-measured lines.
+- **R6.** The stuck cutoff is a relay setting (`stuckFoldSeconds`). The mechanism holds no value. The relay's shipped
+  default template sets 7 days; it is enabled out of the box and a company may replace it or switch it off. The relay
+  sends `foldAfterSeconds` in the stuck block when a cutoff is set, and omits it otherwise.
 
 ## Acceptance criteria
 
-1. With one working, one waiting, one idle and one stopped session, Working now lists two rows.
-2. A session with a task shows the task title; one without a task, on a thread this app holds, shows the thread
-   title; one without either shows "Agent session on <machine>". No row shows a branch name.
-3. Each Working now row shows a duration that changes when the agent changes state.
-4. No Today text contains `github_checks`, `host_snapshot`, `relay` as a kind, or any configured source id.
-5. A health source with `label: "CI queue"` shows "CI queue" on its tile and on its alarms.
-6. With the shipped default template, a stuck item 10 days old sits under "1 older item"; with the cutoff switched
-   off, it is listed.
-7. With two boards, the Stuck filter lists both; with one, no filter shows.
-8. Today's layout cases pass at all six viewport sizes.
+1. With one working, one waiting, one idle and one stopped session, on four machines, the relay's Working now lists
+   two rows.
+2. Each Working now row carries `since`, and it changes when the agent changes state.
+3. A health source with `label: "CI queue"` has "CI queue" on its tile and on its alarms and not-measured lines.
+4. With the shipped default template, the stuck block carries `foldAfterSeconds` of 604800; with the cutoff switched
+   off, it carries none.
 
 ## Mechanism vs default
 
@@ -78,7 +52,17 @@ Approved PRD · 2026-12-01. Not built.
 ## Settled points
 
 - "Waiting" means waiting on anyone, as the relay state `waiting` means today
-  [docs/banneret/relay-v1/README.md:803].
+  [docs/banneret/relay-v1/README.md:817].
+- Agent decision: the Hub folds Stuck itself from the relay's cutoff, carried as `foldAfterSeconds` in the stuck
+  block and set by the relay setting `stuckFoldSeconds`. Basis: the Hub already holds the clock and the expand state,
+  and an absent field means no rule (mechanism holds no value).
+- Agent decision: a source's name travels with each thing that names it (tile `label`, alarm `sourceLabel`,
+  not-measured `label`), because a webhook source with no measurement has no tile to look it up from, and the
+  webhook body stays closed so a sender cannot set it.
+- Agent decision: a stuck item with no task belongs to no board, so it shows only under "All boards". Basis: the
+  contract gives an item a board only through its task.
+- Agent decision: the Hub also drops idle, stopped and not-heard-from rows itself. Basis: a relay that has not
+  changed would otherwise list them.
 
 ## Open points
 
@@ -90,5 +74,4 @@ None.
 
 ## Sources
 
-[relay internal/hub/relayviews/relayviews.go:259-327, 377-414]
-[apps/web/src/banneret/TodayRows.tsx:333-378] [apps/web/src/banneret/ui/HealthTile.tsx:11-56]
+[relay internal/hub/relayviews/relayviews.go:259-327, 377-414] [relay internal/hub/enrolment/needs.go:435-441]

@@ -33,4 +33,4 @@ repository and one conversation, without seeing the roadmap, people or private t
 
 ## Sources
 
-relay `contract/relay-v1/roles.go`, `store/relay_roles.go`; relay-v1/README.md:954-978.
+relay `contract/relay-v1/roles.go`, `store/relay_roles.go`; relay-v1/README.md:971-995.

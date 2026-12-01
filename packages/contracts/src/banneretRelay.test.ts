@@ -8,7 +8,7 @@ import {
   BanneretTeamPerson,
 } from "./banneretRelayFeed.ts";
 
-it("keeps activity timestamps out of Hub person and working row schemas", () => {
+it("keeps person activity timestamps out of Hub person and working row schemas (the agent `since` stays)", () => {
   expect(Object.keys(BanneretFeedPerson.fields).toSorted()).toEqual(["login"]);
   expect(Object.keys(BanneretTeamPerson.fields).toSorted()).toEqual([
     "admission",
@@ -23,6 +23,7 @@ it("keeps activity timestamps out of Hub person and working row schemas", () => 
     "deepLink",
     "person",
     "sessions",
+    "since",
     "state",
     "task",
   ]);

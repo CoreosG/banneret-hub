@@ -44,6 +44,7 @@ describe("relay v1 contract", () => {
       "deepLink",
       "person",
       "sessions",
+      "since",
       "state",
       "task",
     ]);
@@ -156,6 +157,66 @@ describe("relay v1 contract", () => {
         rules.map((rule) => priority.indexOf(rule)).toSorted((a, b) => a - b),
       );
     }
+  });
+
+  it("takes the Today fields that name sources, fold Stuck and time an agent's state", () => {
+    const today = readExample("today.json") as {
+      working: { items: Record<string, unknown>[] };
+      stuck: Record<string, unknown>;
+      health?: unknown;
+    };
+    const item = today.working.items[0]!;
+    const withWorking = (patch: Record<string, unknown>) => ({
+      ...today,
+      working: { ...today.working, items: [{ ...item, ...patch }] },
+    });
+    expect(spec.check("Today", withWorking({ state: "waiting" }))).toBeNull();
+    expect(spec.check("Today", withWorking({ since: "yesterday" }))).not.toBeNull();
+    expect(
+      spec.check("Today", { ...today, stuck: { ...today.stuck, foldAfterSeconds: 0 } }),
+    ).not.toBeNull();
+
+    const health = (
+      alarm: Record<string, unknown>,
+      notMeasured: Record<string, unknown>[] = [],
+    ) => ({
+      ...today,
+      health: {
+        state: "ok",
+        items: [],
+        notMeasured,
+        alarms: [
+          {
+            id: "queue",
+            sourceId: "alerts",
+            severity: "info",
+            title: "Queue",
+            firedAt: "2026-11-26T10:00:00Z",
+            ...alarm,
+          },
+        ],
+      },
+    });
+    expect(spec.check("Today", health({ sourceLabel: "Build alerts" }))).toBeNull();
+    expect(spec.check("Today", health({ sourceLabel: "" }))).not.toBeNull();
+    const line = {
+      source: "uptime",
+      kind: "http_check",
+      reason: "unreachable",
+      since: "2026-11-26T10:00:00Z",
+    };
+    expect(spec.check("Today", health({}, [{ ...line, label: "Uptime probe" }]))).toBeNull();
+    expect(spec.check("Today", health({}, [{ ...line, label: "x".repeat(81) }]))).not.toBeNull();
+    // The webhook body is the closed Alarm: a sender cannot set the label.
+    const posted = {
+      id: "queue",
+      sourceId: "alerts",
+      severity: "info",
+      title: "Queue",
+      firedAt: "2026-11-26T10:00:00Z",
+    };
+    expect(spec.check("Alarm", posted)).toBeNull();
+    expect(spec.check("Alarm", { ...posted, sourceLabel: "Mine" })).not.toBeNull();
   });
 
   it("lets a stuck item carry exactly one of a task or a subject, and closes the subject", () => {

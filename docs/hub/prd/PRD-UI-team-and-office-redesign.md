@@ -21,7 +21,7 @@ Approved PRD · 2026-12-01. Not built.
 - Clicking a desk shows a small card inside the map area, not a page side panel
   [apps/web/src/banneret/offices/office/TeamOffice.tsx:319-334].
 - A session whose task is on no board sits in the hallway, so a person working without a board task has no desk in
-  any room [docs/banneret/relay-v1/README.md:768-772]. Whether this explains running agents missing from the page
+  any room [docs/banneret/relay-v1/README.md:782-786]. Whether this explains running agents missing from the page
   is **[UNVERIFIED]**: it needs a look at a live relay's team files.
 - The relay always sends all four team features [relay internal/hub/enrolment/server.go:311-314].
 

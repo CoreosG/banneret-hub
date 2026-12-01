@@ -37,5 +37,5 @@ keep work in a tracker. Chat needs a fast store that a tracker is poor at.
 
 ## Sources
 
-[docs/banneret/relay-v1/README.md:411-412, 474-478]; [apps/server/src/banneret/lease/LeaseService.ts:17-18];
-[docs/banneret/relay-v1/README.md:1205-1213].
+[docs/banneret/relay-v1/README.md:425-426, 488-492]; [apps/server/src/banneret/lease/LeaseService.ts:17-18];
+[docs/banneret/relay-v1/README.md:1222-1230].

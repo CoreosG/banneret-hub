@@ -35,5 +35,5 @@ per-person last-visit time on the relay and a per-person activity time in Today'
 
 ## Sources
 
-[docs/banneret/enterprise.md:107] [docs/banneret/relay-v1/README.md:192-196, 791-792]
+[docs/banneret/enterprise.md:107] [docs/banneret/relay-v1/README.md:192-196, 805-806]
 [apps/web/src/banneret/relayFeedStore.ts:246-265]

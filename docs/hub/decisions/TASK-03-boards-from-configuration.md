@@ -37,5 +37,5 @@ list of domains in a repository cannot serve other companies.
 
 ## Sources
 
-[relay internal/hub/config/config.go:193-237]; [docs/banneret/relay-v1/README.md:398-409];
+[relay internal/hub/config/config.go:193-237]; [docs/banneret/relay-v1/README.md:412-423];
 [prd/PRD-TASK-project-board-source.md](../prd/PRD-TASK-project-board-source.md).
