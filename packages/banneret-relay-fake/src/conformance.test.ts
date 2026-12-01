@@ -11,7 +11,15 @@ import type {
   PoolNextResponse,
   PoolView,
 } from "@t3tools/contracts";
-import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vite-plus/test";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  type TestContext,
+} from "vite-plus/test";
 
 import { RelayClient, rfc3339, SseReader, type Reply } from "./client.ts";
 import { type FakeRelay, startFakeRelay } from "./fake.ts";
@@ -198,24 +206,44 @@ const call = (machine: Enrolled, method: string, target: string, body?: unknown)
     ...(body === undefined ? {} : { body }),
   });
 
-/** Every conversation the caller can list. A shared relay soon has more than one page of channels. */
-const allConversations = async (machine: Enrolled) => {
-  const rows: { id: string; kind: string; name?: string }[] = [];
+/** Far more pages of 100 than any list a case reads. */
+const MAX_PAGES = 200;
+
+/**
+ * Every row of a paged list. A shared relay soon has more than one page, and the contract sets no
+ * order, so a row may be on any of them. A relay that never ends the list fails the case.
+ */
+const allRows = async <T>(machine: Enrolled, path: string, schema: string, key = "items") => {
+  const rows: T[] = [];
+  const seen = new Set<string>();
   let cursor: string | null = null;
   do {
     const reply = await call(
       machine,
       "GET",
-      "/relay/v1/chat/conversations?limit=100" +
-        (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+      path + "?limit=100" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
     );
     expect(reply.status, JSON.stringify(reply.body)).toBe(200);
-    const page = reply.body as { items: typeof rows; nextCursor: string | null };
-    rows.push(...page.items);
+    expectSchema(schema, reply.body);
+    const page = reply.body as Record<string, unknown> & { nextCursor: string | null };
+    rows.push(...(page[key] as T[]));
     cursor = page.nextCursor;
+    if (cursor !== null) {
+      expect(seen.has(cursor), `${path} repeated the cursor ${cursor}`).toBe(false);
+      seen.add(cursor);
+      expect(seen.size, `${path} has more than ${MAX_PAGES} pages`).toBeLessThan(MAX_PAGES);
+    }
   } while (cursor !== null);
   return rows;
 };
+
+/** Every conversation the caller can list. */
+const allConversations = (machine: Enrolled) =>
+  allRows<{ id: string; kind: string; name?: string }>(
+    machine,
+    "/relay/v1/chat/conversations",
+    "ChatConversations",
+  );
 
 /** The head's `boards` index, read and validated; undefined when the head names none. */
 const readBoardsIndex = async (machine: Enrolled, files: Readonly<Record<string, string>>) => {
@@ -245,22 +273,8 @@ interface ListedMachine {
 }
 
 /** Every machine the caller sees, through every page. */
-const listMachines = async (machine: Enrolled): Promise<ListedMachine[]> => {
-  const seen: ListedMachine[] = [];
-  let target: string | null = "/relay/v1/machines?limit=100";
-  while (target !== null) {
-    const reply: Reply = await call(machine, "GET", target);
-    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
-    expectSchema("MachinesPage", reply.body);
-    const body = reply.body as { items: ListedMachine[]; nextCursor: string | null };
-    seen.push(...body.items);
-    target =
-      body.nextCursor === null
-        ? null
-        : `/relay/v1/machines?limit=100&cursor=${encodeURIComponent(body.nextCursor)}`;
-  }
-  return seen;
-};
+const listMachines = (machine: Enrolled) =>
+  allRows<ListedMachine>(machine, "/relay/v1/machines", "MachinesPage");
 
 const factsFor = (machine: Enrolled, name = "facts-request.json") => {
   const body = readExample(name) as { machine: { environmentId: string } };
@@ -727,11 +741,7 @@ describe("facts", () => {
     const reply = await call(machine, "POST", "/relay/v1/facts", facts(machine));
     expect(reply.status, JSON.stringify(reply.body)).toBe(200);
     expectSchema("FactsResponse", reply.body);
-    const listed = await call(machine, "GET", "/relay/v1/machines?limit=100");
-    expectSchema("MachinesPage", listed.body);
-    const own = (
-      listed.body as { items: Array<{ id: string; lastHeardAt: string | null; label: string }> }
-    ).items.find((item) => item.id === machine.machineId);
+    const own = (await listMachines(machine)).find((item) => item.id === machine.machineId);
     expect(own).toMatchObject({ label: "Ada server", connected: true });
     expect(own?.lastHeardAt).not.toBeNull();
   });
@@ -2776,11 +2786,14 @@ describe("team", () => {
           }),
         ]),
       });
-      const page = await call(viewer, "GET", "/relay/v1/team/rooms/platform/sessions");
-      expectSchema("SnapshotTeamRoom", page.body);
       const own = (
-        page.body as { sessions: { id: string; machineId?: string; stopReason?: string }[] }
-      ).sessions.filter((s) => s.id.endsWith(id));
+        await allRows<{ id: string; machineId?: string; stopReason?: string }>(
+          viewer,
+          "/relay/v1/team/rooms/platform/sessions",
+          "SnapshotTeamRoom",
+          "sessions",
+        )
+      ).filter((s) => s.id.endsWith(id));
       expect(own).toHaveLength(3);
       expect(own.map((s) => s.machineId)).toEqual(
         Array(3).fill(named ? owner.machineId : undefined),
@@ -3439,14 +3452,14 @@ describe("chat access and role administration", () => {
     const channel = (created.body as { id: string }).id,
       route = base + "/chat/conversations/" + channel;
     expectError(await call(other, "GET", route + "/messages"), 404, "not_found");
-    expect((await call(other, "GET", base + "/chat/directory?limit=100")).body).toMatchObject({
-      items: expect.arrayContaining([
+    expect(await allRows(other, base + "/chat/directory", "ChatConversations")).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({
           id: channel,
           me: expect.objectContaining({ can: expect.objectContaining({ read: false }) }),
         }),
       ]),
-    });
+    );
     expect((await call(other, "PUT", route + "/members/" + adminId)).body).toMatchObject({
       addedBy: { id: adminId },
     });
@@ -3602,9 +3615,15 @@ describe("chat contract", () => {
   it.skipIf(external)(
     `offers the chat tools with chat on, with no tool configured ${DISCOVERY}`,
     async () => {
-      const { flags, tools } = await chatFlags(await enrol());
+      const machine = await enrol();
+      const { flags, tools } = await chatFlags(machine);
       expect(flags).toContain("search");
       expect(tools).toEqual(expect.arrayContaining(AGENT_CHAT_TOOLS));
+      expect((await call(machine, "GET", "/relay/v1/capabilities")).body).toMatchObject({
+        mcpTools: expect.arrayContaining([
+          expect.objectContaining({ name: "banneret_chat_ask", requires: "agents.ask" }),
+        ]),
+      });
     },
   );
 
@@ -3778,9 +3797,9 @@ describe("chat contract", () => {
       403,
       "agent_ask_paused",
     );
-    expect((await call(answerer, "GET", chat + "handles")).body).toMatchObject({
-      items: expect.arrayContaining([expect.objectContaining({ id: to.id, paused: true })]),
-    });
+    expect(await allRows(answerer, chat + "handles", "ChatHandles")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: to.id, paused: true })]),
+    );
   });
   type AskThread = Awaited<ReturnType<typeof sharedAskThread>>;
   type AskRow = { id: string; state: string };
@@ -4160,6 +4179,206 @@ describe("chat contract", () => {
     ]);
   });
 
+  /**
+   * A role like Staff without `agents.ask`, and the founder's call that moves a person. When the case
+   * ends, also by a failed assertion, everyone gets their first role back and the role goes: a shared
+   * relay keeps both.
+   */
+  const withoutAsks = async () => {
+    const founder = await enrol();
+    const roles = (await call(founder, "GET", "/relay/v1/roles")).body as {
+      items: { id: string; permissions: Record<string, unknown> }[];
+    };
+    const { "agents.ask": _, ...permissions } = roles.items.find(
+      (r) => r.id === "staff",
+    )!.permissions;
+    const id = "no_asks_" + randomText(4).toLowerCase();
+    const saved = await call(founder, "PUT", "/relay/v1/roles/" + id, {
+      name: "No asks",
+      forOutside: false,
+      permissions,
+    });
+    expectSchema("RoleDetail", saved.body);
+    const giveRole = (personId: string, roleId: string) =>
+      call(founder, "PUT", "/relay/v1/staff/" + personId + "/role", { roleId });
+    const firstRoles = new Map<string, string>();
+    onTestFinished(async () => {
+      const restored = [];
+      for (const [personId, roleId] of firstRoles)
+        restored.push((await giveRole(personId, roleId)).status);
+      const removed = await call(founder, "DELETE", "/relay/v1/roles/" + id);
+      expect({ restored, removed: removed.status }).toEqual({
+        restored: restored.map(() => 204),
+        removed: 204,
+      });
+    });
+    /** `firstRole` is the role the person holds before the case first moves them. */
+    const mute = async (personId: string, firstRole: "founder" | "staff") => {
+      firstRoles.set(personId, firstRole);
+      expect((await giveRole(personId, id)).status).toBe(204);
+    };
+    const unmute = async (personId: string) =>
+      expect((await giveRole(personId, firstRoles.get(personId)!)).status).toBe(204);
+    return { id, mute, unmute };
+  };
+  const expectNeedsAsks = (reply: Reply, details: object) => {
+    expectError(reply, 403, "role_permission_missing");
+    expect(reply.body).toMatchObject({ error: { details: { rule: "agents.ask", ...details } } });
+  };
+
+  it("refuses an agent's answer, typed or drafted, without agents.ask, and still lets the ask end", async () => {
+    const t = await sharedAskThread({ answerer: { role: "staff" } });
+    const muted = await withoutAsks();
+    const owner = t.to.owner;
+    const post = (id: string, action: string, body: object) =>
+      call(t.answerer, "POST", t.chat + "asks/" + id + "/" + action, body);
+    const newAsk = async (question: string, allow?: "once" | "draft") => {
+      const { id } = await postAsk(t, { question, key: randomText(8) });
+      if (allow) await post(id, "decision", { allow });
+      return id;
+    };
+    const agentAnswers = (id: string) => post(id, "answer", { asHandle: t.to.id, text: "Linux." });
+    const stateOf = async (id: string) => (await askList(t)).find((a) => a.id === id)?.state;
+
+    const open = await newAsk("Open?", "once");
+    const waiting = await newAsk("Waiting?");
+    const drafted = await newAsk("Drafted?", "draft");
+    expect((await agentAnswers(drafted)).body).toMatchObject({ state: "draft" });
+    await muted.mute(owner.id, "staff");
+    const details = { owner, account: { id: owner.id, role: { id: muted.id } } };
+    expectNeedsAsks(await agentAnswers(open), { ...details, asHandle: t.to.id });
+    expectNeedsAsks(await post(waiting, "answer", { text: "Typed." }), details);
+    expectNeedsAsks(await post(drafted, "confirm", { post: true }), details);
+    expect(await Promise.all([open, waiting, drafted].map(stateOf))).toEqual([
+      "open",
+      "waiting_owner",
+      "draft",
+    ]);
+    await muted.unmute(owner.id);
+    expect((await agentAnswers(open)).body).toMatchObject({ state: "answered" });
+    expect((await post(waiting, "answer", { text: "Typed." })).body).toMatchObject({
+      state: "answered",
+    });
+    expect((await post(drafted, "confirm", { post: true })).body).toMatchObject({
+      state: "answered",
+      answer: { text: "Linux." },
+    });
+
+    // Ending an ask without an answer needs no permission. A person's reply clears the thread's hop count.
+    await call(t.asker, "POST", t.chat + "messages", {
+      conversationId: t.conversationId,
+      threadRootId: t.threadRootId,
+      text: "Carry on.",
+      key: randomText(8),
+    });
+    const unrun = await newAsk("Unrun?", "once");
+    const unwanted = await newAsk("Unwanted?", "draft");
+    await agentAnswers(unwanted);
+    await muted.mute(owner.id, "staff");
+    expect(
+      (await post(unrun, "answer", { asHandle: t.to.id, none: true, reason: "start_failed" })).body,
+    ).toMatchObject({ state: "unanswered", reason: "start_failed" });
+    expect((await post(unwanted, "confirm", { post: false })).body).toMatchObject({
+      state: "declined",
+    });
+  });
+
+  it("refuses a new ask to a named person without agents.ask, and opens no DM", async () => {
+    const t = await sharedAskThread({ asker: { role: "staff" } });
+    const muted = await withoutAsks();
+    const inThread = { to: { kind: "person", person: t.to.owner.id }, key: "stored" };
+    const stored = await postAsk(t, inThread);
+    const ask = (extra: object) =>
+      call(t.asker, "POST", t.chat + "asks", {
+        ...t.newAsk,
+        question: "Person?",
+        doneWhen: undefined,
+        key: randomText(8),
+        ...extra,
+      });
+    const inDm = (person: string) => ({ to: { kind: "person", person }, threadRootId: undefined });
+    // An agent's DM is listed to the person in it: the other person, or the agent's own owner.
+    const conversationIds = (machine: Enrolled) => async () =>
+      (await allConversations(machine)).map((c) => c.id).toSorted();
+    const theirs = conversationIds(t.answerer),
+      own = conversationIds(t.asker);
+    const before = { theirs: await theirs(), own: await own() };
+    await muted.mute(t.from.owner.id, "staff");
+    const details = { asHandle: t.from.id, owner: t.from.owner };
+    expectNeedsAsks(await ask({ to: inThread.to }), details);
+    expectNeedsAsks(await ask(inDm(t.to.owner.id)), details);
+    // The agent's own owner is a named person too.
+    expectNeedsAsks(await ask(inDm(t.from.owner.id)), details);
+    expect({ theirs: await theirs(), own: await own() }).toEqual(before);
+    // A retry makes nothing new, so it still returns the stored ask.
+    expect((await ask(inThread)).body).toMatchObject({ id: stored.id });
+    await muted.unmute(t.from.owner.id);
+    expect((await ask(inDm(t.to.owner.id))).body).toMatchObject({ state: "open" });
+    expect((await ask(inDm(t.from.owner.id))).body).toMatchObject({ state: "open" });
+    expect(await theirs()).toHaveLength(before.theirs.length + 1);
+    expect(await own()).toHaveLength(before.own.length + 1);
+    // The person who is asked needs no permission to answer.
+    await muted.mute(t.to.owner.id, "founder");
+    await answerAs(t, t.answerer, stored);
+  });
+
+  it("lets the built-in outside collaborator, without agents.ask, answer a question put to them", async () => {
+    const t = await sharedAskThread({ answerer: { admission: "outside" } });
+    const roles = (await call(t.asker, "GET", "/relay/v1/roles")).body as {
+      items: { id: string; permissions: object }[];
+    };
+    expect(roles.items.find((r) => r.id === "outside")?.permissions).not.toHaveProperty([
+      "agents.ask",
+    ]);
+    const ask = await askPersonIn(t, t.to.owner.id);
+    await answerAs(t, t.answerer, ask);
+    expect((await askList(t)).find((a) => a.id === ask.id)).toMatchObject({
+      state: "answered",
+      answer: { text: "Yes.", by: { id: t.to.owner.id } },
+    });
+  });
+
+  const TARGET = "(pending relay ask-time check of the asked agent's owner, hub PR #253)";
+
+  it.skipIf(external)(
+    `refuses a new ask to an agent whose owner lacks agents.ask ${TARGET}`,
+    async () => {
+      const t = await sharedAskThread({ asker: { role: "staff" }, answerer: { role: "staff" } });
+      const muted = await withoutAsks();
+      const ask = (extra: object = {}) =>
+        call(t.asker, "POST", t.chat + "asks", { ...t.newAsk, ...extra });
+      const stored = await postAsk(t, { question: "Before?", key: "stored" });
+      await muted.mute(t.to.owner.id, "staff");
+      const refused = await ask();
+      expectNeedsAsks(refused, {
+        asHandle: t.from.id,
+        owner: t.from.owner,
+        account: { id: t.from.owner.id },
+        targetHandle: t.to.id,
+        targetOwner: t.to.owner.login,
+      });
+      expect((await askList(t)).map((a) => a.id)).toEqual([stored.id]);
+      // A retry makes nothing new.
+      expect((await ask({ question: "Before?", key: "stored" })).body).toMatchObject({
+        id: stored.id,
+      });
+      // The request's input and the caller's own permission are judged first.
+      expectError(
+        await ask({ receipt: { handle: t.to.id, tokens: 1, seconds: 1, tools: [] } }),
+        400,
+        "malformed",
+      );
+      await muted.mute(t.from.owner.id, "staff");
+      const own = await ask();
+      expectNeedsAsks(own, { asHandle: t.from.id, owner: t.from.owner });
+      expect(own.body).not.toHaveProperty(["error", "details", "targetHandle"]);
+      expect(own.body).not.toHaveProperty(["error", "details", "targetOwner"]);
+      await muted.unmute(t.from.owner.id);
+      await muted.unmute(t.to.owner.id);
+      expect((await ask()).body).toMatchObject({ state: "waiting_owner" });
+    },
+  );
+
   /** More agents of the asking owner, and thread helpers for them. */
   const ownAgents = async (t: AskThread) => {
     const own = async (name: string, wake?: "nobody") => {
@@ -4393,7 +4612,7 @@ describe("chat contract", () => {
     ).items;
 
   it("never wakes the asker with an outside collaborator's answer", async () => {
-    const t = await sharedAskThread({ answerer: { admission: "outside" } });
+    const t = await sharedAskThread({ answerer: await askingOutsider() });
     const path = (ask: AskRow) => t.chat + "asks/" + ask.id;
     const typed = await postAsk(t, { question: "One?", key: "one" });
     expect(
@@ -4627,7 +4846,7 @@ describe("chat contract", () => {
   });
 
   it("keeps an outside collaborator's answer from waking only another person's agent", async () => {
-    const t = await sharedAskThread({ answerer: { admission: "outside" } });
+    const t = await sharedAskThread({ answerer: await askingOutsider() });
     await answerAs(t, t.answerer, await askPersonIn(t, t.to.owner.id));
     expect(await waking(t, t.asker)).toEqual([]);
     expect(await inboxOf(t, t.asker, t.from.id)).toEqual([["answer", false]]);
@@ -4695,7 +4914,7 @@ describe("chat contract", () => {
   });
 
   it("stops an outside collaborator's repeated question, and limits neither itself nor a member", async () => {
-    const t = await sharedAskThread({ asker: { admission: "outside" } });
+    const t = await sharedAskThread({ asker: await askingOutsider() });
     const cancel = (ask: AskRow) => call(t.asker, "POST", t.chat + "asks/" + ask.id + "/cancel");
     const same = { question: "Same?" };
     for (const _ of [1, 2, 3]) await cancel(await askPersonIn(t, t.to.owner.id, same));
@@ -7832,16 +8051,15 @@ describe("chat contract", () => {
   });
   it("creates a channel, syncs edits, and keeps each person's read position private", async () => {
     const owner = await enrol();
-    const listing = await call(owner, "GET", "/relay/v1/chat/conversations");
-    expect(listing.body).toMatchObject({
-      items: expect.arrayContaining([
+    expect(await allConversations(owner)).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({
           name: "general",
           defaultChannel: true,
           me: expect.objectContaining({ member: true }),
         }),
       ]),
-    });
+    );
     const otherMachine = await enrol({ login: owner.login });
     const outsider = await enrol();
     const path = "/relay/v1/chat";

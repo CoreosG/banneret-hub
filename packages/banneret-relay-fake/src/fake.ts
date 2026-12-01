@@ -3973,7 +3973,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             description: askToolFlags.has(name)
               ? "Work in a shared chat thread."
               : "A Banneret Hub agent tool.",
-            ...(askToolFlags.has(name) && { requires: "agents.ask" }),
+            ...((askToolFlags.has(name) || name === "banneret_chat_ask") && {
+              requires: "agents.ask",
+            }),
             ...(name === "banneret_team" && { requires: "hub.team" }),
             ...(BANNERET_POOL_TOOLS.some((tool) => tool === name) && { requires: "hub.pool" }),
           })),
@@ -4381,6 +4383,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             });
           if (!activeAsk(a)) throw closed();
           const decidedBy = personRef(person);
+          const mayAnswer = (asHandle?: string) => {
+            if (!has(person, "agents.ask"))
+              throw new RelayError("role_permission_missing", "Answering requires agents.ask.", {
+                account: account(person),
+                rule: "agents.ask",
+                ...(asHandle && { asHandle }),
+                owner: personRef(person),
+              });
+          };
           if (action === "cancel") {
             if (reader && reader.view.id !== a.from.handle)
               throw new RelayError("forbidden", "Only the asker can cancel.");
@@ -4441,6 +4452,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (target && action === "confirm") {
             if (a.state !== "draft") throw closed();
             const confirm = parseJson(body, "ChatConfirm") as ChatConfirm;
+            if (confirm.post) mayAnswer();
             const answer = drafts.get(id)!;
             drafts.delete(id);
             return send(
@@ -4467,12 +4479,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             const agent = input.asHandle ? handleRef(handles.get(input.asHandle)!.view) : undefined;
             const move = (patch: Partial<ChatAsk>) =>
               changeAsk(m, { ...patch, ...(!agent && { decidedBy }) }, agent);
-            if ("none" in input)
-              return send("ChatAsk", move({ state: "unanswered", reason: input.reason }));
-            if (input.choice && !a.choices.includes(input.choice))
-              throw new RelayError("malformed", "Choose an offered answer.");
             if (input.receipt && input.receipt.handle !== target.handle)
               throw new RelayError("malformed", "Receipt belongs to another handle.");
+            if ("none" in input)
+              return send("ChatAsk", move({ state: "unanswered", reason: input.reason }));
+            // Not for `none`, which gives no answer: the Hub must always be able to end an open ask.
+            mayAnswer(input.asHandle);
             const receipts = input.receipt ? [...a.receipts, input.receipt] : a.receipts;
             if (a.kind === "review") {
               if (!input.verdict || !input.headSha)
@@ -4505,6 +4517,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             const { text, choice, verdict } = input;
             const headSha = input.headSha?.toLowerCase();
             if (!(text ?? choice)?.trim()) throw new RelayError("malformed", "Provide an answer.");
+            if (choice && !a.choices.includes(choice))
+              throw new RelayError("malformed", "Choose an offered answer.");
             const answer = {
               text: text ?? choice!,
               ...(choice && { choice }),
@@ -4941,6 +4955,28 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             owner: personRef(person),
             account: account(person),
           });
+        // For a new ask, as the relay does: its input, the open-ask limit, then the permission.
+        if (ask && !postKeys.has(JSON.stringify([h.id, ask.key]))) {
+          if (
+            (ask.to.kind === "person" && (ask.kind === "review" || ask.parentAskId)) ||
+            !ask.question.trim() ||
+            (ask.receipt && ask.receipt.handle !== h.id)
+          )
+            throw new RelayError("malformed", "Check the question and its receipt.");
+          if (
+            [...messages.values()].filter(
+              (m) => m.author.kind === "agent" && m.author.id === h.id && m.ask && activeAsk(m.ask),
+            ).length >= 5
+          )
+            throw new RelayError("rate_limited", "Answer or cancel an open question first.");
+          if (ask.to.kind === "person" && !has(person, "agents.ask"))
+            throw new RelayError("role_permission_missing", "Asking requires agents.ask.", {
+              account: account(person),
+              rule: "agents.ask",
+              asHandle: h.id,
+              owner: personRef(person),
+            });
+        }
         // A person the owner cannot see answers like one who does not exist.
         if (
           ask &&
@@ -5032,13 +5068,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (hidden(prior, person.id)) throw new RelayError("not_found", "Unknown question.");
           return send("ChatAsk", priorAsk);
         }
-        if (
-          ask &&
-          [...messages.values()].filter(
-            (m) => m.author.kind === "agent" && m.author.id === h.id && m.ask && activeAsk(m.ask),
-          ).length >= 5
-        )
-          throw new RelayError("rate_limited", "Answer or cancel an open question first.");
         // Nobody asks, or is asked, about what they could not read. The asking side comes first and gets the same
         // words, whether or not the work exists. A review's pull request keeps its own rules.
         if (ask && to) {
@@ -5071,8 +5100,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         }
         let row: ChatAsk | undefined;
         if (ask && to) {
-          if (ask.receipt && ask.receipt.handle !== h.id)
-            throw new RelayError("malformed", "A receipt must name the asking handle.");
           const from = { handle: h.id, owner: personRef(person) };
           const reject = (code: ErrorCode) => {
             throw new RelayError(code, "Ask refused: " + code, {
@@ -5130,6 +5157,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             )
               reject("malformed");
             if (!has(person, "agents.ask")) reject("role_permission_missing");
+            if (!has(to, "agents.ask"))
+              throw new RelayError(
+                "role_permission_missing",
+                "The asked agent's owner cannot answer without agents.ask.",
+                {
+                  rule: "agents.ask",
+                  account: account(person),
+                  asHandle: h.id,
+                  owner: from.owner,
+                  targetHandle: target.id,
+                  targetOwner: to.login,
+                },
+              );
             if (
               !root ||
               root.deleted ||
@@ -5221,8 +5261,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       ? r.from.agent === h.id
                       : !roleOf(person).forOutside && r.from.role.id === person.role),
               );
-          } else if (kind === "review" || ask.parentAskId) reject("malformed");
-          else if (outside(person.id) && to.id !== person.id) {
+          } else if (outside(person.id) && to.id !== person.id) {
             // An outsider's agent asks only whom its owner could DM, within the ask limits.
             if (!dmAllowed(person, new Set([person.id, to.id])))
               throw new RelayError("chat_dm_restricted", "These participants cannot open a DM.", {

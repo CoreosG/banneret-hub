@@ -80,9 +80,16 @@ interface Target {
   readonly unlisted?: boolean;
 }
 
+/** Set when the relay refuses an ask because the asked agent's owner could not answer it. */
+const targetOwnerOf = Schema.decodeUnknownOption(Schema.Struct({ targetOwner: Schema.String }));
+
 /** What a refused chat call tells the agent. */
 const refusal = (
-  error: { readonly code?: string | undefined; readonly message: string },
+  error: {
+    readonly code?: string | undefined;
+    readonly message: string;
+    readonly details?: unknown;
+  },
   path: string,
   asked: Asked | undefined,
 ): Effect.Effect<string> => {
@@ -92,6 +99,12 @@ const refusal = (
       Effect.succeed(
         "Each agent's owner must add their agent to the same channel with Add my agents, then ask in a thread there.",
       )
+    );
+  const target =
+    error.code === "role_permission_missing" ? targetOwnerOf(error.details) : Option.none();
+  if (Option.isSome(target))
+    return Effect.succeed(
+      target.value.targetOwner + ` can't answer agent asks. Their role needs "Ask other agents".`,
     );
   if (error.code === "agent_ask_off" && asked)
     return Effect.succeed(asked.ownerLogin + " doesn't take asks from other people's agents.");
