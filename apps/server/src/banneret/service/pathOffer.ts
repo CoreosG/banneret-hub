@@ -3,7 +3,7 @@
 // changes without a yes, existing entries keep their order, and the folder goes last. Without a
 // terminal an install only prints the command.
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { pathSetup, pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
+import { pathSetup, pathSetupCommand } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -15,18 +15,11 @@ import { Prompt } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  isVersionExecutable,
-  readPosixLauncherTarget,
-  windowsShimTarget,
-} from "../../cloud/pinnedRuntime.ts";
-import { SERVICE_UNIT_ENV } from "../../cloud/serviceProtocol.ts";
-
 /** Agents can run commands in a terminal that nobody answers; no answer counts as no. */
 const PROMPT_TIMEOUT = Duration.seconds(30);
 const ADDED_COMMENT = "# Added by Banneret Hub";
 /** In a home's `runtime` folder once the question was asked there, by this or an installer. */
-const ASKED_FILE = "path-offer-asked";
+export const ASKED_FILE = "path-offer-asked";
 
 /**
  * Reads or appends to the user's own PATH value. It is written back with its registry kind, so
@@ -275,97 +268,4 @@ export const offerPathSetup = Effect.fn("banneret.pathOffer.offer")(function* <E
   yield* Console.log(`  ${setup.command}`);
   yield* Console.log(openNew);
   return true;
-});
-
-/** The folder whose `banneret` runs a version in this runtime folder: the one to put on PATH. */
-const ownCommandDir = Effect.fn("banneret.pathOffer.ownCommandDir")(function* (runtimeDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const environment = yield* HostProcess.Environment;
-  const windows = (yield* HostProcess.Platform) === "win32";
-  const realPath = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => file));
-  const versionsDir = path.join(runtimeDir, "versions");
-  const realVersionsDir = yield* realPath(versionsDir);
-  const recorded = yield* fs
-    .readFileString(path.join(runtimeDir, "launchers"))
-    .pipe(Effect.orElseSucceed(() => ""));
-  const directories = [
-    environment.T3CODE_INSTALL_BIN_DIR?.trim() ||
-      path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
-    ...recorded
-      .split(/\r?\n/)
-      .filter((launcher) => path.isAbsolute(launcher))
-      .map((launcher) => path.dirname(launcher)),
-  ];
-  for (const directory of directories) {
-    if (!path.isAbsolute(directory)) continue;
-    const command = path.join(directory, windows ? "banneret.cmd" : "banneret");
-    const target = windows
-      ? yield* fs.readFileString(command).pipe(
-          Effect.map(windowsShimTarget),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : // The installers' script, or a link into the versions folder.
-        ((yield* readPosixLauncherTarget(command)) ??
-        (yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => undefined))));
-    if (
-      target !== undefined &&
-      (isVersionExecutable(path, versionsDir, target) ||
-        isVersionExecutable(path, realVersionsDir, yield* realPath(target)))
-    ) {
-      return directory;
-    }
-  }
-  return undefined;
-});
-
-/**
- * Before a command of an installed runtime, once for its home: when no `banneret` is on PATH,
- * asks to add the folder that has it. The caller has already ruled out scripts and
- * machine-readable output. Returns false when the person quits the question, so the command
- * they typed does not run.
- */
-export const offerPathOnFirstRun = Effect.fn("banneret.pathOffer.firstRun")(function* <
-  E,
-  R,
-  TerminalR,
->(
-  installed: Option.Option<{ readonly runtimeDir: string }>,
-  prompt: PathOfferPrompt<E, R, TerminalR>,
-) {
-  if (Option.isNone(installed)) return true;
-  const { runtimeDir } = installed.value;
-  const environment = yield* HostProcess.Environment;
-  // In the service or an agent's thread no person asked, and there is only one question.
-  if (environment[SERVICE_UNIT_ENV] || environment.T3CODE_THREAD_ID) return true;
-  if ((yield* resolveCommandPath("banneret", { env: environment })) !== null) return true;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const asked = path.join(runtimeDir, ASKED_FILE);
-  if (yield* fs.exists(asked).pipe(Effect.orElseSucceed(() => false))) return true;
-  const binDir = yield* ownCommandDir(runtimeDir);
-  if (binDir === undefined || !(yield* prompt.interactive)) return true;
-  let quit = false;
-  const offered = yield* offerPathSetup(
-    { onPath: false, shadowedBy: undefined, binDir },
-    {
-      interactive: Effect.succeed(true),
-      confirm: (message) =>
-        prompt.confirm(message).pipe(
-          Effect.tap((answer) =>
-            Effect.sync(() => {
-              quit = answer === undefined;
-            }),
-          ),
-        ),
-    },
-  );
-  // A shell with no known startup file gets the one line, also once.
-  if (!offered) {
-    yield* Console.log(`Add ${binDir} to your PATH to run \`t3\` from any folder.`);
-  }
-  // Also when nothing was asked, so what was printed is not printed before every command.
-  yield* fs.writeFileString(asked, "").pipe(Effect.ignore);
-  yield* Console.log("");
-  return !quit;
 });

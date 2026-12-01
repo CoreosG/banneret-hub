@@ -9,7 +9,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { hintBaseDir, installedCommand } from "../banneret/service/publicCommand.ts";
+import {
+  hintArguments,
+  installedCommand,
+  rootOffPathCommand,
+} from "../banneret/service/publicCommand.ts";
 import {
   findPosixLauncher,
   readPosixLauncherTarget,
@@ -234,13 +238,8 @@ export const resolveHostCliHint = (
   baseDir: Option.Option<string>,
   args: ReadonlyArray<string> = [],
 ) =>
-  hintBaseDir(baseDir).pipe(
-    Effect.flatMap((hinted) =>
-      resolveHostCliCommand(subcommand, [
-        ...Option.match(hinted, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
-        ...args,
-      ]),
-    ),
+  hintArguments(baseDir, args).pipe(
+    Effect.flatMap((all) => resolveHostCliCommand(subcommand, all)),
     Effect.map(({ command }) => command),
   );
 
@@ -256,13 +255,8 @@ export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand
 ) {
   const { command, launcher } = yield* resolveHostCliCommand(subcommand, args);
   if (launcher) return `sudo ${command}`;
-  // Root's PATH cannot find a command that is not on this one.
-  const offPath = Option.flatMap(
-    yield* installedCommand(yield* resolveEntryPath),
-    (installed) => installed.offPath,
-  );
-  if (Option.isSome(offPath))
-    return `sudo ${shellWord(offPath.value)}${command.slice(command.indexOf(" "))}`;
+  const named = yield* rootOffPathCommand(yield* resolveEntryPath, command);
+  if (Option.isSome(named)) return named.value;
   const executablePath = yield* HostProcess.ExecutablePath;
   const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
     executablePath.startsWith(`${directory}/`),

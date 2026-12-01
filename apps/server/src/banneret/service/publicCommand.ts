@@ -44,7 +44,7 @@ export const installedCommand = Effect.fn("banneret.publicCommand.installed")(fu
  * The `--base-dir` a hint has to repeat. None for the home a command without the flag uses,
  * both here and in a terminal that does not set the home variable.
  */
-export const hintBaseDir = Effect.fn("banneret.publicCommand.hintBaseDir")(function* (
+const hintBaseDir = Effect.fn("banneret.publicCommand.hintBaseDir")(function* (
   flag: Option.Option<string>,
 ) {
   if (Option.isNone(flag)) return flag;
@@ -52,4 +52,33 @@ export const hintBaseDir = Effect.fn("banneret.publicCommand.hintBaseDir")(funct
   const inherited = yield* resolveBaseDir((yield* HostProcess.Environment).T3CODE_HOME);
   const given = yield* resolveBaseDir(flag.value);
   return given === standard && inherited === standard ? Option.none<string>() : flag;
+});
+
+/** The arguments of a hint: the home it has to name, then the caller's. */
+export const hintArguments = Effect.fn("banneret.publicCommand.hintArguments")(function* (
+  baseDir: Option.Option<string>,
+  args: ReadonlyArray<string>,
+) {
+  const hinted = yield* hintBaseDir(baseDir);
+  return [
+    ...Option.match(hinted, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
+    ...args,
+  ];
+});
+
+/**
+ * A command for `sudo` when the install's `banneret` is not on PATH: root's PATH cannot find
+ * it, so it names the launcher in the install folder. `command` is the public command.
+ */
+export const rootOffPathCommand = Effect.fn("banneret.publicCommand.rootOffPath")(function* (
+  entry: string,
+  command: string,
+) {
+  const offPath = Option.flatMap(yield* installedCommand(entry), (installed) => installed.offPath);
+  const quoted = (value: string) =>
+    /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
+  return Option.map(
+    offPath,
+    (link) => `sudo ${quoted(link)}${command.slice(command.indexOf(" "))}`,
+  );
 });

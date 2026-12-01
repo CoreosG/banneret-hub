@@ -6,18 +6,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import { posixLauncherScript } from "../../cloud/pinnedRuntime.ts";
-import {
-  offerPathOnFirstRun,
-  offerPathSetup,
-  shellPathSetup,
-  windowsPathCommand,
-} from "./pathOffer.ts";
+import { offerPathOnFirstRun } from "./firstRun.ts";
+import { offerPathSetup, shellPathSetup, windowsPathCommand } from "./pathOffer.ts";
 
 const setup = Effect.fn("test.path_offer_setup")(function* (
   options: {
@@ -248,8 +243,7 @@ const updatedInPlace = Effect.fn("test.path_offer_updated_in_place")(function* (
         ...env,
       }),
     );
-  const firstRun = (env: NodeJS.ProcessEnv = {}) =>
-    run(offerPathOnFirstRun(Option.some({ runtimeDir }), prompt), env);
+  const firstRun = (env: NodeJS.ProcessEnv = {}) => run(offerPathOnFirstRun(prompt), env);
   const read = (name: string) =>
     fs.readFileString(path.join(home, name)).pipe(Effect.orElseSucceed(() => undefined));
   const write = (name: string, contents: string) =>

@@ -7,7 +7,8 @@ import * as Path from "effect/Path";
 import * as NodeChildProcess from "node:child_process";
 
 import * as BootService from "../../cloud/bootService.ts";
-import { loginItemPath, writeLoginItem } from "./loginItem.ts";
+import { writeLoginItem } from "./loginItem.ts";
+import { loginItemPath } from "./loginItemPlist.ts";
 
 const baseDir = "/Users/theo/a&b/.banneret";
 const program = `${baseDir}/runtime/versions/0.1.1308/t3`;
