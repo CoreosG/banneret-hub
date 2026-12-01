@@ -4,20 +4,7 @@
 
 Approved PRD · 2026-12-01. Built.
 
-## Current behaviour
-
-- In Workspaces mode the bar shows Personal, then one tab per workspace, in the switcher's order; there are no
-  project tabs [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:67-73].
-- The selected tab is the active workspace. The tabs are not stored and cannot be closed or moved
-  [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:1-4, 56-88].
-- Each tab returns to the last chat or company page shown in its workspace, or opens the workspace's default
-  [apps/web/src/banneret/tabs/WorkspaceTabsFollower.tsx:28-101]
-  [apps/web/src/banneret/tabs/workspaceTabsActions.ts:190-235].
-- The previous per-project store is removed unread
-  [apps/web/src/banneret/tabs/workspaceTabsStore.ts:27-37].
-- The setting's text and the user docs describe this [apps/web/src/banneret/tabs/TabsShowSetting.tsx:23]
-  [docs/banneret/enterprise.md:278-295].
-- The full behaviour is in [map/ui-layout.md](../map/ui-layout.md) "Tabs show: Workspaces".
+Folded into: [map/ui-layout.md](../../map/ui-layout.md), "Tabs show: Workspaces".
 
 ## Requirements
 
@@ -70,16 +57,12 @@ Approved PRD · 2026-12-01. Built.
 
 ## Out of scope
 
-- The Chats screen and pinned channel rows ([PRD-CHAT-pinned-sidebar-and-chats-screen](PRD-CHAT-pinned-sidebar-and-chats-screen.md)).
-- Moving a thread between workspaces ([PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md)).
+- The Chats screen and pinned channel rows ([PRD-CHAT-pinned-sidebar-and-chats-screen](../PRD-CHAT-pinned-sidebar-and-chats-screen.md)).
+- Moving a thread between workspaces ([PRD-ORCH-move-thread-to](../PRD-ORCH-move-thread-to.md)).
 
 ## Open points
 
 - Whether a workspace tab shows a Needs-you count badge. This PRD adds none.
-
-## Folds into
-
-[map/ui-layout.md](../map/ui-layout.md) "Tabs show: Workspaces".
 
 ## Sources
 

@@ -6,14 +6,10 @@ Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
-- At start the desktop app checks the home's ownership lock. If a server holds it after the grace period (quit
-  timeout + 3 s), the app shows "This T3 home is unavailable" and quits [apps/desktop/src/app/DesktopApp.ts:238-253;
-  apps/desktop/src/backend/DesktopHomeOwner.ts:63-79].
-- A manual path exists: turn off **Settings → Environments → Local environment**, then add the service's address as
-  an environment [apps/desktop/src/settings/DesktopAppSettings.ts:72; docs/user/remote-access.md:95-97]. Nothing
-  offers this, and the setting is only reachable once the app runs.
-- The error text tells people to stop the service with `banneret service uninstall` before using the desktop app
-  [DesktopHomeOwner.ts:108-120].
+- R1 to R7 are in the code ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "The desktop app and a
+  held home").
+- Not shown yet: no test runs the packaged desktop app, so criterion 5 (a second OS user) and criterion 6 (macOS,
+  Windows and Linux) are not shown. The map's known gaps list the cases where the app still quits.
 
 ## Requirements
 

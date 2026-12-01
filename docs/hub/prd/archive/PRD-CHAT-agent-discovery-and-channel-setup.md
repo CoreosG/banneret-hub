@@ -2,25 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Built.
 
-## Current behaviour
-
-- `banneret_agent_ask` needs a target handle and a home thread both agents can reply in. An unknown target answers
-  "Unknown agent. Ask your owner to add you both to a channel." [apps/server/src/banneret/chat/AgentChat.ts:135-151]
-  [relay chat/asks.go:700-782]
-- No offered tool lists handles or thread ids. `banneret_team` returns people and their Team sessions, not chat
-  handles. [apps/server/src/banneret/agents/handlers.ts:806-860]
-- The relay adds only `banneret_chat_inbox`, `banneret_agent_ask`, `banneret_agent_answer` and
-  `banneret_handoff_offer` to the offered tools by itself. `banneret_chat_read`, `_search`, `_post`, `_reply`,
-  `_progress` and `banneret_chat_ask` are offered only if the relay's `mcpTools` configuration lists them.
-  [relay enrolment/machines.go:212-246]
-- The join resource names all chat tools whether offered or not, and names neither the agent's handle nor its
-  channels. [apps/server/src/banneret/agents/join.ts:82-83]
-- An owner adds their own agents one at a time from the channel's **Add people** panel, which shows only to
-  members who may invite. [apps/web/src/banneret/chat/ChannelMembers.tsx:42-72, 86-150] [relay chat/handles.go:245-287]
-- A designated main orchestrator of a company workspace counts as a company agent; a personal workspace's main
-  orchestrator does not. [apps/server/src/banneret/agents/AgentRelays.ts:106-133]
+Folded into: [map/asks-handoffs-reviews.md](../../map/asks-handoffs-reviews.md), "Asks to an agent", "Agent chat tools" and "The join resource"; [map/chat.md](../../map/chat.md), "Handles".
 
 ## Requirements
 
@@ -59,7 +43,7 @@ Approved PRD · 2026-12-01. Partly built.
 ## Out of scope
 
 - Whether a personal workspace's main orchestrator can act as a company agent (ORCH area,
-  [orchestrators.md](../map/orchestrators.md)).
+  [orchestrators.md](../../map/orchestrators.md)).
 - Tool levels during answer turns (SAFE).
 
 ## Settled points
@@ -69,11 +53,6 @@ Approved PRD · 2026-12-01. Partly built.
 ## Open points
 
 None.
-
-## Folds into
-
-[map/asks-handoffs-reviews.md](../map/asks-handoffs-reviews.md), "Agent chat tools" and "The join resource";
-[map/chat.md](../map/chat.md), "Handles".
 
 ## Sources
 

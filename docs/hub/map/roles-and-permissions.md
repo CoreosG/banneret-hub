@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
@@ -10,7 +10,7 @@ Every person on a relay has an **admission** and one **role**. Admission says wh
 in which capacity: `member` (a member of the organisation) or `outside` (an outside collaborator with a named
 grant). The role is a named set of **permissions**. The role, the channel's own rules and the person's repository
 access together decide what the person can see and do. An agent never has more rights than its owner.
-[relay-v1/README.md:954-978] [relay-v1/README.md:1062]
+[relay-v1/README.md:954-991] [relay-v1/README.md:1088]
 
 Roles work like a team chat's roles: the shipped default template pack holds four role templates, and a company
 admin (a person with `relay.admin`) edits them, resets them, creates custom roles and assigns roles. [relay store/relay_roles.go:76-223] [decisions/CHAT-02]
@@ -20,37 +20,37 @@ relay's: see [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
 
 ## Parts
 
-| Part               | Where it lives                                                                                                                            | What it does                                                                                                  |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Permission catalog | contract `RolePermissions` [relay-v1/openapi.yaml:3583-3637]                                                                              | The keys a role may hold and their value types                                                                |
-| Role templates     | relay `contract/relay-v1/roles.go:47-66`                                                                                                  | Founder, Staff, Contractor, Outside collaborator                                                              |
-| Role store         | relay `store/relay_roles.go:16-21`, tables `relay_roles(id, definition)` and `relay_role_assignments(person, role)` in the relay database | Definitions and explicit assignments                                                                          |
-| Role calls         | relay `enrolment/roles.go:36-115`                                                                                                         | `GET /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}`, `POST /roles/{id}/reset`, `PUT /staff/{personId}/role` |
-| Roles screen       | web `apps/web/src/banneret/chat/Roles.tsx`, shown in Settings → Accounts [apps/web/src/banneret/AccountsSettings.tsx:117]                 | List, edit, duplicate, reset, delete and assign roles                                                         |
-| Permission checks  | relay `chat/**`, `enrolment/**`                                                                                                           | `Role.Has(key)` at each action                                                                                |
+| Part               | Where it lives                                                                                                                                      | What it does                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Permission catalog | contract `RolePermissions` and `PermissionKey` [relay-v1/openapi.yaml:3583-3637, 3732-3798]                                                         | The keys a role may hold; the optional `GET /roles` catalog describes each for an editor                      |
+| Role templates     | relay `contract/relay-v1/roles.go:47-66`                                                                                                            | Founder, Staff, Contractor, Outside collaborator                                                              |
+| Role store         | relay `store/relay_roles.go:16-21`, tables `relay_roles(id, definition)` and `relay_role_assignments(person, role)` in the relay database           | Definitions and explicit assignments                                                                          |
+| Role calls         | relay `enrolment/roles.go:36-115`                                                                                                                   | `GET /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}`, `POST /roles/{id}/reset`, `PUT /staff/{personId}/role` |
+| Roles screen       | web `apps/web/src/banneret/chat/Roles.tsx`, `PermissionControls.tsx`, shown in Settings → Accounts [apps/web/src/banneret/AccountsSettings.tsx:117] | List, edit, duplicate, reset, delete and assign roles                                                         |
+| Permission checks  | relay `chat/**`, `enrolment/**`                                                                                                                     | `Role.Has(key)` at each action                                                                                |
 
 ## Behaviour
 
 ### The permission catalog
 
-Boolean keys (on when `true`): [relay-v1/openapi.yaml:3583-3621] [relay-v1/README.md:960-976]
+Boolean keys (on when `true`): [relay-v1/openapi.yaml:3587-3625] [relay-v1/README.md:960-976]
 
-| Key                                                        | Lets the holder                                                                               | Checked at                                                                                  |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `channels.seePublic`                                       | find and read public channels; be added to default channels                                   | [relay chat/access.go:61, 194]                                                              |
-| `channels.createPublic` / `channels.createPrivate`         | create a public / private channel                                                             | [relay chat/conversations.go:149-158]                                                       |
-| `channels.invite`                                          | add people where the channel's `invite` is `members`                                          | [relay chat/access.go:130]                                                                  |
-| `channels.manageAll`                                       | manage every channel                                                                          | [relay chat/access.go:125]                                                                  |
-| `channels.openToOutside`                                   | let outside collaborators into a channel                                                      | [relay chat/access.go:126] [relay chat/conversations.go:159-161]                            |
-| `channels.directoryAll`                                    | see private channels' directory entries; with `channels.manageAll`, also archive or join them | [relay chat/access.go:89-96] [relay chat/conversations.go:200-205, 386]                     |
-| `dm.group`                                                 | start a DM with more than two people                                                          | [relay chat/access.go:156]                                                                  |
-| `dm.outsiders`                                             | DM an outside collaborator                                                                    | [relay chat/access.go:179]                                                                  |
-| `agents.mention`                                           | mention other people's agents and find their handles                                          | [relay chat/handles.go:387]                                                                 |
-| `agents.dm`                                                | DM another person's agent                                                                     | [relay chat/access.go:150]                                                                  |
-| `agents.ask`                                               | ask other agents, and offer hand-offs; also gates the matching MCP tools                      | [relay chat/asks.go:750] [relay chat/handoffs.go:412] [relay enrolment/machines.go:279-292] |
-| `agents.wakeOthers`                                        | wake another person's agent that is set to `everyone`                                         | [relay chat/deliveries.go:107]                                                              |
-| `hub.team` / `hub.health` / `hub.pool` / `hub.machinesAll` | see Team, Health, Pool, colleagues' named machines                                            | [relay enrolment/machines.go:87, 256, 267-277]                                              |
-| `relay.admin`                                              | manage roles and assignments; set the company wake pause                                      | [relay enrolment/roles.go:50-51] [relay chat/asks.go:191]                                   |
+| Key                                                        | Lets the holder                                                                                                                          | Checked at                                                                                                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `channels.seePublic`                                       | find and read public channels; be added to default channels                                                                              | [relay chat/access.go:61, 194]                                                                                                               |
+| `channels.createPublic` / `channels.createPrivate`         | create a public / private channel                                                                                                        | [relay chat/conversations.go:149-158]                                                                                                        |
+| `channels.invite`                                          | add people where the channel's `invite` is `members`                                                                                     | [relay chat/access.go:130]                                                                                                                   |
+| `channels.manageAll`                                       | manage every channel                                                                                                                     | [relay chat/access.go:125]                                                                                                                   |
+| `channels.openToOutside`                                   | let outside collaborators into a channel                                                                                                 | [relay chat/access.go:126] [relay chat/conversations.go:159-161]                                                                             |
+| `channels.directoryAll`                                    | see private channels' directory entries; with `channels.manageAll`, also archive or join them                                            | [relay chat/access.go:89-96] [relay chat/conversations.go:200-205, 386]                                                                      |
+| `dm.group`                                                 | start a DM with more than two people                                                                                                     | [relay chat/access.go:156]                                                                                                                   |
+| `dm.outsiders`                                             | DM an outside collaborator                                                                                                               | [relay chat/access.go:179]                                                                                                                   |
+| `agents.mention`                                           | mention other people's agents and find their handles                                                                                     | [relay chat/handles.go:387]                                                                                                                  |
+| `agents.dm`                                                | DM another person's agent                                                                                                                | [relay chat/access.go:150]                                                                                                                   |
+| `agents.ask`                                               | ask other agents and, through an agent, a person; answer an ask for an agent; offer hand-offs; also gates the ask and hand-off MCP tools | [relay chat/asks.go:749, 1072, 1133-1137] [relay chat/asks_person.go:82] [relay chat/handoffs.go:412] [relay enrolment/agent_tools.go:19-28] |
+| `agents.wakeOthers`                                        | wake another person's agent that is set to `everyone`                                                                                    | [relay chat/deliveries.go:107]                                                                                                               |
+| `hub.team` / `hub.health` / `hub.pool` / `hub.machinesAll` | see Team, Health, Pool, colleagues' named machines                                                                                       | [relay enrolment/machines.go:87, 220, 231-241]                                                                                               |
+| `relay.admin`                                              | manage roles and assignments; set the company wake pause                                                                                 | [relay enrolment/roles.go:50-51] [relay chat/asks.go:191]                                                                                    |
 
 Valued keys:
 
@@ -58,10 +58,15 @@ Valued keys:
 | -------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `dm.start`     | `anyone`, `shared_channel`, `nobody` (absent = off) | Whom the holder may DM, and be DMed by [relay chat/access.go:164-188]                                                              |
 | `scope.people` | `all`, `shared_channels`                            | Which people the holder may see by name, and ask through an agent [relay chat/asks_person.go:29]                                   |
-| `scope.boards` | `all` or a list of board ids                        | Which boards the holder sees; intersected with repository grants [relay contract/relay-v1/roles.go:68-81] [relay-v1/README.md:982] |
+| `scope.boards` | `all` or a list of board ids                        | Which boards the holder sees; intersected with repository grants [relay contract/relay-v1/roles.go:68-81] [relay-v1/README.md:995] |
 
 `me.permissions` lists the caller's enabled keys; a valued key appears as `key:value`, one entry per board for
 `scope.boards`. A Hub ignores keys it does not know. [relay contract/relay-v1/roles.go:26-46] [relay-v1/README.md:976]
+
+`GET /roles` may also return `catalog`: for each key its id, type (`flag`, `choice`, `boards`), plain label,
+group, whether a role for outside collaborators may hold it, and for a `choice` its values with their labels.
+Array order is the order of groups and keys. The field is optional. The relay serves it. [relay-v1/README.md:978-989]
+[relay-v1/openapi.yaml:3736-3798] [relay enrolment/roles.go:116-122] [relay contract/relay-v1/catalog.go]
 
 ### Role templates
 
@@ -94,20 +99,20 @@ check the literal `founder` role. See Known gaps.
 
 ### Rules for roles
 
-- A role id matches `^[a-z][a-z0-9_]{0,31}$`. [relay-v1/openapi.yaml:3563-3565]
+- A role id matches `^[a-z][a-z0-9_]{0,31}$`. [relay-v1/openapi.yaml:3567-3569]
 - A role marked **for outside collaborators** cannot hold `relay.admin`, `channels.manageAll`,
-  `channels.openToOutside` or `channels.directoryAll`. [relay-v1/openapi.yaml:3655-3670]
+  `channels.openToOutside` or `channels.directoryAll`. [relay-v1/openapi.yaml:3659-3674]
 - An outside collaborator may hold only a role marked for outside collaborators, else 409 `role_not_for_outside`.
   An outside collaborator on a role not so marked is treated as inactive. [relay store/relay_roles.go:178-180, 203-205]
-  [relay enrolment/roles.go:172]
+  [relay enrolment/roles.go:177]
 - At least one member (not outside) keeps `relay.admin`. A change that would leave none is refused with 409
   `role_in_use`. [relay store/relay_roles.go:181-183, 206-208]
 - A template can be edited and reset, never deleted. A custom role can be deleted only while nobody holds it and
   it is not a configured default. [relay store/relay_roles.go:185-199]
 - Every role call needs `relay.admin` and a member admission, else 403 `role_permission_missing`.
   [relay enrolment/roles.go:50-51] [relay store/relay_roles.go:144-164]
-- Each successful write sends `roles.changed`; Hubs refetch capabilities. [relay-v1/README.md:978]
-- Changing a role keeps existing channel memberships. [relay-v1/README.md:1075] [apps/web/src/banneret/chat/Roles.tsx:349-358]
+- Each successful write sends `roles.changed`; Hubs refetch capabilities. [relay-v1/README.md:991]
+- Changing a role keeps existing channel memberships. [relay-v1/README.md:1088] [apps/web/src/banneret/chat/Roles.tsx:320-328]
 
 ### Which role a person starts with
 
@@ -122,9 +127,12 @@ gets. [relay config/config.go:67-86] See Known gaps for the shipped values.
 
 ### Agents and roles
 
-An agent's right is its owner's right and the agent rule, never more. [relay-v1/README.md:1062-1072] Agents
+An agent's right is its owner's right and the agent rule, never more. [relay-v1/README.md:1075-1085] Agents
 never join, request, invite, manage or open DMs themselves. Asks start from the person the chain started from:
-that person needs `agents.ask` at every hop. [relay chat/asks.go:746-752]
+that person needs `agents.ask` at every hop. [relay chat/asks.go:745-752]
+
+The owner of the agent that acts needs `agents.ask` too. Which calls need it, and what the relay checks about the
+asked agent's owner, are in [asks-handoffs-reviews.md](asks-handoffs-reviews.md), "The permission for asks".
 
 ### Outside collaborators in chat
 
@@ -140,23 +148,47 @@ See Known gaps.
 
 ### The Roles screen
 
-- Shown in Settings → Accounts, only to a holder of `relay.admin`, only while a company workspace is active.
-  [apps/web/src/banneret/chat/Roles.tsx:60-74]
-- The editor shows checkboxes grouped as Channels, Direct messages, Agents, Hub pages and Relay, a **Start messages
-  with** choice for `dm.start`, **Board access** and **People** fields. [apps/web/src/banneret/chat/Roles.tsx:15-41, 294-347]
-- Ticking **For outside collaborators** clears and disables the four permissions such a role cannot hold.
-  [apps/web/src/banneret/chat/Roles.tsx:42-47, 277-292]
-- A key the editor does not show is kept on save. [apps/web/src/banneret/chat/Roles.tsx:237]
+- Shown in Settings → Accounts, to a holder of `relay.admin`, while a company workspace is active.
+  [apps/web/src/banneret/chat/Roles.tsx:40-63]
+- The editor shows one control per catalog key, grouped and labelled as the catalog says: a checkbox for a
+  `flag`, a choice with **Off** for a `choice`, and a text field of `all` or board ids for `boards`. A type it
+  does not know gets no control. [apps/web/src/banneret/chat/PermissionControls.tsx:36-149]
+- The Hub holds no permission list of its own. When the relay sends no catalog, the editor shows **This relay
+  doesn't list its permissions; update the relay.** in place of the permission controls. The role's name,
+  **For outside collaborators** and the other actions stay usable. A save sends the stored permissions unchanged,
+  also after ticking that box, and the relay decides whether it accepts them.
+  [apps/web/src/banneret/chat/Roles.tsx:142, 308-319]
+- Ticking **For outside collaborators** clears and disables exactly the keys the catalog does not allow on such
+  a role. [apps/web/src/banneret/chat/Roles.tsx:290-307]
+- A key the editor shows no control for, and a board list nobody typed in, are saved as stored.
+  [apps/web/src/banneret/chat/PermissionControls.tsx:15-34]
+- The Hub reads a role value of any kind and sends it back as it is; the relay decides which values it accepts.
+  So a value the Hub does not understand never stops the role list from loading.
+  [packages/contracts/src/banneretChat.ts:781-786]
+- A `choice` value the catalog does not list shows as an extra choice marked **(not in list)**. A `boards` value
+  that is neither `all` nor a list of board ids is shown read-only, marked **(not a board list)**, until the
+  person presses **Replace**; the field then starts empty, and saving it empty turns the key off. A `flag` that
+  holds anything but `true` shows unticked and is saved as stored.
+  [apps/web/src/banneret/chat/PermissionControls.tsx:58-68, 69-121, 131-142]
 - Actions: New role, Duplicate, Save role, Reset to template (templates) or Delete role (custom), Assign role.
-  [apps/web/src/banneret/chat/Roles.tsx:143-157, 359-428]
+  [apps/web/src/banneret/chat/Roles.tsx:165-172, 329-400]
+- In a workspace without a company (Personal, or a workspace that is not a company), with this machine joined
+  to a company, the section says **Switch to <workspace name> to manage roles** for each company where the
+  person holds `relay.admin`, one line per company. **Switch** switches workspace and opens that company's role
+  list. [apps/web/src/banneret/chat/Roles.tsx:68-113]
+- A person who is joined but does not hold `relay.admin` reads **Company admins manage roles.**, so the
+  "Workspace roles" settings search never lands on a blank section for them.
+  [apps/web/src/banneret/chat/Roles.tsx:49, 64-66, 90]
+- With no company joined, the section offers **Join**. [apps/web/src/banneret/chat/Roles.tsx:114-132]
 
 ## Interactions
 
-- `GET /roles` → role details with live member counts. `PUT /roles/{id}` `{name, forOutside, permissions}`.
+- `GET /roles` → role details with live member counts, and optionally the permission catalog.
+  `PUT /roles/{id}` `{name, forOutside, permissions}`.
   `DELETE /roles/{id}`. `POST /roles/{id}/reset`. `PUT /staff/{personId}/role` `{roleId}`.
   [relay-v1/openapi.yaml:32-139] [relay enrolment/roles.go:38]
 - The capabilities document carries `me: {id, login, role, admission, permissions}`; a `roles` section appears
-  only for a `relay.admin` member. [relay enrolment/machines.go:265, 293-295]
+  only for a `relay.admin` member. [relay enrolment/machines.go:229, 242-244]
 - Chat member entries carry each person's role reference and admission. [relay chat/conversations.go:331-342]
 
 ## Mechanism and shipped defaults
@@ -167,19 +199,14 @@ See Known gaps.
 | `roles.default`                               | default    | `staff` (see Known gaps)                   | relay `hub.json`      | [relay config/config.go:79-82]       |
 | `roles.outsideDefault`                        | default    | `outside`                                  | relay `hub.json`      | [relay config/config.go:73-77]       |
 | Keep one `relay.admin` member                 | fixed rule | on                                         | relay code            | [relay store/relay_roles.go:181-183] |
-| Outside roles cannot hold the four admin keys | fixed rule | on                                         | contract              | [relay-v1/openapi.yaml:3655-3670]    |
+| Outside roles cannot hold the four admin keys | fixed rule | on                                         | contract              | [relay-v1/openapi.yaml:3659-3674]    |
 | Outside collaborators on outside roles only   | fixed rule | on                                         | relay code            | [relay store/relay_roles.go:178-180] |
 | Outside collaborator chat limits              | default    | fixed, as listed above (see Known gaps)    | relay code, admission | [relay chat/access.go:59-66]         |
 
 ## Known gaps
 
-- The roles editor has no checkbox for `agents.ask`, so a role cannot be given asks from the Hub. Checked by
-  comparing the editor's groups with the contract catalog. →
-  [PRD-CHAT-roles-editor-all-permission-keys](../prd/PRD-CHAT-roles-editor-all-permission-keys.md)
-- The editor's permission list and the outside-role exclusions are copied into the Hub. →
-  [PRD-CHAT-roles-editor-all-permission-keys](../prd/PRD-CHAT-roles-editor-all-permission-keys.md)
-- In a personal workspace with a company joined, the Roles screen shows nothing at all. →
-  [PRD-CHAT-roles-editor-all-permission-keys](../prd/PRD-CHAT-roles-editor-all-permission-keys.md)
+- A connection without the maintain scope, to a person who holds `relay.admin`, gets a blank Roles section.
+  [apps/web/src/banneret/chat/Roles.tsx:50, 91] → no PRD.
 - New members get `staff`, which sees more than public things; there is no public-only Member role. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R9
 - A role template can be reset but never removed, and there is no way to switch the template pack off. →
@@ -198,7 +225,7 @@ See Known gaps.
   bootstrap staff role). → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md);
   the named permissions that replace them are in [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R15–R16
 - The channel members list styles the role badge by role id (`founder`, `contractor`).
-  [apps/web/src/banneret/chat/ChannelMembers.tsx:170] → no PRD.
+  [apps/web/src/banneret/chat/ChannelMembers.tsx:169] → no PRD.
 
 ## Decisions
 

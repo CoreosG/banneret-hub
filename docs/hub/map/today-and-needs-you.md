@@ -2,13 +2,13 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
 Today, Needs you and Feed are the company pages of an Enterprise workspace. They show what the active
-workspace's relay says. For Personal, only Needs you shows anything: this machine's own exact-call approvals and
-workflow review items [apps/web/src/banneret/NeedsPage.tsx:41-53].
+workspace's relay says. For Personal, only Needs you shows anything: this machine's own exact-call approvals,
+workflow review items and kept worktrees [apps/web/src/banneret/NeedsPage.tsx:39-55].
 
 - **Today** answers five questions on one page: what needs you, what is stuck, which agents work now, what shipped,
   and how things are (Health).
@@ -52,7 +52,7 @@ not shown; before the relay's capabilities are first read, every section shows w
 - When the relay does not advertise the section, the page says "<company> does not offer Today."
   [apps/web/src/banneret/TodayPage.tsx:171-178].
 - When the relay cannot be reached, the page keeps the last good copy and shows its age
-  [apps/web/src/banneret/relayFeedStore.ts:1-4] [docs/banneret/enterprise.md:97-99].
+  [apps/web/src/banneret/relayFeedStore.ts:1-4] [docs/banneret/enterprise.md:99-101].
 
 ### Today layout
 
@@ -212,14 +212,16 @@ conversation" and "Mark read"; any other item opens its thread when this app kno
 its http(s) link, else says "on <machine>" [apps/web/src/banneret/relayFeed.logic.ts:155-181]. Kind labels
 [apps/web/src/banneret/relayFeed.logic.ts:5-25]; an unknown kind is "Item".
 
-**Needs page.** Header summary "N items listed, most urgent first"; local exact-call approvals and workflow review
-items first; then the filters All, Questions, Mentions, Reviews; then the list; "Load more" pages on request
-[apps/web/src/banneret/NeedsPage.tsx:23-189]. Asks, hand-offs and join requests render as their own cards when the
-relay's chat flags offer them [apps/web/src/banneret/NeedsPage.tsx:132-167].
+**Needs page.** Header summary "N items listed, most urgent first". Local exact-call approvals and workflow review
+items come first, under All and Reviews, then, under All, the kept worktrees of connected machines (see
+[machines-and-environments.md](machines-and-environments.md), Kept worktrees; they are not in the sidebar count).
+Then come the filters All, Questions, Mentions and Reviews, then the list; "Load more" pages on request
+[apps/web/src/banneret/NeedsPage.tsx:24-193]. Asks, hand-offs and join requests render as their own cards when the
+relay's chat flags offer them [apps/web/src/banneret/NeedsPage.tsx:136-171].
 
 **Sidebar count.** The relay's count from the last `needs.changed` event, else the loaded list with "+" when more
 pages wait; above 99 it reads "99+"; zero shows no badge [apps/web/src/banneret/relayFeed.logic.ts:144-153]
-[apps/web/src/banneret/EnterpriseSidebarRows.tsx:99-103, 136-150].
+[apps/web/src/banneret/EnterpriseSidebarRows.tsx:97-101, 134-148].
 
 ### Feed and Graveyard
 
@@ -251,9 +253,9 @@ Everything is in memory except the visit record and the active workspace choice.
 
 | Call or event                                                                  | Direction                    | Shape                                              | Source                                                                                                    |
 | ------------------------------------------------------------------------------ | ---------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `GET /relay/v1/today[?since=<UTC>]`                                            | Hub server → relay, signed   | `Today`                                            | [relay internal/hub/enrolment/server.go:217] [docs/banneret/relay-v1/openapi.yaml]                        |
+| `GET /relay/v1/today[?since=<UTC>]`                                            | Hub server → relay, signed   | `Today`                                            | [relay internal/hub/enrolment/server.go:219] [docs/banneret/relay-v1/openapi.yaml]                        |
 | `GET /relay/v1/needs?cursor&limit` (1–100, default 50)                         | Hub server → relay, signed   | `NeedsPage`; 503 when any needs source is unread   | [relay internal/hub/enrolment/needs.go:333-350]                                                           |
-| `GET /relay/v1/feed`, `/graveyard`                                             | Hub server → relay, signed   | `FeedPage`, `GraveyardPage`                        | [relay internal/hub/enrolment/server.go:223-224]                                                          |
+| `GET /relay/v1/feed`, `/graveyard`                                             | Hub server → relay, signed   | `FeedPage`, `GraveyardPage`                        | [relay internal/hub/enrolment/server.go:225-226]                                                          |
 | `POST /relay/v1/hooks/{sourceId}`                                              | outside sender → relay, HMAC | generic alarm JSON; 204                            | [docs/banneret/relay-v1/README.md:929-947]                                                                |
 | `GET /relay/v1/events`                                                         | relay → Hub server           | `needs.changed {at, count}`, `mention`, `reset`, … | [docs/banneret/relay-v1/README.md:34, 868-873] [docs/banneret/relay-v1/examples/event-needs-changed.json] |
 | `banneretRelay.feed` stream, `.today`, `.needs`, `.feedPage`, `.graveyardPage` | web → Hub server             | WebSocket RPC                                      | [apps/web/src/banneret/relayFeedStore.ts:37-64]                                                           |
@@ -282,8 +284,8 @@ Flow, opening Today:
 | Needs classes per kind        | policy, hard-coded | table above                                                                                                   | relay contract                                     | [relay internal/hub/contract/relay-v1/types.go:474-486] |
 | Stuck rules and priority      | policy, hard-coded | 7 rules, fixed order                                                                                          | relay                                              | [relay internal/hub/relayviews/relayviews.go:257]       |
 | Visit gap                     | fixed in code      | 30 minutes                                                                                                    | web                                                | [apps/web/src/banneret/relayFeedStore.ts:257]           |
-| Health sources                | mechanism, opt-in  | none (no Health block)                                                                                        | `healthSources` in `hub.json`, at most 20          | [relay internal/hub/config/config.go:166, 464-472]      |
-| Dashboards                    | mechanism, opt-in  | none                                                                                                          | `dashboards` in `hub.json`, at most 32, https only | [relay internal/hub/config/config.go:464-479]           |
+| Health sources                | mechanism, opt-in  | none (no Health block)                                                                                        | `healthSources` in `hub.json`, at most 20          | [relay internal/hub/config/config.go:166, 488-496]      |
+| Dashboards                    | mechanism, opt-in  | none                                                                                                          | `dashboards` in `hub.json`, at most 32, https only | [relay internal/hub/config/config.go:488-503]           |
 | Critical alarm recipients     | default            | holders of the role template named `founder` when unset (code literal); empty list = nobody                   | `criticalRecipients`                               | [relay internal/hub/enrolment/needs.go:266-268]         |
 | Alarm hook limits             | safety             | 1 MiB body, 60 per source per minute, ±300 s timestamp, 20 active per source, 100 total                       | relay                                              | [docs/banneret/relay-v1/README.md:919, 935-937]         |
 | Waiting threads count         | safety             | only machines heard within 90 s                                                                               | relay                                              | [relay internal/hub/store/relay_team.go:18]             |

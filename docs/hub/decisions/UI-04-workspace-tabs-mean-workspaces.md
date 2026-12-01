@@ -16,7 +16,7 @@ project. In the Hub, "workspace" is the switcher's choice: Personal or a company
 
 ## Boundaries
 
-- Requirements and acceptance are in [PRD-UI-workspace-tabs](../prd/PRD-UI-workspace-tabs.md).
+- The behaviour is in [map/ui-layout.md](../map/ui-layout.md), "Tabs show: Workspaces".
 - Grouping chats by project stays T3's sidebar feature.
 
 ## Rejected options and why

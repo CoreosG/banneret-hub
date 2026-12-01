@@ -2,14 +2,14 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
 A company workspace is made of six **capabilities**: tasks, skills, memory, chat, search and health. Each
 capability has exactly one **capability owner**: built-in (config value `banneret`), a company's own server
 (`external`, naming a **source**), or `off`. A relay may publish the owners in its capabilities document
-[docs/banneret/relay-v1/README.md:1917-1954]. The Hub reads them, offers agents only what is built-in, and
+[docs/banneret/relay-v1/README.md:1956-1993]. The Hub reads them, offers agents only what is built-in, and
 connects them straight to the company's server for the rest, with each person's own sign-in. The shipped relay
 cannot be configured with owners, so against it everything is built-in. The fake relay serves owners for tests
 [packages/banneret-relay-fake/src/bin.ts:31, 42] (see Known gaps).
@@ -26,7 +26,7 @@ through the Hub on their own machine.
 
 | Part                                    | Where                                                                                                                          | What it does                                                                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Capability owners and sources, contract | relay contract `README.md` "Capability owners and plugin sources"; `openapi.yaml`; `examples/capabilities-external.json`       | Shape of `owners` and `sources` in the joined machine's capabilities response [docs/banneret/relay-v1/README.md:1917-1954]                                                     |
+| Capability owners and sources, contract | relay contract `README.md` "Capability owners and plugin sources"; `openapi.yaml`; `examples/capabilities-external.json`       | Shape of `owners` and `sources` in the joined machine's capabilities response [docs/banneret/relay-v1/README.md:1956-1993]                                                     |
 | Owner parsing                           | web/server shared contracts `packages/contracts/src/banneretCapabilityOwners.ts`                                               | Reads `owners`/`sources` into "owned elsewhere" records; maps Banneret tool names to capabilities [packages/contracts/src/banneretCapabilityOwners.ts:50-129]                  |
 | Saved owners                            | app server `apps/server/src/banneret/sources/ownership.ts`                                                                     | Saves the last owners per relay in `capability-owners/<relay hash>.json` [apps/server/src/banneret/sources/ownership.ts:108-115]                                               |
 | Thread sources                          | app server `sources/ThreadSources.ts`, `sources/proxyGate.ts`, `sources/filters.ts`                                            | One `co-<source>` server per thread and source; per-thread connection state; tool filtering [apps/server/src/banneret/sources/ThreadSources.ts:1-109]                          |
@@ -58,18 +58,18 @@ semantics are TASK's: see [tasks and leases](tasks-and-leases.md).
 | `search`   | `banneret_kb_search`                                                                                 | The source's `search_query`                                                                            | No search tool          |
 | `health`   | Health tiles                                                                                         | A source may still send alarms to the relay                                                            | No health tiles         |
 
-Sources: [docs/banneret/agents.md:40-47; docs/banneret/relay-v1/README.md:1922-1938; apps/server/src/banneret/sources/filters.ts:42-55].
+Sources: [docs/banneret/agents.md:40-47; docs/banneret/relay-v1/README.md:1961-1977; apps/server/src/banneret/sources/filters.ts:42-55].
 
 Rules (the relay side is contract only; the shipped relay publishes no owners, see Known gaps):
 
-- A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1919; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
-- An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1923-1924; relay internal/hub/contract/relay-v1/sources.go:84-88].
+- A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1958; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
+- An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1962-1963; relay internal/hub/contract/relay-v1/sources.go:84-88].
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
 - The contract has the relay filter `mcpTools` by owner. A tool listed for a capability that is not built-in fails the relay's contract validation [relay internal/hub/contract/relay-v1/sources.go:89-106].
 - Tools are mapped to capabilities by name prefix: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search [packages/contracts/src/banneretCapabilityOwners.ts:50-57].
 - `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
-- A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:29-51].
+- A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:40-62].
 - The built-in memory and skills switches under Settings → Chat do not hide a company's memory or skills [docs/banneret/agents.md:90-91].
 
 ### Saved owners (per relay, persistent file)
@@ -200,7 +200,7 @@ apps/server/src/banneret/sources/oauth.ts:37-38].
 ### Relay source check
 
 The contract describes a relay-side check of each source's tool shape (states `unchecked`, `checking`, `ok`,
-`shape_missing`, `degraded`, `auth_failed`, `reachable`, `down`) [docs/banneret/relay-v1/README.md:1940-1953].
+`shape_missing`, `degraded`, `auth_failed`, `reachable`, `down`) [docs/banneret/relay-v1/README.md:1979-1992].
 Neither the shipped relay nor the fake relay runs it. It is specified in
 [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R1.
 
@@ -273,23 +273,23 @@ contract [docs/banneret/plugins.md:176-189; packages/banneret-plugin-kit/checker
 
 Every agent in a Hub thread reaches its tools at one address: the Hub's own MCP server on the same machine. It
 serves the Banneret toolkit and `banneret://join`, and forwards plugin and source calls at
-`/banneret/plugins/<source>` [apps/server/src/banneret/agents/mcp.ts:1-30; apps/server/src/banneret/plugins/proxy.ts:212].
+`/banneret/plugins/<source>` [apps/server/src/banneret/agents/mcp.ts:1-34; apps/server/src/banneret/plugins/proxy.ts:212].
 A tool is listed only when the thread is offered it; any failure in that check reads as hidden
-[apps/server/src/banneret/agents/mcp.ts:83-153].
+[apps/server/src/banneret/agents/mcp.ts:88-158].
 
-| Tool                                                                                                                                                       | Capability         | Offered when                                                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
-| `banneret_board`, `banneret_task`, `banneret_lease_check`, `_take`, `_release`, `_withdraw`                                                                | tasks              | the relay lists it in `mcpTools` for the person's permissions, and tasks are built-in |
-| `banneret_needs`, `banneret_team`                                                                                                                          | none (relay views) | the relay lists it in `mcpTools`                                                      |
-| `banneret_chat_read`, `_search`, `_post`, `_reply`, `_progress`, `_ask`, `_inbox`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` | chat               | the relay lists it in `mcpTools`, and chat is built-in                                |
-| `banneret_skills_list`, `_get`, `_propose`; `skill://` resources                                                                                           | skills             | the Hub serves skills for this thread (built-in owner, or Solo switch on)             |
-| `banneret_memory_search`, `_read`, `_use`, `_propose`, `_flag`                                                                                             | memory             | the built-in memory switch is on and the Hub serves memory here                       |
-| `banneret_kb_search`                                                                                                                                       | search             | the Hub serves search here and a knowledge folder exists                              |
-| `banneret_pause`                                                                                                                                           | none               | the thread may pause this machine                                                     |
-| `banneret_pool_status`, `banneret_sandbox_request`, `_status`, `_cancel`                                                                                   | none               | the relay lists it in `mcpTools`                                                      |
-| prompts `banneret_start_task` and others                                                                                                                   | tasks              | `banneret_lease_take` is offered                                                      |
+| Tool                                                                                                                                                                   | Capability         | Offered when                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
+| `banneret_board`, `banneret_task`, `banneret_lease_check`, `_take`, `_release`, `_withdraw`                                                                            | tasks              | the relay lists it in `mcpTools` for the person's permissions, and tasks are built-in |
+| `banneret_needs`, `banneret_team`                                                                                                                                      | none (relay views) | the relay lists it in `mcpTools`                                                      |
+| `banneret_chat_read`, `_search`, `_handles`, `_post`, `_reply`, `_progress`, `_ask`, `_inbox`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` | chat               | the relay lists it in `mcpTools`, and chat is built-in                                |
+| `banneret_skills_list`, `_get`, `_propose`; `skill://` resources                                                                                                       | skills             | the Hub serves skills for this thread (built-in owner, or Solo switch on)             |
+| `banneret_memory_search`, `_read`, `_use`, `_propose`, `_flag`                                                                                                         | memory             | the built-in memory switch is on and the Hub serves memory here                       |
+| `banneret_kb_search`                                                                                                                                                   | search             | the Hub serves search here and a knowledge folder exists                              |
+| `banneret_pause`                                                                                                                                                       | none               | the thread may pause this machine                                                     |
+| `banneret_pool_status`, `banneret_sandbox_request`, `_status`, `_cancel`                                                                                               | none               | the relay lists it in `mcpTools`                                                      |
+| prompts `banneret_start_task` and others                                                                                                                               | tasks              | `banneret_lease_take` is offered                                                      |
 
-Sources: [apps/server/src/banneret/agents/tools.ts:99-640; apps/server/src/banneret/agents/mcp.ts:98-153;
+Sources: [apps/server/src/banneret/agents/tools.ts:99-664; apps/server/src/banneret/agents/mcp.ts:103-158;
 packages/contracts/src/banneretCapabilityOwners.ts:50-57]. Tool levels and approvals on these tools are SAFE's:
 see [safety](safety.md). The relay never sees an agent's call to a company source.
 
@@ -301,7 +301,7 @@ the product: see Known gaps.
 ### What a plugin cannot do
 
 - Load code into the app or the relay. The app is extended only by the capabilities document, data-only cards
-  inside fixed sections, agent tools over MCP, and links out [docs/banneret/enterprise.md:411-417].
+  inside fixed sections, agent tools over MCP, and links out [docs/banneret/enterprise.md:417-423].
 - See a person's credential in its manifest or tool arguments [docs/banneret/plugins.md:61].
 - Reach agents of providers other than Claude and Codex: plugin and source servers are added to Claude and Codex
   sessions only [apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2930;
@@ -311,13 +311,13 @@ the product: see Known gaps.
 
 **Capabilities read.** `GET /relay/v1/capabilities` (signed, joined) may carry `owners` and `sources`. A change
 bumps `capabilitiesVersion`; the Hub rereads on `capabilities.changed` or when a heartbeat shows a new version
-[docs/banneret/relay-v1/README.md:891-893, 1919-1920; docs/banneret/agents.md:331-333]. Running threads get
+[docs/banneret/relay-v1/README.md:891-893, 1958-1959; docs/banneret/agents.md:331-333]. Running threads get
 `notifications/tools/list_changed` within about 5 seconds [docs/banneret/agents.md:335-339].
 
 **Source entry shape:** `{id, title, url, prefix?, provides[], auth{kind, help?}, check{state, checkedAt?, shape?}}`
 [packages/contracts/src/banneretCapabilityOwners.ts:13-41]. Rules: id unique, not `t3-code`, `t3-code-direct`
 or starting with `banneret`; URL HTTPS, or HTTP to a private, Tailscale (`100.64.0.0/10`) or `.ts.net` address;
-prefix 1–32 of `a-z 0-9 _` ending in `_` [docs/banneret/relay-v1/README.md:1928-1933;
+prefix 1–32 of `a-z 0-9 _` ending in `_` [docs/banneret/relay-v1/README.md:1967-1972;
 relay internal/hub/contract/relay-v1/sources.go:42-60]. The Hub accepts source ids of at most 48 characters
 with no dots [apps/server/src/banneret/sources/ownership.ts:60-61].
 
@@ -344,7 +344,7 @@ the thread [docs/banneret/agents.md:264-286].
 
 | Setting or rule                                                | Kind       | Shipped value                        | Where it is set    | Source                                                   |
 | -------------------------------------------------------------- | ---------- | ------------------------------------ | ------------------ | -------------------------------------------------------- |
-| One owner per capability: built-in, external source, or off    | mechanism  | six capabilities                     | relay capabilities | [README.md:1922-1926]                                    |
+| One owner per capability: built-in, external source, or off    | mechanism  | six capabilities                     | relay capabilities | [README.md:1961-1965]                                    |
 | No `owners` published                                          | mechanism  | everything built-in                  | Hub                | [banneretCapabilityOwners.ts:100-103]                    |
 | `leases: provider` required for external Take and Release      | mechanism  | required                             | relay capabilities | [banneretCapabilityOwners.ts:123-125]                    |
 | Source auth kind                                               | mechanism  | `oauth`, `bearer_per_person`, `none` | relay config       | [plugins.md:77-84]                                       |
@@ -358,7 +358,7 @@ the thread [docs/banneret/agents.md:264-286].
 | Solo: one plugin per capability                                | mechanism  | on                                   | Hub code           | [registry.ts:137-147]                                    |
 | Solo manifest fetch                                            | safety     | 8 s, 64 KiB, no redirects            | Hub code           | [registry.ts:41-42, 127]                                 |
 | Plugin catalog size cap                                        | safety     | 4 MiB                                | Hub code           | [catalog.ts:6]                                           |
-| Built-in memory switch (Solo)                                  | default    | off (per machine)                    | Settings → Chat    | [agents.md:288-292; docs/banneret/enterprise.md:458-460] |
+| Built-in memory switch (Solo)                                  | default    | off (per machine)                    | Settings → Chat    | [agents.md:288-292; docs/banneret/enterprise.md:464-466] |
 | Built-in skills switch (Solo)                                  | default    | on                                   | Settings → Chat    | [agents.md:290-291]                                      |
 
 ## Known gaps

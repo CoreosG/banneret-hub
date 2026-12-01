@@ -3,6 +3,9 @@
 **Status:** Approved · 2026-12-01
 
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+>
+> The sections "Workspace switcher" and "Tabs show: Workspaces", and the Known gap about the UX guide, cite fork
+> `3435387e59`.
 
 ## What it is
 
@@ -240,10 +243,11 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 
 ## Known gaps
 
-- No UX guide, no `hub-ux` agent skill, no mockup-first or design-review rule in the fork. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
+- There is no UX guide (`docs/banneret/ux-guide.md`). The `hub-ux` skill holds the layout, mockup-first and design
+  review rules [.agents/skills/hub-ux/SKILL.md]; `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state neither
+  of the last two, and no CI check requires them. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
 - The matrix has no size below 900 px wide, so the narrow tabs fallback (below 768 px) is not covered. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
 - The channel rows in the sidebar list every channel plus Browse. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md).
-- "Workspace roles" in settings search lands on an empty Accounts page in Personal. → CHAT's roles editor PRD (see [roles-and-permissions](roles-and-permissions.md)).
 - The Main orchestrator row is hidden by admission, not by a permission [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107]. → no PRD.
 
 ## Decisions

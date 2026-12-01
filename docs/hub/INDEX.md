@@ -2,7 +2,8 @@
 
 **Status:** Approved · 2026-12-01
 
-Describes fork `dc78f29f` (0.1.1307) and relay `1b83753c`.
+Each map page names, at its head, the fork and relay revisions it describes: fork `3435387e59` and relay
+`10097e3ab`, or fork `dc78f29f` (0.1.1307) and relay `1b83753c`.
 
 This folder describes Banneret Hub well enough to rebuild its code from scratch, and the running system from a
 relay database backup. It describes what exists and what is approved. It holds no tasks, plans, backlog, stage
@@ -26,7 +27,8 @@ Rules for keeping it true:
   PRD, before code moves.
 - **The map moves with the code.** A pull request that changes behaviour updates the map in the same pull
   request; any other pull request states that behaviour did not change.
-- **A PRD is temporary.** A shipped PRD is folded into the map and archived.
+- **A PRD is temporary.** A shipped PRD is folded into the map and archived. An archived PRD moves to
+  `prd/archive/` with a `Folded into:` line. It is history, so no entry point links to it.
 - **Approval works through pull requests.** A change to this folder lands as a pull request. While the company
   has a single approver, merging after CI passes is the approval. Review-based approval applies once there are
   other contributors. Each decision and PRD carries one status line: `Approved decision · <date>` for a
@@ -202,10 +204,8 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 
 | PRD                                                                                               | Title                                                                                   |
 | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [PRD-CHAT-agent-discovery-and-channel-setup](prd/PRD-CHAT-agent-discovery-and-channel-setup.md)   | Agents can find each other, and owners can put them in a channel                        |
 | [PRD-CHAT-neutral-chat-policy](prd/PRD-CHAT-neutral-chat-policy.md)                               | Chat policy becomes configuration                                                       |
 | [PRD-CHAT-pinned-sidebar-and-chats-screen](prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)       | Pinned chats in the sidebar, everything else on a Chats screen                          |
-| [PRD-CHAT-roles-editor-all-permission-keys](prd/PRD-CHAT-roles-editor-all-permission-keys.md)     | The roles editor shows every permission the relay knows                                 |
 | [PRD-MACH-desktop-attaches-to-service](prd/PRD-MACH-desktop-attaches-to-service.md)               | the desktop app uses a running background service                                       |
 | [PRD-MACH-prerelease-then-latest](prd/PRD-MACH-prerelease-then-latest.md)                         | new releases start as prereleases; only Latest reaches people                           |
 | [PRD-MACH-service-stop-start-and-path](prd/PRD-MACH-service-stop-start-and-path.md)               | stop and start the service; put `banneret` on PATH                                      |
@@ -251,12 +251,14 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-UI-team-and-office-redesign](prd/PRD-UI-team-and-office-redesign.md)                         | Team page and office redesign                                                           |
 | [PRD-UI-today-data-gaps](prd/PRD-UI-today-data-gaps.md)                                           | Today shows the right data in plain words                                               |
 | [PRD-UI-ux-guide](prd/PRD-UI-ux-guide.md)                                                         | The Hub UX guide, the hub-ux skill, mockups first and design review                     |
-| [PRD-UI-workspace-tabs](prd/PRD-UI-workspace-tabs.md)                                             | Workspace tabs show Banneret workspaces                                                 |
 
 ## Citations
 
-- `[apps/…]`, `[packages/…]`, `[scripts/…]`, `[docs/…]`: a file and line in this repository at `dc78f29f`.
-- `[relay internal/hub/…]`, `[relay cmd/hub/…]`: the relay's code at `1b83753c`.
+A citation points at the revision named at the head of its map page, or in the note under that head. Elsewhere it
+points at `dc78f29f` and `1b83753c`, unless the section that holds it names another revision.
+
+- `[apps/…]`, `[packages/…]`, `[scripts/…]`, `[docs/…]`: a file and line in this repository.
+- `[relay internal/hub/…]`, `[relay cmd/hub/…]`: the relay's code.
 - `[relay-v1/…]`: the relay contract in `docs/banneret/relay-v1/`.
 - Inside a page, after the first full citation, a relay file may be cited from `cmd/hub/` or from the package
   under `internal/hub/` (for example `store/relay.go`), and a fork file by its base name when that name is

@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
 
 ## What it is
 
@@ -18,16 +18,18 @@ clients only.
 
 ## Parts
 
-| Part               | Where it lives                                                                                        | Notes                                                                                                                                          |
-| ------------------ | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Desktop app        | `apps/desktop/**`; fork files in `apps/desktop/src/banneret/` (`dataDir.ts`, `downloadSaveDialog.ts`) | Builds for Windows x64 (NSIS), Linux x64 (AppImage), macOS arm64 (dmg), all unsigned [.github/workflows/banneret-release.yml:172-243, 307-309] |
-| Desktop home check | `apps/desktop/src/backend/DesktopHomeOwner.ts`                                                        | Reads the ownership lock before starting the bundled server                                                                                    |
-| Background service | `apps/server/src/cloud/bootService.ts`, `apps/server/src/serviceLauncher.ts`                          | systemd user unit, launchd agent or Windows scheduled task                                                                                     |
-| Service launcher   | `apps/server/src/serviceLauncher.ts`                                                                  | A stable launcher that owns the runtime and applies updates [docs/internals/07_server-updates.md:3-15]                                         |
-| CLI                | `apps/server/src/binCli.ts`, `apps/server/src/cli/*.ts`                                               | Renamed from `t3` to `banneret` at build time [docs/banneret/maintaining.md:97-99]                                                             |
-| Installers         | generated `install.sh`, `install.ps1`                                                                 | Made from upstream's by `scripts/banneret/make-install-scripts.mjs`                                                                            |
-| Identity rewrite   | `scripts/banneret/brand.mjs`, `serverPack.ts`, `desktopIdentity.ts`                                   | Build-time rename of name, variables, scheme and command                                                                                       |
-| Phone access       | stock T3 phone app                                                                                    | Pairs directly; Banneret ships no phone app [docs/banneret/maintaining.md:62-64]                                                               |
+| Part               | Where it lives                                                                                                                                                    | Notes                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop app        | `apps/desktop/**`; fork files in `apps/desktop/src/banneret/` (`dataDir.ts`, `downloadSaveDialog.ts`)                                                             | Builds for Windows x64 (NSIS), Linux x64 (AppImage), macOS arm64 (dmg), all unsigned [.github/workflows/banneret-release.yml:172-243, 307-309] |
+| Desktop home check | `apps/desktop/src/backend/DesktopHomeOwner.ts`                                                                                                                    | Reads the ownership lock before starting the bundled server                                                                                    |
+| Service attach     | `apps/desktop/src/banneret/` (`serviceAttach.ts`, `serviceWatch.ts`, `serviceAuth.ts`); web `apps/web/src/banneret/attachedServer.ts`, `BackgroundServiceRow.tsx` | Lets the desktop app use a server it did not start                                                                                             |
+| Service control    | `apps/server/src/banneret/service/` (`serviceControl.ts`, `pathOffer.ts`, `startAtSignIn.ts`)                                                                     | `service stop`, `start` and the stopped report; the PATH offer                                                                                 |
+| Background service | `apps/server/src/cloud/bootService.ts`, `apps/server/src/serviceLauncher.ts`                                                                                      | systemd user unit, launchd agent or Windows scheduled task                                                                                     |
+| Service launcher   | `apps/server/src/serviceLauncher.ts`                                                                                                                              | A stable launcher that owns the runtime and applies updates [docs/internals/07_server-updates.md:3-15]                                         |
+| CLI                | `apps/server/src/binCli.ts`, `apps/server/src/cli/*.ts`                                                                                                           | Renamed from `t3` to `banneret` at build time [docs/banneret/maintaining.md:106-108]                                                           |
+| Installers         | generated `install.sh`, `install.ps1`                                                                                                                             | Made from upstream's by `scripts/banneret/make-install-scripts.mjs`                                                                            |
+| Identity rewrite   | `scripts/banneret/brand.mjs`, `serverPack.ts`, `desktopIdentity.ts`                                                                                               | Build-time rename of name, variables, scheme and command                                                                                       |
+| Phone access       | stock T3 phone app                                                                                                                                                | Pairs directly; Banneret ships no phone app [docs/banneret/maintaining.md:64-66]                                                               |
 
 ## Behaviour
 
@@ -35,16 +37,16 @@ clients only.
 
 | Item                | Value                                                                                                                   | Source                                                                                |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| App name            | Banneret Hub                                                                                                            | [maintaining.md:51]                                                                   |
-| App id              | `com.coreosg.banneret-hub`                                                                                              | [maintaining.md:52; scripts/build-desktop-artifact.ts:68]                             |
+| App name            | Banneret Hub                                                                                                            | [maintaining.md:53]                                                                   |
+| App id              | `com.coreosg.banneret-hub`                                                                                              | [maintaining.md:54; scripts/build-desktop-artifact.ts:68]                             |
 | Home (base dir)     | `~/.banneret`, or `BANNERET_HOME`                                                                                       | [apps/server/src/os-jank.ts:277-280; apps/desktop/src/app/DesktopStatePaths.ts:13-20] |
-| Command             | `banneret`; the runtime file inside `~/.banneret/runtime/versions/<v>/` keeps the name `t3`                             | [maintaining.md:54]                                                                   |
+| Command             | `banneret`; the runtime file inside `~/.banneret/runtime/versions/<v>/` keeps the name `t3`                             | [maintaining.md:56]                                                                   |
 | Default port        | 3793                                                                                                                    | [apps/server/src/config.ts:30]                                                        |
-| Link scheme         | `banneret://` (`banneret-dev://` in development)                                                                        | [maintaining.md:56; scripts/banneret/brand.mjs:43]                                    |
-| Service names       | systemd `banneret-hub.service`; launchd `com.coreosg.banneret-hub.service`; Windows task `banneret-hub-<domain>-<user>` | [apps/server/src/cloud/bootService.ts:61-65; apps/server/src/serviceLauncher.ts:808]  |
-| Process title       | `banneret`                                                                                                              | [maintaining.md:59; brand.mjs:113-135]                                                |
+| Link scheme         | `banneret://` (`banneret-dev://` in development)                                                                        | [maintaining.md:58; scripts/banneret/brand.mjs:43]                                    |
+| Service names       | systemd `banneret-hub.service`; launchd `com.coreosg.banneret-hub.service`; Windows task `banneret-hub-<domain>-<user>` | [apps/server/src/cloud/bootService.ts:62-66; apps/server/src/serviceLauncher.ts:808]  |
+| Process title       | `banneret`                                                                                                              | [maintaining.md:61; brand.mjs:113-135]                                                |
 | Desktop data folder | `banneret-hub` under the user's data home                                                                               | [apps/desktop/src/banneret/dataDir.ts:2]                                              |
-| Discovery paths     | upstream's `/.well-known/t3/environment` and `/.well-known/t3/desktop-readiness`, kept on purpose                       | [maintaining.md:60-67]                                                                |
+| Discovery paths     | upstream's `/.well-known/t3/environment` and `/.well-known/t3/desktop-readiness`, kept on purpose                       | [maintaining.md:62-69]                                                                |
 
 The build renames upstream variables that would point at official T3 state: `T3CODE_HOME` becomes
 `BANNERET_HOME`, and likewise the install bin dir, CLI path, thread id, LAN switch, release base URL, version,
@@ -52,15 +54,17 @@ channel and the two service variables [brand.mjs:22-41]. The full list is `ENV_R
 
 ### Home layout
 
-| Path under the base dir                         | What                                                                              | Source                                            |
-| ----------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `userdata/` (state dir; `dev/` for dev servers) | database `statev2.sqlite`, settings, logs, attachments, secrets, `environment-id` | [config.ts:150-180]                               |
-| `userdata/server-owner.sqlite`                  | ownership lock                                                                    | [serverOwnership.ts:172]                          |
-| `userdata/server-runtime.json`                  | pid, port, `serviceManaged`, `serverVersion` of the server that owns the home     | [config.ts:178; DesktopHomeOwner.ts:16-22]        |
-| `userdata/banneret/relays/<hash>.json`          | one state file per joined relay                                                   | [apps/server/src/banneret/relay/Enrolment.ts:2-6] |
-| `worktrees/`                                    | thread worktrees                                                                  | [config.ts:166]                                   |
-| `runtime/versions/<v>/`                         | installed runtimes                                                                | [maintaining.md:54]                               |
-| `service.env`                                   | `KEY=VALUE` for the service; survives installs and updates                        | [docs/user/background-service.md:27-37]           |
+| Path under the base dir                         | What                                                                                        | Source                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `userdata/` (state dir; `dev/` for dev servers) | database `statev2.sqlite`, settings, logs, attachments, secrets, `environment-id`           | [config.ts:150-180]                                     |
+| `userdata/server-owner.sqlite`                  | ownership lock                                                                              | [serverOwnership.ts:172]                                |
+| `userdata/server-runtime.json`                  | pid, port, `serviceManaged`, `serverVersion` of the server that owns the home               | [config.ts:178; DesktopHomeOwner.ts:16-22]              |
+| `userdata/banneret/relays/<hash>.json`          | one state file per joined relay                                                             | [apps/server/src/banneret/relay/Enrolment.ts:2-6]       |
+| `userdata/banneret/worktree-janitor.json`       | whether the shipped cleanup rules were written, and the worktrees their owner chose to keep | [apps/server/src/banneret/worktrees/state.ts:9-24]      |
+| `worktrees/`                                    | thread worktrees                                                                            | [config.ts:166]                                         |
+| `archive/worktrees/`                            | patches saved before a kept worktree was removed                                            | [apps/server/src/banneret/worktrees/Janitor.ts:487-491] |
+| `runtime/versions/<v>/`                         | installed runtimes                                                                          | [maintaining.md:56]                                     |
+| `service.env`                                   | `KEY=VALUE` for the service; survives installs and updates                                  | [docs/user/background-service.md:27-37]                 |
 
 ### Ownership lock
 
@@ -68,39 +72,115 @@ The lock is an exclusive transaction on `server-owner.sqlite`, held for the serv
 [serverOwnership.ts:175-182]. A second server on the same home refuses to start; nothing is stopped
 [serverOwnership.ts:51].
 
-The desktop app checks the lock before it starts its bundled server [apps/desktop/src/app/DesktopApp.ts:238-253]:
+### The desktop app and a held home
 
-| State    | Event                                         | Next                                                                                |
-| -------- | --------------------------------------------- | ----------------------------------------------------------------------------------- |
-| checking | lock free (read not refused with SQLITE_BUSY) | start bundled server                                                                |
-| checking | lock held                                     | poll every 250 ms for up to the quit timeout + 3 s [DesktopHomeOwner.ts:63-79]      |
-| polling  | lock frees in time                            | start bundled server                                                                |
-| polling  | grace ends, still held                        | error box "This T3 home is unavailable" (shown as Banneret Hub), then the app quits |
+Before it starts its bundled server, the desktop app looks for another server on its home
+[apps/desktop/src/app/DesktopApp.ts:241-262]. A development app, and an app whose only backend is WSL, do not
+attach and start as upstream does [apps/desktop/src/banneret/serviceAttach.ts:410-415]. **Attaching** means the app
+uses the other server as its local environment and starts none of its own. It is automatic for the background
+service and has no setting [serviceAttach.ts:416-452].
 
-The error text names the owning server (pid, port, version) and says to stop the service with `banneret service
-uninstall` or to use a separate home and pair with it [DesktopHomeOwner.ts:95-136]. The check is skipped when the
-app runs only a WSL backend [DesktopApp.ts:240].
+| Home                                                                                                                                                      | Result                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| free                                                                                                                                                      | the app starts its bundled server                                                                      |
+| held by the background service (`serviceManaged`) that answers with this home's environment id and the app's protocol version                             | attached, with no wait for the release grace and no error box                                          |
+| held by the background service that gives no answer within 15 s, another environment id or another protocol version, or no sign-in                        | error box "Banneret Hub could not use the server on this computer" with the reason, then the app quits |
+| held by another server, and freed within the release grace (quit timeout + 3 s, polled every 250 ms) [apps/desktop/src/backend/DesktopHomeOwner.ts:63-79] | the app starts its bundled server                                                                      |
+| held by another server that answers                                                                                                                       | **Connect to it** or **Quit**                                                                          |
+| held by another server that does not answer                                                                                                               | upstream's error box "This T3 home is unavailable" (shown as Banneret Hub), then the app quits         |
+| held, with no owner record after the grace                                                                                                                | the app waits up to 60 s more for the record. With none, upstream's check above decides                |
+
+[serviceAttach.ts:49-61, 349-452]
+
+- **Address.** The app connects to `127.0.0.1` only. It attaches only when the attached server's own record names
+  `http://127.0.0.1:<port>`, because another account on the machine can listen on an address the attached server does not
+  [serviceAttach.ts:57-61, 188-246]. A server that listens only on `::1` or on one other address is not attached to.
+- **Sign-in.** The app uses T3's local pairing: `auth pairing create` against its own home, valid for 5 minutes,
+  labelled "Desktop app on this computer". Only a process that can read the home can make one. It runs the running
+  server's installed runtime, or the app's bundled command when that runtime is missing
+  [serviceAttach.ts:301-346]. If the attached server rejects the credential, the app makes one new credential and tries once
+  more [serviceAttach.ts:529-550].
+- **Never stops it.** For an attached server, the app's start and stop do nothing to it, and the app holds
+  no process id for it. Quitting, updating and restarting the app leave it running [serviceAttach.ts:706-742].
+- **Settings.** **Settings → Environments** shows **Using the background service** with its version, or
+  **Using a server already running on this computer** for another server
+  [apps/web/src/banneret/BackgroundServiceRow.tsx:8-32]
+  [apps/web/src/components/settings/ConnectionsSettings.tsx:1835]. The network access, endpoint, Tailscale and WSL
+  rows give way to the disabled network row [ConnectionsSettings.tsx:1392-1401]
+  [apps/web/src/banneret/attachedServer.ts:22-24]. An attached server updates like any other machine
+  [attachedServer.ts:31-48] [apps/web/src/components/sidebar/useUpdateEverything.ts:48].
+
+While attached, the app checks the home every 2 s [serviceAttach.ts:613-671]
+[apps/desktop/src/banneret/serviceWatch.ts:21-63]. The state is held in memory only.
+
+| Watch        | Event                                                                   | Next                                                                                                                              |
+| ------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Connected    | the home is free, or held with no owner record                          | Disconnected                                                                                                                      |
+| Connected    | another process or port answers                                         | Connected; the window reloads if the port moved                                                                                   |
+| Disconnected | a server on the home answers                                            | Connected; a new credential only if the attached server no longer accepts the app's session; the window reloads if the port moved |
+| Disconnected | the home is held, with no answer                                        | Disconnected; nothing is offered                                                                                                  |
+| Disconnected | the home is free and an offer is due (first after 8 checks, about 16 s) | a dialog with **Start the service**, **Run a server in the app** and **Keep waiting**, one at a time                              |
+| Disconnected | **Start the service**                                                   | if the home is still free, runs `service start`; offers again after 30 checks                                                     |
+| Disconnected | **Run a server in the app**                                             | if the home is still free, the app relaunches and starts its own server; otherwise it starts nothing                              |
+| Disconnected | **Keep waiting**                                                        | offers again after 150 checks, about 5 minutes                                                                                    |
+
+[serviceAttach.ts:552-660]
 
 With **Settings → Environments → Local environment** off, the desktop app starts no local server and works as a
 client of other environments [apps/desktop/src/settings/DesktopAppSettings.ts:72; docs/user/remote-access.md:95-97].
-A background service on the same home can then be added as an environment.
+A background service on the same home can then be added as an environment. With it off, the app does not attach [apps/desktop/src/app/DesktopApp.ts:226-229].
 
 ### Background service
 
-Commands [apps/server/src/cli/service.ts:491-500]:
+Commands [apps/server/src/cli/service.ts:492-502]:
 
 | Command                                     | Does                                                                                                                        | Notes                                                               |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `banneret service install`                  | install and start, or repair                                                                                                | `--allow-downgrade` to replace a newer service [service.ts:236-270] |
-| `banneret service restart`                  | restart; picks up an installed but not running version                                                                      | [service.ts:294]                                                    |
-| `banneret service uninstall`                | stop and remove from startup                                                                                                | [service.ts:321]                                                    |
-| `banneret service status`                   | status, log path and health problems                                                                                        | [service.ts:348]                                                    |
-| `banneret service protect [--undo] [--yes]` | protect the server from agents under memory pressure; Linux with systemd; asks for sudo; can also protect Tailscale and SSH | [service.ts:384-400; background-service.md:47-55]                   |
-| `banneret service update`                   | unlisted; repairs and points at `banneret update`                                                                           | [service.ts:271-292]                                                |
+| `banneret service install`                  | install and start, or repair                                                                                                | `--allow-downgrade` to replace a newer service [service.ts:237-271] |
+| `banneret service stop`                     | stop it; it stays installed                                                                                                 | [apps/server/src/banneret/service/serviceControl.ts:383-394]        |
+| `banneret service start`                    | start an installed, stopped service                                                                                         | [serviceControl.ts:394]                                             |
+| `banneret service restart`                  | restart; picks up an installed but not running version                                                                      | [service.ts:295]                                                    |
+| `banneret service uninstall`                | stop and remove from startup                                                                                                | [service.ts:322]                                                    |
+| `banneret service status`                   | status, log path and health problems                                                                                        | [service.ts:349]                                                    |
+| `banneret service protect [--undo] [--yes]` | protect the server from agents under memory pressure; Linux with systemd; asks for sudo; can also protect Tailscale and SSH | [service.ts:385-401; background-service.md:47-55]                   |
+| `banneret service update`                   | unlisted; repairs and points at `banneret update`                                                                           | [service.ts:272-293]                                                |
 
-There is no `stop` or `start`. See Known gaps.
+**Stop, start and status.** Only the service manager stops the service; nothing finds or kills a process. Each
+command reads the state of the machine first and stores nothing, so one that stops half way is run again
+[serviceControl.ts:1-3, 305-352].
 
-Service problems reported by `status` [bootService.ts:664-700]:
+| System  | `stop`                                                                                      | `start`                                                                       | Counts as stopped                                            |
+| ------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Linux   | `systemctl --user stop`                                                                     | clears a failed state, then `systemctl --user start`                          | the unit is inactive; a failed or restarting unit is a fault |
+| macOS   | `launchctl bootout`, which keeps the plist                                                  | kicks a loaded agent that is not running; otherwise enables and bootstraps it | the agent is not loaded                                      |
+| Windows | writes a `RunOnce` entry, disables the task, ends it and waits up to 120 s for the launcher | enables the task, deletes the entry, runs the task                            | the task is disabled                                         |
+
+[serviceControl.ts:104-225]
+
+| Machine state                    | `stop`                                                                    | `start`                      |
+| -------------------------------- | ------------------------------------------------------------------------- | ---------------------------- |
+| background service not supported | error                                                                     | error                        |
+| not installed                    | says so, exit 0                                                           | error: run `service install` |
+| the service serves another home  | refuses, changes nothing                                                  | refuses, changes nothing     |
+| run from inside the service      | prints first, then stops; Linux queues the stop, and nothing waits for it | none                         |
+
+[serviceControl.ts:312-338]
+
+- Both print the same report as `status` afterwards (a `stop` from inside the service does not). `start` waits up
+  to 20 s for the service to run [serviceControl.ts:42-43, 339-351].
+- **Report.** A stopped service reads `Status: stopped`, with the `start` command. It adds that the service also
+  starts at the next login or boot when that is true. A running service adds its process id and port. When another
+  server holds the home, the report names that server and does not say the service runs
+  [serviceControl.ts:246-303].
+- **Windows `RunOnce` rule.** The task repeats every minute, so ending it is not enough, and a disabled task would
+  not start at the next sign-in. `stop` therefore first writes the per-user `RunOnce` value
+  `BanneretHubServiceStart`, which enables the task at the next sign-in; if that fails, nothing else changes.
+  Windows deletes such a value before it runs it, so `status` promises a start at the next sign-in only while the
+  value exists. `start`, `service uninstall` and `banneret uninstall` remove it
+  [serviceControl.ts:172-224] [apps/server/src/banneret/service/startAtSignIn.ts:1-26]
+  [apps/server/src/cloud/bootService.ts:546].
+
+Service problems reported by `status` [bootService.ts:665-701]:
 
 | Problem                    | Meaning                                  | Fix shown                                     |
 | -------------------------- | ---------------------------------------- | --------------------------------------------- |
@@ -131,25 +211,40 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 | T3 Connect              | `connect` is unlisted and fails with "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration." [binCli.ts:47-70] |
 
 The fork adds no new commands. `banneret pair` prints a pairing link and code; it is also how a seat joins
-[docs/banneret/enterprise.md:46-50].
+[docs/banneret/enterprise.md:48-52].
 
 ### Installing the command
 
 1. `install.sh` (or `install.ps1`) downloads the CLI archive from the latest GitHub release of
-   `CoreosG/banneret-hub` [scripts/banneret/make-install-scripts.mjs:17-36].
-2. It links `banneret` into `~/.local/bin` (or `BANNERET_INSTALL_BIN_DIR`) [apps/server/src/cli/install.ts:71-75].
-3. If that folder is not on PATH, it prints a one-line command that appends it to the shell profile
-   (zsh, bash except on macOS, fish), or tells the person to add it [scripts/install.sh:362-397;
-   install.ts:178-221]. It never edits the profile itself.
-4. On Windows it prints a PowerShell line for the current window only [install.ts:181-185].
+   `CoreosG/banneret-hub` [scripts/banneret/make-install-scripts.mjs:17-18].
+2. It links `banneret` into `~/.local/bin` (or `BANNERET_INSTALL_BIN_DIR`) [apps/server/src/cli/install.ts:72-76].
+3. If that folder is not on PATH, and no other `banneret` runs first, an installer run at a terminal asks once
+   whether to add it and names what it changes. `install.sh`, `install.ps1` and `banneret install` all ask
+   [apps/server/src/banneret/service/pathOffer.ts:132-236] [scripts/banneret/install-path.sh:1-85]
+   [scripts/banneret/install-path.ps1:1-52] [scripts/banneret/make-install-scripts.mjs:22-32].
 
-A `banneret` found earlier on PATH wins; the installer says so [install.ts:152-176]. The desktop app sets up the
+| Shell or system | What a yes changes                                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| zsh             | appends to `~/.zshrc`, or `$ZDOTDIR/.zshrc`                                                                                       |
+| bash on Linux   | appends to `~/.bashrc`                                                                                                            |
+| bash on macOS   | appends to `~/.bash_profile`; a new one first loads `~/.bash_login` or `~/.profile`, because bash would otherwise stop reading it |
+| fish            | appends to `config.fish` under `XDG_CONFIG_HOME` or `~/.config`                                                                   |
+| Windows         | adds the folder to the end of the user PATH, keeping the value's registry type                                                    |
+
+Nothing changes without a yes. The folder goes last, and existing PATH entries keep their order. No answer
+within 30 s counts as no. With no one to ask (no terminal, `CI` set, `TERM=dumb`, or PowerShell run with
+`-NonInteractive`), the installer prints the command and changes nothing
+[pathOffer.ts:18-19, 108-130] [install-path.sh:1-21] [install-path.ps1:8-33]. For a shell the table does not
+name, the installer asks nothing.
+
+A `banneret` found earlier on PATH wins; the installer says so [install.ts:153-177]. The desktop app sets up the
 command on first launch and offers **Add to PATH** under **Settings → About** [docs/user/install.md:64].
 
 ### Desktop app specifics
 
+- Updating the desktop app does not restart a server it is attached to.
 - Desktop updates come from GitHub releases (see [updates-and-releases.md](updates-and-releases.md)).
-- **Save As:** a download opens the system Save As dialog in the desktop app [docs/banneret/enterprise.md:301-302;
+- **Save As:** a download opens the system Save As dialog in the desktop app [docs/banneret/enterprise.md:307-308;
   apps/desktop/src/banneret/downloadSaveDialog.ts].
 - Releases are unsigned: Windows needs **More info → Run anyway**; macOS needs
   `xattr -dr com.apple.quarantine "/Applications/Banneret Hub.app"` once [banneret-release.yml:308-309].
@@ -157,9 +252,9 @@ command on first launch and offers **Add to PATH** under **Settings → About** 
 ### Phones
 
 The stock T3 phone app pairs with the server over LAN or Tailscale by QR or HTTP(S) pairing URL
-[docs/banneret/mobile.md:1-3; maintaining.md:89]. CI checks that the stock client pinned at upstream v0.1.13
+[docs/banneret/mobile.md:1-3; maintaining.md:98]. CI checks that the stock client pinned at upstream v0.1.13
 pairs, opens a company project thread, sends a message and answers a provider request against the built server
-[maintaining.md:15; scripts/banneret/mobile/check.sh:3-4]. Fork phone builds can opt in to T3 Connect, push
+[maintaining.md:17; scripts/banneret/mobile/check.sh:3-4]. Fork phone builds can opt in to T3 Connect, push
 (`EXPO_PUBLIC_BANNERET_MOBILE_PUSH=1`) and crash reports (`EXPO_PUBLIC_BANNERET_CRASH_REPORTS=1`); releases do not
 [mobile.md:7-10].
 
@@ -168,8 +263,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
 | Check                     | Fails when                                                                                                                                                                                                                      | Source                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | `check-identity.mjs`      | shipped source names official T3 identity (`~/.t3`, `com.t3tools.*`, `pingdotgg/t3code`, `t3` launcher, `t3code://`, official hosts, "t3 command") beyond `identity-baseline.json`; bundled files are checked after the rewrite | [scripts/banneret/check-identity.mjs:19-37]                  |
-| `brand.test.ts`           | a rewrite rule stops matching, or the installer text changed                                                                                                                                                                    | [maintaining.md:10, 13]                                      |
-| `identity-bundle.test.ts` | the built server does not show the shipped values                                                                                                                                                                               | [maintaining.md:91-93]                                       |
+| `brand.test.ts`           | a rewrite rule stops matching, or the installer text changed                                                                                                                                                                    | [maintaining.md:12, 15]                                      |
+| `identity-bundle.test.ts` | the built server does not show the shipped values                                                                                                                                                                               | [maintaining.md:100-102]                                     |
 | Rewrite anchors           | an anchored rule finds no match; the build fails and names the file                                                                                                                                                             | [brand.mjs:120-126; scripts/banneret/egress/brand.mjs:70-82] |
 
 `--update` accepts reviewed hits into the baseline [check-identity.mjs:5].
@@ -177,28 +272,39 @@ pairs, opens a company project thread, sends a message and answers a provider re
 ## Interactions
 
 - The desktop app and the CLI find the running owner through `server-runtime.json` and the lock.
+- The attached desktop app reads `/.well-known/t3/environment` on `127.0.0.1` and runs its own `auth pairing create`
+  and `service start` commands [apps/desktop/src/banneret/serviceAttach.ts:188-346, 552-569].
 - `banneret update` and the service launcher: see [updates-and-releases.md](updates-and-releases.md).
 - Joining a relay is RELAY's [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
 
 ## Mechanism and shipped defaults
 
-| Setting or rule              | Kind       | Shipped value                           | Where it is set                     | Source                         |
-| ---------------------------- | ---------- | --------------------------------------- | ----------------------------------- | ------------------------------ |
-| One server per home          | safety     | always on                               | ownership lock                      | [serverOwnership.ts:172-182]   |
-| Home                         | default    | `~/.banneret`                           | `BANNERET_HOME`                     | [os-jank.ts:279]               |
-| Port                         | default    | 3793                                    | `--port`, `service.env`             | [config.ts:30]                 |
-| Bind address                 | safety     | localhost                               | `banneret up --lan`, `BANNERET_LAN` | [background-service.md:25]     |
-| Local environment in desktop | default    | on                                      | Settings → Environments             | [DesktopAppSettings.ts:72]     |
-| Desktop home release grace   | mechanism  | quit timeout + 3 s, polled every 250 ms | code                                | [DesktopHomeOwner.ts:63-65]    |
-| PATH line                    | mechanism  | printed, never written                  | installer                           | [install.sh:362-397]           |
-| T3 Connect                   | fixed rule | off in releases                         | build env                           | [banneret-release.yml:104-107] |
+| Setting or rule                                       | Kind       | Shipped value                                                                  | Where it is set                     | Source                                                |
+| ----------------------------------------------------- | ---------- | ------------------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------- |
+| One server per home                                   | safety     | always on                                                                      | ownership lock                      | [serverOwnership.ts:172-182]                          |
+| Home                                                  | default    | `~/.banneret`                                                                  | `BANNERET_HOME`                     | [os-jank.ts:279]                                      |
+| Port                                                  | default    | 3793                                                                           | `--port`, `service.env`             | [config.ts:30]                                        |
+| Bind address                                          | safety     | localhost                                                                      | `banneret up --lan`, `BANNERET_LAN` | [background-service.md:25]                            |
+| Local environment in desktop                          | default    | on                                                                             | Settings → Environments             | [DesktopAppSettings.ts:72]                            |
+| Desktop home release grace                            | mechanism  | quit timeout + 3 s, polled every 250 ms; not waited for the background service | code                                | [DesktopHomeOwner.ts:63-65; serviceAttach.ts:416-427] |
+| Desktop attach to the background service              | default    | on, automatic; no setting                                                      | code                                | [serviceAttach.ts:410-452]                            |
+| Desktop connects to `127.0.0.1` only                  | fixed rule | always                                                                         | code                                | [serviceAttach.ts:57-61]                              |
+| The desktop app never stops a server it did not start | safety     | always                                                                         | code                                | [serviceAttach.ts:713-714]                            |
+| PATH change                                           | safety     | only after a yes; folder last; no answer in 30 s is no                         | installer                           | [pathOffer.ts:1-4, 18-19]                             |
+| T3 Connect                                            | fixed rule | off in releases                                                                | build env                           | [banneret-release.yml:104-107]                        |
 
 ## Known gaps
 
-- The desktop app quits when a background service owns the home instead of using it:
-  [PRD-MACH-desktop-attaches-to-service](../prd/PRD-MACH-desktop-attaches-to-service.md).
-- No `banneret service stop` / `start`; the PATH line is printed, not offered:
-  [PRD-MACH-service-stop-start-and-path](../prd/PRD-MACH-service-stop-start-and-path.md).
+- The desktop app can show upstream's "unavailable" box and quit although a service owns the home: when the service
+  has not written its owner record by the end of the waits above, or when it takes the home just after the app
+  found it free. Opening the app again attaches. [serviceAttach.ts:362-374, 416-429]
+- Every app start that attaches adds an entry under authorized clients; the app revokes none. A lost sign-in reply
+  can leave an unused one, and the web app's fallback sign-in is not retried.
+- While the app is attached, the WSL settings row is hidden. [ConnectionsSettings.tsx:1392-1401]
+- The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, and no
+  test runs the packaged desktop app.
+  → [PRD-MACH-service-stop-start-and-path](../prd/PRD-MACH-service-stop-start-and-path.md),
+  [PRD-MACH-desktop-attaches-to-service](../prd/PRD-MACH-desktop-attaches-to-service.md)
 - The public user docs (`docs/user/*.md`) are upstream text: they say `t3`, `~/.t3`, `t3code-<domain>-<user>`,
   telemetry on and T3 Connect recommended.
 
