@@ -1,0 +1,5 @@
+# Who can approve the product documents: the map, decisions and PRDs. The documents check reads these accounts.
+/docs/hub/ @CoreosG
+# The checks and the workflows that run them.
+/scripts/banneret/ @CoreosG
+/.github/ @CoreosG

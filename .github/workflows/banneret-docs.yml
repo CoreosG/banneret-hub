@@ -1,0 +1,114 @@
+# Banneret Hub: checks for the fork's documents and shared skills (rules: docs/banneret/agent-rules.md).
+# Two checks can fail the job: shared skill copies, and approved records without an approving review.
+# The other three only warn: they print what they find as annotations and let the job pass. The public-safe
+# search still fails the job if it cannot run, for example on an invalid pattern.
+name: Banneret documents
+
+on:
+  pull_request:
+    branches: [main]
+    # `edited` re-runs the checks that read the pull request description, without a push.
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+concurrency:
+  group: banneret-docs-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  docs:
+    name: Documents and skills
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # Not `persist-credentials: false`: see the action.
+      - uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Shared skill copies match their lock
+        run: python3 scripts/banneret/skill_copies_check.py
+
+      - name: Approved records have an approving review
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          git diff --no-renames --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate > "$RUNNER_TEMP/reviews.json"
+          # Approvers come from the base branch, so a pull request cannot add its own.
+          if git cat-file -e "$BASE:.github/CODEOWNERS" 2>/dev/null; then
+            git show "$BASE:.github/CODEOWNERS" > "$RUNNER_TEMP/CODEOWNERS"
+          fi
+          # So does the check itself. The head copy runs only while the base has none.
+          script=scripts/banneret/approval_check.py
+          if git cat-file -e "$BASE:$script" 2>/dev/null; then
+            git show "$BASE:$script" > "$RUNNER_TEMP/approval_check.py"
+            script="$RUNNER_TEMP/approval_check.py"
+          fi
+          python3 "$script" --changed "$RUNNER_TEMP/changed.txt" \
+            --reviews "$RUNNER_TEMP/reviews.json" --head "$HEAD" --base "$BASE" \
+            --codeowners "$RUNNER_TEMP/CODEOWNERS" --paths docs/hub/decisions docs/hub/prd
+
+      - name: Map changes with behaviour (warns only)
+        shell: bash
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$BODY" | tr -d '\r' > "$RUNNER_TEMP/body.txt"
+          git diff --no-renames --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
+          python3 scripts/banneret/pr_map_check.py --body "$RUNNER_TEMP/body.txt" \
+            --config scripts/banneret/map-check.json < "$RUNNER_TEMP/changed.txt" ||
+            echo "::warning title=Map check::This pull request needs a 'Map:' or 'No behaviour change:' line, or a map change. See the step log."
+
+      - name: Document structure (warns only)
+        shell: bash
+        run: |
+          if [ ! -d docs/hub ]; then
+            echo "docs/hub is not in this checkout, so there is nothing to check."
+            exit 0
+          fi
+          python3 scripts/banneret/kb_checks.py --root . --contract scripts/banneret/kb-contract.json ||
+            echo "::warning title=Document structure::The structure check reported findings. See the step log."
+
+      - name: Documents stay public-safe (warns only)
+        shell: bash
+        env:
+          # A secret, not a variable: step environments are printed in public logs.
+          PRIVATE_PATTERNS: ${{ secrets.DOCS_PRIVATE_PATTERNS }}
+        run: |
+          folders=(docs/banneret)
+          if [ -d docs/hub ]; then folders+=(docs/hub); fi
+          status=0
+          grep -rnoE "/srv/|\.scratch/|\.ts\.net${PRIVATE_PATTERNS:+|$PRIVATE_PATTERNS}" "${folders[@]}" \
+            --include='*.md' --exclude-dir=relay-v1 > "$RUNNER_TEMP/matches.txt" || status=$?
+          case $status in
+            0)
+              # Logs are public: print where each match is, never the text.
+              cut -d: -f1,2 "$RUNNER_TEMP/matches.txt" | sort -u
+              echo "::warning title=Public-safe documents::Check the listed lines for private paths or names."
+              ;;
+            1) ;;
+            *)
+              echo "::error title=Public-safe documents::The search failed. Check the patterns."
+              exit 1
+              ;;
+          esac

@@ -1,0 +1,34 @@
+name: Feature or change
+description: A change to how Banneret Hub behaves.
+title: "[Feature]: "
+labels: ["feature", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing or wrong
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Wanted behaviour
+      description: What a person would see. Observable, not how to build it.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of thing is it
+      options:
+        - A mechanism (every installation gets it)
+        - A shipped default or example template (replaceable)
+        - A plugin (lives outside this repository)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: map
+    attributes:
+      label: Map page it changes
+      description: docs/hub/map/<page>.md, if you know it.

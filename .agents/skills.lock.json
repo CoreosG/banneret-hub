@@ -1,0 +1,14 @@
+{
+  "audit-and-verify": {
+    "canonical": "the shared agent skills, adapted for this fork",
+    "sha256": "2da12e65710b194b8ce7b19fa627a6bf6dca413386bee265bc0075a3f5c0f954"
+  },
+  "kb-research": {
+    "canonical": "the shared agent skills, adapted for this fork",
+    "sha256": "55476d69838a566920ade7e1dc6684c74590055057c1e43c9cd58c61570267ad"
+  },
+  "kb-update": {
+    "canonical": "the shared agent skills, adapted for this fork",
+    "sha256": "1d0a8886ee9517eaadec7a7cb9810c6248aadc75e76aad1e978f57fdd6a44c2c"
+  }
+}
