@@ -4381,6 +4381,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             });
           if (!activeAsk(a)) throw closed();
           const decidedBy = personRef(person);
+          const mayAnswer = (asHandle?: string) => {
+            if (!has(person, "agents.ask"))
+              throw new RelayError("role_permission_missing", "Answering requires agents.ask.", {
+                account: account(person),
+                rule: "agents.ask",
+                ...(asHandle && { asHandle }),
+                owner: personRef(person),
+              });
+          };
           if (action === "cancel") {
             if (reader && reader.view.id !== a.from.handle)
               throw new RelayError("forbidden", "Only the asker can cancel.");
@@ -4441,6 +4450,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (target && action === "confirm") {
             if (a.state !== "draft") throw closed();
             const confirm = parseJson(body, "ChatConfirm") as ChatConfirm;
+            if (confirm.post) mayAnswer();
             const answer = drafts.get(id)!;
             drafts.delete(id);
             return send(
@@ -4469,6 +4479,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               changeAsk(m, { ...patch, ...(!agent && { decidedBy }) }, agent);
             if ("none" in input)
               return send("ChatAsk", move({ state: "unanswered", reason: input.reason }));
+            // Not for `none`, which gives no answer: the Hub must always be able to end an open ask.
+            mayAnswer(input.asHandle);
             if (input.choice && !a.choices.includes(input.choice))
               throw new RelayError("malformed", "Choose an offered answer.");
             if (input.receipt && input.receipt.handle !== target.handle)
@@ -4940,6 +4952,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             asHandle: h.id,
             owner: personRef(person),
             account: account(person),
+          });
+        if (
+          ask?.to.kind === "person" &&
+          !postKeys.has(JSON.stringify([h.id, ask.key])) &&
+          !has(person, "agents.ask")
+        )
+          throw new RelayError("role_permission_missing", "Asking requires agents.ask.", {
+            account: account(person),
+            rule: "agents.ask",
+            asHandle: h.id,
+            owner: personRef(person),
           });
         // A person the owner cannot see answers like one who does not exist.
         if (

@@ -1501,6 +1501,14 @@ Agent asks, hand-offs and reviews each have a switch in chat configuration: `cha
 
 The flags are `agent_asks`, `handoffs`, `reviews` and `agent_pause`. With asks off, an ask to an agent returns 404 `not_found`. With hand-offs off, every hand-off call returns 404. The role permission `agents.ask` belongs to Founder, Staff and Contractor by default. The tools `banneret_agent_ask` and `banneret_agent_answer` come with asks, and `banneret_handoff_offer` comes with hand-offs. Each requires that permission.
 
+Without `agents.ask` the relay refuses these calls with 403 `role_permission_missing`. `details` holds `rule: "agents.ask"`, `account` and `owner`, plus `asHandle` when the call names a handle. A refused call changes nothing.
+
+- A new ask to a named person, also to the asking agent's own owner. So `banneret_chat_ask` needs the permission too. A retry of a stored ask still returns it.
+- A result for an ask to an agent, sent with `asHandle` or typed by the owner.
+- Posting an agent's draft answer (`/confirm` with `post: true`).
+
+A new ask to an agent and a hand-off offer need it too. These need no permission: ending an ask with `none: true`, so a Hub can always end an open one; discarding a draft; `/decision`; cancel; and a named person's answer to a question put to them. The rules for outside collaborators in this section and in [Ask to a person](#ask-to-a-person) are further limits on an outsider whose role holds `agents.ask`. They grant nothing.
+
 A new ask names either `{kind: person, person: id}` or `{kind: agent, handle: id}`. The stored row includes the resolved person or handle owner. Both agents need a shared thread where they may reply. Only the supplied question (6144 bytes), context (8192 bytes), completion condition (300 bytes), choices and task or PR references travel. Check the originating person's rights at every hop. A retry with the same handle and key returns its existing row.
 
 | Stored state | Event | New state and effect |
@@ -1961,7 +1969,7 @@ uses 1 to 32 lowercase ASCII letters, digits or underscores and ends with an und
 A Hub connects directly with its user's OAuth or bearer credential, or uses the company's network
 identity (`none`). A source advertises no command, credentials or relay reader configuration.
 
-The relay filters `mcpTools` by owner. Board, task and lease tools follow tasks. Skills, memory,
+Which source a tool comes from follows its capability's owner: `mcpTools` leaves out a tool the relay is not the source of, and this never depends on the caller's role. Board, task and lease tools follow tasks. Skills, memory,
 chat (including agent asks, answers and handoffs) and KB search follow their respective owners.
 Needs and Team remain relay views. When chat is external or off, omit the chat section and its limits
 and return HTTP 404 with code `not_found` on the chat routes.
