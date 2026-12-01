@@ -1737,8 +1737,8 @@ the Hub does not know, gets a fixed title and none of those fields.
 
 With chat and agents on, a relay names `banneret_chat_read`, `banneret_chat_search` (only with search on),
 `banneret_chat_post`, `banneret_chat_reply`, `banneret_chat_progress` and `banneret_chat_ask` in `mcpTools`
-without its configuration listing them. With agent asks on too, it also names `banneret_chat_handles` with
-`requires: agents.ask`. The configuration may still remove any of them. A relay that names fewer keeps working:
+without its configuration listing them. `banneret_chat_ask` carries `requires: agents.ask`. With agent asks on
+too, it also names `banneret_chat_handles` with the same. The configuration may still remove any of them. A relay that names fewer keeps working:
 a Hub offers and describes only the tools named.
 
 A Hub finds an agent's channels and the agents it may ask with reads the contract already has. It lists

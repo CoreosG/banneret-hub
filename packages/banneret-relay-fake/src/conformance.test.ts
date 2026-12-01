@@ -3612,9 +3612,15 @@ describe("chat contract", () => {
   it.skipIf(external)(
     `offers the chat tools with chat on, with no tool configured ${DISCOVERY}`,
     async () => {
-      const { flags, tools } = await chatFlags(await enrol());
+      const machine = await enrol();
+      const { flags, tools } = await chatFlags(machine);
       expect(flags).toContain("search");
       expect(tools).toEqual(expect.arrayContaining(AGENT_CHAT_TOOLS));
+      expect((await call(machine, "GET", "/relay/v1/capabilities")).body).toMatchObject({
+        mcpTools: expect.arrayContaining([
+          expect.objectContaining({ name: "banneret_chat_ask", requires: "agents.ask" }),
+        ]),
+      });
     },
   );
 

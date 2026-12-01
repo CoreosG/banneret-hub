@@ -3973,7 +3973,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             description: askToolFlags.has(name)
               ? "Work in a shared chat thread."
               : "A Banneret Hub agent tool.",
-            ...(askToolFlags.has(name) && { requires: "agents.ask" }),
+            ...((askToolFlags.has(name) || name === "banneret_chat_ask") && {
+              requires: "agents.ask",
+            }),
             ...(name === "banneret_team" && { requires: "hub.team" }),
             ...(BANNERET_POOL_TOOLS.some((tool) => tool === name) && { requires: "hub.pool" }),
           })),
