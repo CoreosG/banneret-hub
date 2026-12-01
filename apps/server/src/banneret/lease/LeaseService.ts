@@ -758,7 +758,11 @@ export const rpcHandlers = {
         },
         true,
       ).pipe(
-        Effect.mapError((error) => new TaskLeaseError({ reason: "failed", detail: error.message })),
+        Effect.mapError((error) =>
+          Orchestrator.isNoModel(error)
+            ? error
+            : new TaskLeaseError({ reason: "failed", detail: error.message }),
+        ),
       );
     },
   ),
@@ -997,6 +1001,7 @@ export const rpcHandlers = {
         }),
         onFailure: (error) => ({
           ...result,
+          ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
           detail: `Taken. Could not send to your orchestrator. ${error.message}`,
         }),
       }),

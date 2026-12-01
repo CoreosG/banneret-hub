@@ -1,0 +1,98 @@
+import "../index.css";
+
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, TaskLeaseError } from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render } from "../../test/render";
+import { ToastProvider, toastManager } from "../components/ui/toast";
+import { NoModelNavigation } from "./noModel";
+import { selectOrchestrator } from "./orchestratorStore";
+import { keepBrowserStorage } from "./test/browserStorage";
+import { expectClickable, expectNoPageScroll, forEachViewport } from "./test/viewports";
+
+vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
+
+const target = {
+  environmentId: EnvironmentId.make("build-server"),
+  relayOrigin: "https://relay.example.com",
+};
+
+const failWith = (error: TaskLeaseError) =>
+  vi.mocked(runAtomCommand).mockResolvedValue(AsyncResult.failure(Cause.fail(error)) as never);
+
+function app() {
+  const root = createRootRoute({
+    component: () => (
+      <ToastProvider timeout={0}>
+        <NoModelNavigation />
+        <Outlet />
+      </ToastProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/", component: () => null }),
+      createRoute({ getParentRoute: () => root, path: "/settings/threads", component: () => null }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return { router, view: <RouterProvider router={router as never} /> };
+}
+
+// Toasts outlive the view: the manager is shared by the whole page.
+const closeToasts = (): Disposable => ({ [Symbol.dispose]: () => toastManager.close() });
+
+forEachViewport("no model for a new orchestrator", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _toasts = closeToasts();
+  const { router, view } = app();
+  await using _screen = await render(view);
+  failWith(
+    new TaskLeaseError({ reason: "no_model", detail: "No model is available on this machine." }),
+  );
+
+  await selectOrchestrator(target, { action: "ensure", relayOrigin: target.relayOrigin });
+
+  const title = page.getByText("No model is available on this machine.");
+  const choose = page.getByRole("button", { name: "Choose a model" });
+  await expect.element(title).toBeVisible();
+  await expect.element(choose).toBeVisible();
+  expect(document.body.textContent).not.toContain("TaskLeaseError");
+  expect(document.body.textContent).not.toContain("Could not select the orchestrator");
+  await vi.waitFor(() => expectClickable(choose.element(), "Choose a model"));
+  expectNoPageScroll();
+  await at.screenshot();
+
+  await choose.click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/threads"));
+  expect(router.state.location.hash).toBe("default-model");
+  expect(router.state.location.search).toMatchObject({ machine: "build-server" });
+  await expect.element(title).not.toBeInTheDocument();
+});
+
+it("shows another failure's message without its class name", async () => {
+  using _storage = keepBrowserStorage();
+  using _toasts = closeToasts();
+  await using _screen = await render(app().view);
+  failWith(new TaskLeaseError({ reason: "unavailable", detail: "Choose a company workspace." }));
+
+  await selectOrchestrator(target, { action: "ensure", relayOrigin: target.relayOrigin });
+
+  await expect
+    .element(page.getByText("Choose a company workspace.", { exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByText("Could not select the orchestrator")).toBeVisible();
+  expect(document.body.textContent).not.toContain("TaskLeaseError");
+});

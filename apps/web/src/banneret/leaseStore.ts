@@ -28,6 +28,7 @@ import {
   outcomeTone,
   type LeaseCallFailure,
 } from "./lease.logic";
+import { showNoModelToast } from "./noModel";
 import { selectOrchestrator } from "./orchestratorStore";
 import { machineAgent, type LeaseMachine } from "./leaseRoute.logic";
 
@@ -281,6 +282,7 @@ export async function runLease(
     const result = answer.value;
     if (result.orchestratorThreadId)
       void selectOrchestrator(where, { action: "get", relayOrigin: where.relayOrigin });
+    if (result.handoffFailure === "no_model") showNoModelToast(machine.environmentId);
     const message = outcomeMessage(result);
     settle(key, seq, () => ({
       seq,

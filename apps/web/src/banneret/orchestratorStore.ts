@@ -10,8 +10,11 @@ import {
   type ThreadId,
   type ScopedThreadRef,
   type OrchestratorDesignations,
+  type EnvironmentId,
+  TaskLeaseError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -21,8 +24,24 @@ import { readEnvironmentScope } from "../state/session";
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
 import type { Project } from "../types";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
+import { showNoModelToast } from "./noModel";
 import { resolveWorkspaces, workspaceIdForProject } from "./workspaces.logic";
 import { useWorkspacesStore } from "./workspacesStore";
+
+const isTaskLeaseError = Schema.is(TaskLeaseError);
+function showFailure(title: string, cause: Cause.Cause<unknown>, environmentId: EnvironmentId) {
+  const error = Cause.squash(cause);
+  if (isTaskLeaseError(error) && error.reason === "no_model") {
+    showNoModelToast(environmentId);
+    return;
+  }
+  toastManager.add({
+    type: "error",
+    title,
+    // The message alone: printing the error itself puts its class name in front.
+    description: error instanceof Error ? error.message : String(error),
+  });
+}
 
 const sandboxHandoffCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:sandbox-handoff",
@@ -34,11 +53,7 @@ export async function sandboxHandoff(target: RelayTarget, taskId: string, reques
     input: { relayOrigin: target.relayOrigin, taskId, requestId },
   });
   if (result._tag === "Success") return result.value;
-  toastManager.add({
-    type: "error",
-    title: "Could not send sandbox request",
-    description: String(Cause.squash(result.cause)),
-  });
+  showFailure("Could not send sandbox request", result.cause, target.environmentId);
   return null;
 }
 
@@ -67,11 +82,7 @@ export async function selectOrchestrator(target: RelayTarget, input: Orchestrato
     return result.value;
   }
   if (input.action !== "get")
-    toastManager.add({
-      type: "error",
-      title: "Could not select the orchestrator",
-      description: String(Cause.squash(result.cause)),
-    });
+    showFailure("Could not select the orchestrator", result.cause, target.environmentId);
   return null;
 }
 
