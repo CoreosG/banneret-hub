@@ -1,26 +1,30 @@
-// Banneret Hub: the "Tabs show" setting and the workspace tabs, saved on this device under their
-// own localStorage key. Nothing saved means Chats. A saved copy of another shape is wiped.
+// Banneret Hub: the "Tabs show" setting and each workspace tab's last route, saved on this device
+// under their own localStorage key. Nothing saved means Chats. A saved copy of another shape is
+// wiped. The state table is in workspaceTabs.logic.ts.
 import { create } from "zustand";
 
+import type { ActiveWorkspaceId } from "../workspaces.logic";
 import {
   EMPTY_WORKSPACE_TABS,
-  foldMerged,
-  forgetLastChat,
-  hideWorkspaces,
-  moveWorkspace,
   parseWorkspaceTabs,
-  seedWorkspaces,
-  toggleWorkspacePin,
-  visitWorkspace,
+  rememberRoute,
+  RETIRED_WORKSPACE_TABS_STORAGE_KEY,
   WORKSPACE_TABS_STORAGE_KEY,
   type TabsMode,
-  type WorkspaceChat,
-  type WorkspaceIdentity,
+  type WorkspaceRoute,
   type WorkspaceTabsState,
 } from "./workspaceTabs.logic";
 
+interface WorkspaceTabsStore extends WorkspaceTabsState {
+  // The click on a tab still being carried out. A later click takes it over, and it clears when
+  // that one ends, so also on a restart (memory only). While set, no route is recorded: the old
+  // one is still on screen under the new workspace.
+  readonly selecting: number | null;
+}
+
 function readSaved(): WorkspaceTabsState {
   try {
+    localStorage.removeItem(RETIRED_WORKSPACE_TABS_STORAGE_KEY);
     const raw = localStorage.getItem(WORKSPACE_TABS_STORAGE_KEY);
     const parsed = parseWorkspaceTabs(raw);
     if (parsed === null && raw !== null) localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
@@ -30,7 +34,10 @@ function readSaved(): WorkspaceTabsState {
   }
 }
 
-export const useWorkspaceTabsStore = create<WorkspaceTabsState>(() => readSaved());
+export const useWorkspaceTabsStore = create<WorkspaceTabsStore>(() => ({
+  ...readSaved(),
+  selecting: null,
+}));
 
 function update(change: (state: WorkspaceTabsState) => WorkspaceTabsState) {
   const current = useWorkspaceTabsStore.getState();
@@ -38,7 +45,8 @@ function update(change: (state: WorkspaceTabsState) => WorkspaceTabsState) {
   if (next === current) return;
   useWorkspaceTabsStore.setState(next);
   try {
-    localStorage.setItem(WORKSPACE_TABS_STORAGE_KEY, JSON.stringify(next));
+    const { mode, lastRoutes } = next;
+    localStorage.setItem(WORKSPACE_TABS_STORAGE_KEY, JSON.stringify({ mode, lastRoutes }));
   } catch {
     // Private windows keep working, just without remembering.
   }
@@ -46,35 +54,27 @@ function update(change: (state: WorkspaceTabsState) => WorkspaceTabsState) {
 
 export const setSavedTabsMode = (mode: TabsMode) =>
   update((state) => (state.mode === mode ? state : { ...state, mode }));
-export const visit = (workspace: WorkspaceIdentity, chat: WorkspaceChat | null) =>
-  update((state) => visitWorkspace(state, workspace, chat, Date.now()));
-export const seed = (chats: Parameters<typeof seedWorkspaces>[1]) =>
-  update((state) => seedWorkspaces(state, chats));
-/** The listed workspaces on screen: merged entries fold into one before a tab changes. */
-type Listed = ReadonlyArray<WorkspaceIdentity>;
 
-export const pinWorkspace = (key: string, listed: Listed) =>
-  update((state) => toggleWorkspacePin(foldMerged(state, listed), key));
-export const moveWorkspaceTab = (key: string, beforeKey: string | null, listed: Listed) =>
-  update((state) => moveWorkspace(foldMerged(state, listed), key, beforeKey));
-export const forgetChat = (href: string) => update((state) => forgetLastChat(state, href));
+export const remember = (id: ActiveWorkspaceId, route: WorkspaceRoute) =>
+  update((state) => rememberRoute(state, id, route));
 
-export function hide(
-  keys: ReadonlySet<string>,
-  drawn: ReadonlyArray<string>,
-  shown: string | null,
-  listed: Listed,
-): { closedShown: boolean; next: string | null } {
-  let result = { closedShown: false, next: null as string | null };
-  update((state) => {
-    const hidden = hideWorkspaces(foldMerged(state, listed), keys, drawn, shown);
-    result = { closedShown: hidden.closedShown, next: hidden.next };
-    return hidden.state;
-  });
-  return result;
+let selections = 0;
+
+/** Takes over from any earlier selection. */
+export function beginSelection(): number {
+  const selection = ++selections;
+  useWorkspaceTabsStore.setState({ selecting: selection });
+  return selection;
+}
+
+export const isLatestSelection = (selection: number) =>
+  useWorkspaceTabsStore.getState().selecting === selection;
+
+export function endSelection(selection: number) {
+  if (isLatestSelection(selection)) useWorkspaceTabsStore.setState({ selecting: null });
 }
 
 /** Tests only: start over from what localStorage holds now. */
 export function __reloadWorkspaceTabsForTests() {
-  useWorkspaceTabsStore.setState(readSaved(), true);
+  useWorkspaceTabsStore.setState({ ...readSaved(), selecting: null }, true);
 }

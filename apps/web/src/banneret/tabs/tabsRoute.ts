@@ -99,8 +99,6 @@ function promotedFromActiveDraft(threadRef: TabThreadRef): string | undefined {
 /** The last view under any modal; undefined until the router has shown one. */
 let shownTarget: TabTarget | null | undefined;
 
-export const shownRouteTarget = () => shownTarget;
-
 export function syncTabsWithRoute(router: AnyRouter) {
   const target = readRouteTarget(router);
   if (target === "modal") return;

@@ -6,9 +6,12 @@ import { expectInside } from "./viewports";
 
 /**
  * Each of these tabs is cut in the middle: its end shows whole and is unlike the others', while its
- * accessible name, close button and tooltip keep the full name.
+ * accessible name, tooltip and, where it has one, close button keep the full name.
  */
-export async function expectTabsToldApart(tabs: ReadonlyArray<HTMLElement>) {
+export async function expectTabsToldApart(
+  tabs: ReadonlyArray<HTMLElement>,
+  { closable = true }: { readonly closable?: boolean } = {},
+) {
   expect(tabs.length).toBeGreaterThan(1);
   const ends = tabs.map((tab) => {
     const name = tab.textContent;
@@ -20,7 +23,7 @@ export async function expectTabsToldApart(tabs: ReadonlyArray<HTMLElement>) {
     );
     expectInside(tail, tab.getBoundingClientRect(), `the end of ${name}`);
     expect(page.getByRole("tab", { name, exact: true }).query()).toBe(tab);
-    expect(tab.querySelector(`button[aria-label="Close ${name}"]`)).not.toBeNull();
+    expect(tab.querySelector(`button[aria-label="Close ${name}"]`) !== null).toBe(closable);
     return tail.textContent;
   });
   expect(new Set(ends).size, `the ends differ: ${ends.join(", ")}`).toBe(tabs.length);

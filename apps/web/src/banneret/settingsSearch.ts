@@ -3,7 +3,7 @@ export const banneretSettings = [
     id: "tabs-show",
     title: "Tabs show",
     to: "/settings/appearance",
-    searchTerms: ["tabs", "chats", "workspaces", "workspace tabs", "projects"],
+    searchTerms: ["tabs", "chats", "workspaces", "workspace tabs"],
   },
   { id: "accounts", title: "Accounts", to: "/settings/accounts", scope: "environment-defaults" },
   {
