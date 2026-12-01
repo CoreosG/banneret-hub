@@ -494,7 +494,6 @@ describe("Workspaces tabs", () => {
       await expect.element(switcher()).toBeVisible();
       await pickInSwitcher("Banneret App");
       await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
-      await page.screenshot({ path: "../../../../../.vitest-viewports/narrow-switcher.png" });
       await userEvent.keyboard("{Escape}");
     } finally {
       await page.viewport(1400, 900);
@@ -509,6 +508,8 @@ describe("Workspaces tabs", () => {
     await vi.waitFor(() => expect(tablist("Open tabs")).not.toBeNull());
     expect(activeTitle()).toBe(THREAD.title);
     await discardDrafts();
+    await act(() => setActiveWorkspace(null));
+    asFound[Symbol.dispose]();
   });
 });
 
