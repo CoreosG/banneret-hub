@@ -15,6 +15,7 @@ on:
       - packages/**
       - scripts/mobile-behavior/fake-fx.ts
       - scripts/lib/cli-*.ts
+      - scripts/build-desktop-artifact.ts
       - vite.config.ts
       - pnpm-workspace.yaml
       - package.json
@@ -30,6 +31,7 @@ on:
       - packages/**
       - scripts/mobile-behavior/fake-fx.ts
       - scripts/lib/cli-*.ts
+      - scripts/build-desktop-artifact.ts
       - vite.config.ts
       - pnpm-workspace.yaml
       - package.json

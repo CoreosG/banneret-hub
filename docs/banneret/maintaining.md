@@ -82,9 +82,16 @@ own. Every reader and writer is in a rewritten bundle, and `make-install-scripts
 It also renames the app-link scheme (`SCHEME_RULES`): `t3code://` becomes `banneret://` in pair
 links, prompt links, the Codex sign-in handoff, provider auth return URLs, the desktop's registered
 scheme and the server's CORS origins. Each rule is anchored on upstream's exact text. The scheme is
-also registered outside bundles, by hand: electron-builder `protocols` in
-`scripts/build-desktop-artifact.ts`, the dev launcher, and `apps/desktop/resources/installer.nsh`
-(electron-builder registers schemes on macOS and Linux only). Dev web servers keep `t3code-dev://`.
+also registered outside bundles, by hand: electron-builder `protocols` (below), the dev launcher, and
+`apps/desktop/resources/installer.nsh` (electron-builder registers schemes on macOS and Linux only).
+Dev web servers keep `t3code-dev://`.
+
+The packaged desktop app's names are set in one place. `scripts/build-desktop-artifact.ts` keeps
+upstream's values and hands the staged `package.json` to `brandStagePackage`
+(`scripts/banneret/desktopIdentity.ts`), which fails the build when a value it replaces has changed.
+The app id and product name are edits in the build script itself, because signing and the Windows
+artifact check read them. `identity-baseline.json` accepts the upstream values left there, and
+`desktopIdentity.test.ts` checks that none of them ships.
 
 On the stock phone app, scan the terminal pairing QR or paste the HTTP(S) pairing URL. The separate `banneret://pair` link opens Banneret desktop. Company membership and orchestrator designations are visible on the Hub. On mobile, open the same thread under its project.
 
