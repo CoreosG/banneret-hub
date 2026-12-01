@@ -554,21 +554,34 @@ describe("Workspaces tabs", () => {
     await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
   });
 
-  it("leave the switcher to change workspace in a window too narrow for the bar", async () => {
+  it("leave the header's switcher to change workspace in a window too narrow for the bar", async () => {
     await selectTab("Personal", apiDraft);
     await page.viewport(700, 900);
     try {
       const bar = () => document.querySelector<HTMLElement>("[data-banneret-tabs-bar]")!;
       await vi.waitFor(() => expect(getComputedStyle(bar()).display).toBe("none"));
-      await page.getByRole("button", { name: "Toggle main sidebar" }).first().click();
+      // In the page header, with the sidebar sheet shut.
       await expect.element(switcher()).toBeVisible();
       await pickInSwitcher("Banneret App");
       await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
-      await userEvent.keyboard("{Escape}");
     } finally {
       await page.viewport(1400, 900);
     }
     await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
+  });
+
+  it("keep the page under a tab click still deciding from taking input", async () => {
+    await go(apiDraft);
+    const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
+    expect(body().inert).toBe(false);
+    await act(() => useWorkspaceTabsStore.setState({ selecting: 1 }));
+    try {
+      expect(body().inert).toBe(true);
+      expect(body().dataset.selecting).toBe("");
+    } finally {
+      await act(() => useWorkspaceTabsStore.setState({ selecting: null }));
+    }
+    expect(body().inert).toBe(false);
   });
 
   // Keep last: it also leaves this browser storage as the next test file expects it.

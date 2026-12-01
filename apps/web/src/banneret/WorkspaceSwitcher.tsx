@@ -5,6 +5,7 @@ import {
   ChevronsUpDownIcon,
   HouseIcon,
   LaptopIcon,
+  LayersIcon,
   LogOutIcon,
   PlusIcon,
   Settings2Icon,
@@ -50,7 +51,9 @@ export function WorkspaceSwitcher(props: {
   /** Upstream's brand-link label, kept on the Home item so the upstream string stays in use. */
   readonly homeLabel: string;
   readonly onBackdrop: boolean;
-  readonly children: ReactNode;
+  /** Below 768 px: the header's own button, named after the workspace, in place of the brand mark. */
+  readonly narrow?: boolean;
+  readonly children?: ReactNode;
 }) {
   const [presenceOpen, showPresence] = useState(false);
   const navigate = useNavigate();
@@ -84,25 +87,32 @@ export function WorkspaceSwitcher(props: {
             <button
               type="button"
               aria-label="Switch workspace"
+              aria-description={activeName ?? undefined}
+              data-banneret-switcher={props.narrow ? "narrow" : "sidebar"}
+              {...(activeName ? { "data-named": "" } : {})}
               className={cn(
-                "relative z-10 flex h-7 w-fit min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-md px-1 outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset md:ml-[var(--workspace-titlebar-content-left)]",
+                "relative z-10 flex h-7 min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset",
+                props.narrow
+                  ? "pointer-events-auto w-(--banneret-narrow-switcher-width) px-1.5 text-foreground"
+                  : "w-fit shrink md:ml-[var(--workspace-titlebar-content-left)] data-named:[&_[data-brand-label]]:hidden",
                 props.onBackdrop ? "text-white hover:bg-white/10" : "text-foreground",
               )}
             />
           }
         >
-          {props.children}
-          {activeName ? (
+          {props.narrow ? <LayersIcon aria-hidden className="size-3.5 shrink-0" /> : props.children}
+          {activeName || props.narrow ? (
             <span
               className={cn(
                 "min-w-0 truncate text-xs",
+                props.narrow ? "hidden text-left sm:block" : "shrink-0 max-w-40",
                 props.onBackdrop ? "text-white/70" : "text-muted-foreground",
               )}
             >
-              {activeName}
+              {activeName ?? "Personal"}
             </span>
           ) : null}
-          {enrolment?.me?.admission === "outside" && (
+          {enrolment?.me?.admission === "outside" && !props.narrow && (
             <span className="rounded bg-info/10 px-1.5 text-xs text-info">
               Outside collaborator
             </span>

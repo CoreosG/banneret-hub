@@ -17,6 +17,30 @@
   display: none;
 }
 
+/*
+ * Below md the switcher is a header button next to the sidebar toggle: icon only below sm, with the
+ * workspace name from sm up. The page headers start after it, through the variable they already
+ * read for the toggle. Set on the body, because the sidebar provider sets it inline on the wrapper.
+ */
+@media (max-width: 47.999rem) {
+  [data-banneret-tabs-frame] {
+    --banneret-narrow-switcher-width: 2.5rem;
+  }
+
+  [data-banneret-tabs-body] {
+    --workspace-titlebar-content-left: calc(
+      var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + 0.25rem +
+        var(--banneret-narrow-switcher-width) + var(--workspace-titlebar-control-gap)
+    );
+  }
+}
+
+@media (min-width: 40rem) and (max-width: 47.999rem) {
+  [data-banneret-tabs-frame] {
+    --banneret-narrow-switcher-width: 8.5rem;
+  }
+}
+
 @media (min-width: 48rem) {
   [data-slot="sidebar-wrapper"]:has(> [data-banneret-tabs-frame="on"]) {
     --banneret-tabs-height: 2.25rem;
@@ -97,4 +121,10 @@
     top: calc(env(titlebar-area-y, 0px) + var(--banneret-tabs-height));
     left: calc(env(safe-area-inset-left) + 0.75rem);
   }
+}
+
+/* A tab click still deciding what to show: the old page waits, dimmed after a moment. */
+[data-banneret-tabs-body][data-selecting] {
+  opacity: 0.5;
+  transition: opacity 0.15s ease 0.3s;
 }

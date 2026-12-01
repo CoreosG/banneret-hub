@@ -5,6 +5,23 @@ export const banneretSettings = [
     to: "/settings/appearance",
     searchTerms: ["tabs", "chats", "workspaces", "workspace tabs"],
   },
+  {
+    id: "worktree-disk",
+    title: "Worktree disk use",
+    to: "/settings/worktrees",
+    scope: "environment-defaults",
+    searchTerms: [
+      "disk",
+      "storage",
+      "space",
+      "free space",
+      "worktree size",
+      "kept worktrees",
+      "unsaved work",
+      "needs you",
+      "archive patch",
+    ],
+  },
   { id: "accounts", title: "Accounts", to: "/settings/accounts", scope: "environment-defaults" },
   {
     id: "account-github",
