@@ -31,6 +31,8 @@ Approved PRD · 2026-12-01. Not built.
 - R8. The join page states only the neutral part (tool names, how leases and asks work) and points to the
   effective skill for the rest.
 - R9. The fork docs carry one table: name, purpose, what it needs, "replace by name".
+- R10. `move-and-release-a-task` is split into two skills: `move-a-task` (move work to another machine) and
+  `release-a-task` (release the claim when finishing, or when stopping without a move).
 
 ## Acceptance criteria
 
@@ -42,16 +44,12 @@ Approved PRD · 2026-12-01. Not built.
 ## Mechanism vs default
 
 Listing conditions, removal and the trust word are mechanisms. The mechanism holds no value. The shipped
-default template sets the eight default skills and the agent-facing texts in R7; it is enabled out of the box and
+default template sets the default skills and the agent-facing texts in R7; it is enabled out of the box and
 a company may replace it or switch it off. The defaults are presented as replaceable examples of good practice.
 
 ## Out of scope
 
 The template pack's contents (PRD-PLUG-neutral-1-provider-seams, [providers](../map/providers.md)); a `hub-ux` default skill.
-
-## Settled points
-
-- `move-and-release-a-task` is split into two skills. This PRD lists no other wording fixes.
 
 ## Open points
 

@@ -2,22 +2,22 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built.
 
-## Current behaviour (the known gap)
+## Current behaviour
 
-- "Tabs show: Workspaces" gives each **project** a tab, not each workspace
-  [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:1-3] [apps/web/src/banneret/tabs/useProjectWorkspaces.ts:1-3].
-- The setting's own text says "Workspaces gives each project a tab"
-  [apps/web/src/banneret/tabs/TabsShowSetting.tsx:25].
-- The tabs are built from the sidebar's project groups; the "No project" folders of every machine are one tab
-  [apps/web/src/banneret/tabs/useProjectWorkspaces.ts:1-3] [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:8-9].
-- Each project tab remembers its last chat, can be pinned, dragged and closed (hidden); a sidebar list brings a
-  closed tab back [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:1-3]
-  [apps/web/src/banneret/SidebarWorkspaceList.tsx:1-2].
-- Selecting a project tab narrows the sidebar to that project's chats; it does not change the workspace switcher
-  [apps/web/src/banneret/useWorkspaceScopedThreads.ts:1-2].
-- The user docs describe the per-project meaning [docs/banneret/enterprise.md:276-289].
+- In Workspaces mode the bar shows Personal, then one tab per workspace, in the switcher's order; there are no
+  project tabs [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:67-73].
+- The selected tab is the active workspace. The tabs are not stored and cannot be closed or moved
+  [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:1-4, 56-88].
+- Each tab returns to the last chat or company page shown in its workspace, or opens the workspace's default
+  [apps/web/src/banneret/tabs/WorkspaceTabsFollower.tsx:28-101]
+  [apps/web/src/banneret/tabs/workspaceTabsActions.ts:190-235].
+- The previous per-project store is removed unread
+  [apps/web/src/banneret/tabs/workspaceTabsStore.ts:27-37].
+- The setting's text and the user docs describe this [apps/web/src/banneret/tabs/TabsShowSetting.tsx:27]
+  [docs/banneret/enterprise.md:278-295].
+- The full behaviour is in [map/ui-layout.md](../map/ui-layout.md) "Tabs show: Workspaces".
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Approved PRD · 2026-12-01. Not built.
   deleted or left. The switcher already lists every workspace, so a hidden-tab state and the
   sidebar workspace list add nothing.
 - **R9.** Chats mode stays the default and behaves as today. Switching between the modes keeps the chat tabs and
-  the chat in front [docs/banneret/enterprise.md:276, 289].
+  the chat in front [docs/banneret/enterprise.md:278-279, 294-295].
 - **R10.** The per-project mode is removed: its store `banneret.tabs.workspaces.v1`, the sidebar workspace list
   and the project grouping code for tabs. A saved copy of the old shape is wiped, not migrated.
 - **R11.** Below the tabs bar breakpoint (48 rem) the bar is not drawn and the switcher stays the way to change
@@ -83,5 +83,5 @@ Approved PRD · 2026-12-01. Not built.
 
 ## Sources
 
-[apps/web/src/banneret/tabs/workspaceTabs.logic.ts:1-80]
-[apps/web/src/banneret/tabs/TabsShowSetting.tsx:16-47] [docs/banneret/enterprise.md:276-289]
+[apps/web/src/banneret/tabs/workspaceTabs.logic.ts:1-100]
+[apps/web/src/banneret/tabs/TabsShowSetting.tsx:17-46] [docs/banneret/enterprise.md:278-295]

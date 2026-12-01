@@ -37,6 +37,8 @@ Approved PRD · 2026-12-01. Not built.
   switch notice and an Instructions section in Settings → Memory. No new page.
 - R10. Every provider is described by its profile. Nothing names Claude or Codex in the logic. A provider
   whose profile lacks a fact gets less, shown plainly.
+- R11. **Opt-in states and backups.** A machine's opt-in has four states: off, previewed, applied and undone.
+  The Hub keeps the backups of originals for 30 days.
 
 ## Acceptance criteria
 
@@ -65,12 +67,10 @@ The hook adapter itself ([providers](../map/providers.md)); memory modes.
 - `CLAUDE.md` as a machine's source (a copy kept in a marked block for providers that cannot import) is left out
   until someone asks for it. It is not part of the standard in
   [MEM-04](../decisions/MEM-04-one-instructions-source.md).
-- The starting design adopts an opt-in state table (off, previewed, applied, undone; 30-day backup retention), a
-  shim state table and a drift table. These documents list only the opt-in states and the backup retention; they
-  do not write out the shim states or the drift table.
 
 ## Open points
 
+- Shim states and the drift table: to be specified.
 - Codex facts marked unknown in its profile (size-cap semantics, imports) need measuring.
 
 ## Folds into

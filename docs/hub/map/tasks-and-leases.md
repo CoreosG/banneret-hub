@@ -224,8 +224,10 @@ Release when the viewer is the first claimant and the lease is not incomplete; F
 incomplete; Withdraw when it is incomplete or the viewer is a later claimant.
 
 **Outcomes** `taken`, `lost`, `released`, `withdrawn`, `incomplete`. **Errors** (`TaskLeaseError.reason`):
-`unavailable`, `refused`, `busy`, `invalid`, `failed`; the first four mean nothing was written
-[packages/contracts/src/taskLeases.ts:77-110].
+`unavailable`, `refused`, `busy`, `invalid`, `failed`, `no_model`; the first four mean nothing was written.
+`no_model` means a new orchestrator thread was needed and the machine has no model for it. When this happens
+after a Take, the claim stands and the result carries `handoffFailure: "no_model"`
+[packages/contracts/src/taskLeases.ts] [apps/server/src/banneret/lease/LeaseService.ts].
 
 ### Release reasons and the release form
 
@@ -249,11 +251,11 @@ incomplete; Withdraw when it is incomplete or the viewer is a later claimant.
   on the chosen machine; **Just claim it** skips that [docs/banneret/enterprise.md:156-169],
   [apps/server/src/banneret/lease/LeaseService.ts:983-1004]:
 
-| State on the chosen machine                       | Take sends to                                       |
-| ------------------------------------------------- | --------------------------------------------------- |
-| A project orchestrator matches the task's project | that thread, with the `banneret_start_task` prompt  |
-| Main orchestrator only, or no matching project    | the main thread, with `banneret_route_task`         |
-| Neither                                           | a new No-project main thread with the default model |
+| State on the chosen machine                       | Take sends to                                                                             |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| A project orchestrator matches the task's project | that thread, with the `banneret_start_task` prompt                                        |
+| Main orchestrator only, or no matching project    | the main thread, with `banneret_route_task`                                               |
+| Neither                                           | a new No-project main thread; its model is picked as in [orchestrators](orchestrators.md) |
 
 - **Moving.** `banneret_move_task` records Goal, Done and Next, pushes, and hands the branch and task to another
   machine [docs/banneret/agents.md:341-349]. **A new sandbox** books a pool sandbox first; the sandbox thread claims

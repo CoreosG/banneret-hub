@@ -41,15 +41,15 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 ### Shell
 
 - **Sidebar, top to bottom:** the switcher (brand mark), the company rows of the active Enterprise workspace
-  followed by its channel rows, the workspace list (Workspaces tab mode only), then T3's project and thread list
+  followed by its channel rows, then T3's project and thread list
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:39-47, 209-218].
 - **Company rows, in order:** Main orchestrator (not for outside collaborators), Today, Needs you with its count,
   Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
   this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].
-- **Sidebar thread list:** an Enterprise workspace shows only its own projects' threads plus scratch threads;
-  Workspaces tab mode narrows it again to the shown tab [apps/web/src/banneret/useWorkspaceScopedThreads.ts:1-2].
+- **Sidebar thread list:** an Enterprise workspace shows only its own projects' threads plus scratch threads; the
+  tabs mode does not change this [apps/web/src/banneret/useWorkspaceScopedThreads.ts:1-2].
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is
   not drawn and the page lays out as in T3 [apps/web/src/banneret/tabs/tabsFrame.css:8-17]
@@ -62,7 +62,8 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 
 ### Workspace switcher
 
-The sidebar brand mark opens it [apps/web/src/banneret/WorkspaceSwitcher.tsx:1].
+The sidebar brand mark opens it, at every window width; below 768 px it is in the sidebar sheet
+[apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90].
 
 - A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:118-133].
 - Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:134-153].
@@ -103,12 +104,41 @@ workspace it was opened in; activating a page tab switches to that workspace fir
 
 ### "Tabs show: Workspaces"
 
-Settings → Appearance → **Tabs show** picks Chats or Workspaces; saved under `banneret.tabs.workspaces.v1`
-[apps/web/src/banneret/tabs/TabsShowSetting.tsx:16-47] [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:6].
-The shipped Workspaces mode is one tab per **project**, which contradicts the meaning in
-[UI-04](../decisions/UI-04-workspace-tabs-mean-workspaces.md); see Known gaps.
-It is in effect only when the mode is Workspaces, the bar is not hidden, and the window is at least `md`
-[apps/web/src/banneret/tabs/useProjectWorkspaces.ts:123-128].
+Settings → Appearance → **Tabs show** picks Chats (default) or Workspaces
+[apps/web/src/banneret/tabs/TabsShowSetting.tsx:17-46]. In Workspaces mode the bar shows **Personal**, then every
+workspace in the switcher's order, named after it; long names use the middle cut. There are no project tabs
+[apps/web/src/banneret/tabs/workspaceTabs.logic.ts:67-73].
+
+- The tabs are not stored. The selected tab is the active workspace (`banneret:active-workspace`). Clicking a tab
+  sets it as the switcher does; a switcher pick, or opening another workspace's thread, selects that tab
+  [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:56-88].
+- Each workspace keeps the last chat or company page (with its search) shown in it, recorded in both modes. A
+  thread or draft belongs to its project's workspace. Scratch chats belong to the active one. Company pages,
+  channels and linked threads belong to the active one only when it has a relay
+  [apps/web/src/banneret/tabs/WorkspaceTabsFollower.tsx:28-101].
+- A tab click returns to that route. A switcher pick leaves the view as it is and saves nothing: a company page or
+  scratch chat is saved only for the workspace chosen when its address came up, and the one found at start waits
+  for the next address.
+
+| State                               | Kept   | Set by                                                                   | Reset by                                                                |
+| ----------------------------------- | ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `mode`                              | saved  | the setting                                                              | a saved copy of another shape                                           |
+| `lastRoutes[workspace]`             | saved  | a chat or company page coming up                                         | the next one; a saved copy of another shape                             |
+| `shown` (address, chosen workspace) | memory | a new address with no tab click under way (a start records no workspace) | an address that is neither (Settings and Usage keep the value), restart |
+| `selecting`                         | memory | a tab click                                                              | that click finishing, a later click, restart                            |
+
+- While `selecting` is set no route is recorded. A click overtaken by another click, switch or navigation does not
+  navigate, and a click for a deleted workspace does nothing
+  [apps/web/src/banneret/tabs/workspaceTabsActions.ts:190-235].
+- The saved chat is gone when it is deleted or archived, belongs to another workspace, or its machine is not
+  connected. For a chat the shell does not list, the click reads the thread's own state for at most 5 s; with no
+  answer the thread route decides [apps/web/src/banneret/tabs/workspaceTabsActions.ts:72-139].
+- With no saved route, or a gone one: Today for a joined company that offers it, else the newest chat of the
+  workspace's own projects, else a new draft in its first project, else a No project draft
+  [apps/web/src/banneret/tabs/workspaceTabsActions.ts:141-235].
+- Tabs cannot be closed, pinned or moved. A tab leaves with its workspace. Left and right arrows move focus; Enter
+  or Space selects [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:39-45].
+- Below 48 rem, or with the bar hidden, the bar is not drawn and the switcher changes the workspace.
 
 ### Company search and palette
 
@@ -188,30 +218,28 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 
 ## Interactions
 
-| Store (this device) | Key                              | Holds                                    | Source                                                       |
-| ------------------- | -------------------------------- | ---------------------------------------- | ------------------------------------------------------------ |
-| Active workspace    | `banneret:active-workspace`      | workspace id, or none for Personal       | [apps/web/src/banneret/workspacesStore.ts:61]                |
-| Chat tabs           | `banneret.tabs.v1`               | tabs, active tab, hidden flag            | [apps/web/src/banneret/tabs/tabs.logic.ts:8, 37-44]          |
-| Workspace tabs      | `banneret.tabs.workspaces.v1`    | mode, active key, entries with last chat | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:6, 36-45] |
-| Team view           | `banneret.team.view.<workspace>` | Floor, List or Office                    | [apps/web/src/banneret/offices/OfficeViews.tsx:318]          |
-| Today visit         | `banneret.today.visit.<relay>`   | `{opened, since}`                        | [apps/web/src/banneret/relayFeedStore.ts:248]                |
+| Store (this device) | Key                              | Holds                                                                                      | Source                                                          |
+| ------------------- | -------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| Active workspace    | `banneret:active-workspace`      | workspace id, or none for Personal                                                         | [apps/web/src/banneret/workspacesStore.ts:61]                   |
+| Chat tabs           | `banneret.tabs.v1`               | tabs, active tab, hidden flag                                                              | [apps/web/src/banneret/tabs/tabs.logic.ts:8, 37-44]             |
+| Workspace tabs      | `banneret.tabs.workspaces.v2`    | mode, and each workspace's last route (`""` is Personal); the retired `.v1` key is deleted | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:9-12, 41-54] |
+| Team view           | `banneret.team.view.<workspace>` | Floor, List or Office                                                                      | [apps/web/src/banneret/offices/OfficeViews.tsx:318]             |
+| Today visit         | `banneret.today.visit.<relay>`   | `{opened, since}`                                                                          | [apps/web/src/banneret/relayFeedStore.ts:248]                   |
 
 ## Mechanism and shipped defaults
 
-| Setting or rule           | Kind             | Shipped value                     | Where it is set       | Source                                                    |
-| ------------------------- | ---------------- | --------------------------------- | --------------------- | --------------------------------------------------------- |
-| Tabs show                 | default          | Chats                             | Settings → Appearance | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:47-51] |
-| Tabs bar shown            | default          | on; hide from palette or tab menu | device                | [apps/web/src/banneret/workspacePaletteItems.tsx:1-2]     |
-| Tabs bar breakpoint       | mechanism        | 48 rem                            | CSS                   | [apps/web/src/banneret/tabs/tabsFrame.css:20]             |
-| Chat tab limit            | safety           | 20                                | code                  | [apps/web/src/banneret/tabs/tabs.logic.ts:7]              |
-| Page width                | mechanism        | 1200 px max                       | CSS                   | [apps/web/src/banneret/ui/tokens.css:131-133]             |
-| Today columns stack below | mechanism        | 1100 px                           | CSS                   | [apps/web/src/banneret/ui/tokens.css:151-155]             |
-| Viewport matrix           | contributor rule | six sizes                         | `test/viewports.ts`   | [apps/web/src/banneret/test/viewports.ts:21-29]           |
+| Setting or rule           | Kind             | Shipped value                     | Where it is set       | Source                                                 |
+| ------------------------- | ---------------- | --------------------------------- | --------------------- | ------------------------------------------------------ |
+| Tabs show                 | default          | Chats                             | Settings → Appearance | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:54] |
+| Tabs bar shown            | default          | on; hide from palette or tab menu | device                | [apps/web/src/banneret/workspacePaletteItems.tsx:1-2]  |
+| Tabs bar breakpoint       | mechanism        | 48 rem                            | CSS                   | [apps/web/src/banneret/tabs/tabsFrame.css:20]          |
+| Chat tab limit            | safety           | 20                                | code                  | [apps/web/src/banneret/tabs/tabs.logic.ts:7]           |
+| Page width                | mechanism        | 1200 px max                       | CSS                   | [apps/web/src/banneret/ui/tokens.css:131-133]          |
+| Today columns stack below | mechanism        | 1100 px                           | CSS                   | [apps/web/src/banneret/ui/tokens.css:151-155]          |
+| Viewport matrix           | contributor rule | six sizes                         | `test/viewports.ts`   | [apps/web/src/banneret/test/viewports.ts:21-29]        |
 
 ## Known gaps
 
-- "Tabs show: Workspaces" makes one tab per project; the meaning in
-  [UI-04](../decisions/UI-04-workspace-tabs-mean-workspaces.md) is one tab per Banneret workspace. → [PRD-UI-workspace-tabs](../prd/PRD-UI-workspace-tabs.md).
 - No UX guide, no `hub-ux` agent skill, no mockup-first or design-review rule in the fork. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
 - The matrix has no size below 900 px wide, so the narrow tabs fallback (below 768 px) is not covered. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
 - The channel rows in the sidebar list every channel plus Browse. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md).

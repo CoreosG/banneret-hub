@@ -2,24 +2,22 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
-- Creating a main orchestrator (`ensure`) and a "new thread" hand-off call `launchThread`, which passes only the
-  saved `defaultModelSelection` and `fallbackModelSelection` to `resolveNewThreadModelSelection`
-  [apps/server/src/banneret/Orchestrator.ts:92-100].
-- That function returns no model when no default is saved [packages/shared/src/usageLimits.ts:76-78].
-- The server then fails with `TaskLeaseError` "Choose a default provider and model on this machine."
-  [Orchestrator.ts:101-102].
-- The web shows a toast "Could not select the orchestrator" whose description is the raw error text, including
-  the class name [apps/web/src/banneret/orchestratorStore.ts:69-74].
-- Meanwhile Settings → Threads → Model shows "Default model for new threads, selected automatically" when nothing
-  is saved [apps/web/src/components/settings/ProjectDefaultsSettings.tsx:96-98, 147-151]. The web's new-thread
-  path picks that automatic model with `resolveProjectDefaultProviderModelSelection`: the first provider group,
-  its first selectable instance, and that instance's default model
-  [apps/web/src/hooks/useHandleNewThread.ts:179-190] [apps/web/src/providerInstances.ts:282-297]. The server
-  cannot call it; it lives in the web app.
+- Built: one function, `resolveNewThreadModel`, picks the model for every thread the Hub's server launches, with
+  the target project's id: main orchestrator creation and new-thread hand-offs, sandbox ones included
+  [apps/web/src/banneret/newThreadModel.ts:75-99] [apps/server/src/banneret/Orchestrator.ts:91-103]. The server
+  bundles it from the web app. A saved default counts only while its provider can run; otherwise the automatic
+  pick applies.
+- Built: with no model, the server returns `reason: "no_model"` [apps/server/src/banneret/Orchestrator.ts:104-108].
+  The web shows "No model is available on this machine." with **Choose a model**
+  [apps/web/src/banneret/noModel.tsx:29-41].
+- Not built (the R1 web-parity gap): the web's new-thread screens do not call the shared function. They combine
+  the automatic pick and the usage fallback themselves, without its rule that skips a saved default whose
+  provider cannot run [apps/web/src/hooks/useHandleNewThread.ts:179-200]
+  [apps/web/src/lib/seedDraftModelSelection.ts:23-37] [apps/web/src/components/ChatView.tsx:852-862].
 
 ## Requirements
 
