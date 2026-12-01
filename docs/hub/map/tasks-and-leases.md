@@ -227,7 +227,7 @@ incomplete; Withdraw when it is incomplete or the viewer is a later claimant.
 `unavailable`, `refused`, `busy`, `invalid`, `failed`, `no_model`; the first four mean nothing was written.
 `no_model` means a new orchestrator thread was needed and the machine has no model for it. When this happens
 after a Take, the claim stands and the result carries `handoffFailure: "no_model"`
-[packages/contracts/src/taskLeases.ts] [apps/server/src/banneret/lease/LeaseService.ts].
+[packages/contracts/src/taskLeases.ts:94, 99-108] [apps/server/src/banneret/lease/LeaseService.ts:987-1009].
 
 ### Release reasons and the release form
 

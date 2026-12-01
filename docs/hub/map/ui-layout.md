@@ -63,7 +63,7 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 ### Workspace switcher
 
 The sidebar brand mark opens it, at every window width; below 768 px it is in the sidebar sheet
-[apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90].
+[apps/web/src/components/sidebar/SidebarChrome.tsx:175-177] [apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90].
 
 - A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:118-133].
 - Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:134-153].

@@ -15,7 +15,7 @@ Approved PRD · 2026-12-01. Built.
   [apps/web/src/banneret/tabs/workspaceTabsActions.ts:190-235].
 - The previous per-project store is removed unread
   [apps/web/src/banneret/tabs/workspaceTabsStore.ts:27-37].
-- The setting's text and the user docs describe this [apps/web/src/banneret/tabs/TabsShowSetting.tsx:27]
+- The setting's text and the user docs describe this [apps/web/src/banneret/tabs/TabsShowSetting.tsx:23]
   [docs/banneret/enterprise.md:278-295].
 - The full behaviour is in [map/ui-layout.md](../map/ui-layout.md) "Tabs show: Workspaces".
 

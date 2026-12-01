@@ -50,7 +50,7 @@ keeps a cache only.
 | Designated(t)     | `set` with another valid thread u                                        | Designated(u)   | The old thread t is left as it was. It is not settled, archived or asked about [Orchestrator.ts:156-166]                                                                                 |
 | Designated(t)     | `set` with `threadId: null` (Retire main, Demote project)                | Empty           | [Orchestrator.ts:157-158, 165] [orchestratorStore.ts:101]                                                                                                                                |
 | Empty (main only) | `ensure`                                                                 | Designated(new) | Launches a new thread in the machine's scratch project, titled `<company display name> orchestrator` (`Company orchestrator` if the relay has no display name) [Orchestrator.ts:168-177] |
-| Empty (main only) | `ensure` when the machine has no model                                   | Empty           | No thread is launched and nothing is saved. The error is `no_model` [apps/server/src/banneret/Orchestrator.ts]                                                                           |
+| Empty (main only) | `ensure` when the machine has no model                                   | Empty           | No thread is launched and nothing is saved. The error is `no_model` [apps/server/src/banneret/Orchestrator.ts:104-108]                                                                   |
 | Designated(t)     | t settled, archived or deleted (by hand or by T3's automatic settlement) | Empty           | Every role t holds, in every workspace, is cleared [Orchestrator.ts:41-55, 71-77]                                                                                                        |
 | Designated(t)     | any `get`, `set` or `ensure`, and t is no longer valid                   | Empty, saved    | Lazy check on read [Orchestrator.ts:149-152, 178-184]                                                                                                                                    |
 | Any               | Restart                                                                  | same            | Read from the file. Nothing is in memory on the server [OrchestratorState.ts:17-23]                                                                                                      |
@@ -73,28 +73,28 @@ A thread is **valid** for a slot when all of these hold [Orchestrator.ts:134-148
   [orchestratorStore.ts:54-66].
 
 **Preconditions and errors.** All are `TaskLeaseError` with `reason: "unavailable"`, except a missing model
-[apps/server/src/banneret/Orchestrator.ts].
+[apps/server/src/banneret/Orchestrator.ts:104-108].
 
-| Condition                                        | Message                                                       | Source                                     |
-| ------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------ |
-| This machine has not joined the company's relay  | Join this company on this machine first.                      | [Orchestrator.ts:119-120]                  |
-| No Enterprise workspace uses that relay          | Choose a company workspace.                                   | [Orchestrator.ts:125]                      |
-| `set` with an invalid thread                     | Choose an active thread in this workspace.                    | [Orchestrator.ts:154-155]                  |
-| Thread is already another workspace's main       | Clear this thread's other company designation first.          | [Orchestrator.ts:164]                      |
-| `ensure` or a new-thread hand-off finds no model | No model is available on this machine. (`reason: "no_model"`) | [apps/server/src/banneret/Orchestrator.ts] |
-| Take finds no orchestrator thread to open        | The orchestrator thread could not be opened.                  | [Orchestrator.ts:222]                      |
+| Condition                                        | Message                                                       | Source                                             |
+| ------------------------------------------------ | ------------------------------------------------------------- | -------------------------------------------------- |
+| This machine has not joined the company's relay  | Join this company on this machine first.                      | [Orchestrator.ts:119-120]                          |
+| No Enterprise workspace uses that relay          | Choose a company workspace.                                   | [Orchestrator.ts:125]                              |
+| `set` with an invalid thread                     | Choose an active thread in this workspace.                    | [Orchestrator.ts:154-155]                          |
+| Thread is already another workspace's main       | Clear this thread's other company designation first.          | [Orchestrator.ts:164]                              |
+| `ensure` or a new-thread hand-off finds no model | No model is available on this machine. (`reason: "no_model"`) | [apps/server/src/banneret/Orchestrator.ts:104-108] |
+| Take finds no orchestrator thread to open        | The orchestrator thread could not be opened.                  | [Orchestrator.ts:222]                              |
 
 The web shows a failed `set` or `ensure` as a toast titled "Could not select the orchestrator", with the error's
-message as its description and no error class name [apps/web/src/banneret/orchestratorStore.ts]. A failed `get`
+message as its description and no error class name [apps/web/src/banneret/orchestratorStore.ts:32-44]. A failed `get`
 is silent.
 
 A `no_model` failure has its own toast: "No model is available on this machine." with one button, **Choose a
-model**, which opens Settings → Threads → Model for that machine [apps/web/src/banneret/noModel.tsx]. A sandbox
+model**, which opens Settings → Threads → Model for that machine [apps/web/src/banneret/noModel.tsx:29-41]. A sandbox
 hand-off request shows the same toast. So does a **Take** that claimed the task but had no model for the
 orchestrator thread: the result carries `handoffFailure: "no_model"` and the claim stays
-[apps/server/src/banneret/lease/LeaseService.ts] [apps/web/src/banneret/leaseStore.ts]. **Take now** on a hand-off card
-shows the toast too, and the card keeps its status [apps/web/src/banneret/chat/HandoffCards.tsx]. The
-background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.ts].
+[apps/server/src/banneret/lease/LeaseService.ts:987-1009] [apps/web/src/banneret/leaseStore.ts:285]. **Take now** on a hand-off card
+shows the toast too, and the card keeps its status [apps/web/src/banneret/chat/HandoffCards.tsx:179-183]. The
+background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.ts:154].
 
 ### How a person designates, retires and replaces
 
@@ -153,7 +153,7 @@ Stopping a parent stops its delegated subagents [docs/user/subagents.md:18].
 
 ### Default model for a new orchestrator thread
 
-`ensure` and a "new thread" hand-off launch a thread with [apps/server/src/banneret/Orchestrator.ts]:
+`ensure` and a "new thread" hand-off launch a thread with [apps/server/src/banneret/Orchestrator.ts:91-121]:
 
 | Field               | Value                                     |
 | ------------------- | ----------------------------------------- |
@@ -164,31 +164,31 @@ Stopping a parent stops its delegated subagents [docs/user/subagents.md:18].
 | created by / source | `user` / `web`                            |
 
 One function picks the model, for the project the thread is launched in
-[apps/web/src/banneret/newThreadModel.ts]. The server bundles it from the web app, and it uses the web's own
+[apps/web/src/banneret/newThreadModel.ts:75-99]. The server bundles it from the web app, and it uses the web's own
 rule for the automatic pick, so nothing there may need a browser. In order:
 
 1. The saved default: the project's own, else the machine's. A project default whose provider is off in that
-   project, or whose model is hidden, does not count [packages/shared/src/projectSettings.ts].
+   project, or whose model is hidden, does not count [packages/shared/src/projectSettings.ts:139-165].
 2. Else the automatic pick that Settings shows as "selected automatically": the first provider group, its first
-   selectable instance and that instance's default model [apps/web/src/providerInstances.ts]. If the person hid
+   selectable instance and that instance's default model [apps/web/src/providerInstances.ts:282-296]. If the person hid
    that model, the first visible default, else the first visible model in their order.
 3. If that model's usage window is used up and the saved fallback can run, the fallback
-   [packages/shared/src/usageLimits.ts].
+   [packages/shared/src/usageLimits.ts:67-104].
 
 A saved default counts only while its provider can run. One whose provider is off, gone, signed out, not
 installed or in an error state gives way to the automatic pick. One whose provider has not been checked yet is
-kept [apps/web/src/banneret/newThreadModel.ts] [apps/web/src/banneret/newThreadModel.test.ts]. Settings still
+kept [apps/web/src/banneret/newThreadModel.ts:86-92] [apps/web/src/banneret/newThreadModel.test.ts:125-194]. Settings still
 shows such a saved default, with a note on the Model row
-[apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts].
+[apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts:19-57].
 
 If steps 1 and 2 find no model on a provider that can run, the launch fails with `no_model`.
 
 The web's own new-thread screens do not use this function; see Known gaps. A web test checks that this
-function's automatic pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts]. It does
+function's automatic pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts:55-113]. It does
 not run the web's new-thread screens.
 
 "Review my workflow" launches no thread. It runs in the main orchestrator thread with that thread's current
-model [apps/server/src/banneret/memory/workflowModel.ts].
+model [apps/server/src/banneret/memory/workflowModel.ts:82-115].
 
 ## Interactions
 
@@ -254,15 +254,15 @@ No action moves a thread to another project or workspace. What ships:
 | Where an accepted hand-off continues    | default        | the project orchestrator                                                                                             | hand-off dialog            | [LeaseControls.tsx:335, 399]                                                                                   |
 | Delivery of the task message            | mechanism      | queued behind the running turn                                                                                       | code                       | [Orchestrator.ts:255]                                                                                          |
 | New orchestrator thread title           | default        | `<company> orchestrator`                                                                                             | code                       | [Orchestrator.ts:173]                                                                                          |
-| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts]                                                                      |
+| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts:75-99]                                                                |
 | Sidebar row for outside collaborators   | policy in code | hidden                                                                                                               | code                       | [EnterpriseSidebarRows.tsx:107], gap                                                                           |
 
 ## Known gaps
 
 - The web's new-thread screens do not use the function the server uses. They combine the same automatic pick
   and usage fallback themselves, without its rule that skips a saved default whose provider cannot run
-  [apps/web/src/hooks/useHandleNewThread.ts]
-  [apps/web/src/lib/seedDraftModelSelection.ts] [apps/web/src/components/ChatView.tsx] →
+  [apps/web/src/hooks/useHandleNewThread.ts:179-200]
+  [apps/web/src/lib/seedDraftModelSelection.ts:23-37] [apps/web/src/components/ChatView.tsx:852-862] →
   [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md) R1.
 - Opening the Main orchestrator row, and a Take with no orchestrator, create a main orchestrator without asking;
   no onboarding card → [PRD-ORCH-onboarding](../prd/PRD-ORCH-onboarding.md).
