@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `f88fcedbe`. Map = shipped and approved.
 
 ## What it is
 
@@ -40,7 +40,7 @@ company talks to it through the open `/relay/v1` contract [docs/banneret/enterpr
 `hub serve --config <file>` (default `/etc/hub/config.json`; these docs call the file `hub.json`)
 [cmd/hub/main.go:105-118]. Start-up, in order:
 
-1. Load the config strictly: unknown keys, missing keys and relative paths are refused [config/config.go:354-374].
+1. Load the config strictly: unknown keys, missing keys and relative paths are refused [config/config.go:356-376].
 2. Listen on the configured Unix socket [cmd/hub/main.go:119].
 3. Open `durable.db`. If it cannot be opened, serve only the fail-closed handler: `status.json` says
    `durableStore: broken` to the `--watchdog-uid` user, and everyone else gets 503 "Sign-in is unavailable"
@@ -258,7 +258,7 @@ The relay serves no `owners` or `sources` today; capability owners are in
 | Setting or rule                  | Kind      | Shipped value                                                            | Where it is set              | Source                                  |
 | -------------------------------- | --------- | ------------------------------------------------------------------------ | ---------------------------- | --------------------------------------- |
 | Relay never dials a machine      | mechanism | always                                                                   | design                       | relay-v1/README.md:14                   |
-| Config file strict               | mechanism | unknown keys refused                                                     | config                       | config/config.go:331-351                |
+| Config file strict               | mechanism | unknown keys refused                                                     | config                       | config/config.go:356-376                |
 | Body, rate, stream, clock limits | safety    | table above                                                              | `DefaultLimits`, constants   | enrolment/server.go:96; events.go:17-31 |
 | Event replay window              | mechanism | 1000 events / 24 h                                                       | constant                     | enrolment/events.go:17-20               |
 | Network identity source          | mechanism | `tailscale` unless `none`                                                | `hub.json` `networkIdentity` | config/config.go:183-184                |

@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `f88fcedbe`. Map = shipped and approved.
 
 ## What it is
 
@@ -94,7 +94,7 @@ Pool tables live in the same file ([pool-and-shared-machines.md](pool-and-shared
 ### `hub.json`
 
 The file is read strictly: an unknown key, a missing required key or a relative path stops the relay
-[config/config.go:354-374]. Changing it needs a restart, except the outside collaborator list, which the
+[config/config.go:356-376]. Changing it needs a restart, except the outside collaborator list, which the
 admission watch re-reads [cmd/hub/main.go:371-382].
 
 **Deployment and identity**
@@ -127,11 +127,11 @@ admission watch re-reads [cmd/hub/main.go:371-382].
 | Key                                                       | Default                                                                       | Owner page                                                                           | Source                                                         |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
 | `chat.*`                                                  | chat off (`chat.enabled` false)                                               | [chat.md](chat.md)                                                                   | config/config.go:96-163                                        |
-| `mcpTools[]`                                              | empty; at most 256, names `^[a-z][a-z0-9_]{0,63}$`, schema ≤ 16 KiB           | [plugins-and-capabilities.md](plugins-and-capabilities.md)                           | config/config.go:190-192, 287-321                              |
+| `mcpTools[]`                                              | empty; at most 256, names `^[a-z][a-z0-9_]{0,63}$`, schema ≤ 16 KiB           | [plugins-and-capabilities.md](plugins-and-capabilities.md)                           | config/config.go:190-193, 287-321                              |
 | `mcpToolsRemove[]`                                        | empty: no tool is removed; only the seven chat tools, none also in `mcpTools` | [asks-handoffs-reviews.md](asks-handoffs-reviews.md)                                 | config/config.go:194-196, 327-343                              |
-| `boards[]`, `board` (lease clocks), `stagePlan`           | one `dev` board; clocks 6 h / 24 h; no map                                    | [tasks-and-leases.md](tasks-and-leases.md), [boards-and-maps.md](boards-and-maps.md) | config/config.go:169, 189, 193-237, 341, 490-515               |
-| `healthSources[]`, `dashboards[]`, `criticalRecipients[]` | empty; at most 20 sources, 32 dashboards                                      | [today-and-needs-you.md](today-and-needs-you.md)                                     | config/config.go:166-168, 464-485                              |
-| `team.preset`                                             | `company` when empty                                                          | [team-and-office.md](team-and-office.md)                                             | config/config.go:93-95, 386-388; enrolment/machines.go:257-260 |
+| `boards[]`, `board` (lease clocks), `stagePlan`           | one `dev` board; clocks 6 h / 24 h; no map                                    | [tasks-and-leases.md](tasks-and-leases.md), [boards-and-maps.md](boards-and-maps.md) | config/config.go:169, 189, 197-241, 248-289, 485-488, 516-541  |
+| `healthSources[]`, `dashboards[]`, `criticalRecipients[]` | empty; at most 20 sources, 32 dashboards                                      | [today-and-needs-you.md](today-and-needs-you.md)                                     | config/config.go:166-168, 490-511                              |
+| `team.preset`                                             | `company` when empty                                                          | [team-and-office.md](team-and-office.md)                                             | config/config.go:93-95, 411-413; enrolment/machines.go:257-260 |
 | `pool`                                                    | off                                                                           | [pool-and-shared-machines.md](pool-and-shared-machines.md)                           | config/config.go:165                                           |
 
 Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people`, `--domains`
