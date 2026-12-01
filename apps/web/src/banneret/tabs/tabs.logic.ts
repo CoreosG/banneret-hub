@@ -15,6 +15,7 @@ const PAGE_PATHS = [
   "/needs",
   "/team",
   "/offer-machine",
+  "/chats",
 ] as const;
 export type PagePath = (typeof PAGE_PATHS)[number];
 
@@ -245,6 +246,8 @@ export function pageTitle(path: PagePath): string {
       return "Offer a machine";
     case "/team":
       return "Team";
+    case "/chats":
+      return "Chats";
   }
 }
 

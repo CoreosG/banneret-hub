@@ -4,6 +4,7 @@ import { useEnvironmentScope } from "../state/session";
 // the Map, the Feed and the Team), shown only for an Enterprise workspace this machine has joined, and only for sections the
 // relay offers. Board, Map and Feed open with the filters last set on them in this window.
 import { ChannelRows } from "./chat/ChannelRows";
+import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
@@ -100,120 +101,130 @@ function CompanyRows() {
     more: feed.needsNextCursor !== null,
   });
   return (
-    <SidebarGroup className="shrink-0">
-      <SidebarMenu aria-label={workspace.name}>
-        {enterprise.enrolment.me?.admission !== "outside" && (
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              onClick={async () => {
-                const selection = await selectOrchestrator(enterprise.target, {
-                  relayOrigin: enterprise.target.relayOrigin,
-                  action: "ensure",
-                });
-                if (selection?.main) {
-                  if (isMobile) setOpenMobile(false);
-                  await navigate({
-                    to: "/$environmentId/$threadId",
-                    params: { environmentId: enterprise.environmentId, threadId: selection.main },
-                  });
-                }
-              }}
-            >
-              <UsersIcon />
-              <span>{(!pinInactive && pinned?.title) || "Main orchestrator"}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        )}
-        {showToday ? (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/today"} onClick={() => go("/today")}>
-              <SunIcon />
-              <span>Today</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : null}
-        {showNeeds ? (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/needs"} onClick={() => go("/needs")}>
-              <InboxIcon />
-              <span className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="truncate">Needs you</span>
-                {count === null || count === "0" ? null : (
-                  <span
-                    data-testid="needs-count"
-                    className="ml-auto rounded-full bg-primary/10 px-1.5 text-primary text-xs tabular-nums"
-                  >
-                    {count}
-                  </span>
-                )}
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : null}
-        {showBoard ? (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/board"} onClick={() => go("/board")}>
-              <SquareKanbanIcon />
-              <span>Board</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : null}
-        {showMap ? (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/map"} onClick={() => go("/map")}>
-              <MapIcon />
-              <span>Map</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : null}
-        {showFeed ? (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/feed"} onClick={() => go("/feed")}>
-              <ActivityIcon />
-              <span>Feed</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : null}
-        {feed.sections.includes("pool") && (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/pool"} onClick={() => go("/pool")}>
-              <ServerIcon />
-              <span>Pool</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        )}
-        {canManagePool &&
-          feed.sections.includes("pool") &&
-          enterprise.enrolment.me?.permissions.includes("relay.admin") && (
+    // It gives up height only through the pinned chats, which scroll (chat.css). On a window too
+    // short for the pins' two rows the group itself scrolls, and its fade says so.
+    <ScrollArea
+      scrollFade
+      scrollFadePadding={false}
+      hideScrollbars
+      data-banneret-company
+      className="h-auto flex-[0_1_auto] [&>[data-slot=scroll-area-viewport]]:[--fade-size:2rem]"
+    >
+      <SidebarGroup className="max-h-full">
+        <SidebarMenu aria-label={workspace.name} className="shrink-0">
+          {enterprise.enrolment.me?.admission !== "outside" && (
             <SidebarMenuItem>
               <SidebarMenuButton
-                isActive={pathname === "/offer-machine"}
-                onClick={() => go("/offer-machine")}
+                onClick={async () => {
+                  const selection = await selectOrchestrator(enterprise.target, {
+                    relayOrigin: enterprise.target.relayOrigin,
+                    action: "ensure",
+                  });
+                  if (selection?.main) {
+                    if (isMobile) setOpenMobile(false);
+                    await navigate({
+                      to: "/$environmentId/$threadId",
+                      params: { environmentId: enterprise.environmentId, threadId: selection.main },
+                    });
+                  }
+                }}
               >
-                <ServerIcon />
-                <span>Offer a machine</span>
+                <UsersIcon />
+                <span>{(!pinInactive && pinned?.title) || "Main orchestrator"}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}
-        {showTeam ? (
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={pathname === "/team"} onClick={() => go("/team")}>
-              <UsersIcon />
-              <span>Team</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : null}
-      </SidebarMenu>
-      <OwnedElsewhere capabilities={["tasks", "chat"]} className="mx-2 mt-1" />
-      {feed.sectionsKnown && feed.sections.includes("chat") && (
-        <ChannelRows
-          key={relayKey(enterprise.target)}
-          enterprise={enterprise}
-          onOpen={() => {
-            if (isMobile) setOpenMobile(false);
-          }}
-        />
-      )}
-    </SidebarGroup>
+          {showToday ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/today"} onClick={() => go("/today")}>
+                <SunIcon />
+                <span>Today</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {showNeeds ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/needs"} onClick={() => go("/needs")}>
+                <InboxIcon />
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate">Needs you</span>
+                  {count === null || count === "0" ? null : (
+                    <span
+                      data-testid="needs-count"
+                      className="ml-auto rounded-full bg-primary/10 px-1.5 text-primary text-xs tabular-nums"
+                    >
+                      {count}
+                    </span>
+                  )}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {showBoard ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/board"} onClick={() => go("/board")}>
+                <SquareKanbanIcon />
+                <span>Board</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {showMap ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/map"} onClick={() => go("/map")}>
+                <MapIcon />
+                <span>Map</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {showFeed ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/feed"} onClick={() => go("/feed")}>
+                <ActivityIcon />
+                <span>Feed</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {feed.sections.includes("pool") && (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/pool"} onClick={() => go("/pool")}>
+                <ServerIcon />
+                <span>Pool</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+          {canManagePool &&
+            feed.sections.includes("pool") &&
+            enterprise.enrolment.me?.permissions.includes("relay.admin") && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={pathname === "/offer-machine"}
+                  onClick={() => go("/offer-machine")}
+                >
+                  <ServerIcon />
+                  <span>Offer a machine</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+          {showTeam ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={pathname === "/team"} onClick={() => go("/team")}>
+                <UsersIcon />
+                <span>Team</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+        </SidebarMenu>
+        <OwnedElsewhere capabilities={["tasks", "chat"]} className="mx-2 mt-1 shrink-0" />
+        {feed.sectionsKnown && feed.sections.includes("chat") && (
+          <ChannelRows
+            key={relayKey(enterprise.target)}
+            enterprise={enterprise}
+            onOpen={() => {
+              if (isMobile) setOpenMobile(false);
+            }}
+          />
+        )}
+      </SidebarGroup>
+    </ScrollArea>
   );
 }

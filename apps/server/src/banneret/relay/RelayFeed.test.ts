@@ -207,6 +207,36 @@ describe("BanneretRelayFeed", () => {
     ),
   );
 
+  it.live("pins through the relay and passes on the channels it says to suggest", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            const client = yield* subscribe;
+            yield* join(fake, relay);
+            const state = yield* client.next(
+              (event) => event.chatFlags?.includes("pins") === true,
+              "pins offered",
+            );
+            expect(state.chatPinSuggestions).toEqual(["general"]);
+            const list = () => feed.chat(relay.origin, { kind: "list" });
+            expect(yield* feed.chat(relay.origin, { kind: "pin", id: "c_general" })).toMatchObject({
+              ok: true,
+            });
+            expect(yield* list()).toMatchObject({
+              value: { items: [{ id: "c_general", me: { pin: 1 } }] },
+            });
+            expect(
+              yield* feed.chat(relay.origin, { kind: "unpin", id: "c_general" }),
+            ).toMatchObject({ ok: true });
+            expect(JSON.stringify(yield* list())).not.toContain('"pin"');
+          }),
+        ),
+      { chat: { pinSuggestions: ["general"] } },
+    ),
+  );
+
   it.live("keeps a board whose channel this person cannot find, with no name", () =>
     withFake(
       (fake, relay) =>

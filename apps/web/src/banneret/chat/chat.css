@@ -233,8 +233,17 @@
   }
 }
 
-[data-chat-sidebar] [data-unread="true"] span {
+[data-chat-sidebar] [data-unread="true"] [data-chat-name] {
   font-weight: 700;
+}
+/* Company rows and pins never take the thread list below four one-line rows: a project row and
+   three threads. Pins give up height first, down to two rows and a sliver of the third, and
+   scroll; on a window too short for even that, the company group scrolls and fades at its foot. */
+[data-banneret-company] ~ :has([data-slot="sidebar-content"]) {
+  min-height: 9.5rem;
+}
+[data-chat-sidebar] [data-offline] {
+  opacity: 0.6;
 }
 
 [data-chat-repliers] {
@@ -249,21 +258,19 @@
   border-radius: 4px;
   padding: 0.15rem 0.22rem;
 }
-[data-chat-dm-picker] {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0.5rem;
-  font-size: 0.8rem;
+[data-agent-ask-settings] :is(input, select, button) {
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--card);
+  padding: 0.25rem 0.5rem;
 }
-[data-chat-dm-picker] fieldset {
-  max-height: 13rem;
-  overflow: auto;
+[data-agent-ask-settings] input[type="number"] {
+  width: 7rem;
 }
-[data-chat-dm-picker] label {
-  display: block;
-  padding: 0.25rem;
+[data-agent-ask-settings] form button {
+  justify-self: start;
 }
-[data-chat-dm-picker] button,
+
 [data-chat-notifications] select {
   border: 1px solid var(--border);
   border-radius: 0.4rem;

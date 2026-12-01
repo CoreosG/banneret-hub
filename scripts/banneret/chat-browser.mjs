@@ -224,6 +224,7 @@ export async function command(operation, arg) {
         receipt: { handle: "h_review", tokens: 180, seconds: 3, tools: ["read"] },
       })
     ).body;
+  if (op === "needs") return (await session.ada.call("GET", "needs")).body;
   if (op === "ask") {
     await session.leo.call("POST", "chat/asks", {
       to: { kind: "person", person: session.ada.me.id },

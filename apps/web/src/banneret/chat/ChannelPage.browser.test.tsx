@@ -22,10 +22,9 @@ import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { storeEnrolmentView } from "../enrolmentStore";
-import { ChannelRows } from "./ChannelRows";
-import { Directory } from "./JoinRequests";
-import type { EnterpriseFeed } from "../useEnterpriseFeed";
-import { useEnvironmentFeed, useRelayFeedStore, feedRpc } from "../relayFeedStore";
+import { ChatsPage } from "./ChatsPage";
+import { AgentWakeSetting } from "./AgentSettings";
+import { useRelayFeedStore, feedRpc } from "../relayFeedStore";
 import { useWorkspacesStore } from "../workspacesStore";
 import { EnterpriseSidebarRows } from "../EnterpriseSidebarRows";
 import { TabsFrame } from "../tabs/TabsFrame";
@@ -52,7 +51,7 @@ import {
 const decodeConversation = Schema.decodeUnknownSync(ChatConversation);
 const decodeMessages = Schema.decodeUnknownSync(ChatMessages);
 const decodeConversations = Schema.decodeUnknownSync(ChatConversations);
-type ChatScenario = "messages" | "membership" | "direct";
+type ChatScenario = "messages" | "membership" | "direct" | "chats";
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     companyChat: {
@@ -71,6 +70,7 @@ declare module "vite-plus/test/browser" {
       (op: "h1:agentAsk", key: string): Promise<{ ask: ChatAsk; item: BanneretFeedNeedsItem }>;
       (op: "h1:agentAnswer", id: string): Promise<ChatAsk>;
       (op: "ask"): Promise<BanneretFeedNeedsItem>;
+      (op: "chats:needs"): Promise<{ items: ReadonlyArray<BanneretFeedNeedsItem> }>;
       (op: "membership:myAgents"): Promise<void>;
       (op: "stop" | `${ChatScenario | "roles" | "wake" | "h1"}:stop`): Promise<void>;
     };
@@ -113,8 +113,11 @@ async function setupChannel(
   scenario: ChatScenario,
   size: { readonly width: number; readonly height: number } | null = { width: 1440, height: 900 },
 ) {
-  const { root: message, people } = await commands.companyChat(`${scenario}:start`);
+  const { id: platformId, root: message, people } = await commands.companyChat(`${scenario}:start`);
   resources.defer(() => commands.companyChat(`${scenario}:stop`));
+  // The sidebar shows only pinned chats, so these cases pin the channel they open from it.
+  const pinned = await commands.companyChat(`${scenario}:call`, { kind: "pin", id: platformId });
+  if (!pinned.ok) throw new Error(pinned.message);
   // The tabs bar saves a tab for each channel shown.
   resources.use(keepBrowserStorage());
   useRelayFeedStore.setState({ feeds: {} });
@@ -195,6 +198,7 @@ async function setupChannel(
             "reactions",
             "channel_access",
             "join_requests",
+            "pins",
             "agent_inbox",
             "dms",
             "group_dms",
@@ -335,6 +339,7 @@ async function setupChannel(
   const router = createRouter({
     routeTree: shell.addChildren([
       route,
+      createRoute({ getParentRoute: () => shell, path: "/chats", component: ChatsPage }),
       createRoute({ getParentRoute: () => shell, path: "/", component: () => null }),
     ]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
@@ -554,7 +559,7 @@ it("opens only when offered, reads the channel, posts, replies, edits and delete
   const { router, message, access, show, asLeo } = await setupChannel(resources, "messages");
   await using screen = await render(<RouterProvider router={router} />, { router: false });
   await show([]);
-  expect(screen.getByText("Channels", { exact: true }).elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: /^All chats/ }).elements()).toHaveLength(0);
   const created = await asLeo({
     kind: "create",
     name: "design",
@@ -563,7 +568,8 @@ it("opens only when offered, reads the channel, posts, replies, edits and delete
   });
   if (!created.ok) throw new Error(created.message);
   await show(["chat"]);
-  await screen.getByRole("button", { name: "design", exact: true }).click();
+  await router.navigate({ href: "/chats?tab=browse" });
+  await screen.getByRole("main").getByRole("button", { name: "design", exact: true }).click();
   await expect.element(screen.getByRole("heading", { name: "Welcome to #design" })).toBeVisible();
   await expect.element(screen.getByText("Join #design to post")).toBeVisible();
   await screen.getByRole("button", { name: "Join", exact: true }).click();
@@ -597,7 +603,6 @@ it("opens only when offered, reads the channel, posts, replies, edits and delete
   }
   access.rights = "normal";
   await show(["chat"]);
-  expect(screen.getByText("Direct messages", { exact: true }).elements()).toHaveLength(0);
   expect(screen.getByRole("textbox", { name: "Search conversation" }).elements()).toHaveLength(0);
   expect(screen.getByText("hidden-task").elements()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "👍 1" }).elements()).toHaveLength(0);
@@ -677,12 +682,18 @@ it("adds a channel member and approves a community join request", async () => {
   });
   if (!createdCommunity.ok) throw new Error(createdCommunity.message);
   const community = decodeConversation(createdCommunity.value);
-  await screen.getByRole("button", { name: "Browse channels" }).click();
-  const directory = screen.getByRole("region", { name: "Channel directory" });
-  await directory.getByRole("button", { name: "Request", exact: true }).click();
+  await router.navigate({ href: "/chats?tab=browse" });
+  const directory = screen.getByRole("main");
+  const ask = async (note?: string) => {
+    await directory.getByRole("button", { name: "Ask to join" }).click();
+    const form = page.getByRole("dialog", { name: "Ask to join #contributors" });
+    if (note) await form.getByRole("textbox").fill(note);
+    await form.getByRole("button", { name: "Send request" }).click();
+    await expect.element(form).not.toBeInTheDocument();
+  };
+  await ask();
   await directory.getByRole("button", { name: "Cancel request" }).click();
-  await directory.getByLabelText("Request note").fill("Working on patches");
-  await directory.getByRole("button", { name: "Request", exact: true }).click();
+  await ask("Working on patches");
   await expect.element(directory.getByRole("button", { name: "Cancel request" })).toBeVisible();
   {
     const target = { environmentId: EnvironmentId.make("manager"), relayOrigin: origin };
@@ -769,19 +780,32 @@ it("opens group and agent DMs and shows who can read them", async () => {
   const { router, show, asLeo } = await setupChannel(resources, "direct");
   await using screen = await render(<RouterProvider router={router} />, { router: false });
   await show(["chat"]);
-  await screen.getByRole("button", { name: "Start direct message" }).click();
-  await screen.getByRole("checkbox", { name: "kim" }).click();
-  await screen.getByRole("checkbox", { name: "leo" }).click();
-  await screen.getByRole("button", { name: "Open conversation" }).click();
+  const startDm = async (...names: ReadonlyArray<string | RegExp>) => {
+    await router.navigate({ href: "/chats?tab=dms" });
+    await screen.getByRole("main").getByRole("button", { name: "Start DM" }).click();
+    const picker = page.getByRole("dialog", { name: "Start DM" });
+    for (const name of names) await picker.getByRole("checkbox", { name }).click();
+    await picker.getByRole("button", { name: "Open conversation" }).click();
+    await expect.element(picker).not.toBeInTheDocument();
+  };
+  await startDm("kim", "leo");
   await expect.element(screen.getByText(/The relay's operator can read it/)).toBeVisible();
   await expect.element(screen.getByText("kim's agents can read this conversation.")).toBeVisible();
-  const defaultWake = screen.getByLabelText("Who can wake new agents");
-  await defaultWake.selectOptions("nobody");
-  await expect.element(defaultWake).toHaveValue("nobody");
-  await screen.getByRole("button", { name: "Apply to all my agents" }).click();
-  const optIn = screen.getByRole("checkbox", { name: "My agents can read my DMs" });
-  await expect.element(optIn).not.toBeChecked();
-  await optIn.click();
+  {
+    // Settings > Chat holds the person's choices; both sections save one object.
+    await using settings = await render(<AgentWakeSetting />);
+    const optIn = settings.getByRole("switch", { name: "My agents can read my DMs" });
+    await expect.element(optIn).not.toBeChecked();
+    await optIn.click();
+    await expect.element(optIn).toBeChecked();
+    const defaultWake = settings.getByLabelText("Who can wake new agents");
+    await defaultWake.selectOptions("nobody");
+    await expect.element(defaultWake).toHaveValue("nobody");
+    // Saving the wake default keeps the choice made in the other section.
+    await expect.element(optIn).toBeChecked();
+    await settings.getByRole("button", { name: "Apply to all my agents" }).click();
+    await expect.element(defaultWake).toBeEnabled();
+  }
   await expect.element(screen.getByText("ada's agents can read this conversation.")).toBeVisible();
   const otherClient = await asLeo({ kind: "list" });
   if (!otherClient.ok) throw new Error(otherClient.message);
@@ -804,9 +828,7 @@ it("opens group and agent DMs and shows who can read them", async () => {
     .element(screen.getByRole("article").filter({ hasText: "Can we review the release together?" }))
     .toBeVisible();
   await proof("group-dm");
-  await screen.getByRole("button", { name: "Start direct message" }).click();
-  await screen.getByRole("checkbox", { name: /leo\/reviewer/ }).click();
-  await screen.getByRole("button", { name: "Open conversation" }).click();
+  await startDm(/leo\/reviewer/);
   await expect
     .element(screen.getByText("Questions only. This agent takes instructions from leo."))
     .toBeVisible();
@@ -815,55 +837,7 @@ it("opens group and agent DMs and shows who can read them", async () => {
   await expect.element(screen.getByText("Which checks passed?")).toBeVisible();
   await proof("agent-dm");
   await act(() => useWorkspacesStore.setState({ activeId: null }));
-  await expect.element(screen.getByText("Channels", { exact: true })).not.toBeInTheDocument();
-});
-
-it("offers an outsider only one DM recipient from their joined channels", async () => {
-  const me = await commands.companyChat("outsideStart");
-  await using resources = new AsyncDisposableStack();
-  resources.defer(() => commands.companyChat("stop"));
-  using rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
-    const reply = await commands.companyChat("call", action);
-    if (!reply.ok) throw new Error(reply.message);
-    return reply.value;
-  });
-  const target = { environmentId: EnvironmentId.make("local"), relayOrigin: "https://chat.test" };
-  function Picker() {
-    const feed = useEnvironmentFeed(null);
-    return (
-      <SidebarProvider>
-        <ChannelRows
-          onOpen={() => {}}
-          enterprise={{
-            environmentId: target.environmentId,
-            target,
-            workspace: {
-              id: "ent-rosa",
-              kind: "enterprise",
-              name: "Company",
-              updatedAt: "2026-11-27T00:00:00Z",
-              projectKeys: [],
-            },
-            enrolment: {
-              state: "configured",
-              workspaceId: "ent-rosa",
-              relayOrigin: target.relayOrigin,
-              me,
-            },
-            feed: { ...feed, chatFlags: ["channels", "private_channels", "dms", "group_dms"] },
-          }}
-        />
-      </SidebarProvider>
-    );
-  }
-  await using screen = await render(<Picker />);
-  await expect.element(screen.getByText("launch", { exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "Start direct message" }).click();
-  await expect.element(screen.getByRole("radio", { name: "ana" })).toBeVisible();
-  expect(screen.getByRole("radio").elements()).toHaveLength(1);
-  expect(screen.getByRole("checkbox").elements()).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "Create channel" }).elements()).toHaveLength(0);
-  expect(rpc).toHaveBeenCalledWith(target, expect.objectContaining({ kind: "members" }));
+  await expect.element(screen.getByRole("button", { name: /^All chats/ })).not.toBeInTheDocument();
 });
 
 it("archives a channel after a confirm step and restores it from the settings sheet", async () => {
@@ -888,49 +862,13 @@ it("archives a channel after a confirm step and restores it from the settings sh
     expect.anything(),
     expect.objectContaining({ kind: "settings", patch: { archived: true } }),
   );
-  await expect.element(row).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Show archived channels (1)" }).click();
-  await expect
-    .element(screen.getByRole("button", { name: /^platform \(archived\)/ }))
-    .toBeVisible();
+  // An archived pin leaves the sidebar and keeps its pin.
+  const pins = screen.getByRole("list", { name: "Pinned chats" });
+  await expect.element(pins).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Channel settings" }).click();
   await sheet.getByRole("button", { name: "Unarchive channel" }).click();
   await expect.element(screen.getByRole("textbox", { name: "Channel message" })).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: /archived channels/ }))
-    .not.toBeInTheDocument();
-});
-
-it("scopes Browse channels and lets a founder archive a private channel they only see listed", async () => {
-  await using resources = new AsyncDisposableStack();
-  const { origin, asLeo } = await setupChannel(resources, "membership");
-  const target = { environmentId: EnvironmentId.make("local"), relayOrigin: origin };
-  const enterprise = { target, feed: { chatRevision: 1 } } as EnterpriseFeed;
-  await using screen = await render(<Directory enterprise={enterprise} open={() => {}} />);
-  await expect.element(screen.getByText("Channels you haven't joined")).toBeVisible();
-  await expect.element(screen.getByText("You're in every channel you can see.")).toBeVisible();
-  const created = await asLeo({
-    kind: "create",
-    name: "secret-plans",
-    purpose: "",
-    template: "private",
-  });
-  if (!created.ok) throw new Error(created.message);
-  await screen.rerender(
-    <Directory
-      enterprise={{ ...enterprise, feed: { chatRevision: 2 } } as EnterpriseFeed}
-      open={() => {}}
-    />,
-  );
-  await expect.element(screen.getByText("#secret-plans")).toBeVisible();
-  await expect
-    .element(screen.getByText("You're in every channel you can see."))
-    .not.toBeInTheDocument();
-  await proof("browse-channels");
-  await screen.getByRole("button", { name: "Archive channel" }).click();
-  await screen.getByRole("button", { name: "Confirm archive" }).click();
-  await expect.element(screen.getByRole("button", { name: "Unarchive channel" })).toBeVisible();
-  await expect.element(screen.getByText(/· archived/)).toBeVisible();
+  await expect.element(pins.getByRole("button", { name: /^platform\b/ })).toBeVisible();
 });
 
 it("hides Archive channel from non-managers and explains why a default channel keeps it off", async () => {

@@ -21,6 +21,7 @@ const COMPANY_PATHS = new Set([
   "/team",
   "/pool",
   "/offer-machine",
+  "/chats",
 ]);
 
 /** A company page, a channel or a linked thread: what only a company workspace remembers. */

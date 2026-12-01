@@ -24,28 +24,31 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 
 ## Parts
 
-| Part                                                                         | Where                                                                   | Seam in T3 code                                               | Source                                                                                            |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Workspace switcher (the sidebar brand mark)                                  | web `banneret/WorkspaceSwitcher.tsx`                                    | `components/sidebar/SidebarChrome.tsx` wraps the brand in it  | [apps/web/src/components/sidebar/SidebarChrome.tsx:6, 175-177]                                    |
-| Company rows and channel rows in the sidebar                                 | web `banneret/EnterpriseSidebarRows.tsx`                                | `components/Sidebar.tsx` imports `banneret/sidebarSeams` once | [apps/web/src/components/Sidebar.tsx:292, 3093] [apps/web/src/banneret/sidebarSeams.ts:1-8]       |
-| Sidebar thread scope                                                         | web `banneret/useWorkspaceScopedThreads.ts`                             | same seam                                                     | [apps/web/src/components/Sidebar.tsx:515, 1132, 1211]                                             |
-| Open-tabs bar                                                                | web `banneret/tabs/**`                                                  | root route renders `TabsFrame` in place of its outlet         | [apps/web/src/routes/__root.tsx:67, 225]                                                          |
-| Workspace, Task, search and Pause hosts                                      | web `banneret/WorkspacesHost.tsx`                                       | mounted once by `BanneretDialogs`                             | [apps/web/src/banneret/WorkspacesHost.tsx:116-128] [apps/web/src/banneret/BanneretDialogs.tsx:10] |
-| Command palette items                                                        | web `banneret/workspacePaletteItems.tsx`, `workspacePaletteThreads.tsx` | `components/CommandPalette.tsx`                               | [apps/web/src/components/CommandPalette.tsx:271-272]                                              |
-| Settings search entries                                                      | web `banneret/settingsSearch.ts`                                        | `components/settings/settingsSearch.ts`                       | [apps/web/src/components/settings/settingsSearch.ts:1]                                            |
-| "Tabs show" setting                                                          | web `banneret/tabs/TabsShowSetting.tsx`                                 | `AppearanceSettingsPanel.tsx`                                 | [apps/web/src/components/settings/AppearanceSettingsPanel.tsx:41]                                 |
-| Right panel surfaces Ports and Task                                          | web `banneret/rightPanelSurfaces.tsx`, `rightPanelContent.tsx`          | `components/RightPanelTabs.tsx`                               | [apps/web/src/components/RightPanelTabs.tsx:73, 410, 622, 726]                                    |
-| Company page routes                                                          | web `routes/_chat.{today,needs,feed,team}.tsx` and others               | one route file per page                                       | [apps/web/src/routes/_chat.today.tsx:3]                                                           |
-| Fork UI kit (page header, section, quiet line, tiles, pills, legend, tokens) | web `banneret/ui/**`                                                    | none                                                          | [apps/web/src/banneret/ui/tokens.ts:1-56]                                                         |
-| Viewport matrix helper                                                       | web `banneret/test/viewports.ts`                                        | browser tests                                                 | [apps/web/src/banneret/test/viewports.ts:1-30]                                                    |
+| Part                                                                         | Where                                                                     | Seam in T3 code                                               | Source                                                                                            |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Workspace switcher (the sidebar brand mark)                                  | web `banneret/WorkspaceSwitcher.tsx`                                      | `components/sidebar/SidebarChrome.tsx` wraps the brand in it  | [apps/web/src/components/sidebar/SidebarChrome.tsx:6, 175-177]                                    |
+| Company rows, All chats and pinned chats in the sidebar                      | web `banneret/EnterpriseSidebarRows.tsx`, `banneret/chat/ChannelRows.tsx` | `components/Sidebar.tsx` imports `banneret/sidebarSeams` once | [apps/web/src/components/Sidebar.tsx:292, 3093] [apps/web/src/banneret/sidebarSeams.ts:1-8]       |
+| Sidebar thread scope                                                         | web `banneret/useWorkspaceScopedThreads.ts`                               | same seam                                                     | [apps/web/src/components/Sidebar.tsx:515, 1132, 1211]                                             |
+| Open-tabs bar                                                                | web `banneret/tabs/**`                                                    | root route renders `TabsFrame` in place of its outlet         | [apps/web/src/routes/__root.tsx:67, 225]                                                          |
+| Workspace, Task, search and Pause hosts                                      | web `banneret/WorkspacesHost.tsx`                                         | mounted once by `BanneretDialogs`                             | [apps/web/src/banneret/WorkspacesHost.tsx:116-128] [apps/web/src/banneret/BanneretDialogs.tsx:10] |
+| Command palette items                                                        | web `banneret/workspacePaletteItems.tsx`, `workspacePaletteThreads.tsx`   | `components/CommandPalette.tsx`                               | [apps/web/src/components/CommandPalette.tsx:271-272]                                              |
+| Settings search entries                                                      | web `banneret/settingsSearch.ts`                                          | `components/settings/settingsSearch.ts`                       | [apps/web/src/components/settings/settingsSearch.ts:1]                                            |
+| "Tabs show" setting                                                          | web `banneret/tabs/TabsShowSetting.tsx`                                   | `AppearanceSettingsPanel.tsx`                                 | [apps/web/src/components/settings/AppearanceSettingsPanel.tsx:41]                                 |
+| Right panel surfaces Ports and Task                                          | web `banneret/rightPanelSurfaces.tsx`, `rightPanelContent.tsx`            | `components/RightPanelTabs.tsx`                               | [apps/web/src/components/RightPanelTabs.tsx:73, 410, 622, 726]                                    |
+| Company page routes                                                          | web `routes/_chat.{today,needs,feed,team,chats}.tsx` and others           | one route file per page                                       | [apps/web/src/routes/_chat.today.tsx:3]                                                           |
+| Fork UI kit (page header, section, quiet line, tiles, pills, legend, tokens) | web `banneret/ui/**`                                                      | none                                                          | [apps/web/src/banneret/ui/tokens.ts:1-56]                                                         |
+| Viewport matrix helper                                                       | web `banneret/test/viewports.ts`                                          | browser tests                                                 | [apps/web/src/banneret/test/viewports.ts:1-30]                                                    |
 
 ## Behaviour
 
 ### Shell
 
 - **Sidebar, top to bottom:** the switcher (brand mark), the company rows of the active Enterprise workspace
-  followed by its channel rows, then T3's project and thread list
-  [apps/web/src/banneret/EnterpriseSidebarRows.tsx:39-47, 209-218].
+  followed by All chats and the pinned chats ([chat.md](chat.md)), then T3's project and thread list
+  [apps/web/src/banneret/EnterpriseSidebarRows.tsx:38-47, 209-218]. The company group gives up height only through
+  the pinned list, which scrolls. The thread list keeps at least 9.5 rem, four one-line rows, whatever the company
+  rows and pins want; a window too short for that scrolls the company group instead
+  [apps/web/src/banneret/chat/chat.css:240-244].
 - **Company rows, in order:** Main orchestrator (not for outside collaborators), Today, Needs you with its count,
   Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
@@ -84,7 +87,7 @@ The sidebar brand mark opens it, at every window width; below 768 px it is in th
 ### Open tabs (Chats mode, the default)
 
 A tab is a thread, a linked thread, a draft, a chat conversation or a company page (`/today`, `/board`, `/map`,
-`/feed`, `/needs`, `/team`, `/offer-machine`) [apps/web/src/banneret/tabs/tabs.logic.ts:1-34]. Each tab records the
+`/feed`, `/needs`, `/team`, `/chats`, `/offer-machine`) [apps/web/src/banneret/tabs/tabs.logic.ts:1-34]. Each tab records the
 workspace it was opened in; activating a page tab switches to that workspace first
 [apps/web/src/banneret/tabs/tabActions.ts:19] [apps/web/src/banneret/tabs/tabsStore.ts:23-30].
 
@@ -152,7 +155,8 @@ workspace in the switcher's order, named after it; long names use the middle cut
 - **Search button:** the last action in every company page header, shown only while there is a company to search
   [apps/web/src/banneret/ui/PageHeader.tsx:1-35] [apps/web/src/banneret/ui/CompanySearchButton.tsx:1-19].
 - **Command palette:** Switch workspace…, New workspace…, Show/Hide tabs bar, and Search the company… while a
-  company is shown [apps/web/src/banneret/workspacePaletteItems.tsx:1-2]; also the Ports item, Pause everything /
+  company is shown [apps/web/src/banneret/workspacePaletteItems.tsx:1-2]; also Open chats, Create channel… and Start DM…
+  while the relay offers chat [apps/web/src/banneret/workspacePaletteItems.tsx:83-115]; also the Ports item, Pause everything /
   Resume automatic work, and Review my workflow [apps/web/src/banneret/workspacePaletteItems.tsx:91-120]. The palette's thread search covers the
   active workspace's threads [apps/web/src/banneret/useWorkspaceScopedThreads.ts:8].
 
@@ -160,11 +164,11 @@ workspace in the switcher's order, named after it; long names use the middle cut
 
 The fork adds these entries to T3's settings search [apps/web/src/banneret/settingsSearch.ts:1-74]:
 
-| Entry                                                                                                                  | Opens      |
-| ---------------------------------------------------------------------------------------------------------------------- | ---------- |
-| Tabs show                                                                                                              | Appearance |
-| Accounts, GitHub login, Tailscale login, Relay identity and sign-in, Workspace roles                                   | Accounts   |
-| Pause new work, Stop all, Wake agents, Memory and skills from Banneret Hub, Use Banneret memory, Import or sync memory | Chat       |
+| Entry                                                                                                                                                                                                                                 | Opens      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Tabs show                                                                                                                                                                                                                             | Appearance |
+| Accounts, GitHub login, Tailscale login, Relay identity and sign-in, Workspace roles                                                                                                                                                  | Accounts   |
+| Pause new work, Stop all, Wake agents, Agents in company chat, My agents can read my DMs, Asks and auto-accept rules, Automatically accept hand-offs, Memory and skills from Banneret Hub, Use Banneret memory, Import or sync memory | Chat       |
 
 ### Status marks and legend
 
@@ -247,7 +251,6 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
   review rules [.agents/skills/hub-ux/SKILL.md]; `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state neither
   of the last two, and no CI check requires them. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
 - The matrix has no size below 900 px wide, so the narrow tabs fallback (below 768 px) is not covered. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
-- The channel rows in the sidebar list every channel plus Browse. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md).
 - The Main orchestrator row is hidden by admission, not by a permission [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107]. → no PRD.
 
 ## Decisions

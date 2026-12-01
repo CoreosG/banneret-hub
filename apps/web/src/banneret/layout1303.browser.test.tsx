@@ -1,5 +1,5 @@
-// Layout at every supported window size for the click-test surfaces: channel settings, Browse
-// channels, Roles and the thread header entry points.
+// Layout at every supported window size for the click-test surfaces: channel settings, Roles and
+// the thread header entry points.
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
 import { expect, vi } from "vite-plus/test";
@@ -10,7 +10,6 @@ import appCss from "../index.css?inline";
 import { ThreadTimeline } from "./chat/AgentSettings";
 import { ChannelSettings } from "./chat/ChannelSettings";
 import { chatRpc } from "./chat/client";
-import { Directory } from "./chat/JoinRequests";
 import { WorkspaceRoles } from "./chat/Roles";
 import "./nativeSelect.css";
 import { usePause } from "./Pause";
@@ -84,7 +83,7 @@ const enterprise = (chatFlags: string[]) => ({
     needs: [{ kind: "agent_inbox", handleId: "h_1", count: 3 }],
   },
 });
-const channel = (name: string, extra: { read?: boolean; join?: boolean } = {}) => ({
+const channel = (name: string) => ({
   kind: "channel" as const,
   id: "c_" + name,
   name,
@@ -105,10 +104,10 @@ const channel = (name: string, extra: { read?: boolean; join?: boolean } = {}) =
   me: {
     member: true,
     can: {
-      read: extra.read ?? true,
+      read: true,
       post: true,
       reply: true,
-      join: extra.join ?? false,
+      join: false,
       request: false,
       manage: true,
       invite: true,
@@ -271,11 +270,6 @@ function relay() {
           },
         ],
       };
-    if (action.kind === "directory")
-      return {
-        items: [channel(LONG_NAME, { join: true }), channel("secret-plans", { read: false })],
-        nextCursor: null,
-      };
     if (action.kind === "threadChat")
       return {
         id: "h_1",
@@ -319,24 +313,6 @@ forEachViewport("the channel settings sheet fits", async (at) => {
     sheet.getByRole("button", { name: "Confirm archive" }).element(),
     "Confirm archive",
   );
-  await at.screenshot();
-});
-
-forEachViewport("Browse channels fits the sidebar", async (at) => {
-  using _styles = styles();
-  using _relay = relay();
-  await using screen = await render(
-    <aside data-sidebar-column style={{ width: SIDEBAR }}>
-      <Directory enterprise={enterprise(["channels"]) as never} open={() => {}} />
-    </aside>,
-  );
-  await expect.element(screen.getByText("#secret-plans")).toBeVisible();
-  const column = screen.container.querySelector("[data-sidebar-column]")!;
-  expectReadable(column, "directory", SIDEBAR);
-  expectControls(column, "directory");
-  await screen.getByRole("button", { name: "Archive channel" }).click();
-  expectReadable(column, "directory confirming", SIDEBAR);
-  expectControls(column, "directory confirming");
   await at.screenshot();
 });
 

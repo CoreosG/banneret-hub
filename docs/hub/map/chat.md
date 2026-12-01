@@ -27,7 +27,7 @@ reviews and the agent chat tools are on [asks-handoffs-reviews.md](asks-handoffs
 | Chat store                   | relay, `internal/hub/chat/**`, SQLite file `chat.db` in the data directory               | Conversations, members, messages, cursors, follows, changes, join requests, handles, deliveries, settings [relay chat/store.go:133-161] [relay cmd/hub/main.go:288] |
 | Chat routes                  | relay, `internal/hub/enrolment/chat*.go`                                                 | Signed HTTP calls under `/relay/v1/chat/*` [relay-v1/README.md:1006-1037]                                                                                           |
 | Chat section in capabilities | relay `enrolment/server.go:245-284`                                                      | Flags that tell Banneret Hub what this relay offers                                                                                                                 |
-| Chat client and screens      | web `apps/web/src/banneret/chat/**`                                                      | Sidebar rows, channel page, settings, members, join requests, ask and hand-off cards                                                                                |
+| Chat client and screens      | web `apps/web/src/banneret/chat/**`                                                      | Sidebar (All chats and pins), Chats screen, channel page, settings, members, join requests, ask and hand-off cards                                                  |
 | Chat feed in the Hub server  | server `apps/server/src/banneret/relay/RelayFeed.ts`, `apps/server/src/banneret/chat/**` | Live events, deliveries into agent turns, progress writes                                                                                                           |
 | Agent chat tools             | server `apps/server/src/banneret/agents/tools.ts:341-443`                                | `banneret_chat_*` MCP tools (see [asks-handoffs-reviews.md](asks-handoffs-reviews.md))                                                                              |
 
@@ -149,7 +149,7 @@ A DM's participants never change. Losing the shared channel closes the composer 
 [relay-v1/README.md:1106] When a participant's access ends or an agent's handle is removed, the DM is archived
 with its participant list kept. [relay chat/access.go:370-375] [relay chat/handles.go:374]
 
-Only the participants can list or read a DM. A role never grants reading other people's DMs through the relay.
+A DM can be pinned; it cannot be muted. Only the participants can list or read a DM. A role never grants reading other people's DMs through the relay.
 [relay-v1/README.md:1700]
 
 ### Messages
@@ -180,10 +180,21 @@ Only the participants can list or read a DM. A role never grants reading other p
 
 - **Read cursor.** Each person has one private position per conversation and per reply thread, with no timestamp.
   `POST /chat/read` moves it. Only that person's machines see it move. [relay chat/store.go:148] [relay chat/changes.go:13] [docs/banneret/enterprise.md:328]
-- **Unread and mention counts** are counted from the cursor, excluding the reader's own and deleted messages.
-  [relay chat/conversations.go:87-92]
-- **Channel notification level** per member: `all`, `mentions` (default) or `nothing`, plus `muted`. DMs always
-  notify. [relay chat/store.go:137] [relay chat/dms.go:86-104] [docs/banneret/enterprise.md:17]
+- **Unread and mention counts** are counted from the cursor, excluding the reader's own and deleted messages. The
+  unread count covers top-level messages only. The mention count covers top-level messages and reply threads: a
+  mention of the person in a reply counts, against that thread's own cursor, the same as a top-level one.
+  [relay-v1/README.md:1015-1022]
+- **Channel notification level** per member: `all`, `mentions` (default) or `nothing`, plus `muted`. The level and
+  `muted` are separate: muting keeps the level, and a level change keeps `muted`. A DM has neither and always
+  notifies. [relay chat/store.go:137] [relay chat/dms.go:86-104]
+  [apps/web/src/banneret/chat/useChats.ts:41-80]
+- **Mute stops the live alert and nothing else.** A mention in a muted channel still raises its `mention` Needs item
+  and still counts on the badges and in the **All chats** count, so nothing is missed. [relay chat/inbox.go:16-27, 176-181]
+- **Pins.** A person pins a channel they joined, or a DM of theirs, to keep it in the sidebar. A pin is that
+  person's own preference, kept on the relay with the notification preference so it follows them across machines,
+  and never on the device. It records an order (the order pinned) and no time. Leaving a channel, removal and a lost
+  admission end its pin; archiving keeps it. A relay offers pins with the chat flag `pins`; without it the Hub offers
+  no pin control. [relay-v1/README.md:1111-1140] [apps/web/src/banneret/chat/chats.logic.ts:24-26, 85-87]
 - **Who gets a live alert** for a new message: DM participants; mentioned people; followers of the reply thread; and
   members with level `all`; never the author, never on system or progress lines. [relay chat/inbox.go:116-200]
 - **Needs you (chat items).** Unread DMs and unread explicit mentions become `agent_message` and `mention` items,
@@ -377,7 +388,8 @@ agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37
 
 **Capabilities.** The chat section's flags: `channels`, `threads`, `channel_access`, `join_requests`, and when on
 `agent_inbox`, `agent_pause`, `asks`, `agent_asks`, `reviews`, `handoffs`, `task_links`, `dms`, `group_dms`,
-`private_channels`, `search`, `promote`, `agent_owner_dm_read`. The `chat` object carries the limits.
+`private_channels`, `search`, `promote`, `agent_owner_dm_read`, `pins`. The `chat` object carries the limits and, when
+the relay sends it, `pinSuggestions`.
 [relay enrolment/server.go:247-286] [relay chat/store.go:291-308]
 
 **Flow: a person posts a message mentioning an agent**
@@ -388,41 +400,98 @@ agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37
 4. After commit it sends `chat.changed` to readers and `chat.delivery` to each woken agent's machine.
 5. Its owner's Hub claims a waking delivery, starts or queues a turn in the agent's thread, then consumes it.
 
-**Sidebar.** The Hub lists every channel the caller can see (joined, and public ones not joined), a
-**Browse channels** button, a create button, archived channels behind **Show archived channels**, and every DM.
-[apps/web/src/banneret/chat/ChannelRows.tsx:93-296] See Known gaps.
+**Sidebar.** The chat section holds one **All chats** row and the person's pinned chats in the order pinned.
+[apps/web/src/banneret/chat/ChannelRows.tsx:44-191]
+
+- Each pinned row has one badge: `@n` in blue for unread mentions in a channel, a blue count for an unread DM,
+  otherwise a grey count of a channel's unread messages. The name of an unread chat is bold, and a muted channel
+  shows a bell-off mark. A pinned chat that is archived keeps its pin but leaves the sidebar.
+- The pinned list scrolls inside its own area, at most 24 rem tall. It gives up height before the thread list does
+  ([ui-layout.md](ui-layout.md)).
+- Right-click, or Shift+F10, on a pinned row offers **Unpin from sidebar** and, for a channel, **Mute** or **Unmute**.
+  The thread pin shortcut on a focused row pins or unpins it.
+- With no pins the section says "Chats you pin show here.". On a relay without `pins` there is no such line and no
+  pin control, so the sidebar holds All chats alone.
+- Nothing is cached on the device. While the list loads the section says "Loading…". A failed read keeps the last
+  list and adds a line with **Retry**. While the relay or this machine's Hub is away, pinned rows show dimmed under
+  "Offline. Chats may be out of date."
+
+**Chats screen.** **All chats** opens `/chats`, a company page and a tab of its own, with the tabs **Joined**,
+**Browse**, **DMs** and **Archived**, a name search, **Start DM** and **Create channel**. Each button shows only when
+the relay and the person's role allow it. Only the list scrolls.
+[apps/web/src/banneret/chat/ChatsPage.tsx:64-420] [apps/web/src/banneret/chat/chats.logic.ts:9-24]
+
+- A chat is on exactly one tab: Archived if archived, else DMs for a DM, else Joined for a channel the person is in,
+  else Browse. Joined and DMs list chats with mentions first and then the newest message first; Browse and Archived
+  go A to Z. The name search filters the current tab and, with no match, names another tab that has one.
+- Browse lists the channels the person can see and has not joined, archived ones left out, with the directory's
+  entries that the conversation list lacks. Its rows offer **Join**, **Ask to join** (an optional note of up to 200
+  bytes) or **Cancel request**, or say Requested or Invite only. A channel manager sees **Archive channel** for a
+  channel that is only listed to them. [apps/web/src/banneret/chat/ChatListRow.tsx:84-190]
+- A row offers a pin, and a menu. A pinned chat always shows its pin, an archived one too, so it can be removed.
+  The menu holds **Mute** or **Unmute** (joined channels only), **Leave channel**, and **Unarchive channel** for
+  channel managers on Archived. Leave is hidden where the relay refuses it (DMs, archived channels, a default
+  channel for its automatic members, the channel's last manager) and asks first when the person could not simply
+  join again (a request or invite channel, or an outside collaborator where the channel is not listed). The channel
+  page's members panel follows the same rule. [apps/web/src/banneret/chat/chats.logic.ts:102-118]
+- **Suggested to pin** shows on Joined while the person has no pin, over the list. It holds the default channels and
+  the mapped channels of the boards the person's role shows, or the channels in `chat.pinSuggestions` when the relay
+  sends it (an empty list turns suggestions off). It holds only channels the person is in, may join, or may ask to
+  join. Its buttons are **Pin**, **Join and pin** and **Ask to join**. If only the pin of Join and pin fails, the
+  person has joined and the channel stays suggested. [apps/web/src/banneret/chat/chats.logic.ts:120-139]
+- **Create channel** and **Start DM** are dialogs on the screen, opened by `?new=channel` and `?new=dm` and left out
+  of the address when they finish. An outside collaborator picks one person from the channels they share.
+  [apps/web/src/banneret/chat/ChatDialogs.tsx:33-337]
+
+**Badges.** The **All chats** badge adds, over every chat the sidebar does not show, a channel's unread mentions and
+every unread message of a DM. Each tab shows its share, so the tab badges add up to it; a pinned archived chat counts
+on Archived. The counts are the relay's `me.mentions` and `me.unread`: a mention inside a reply thread is in
+`me.mentions`, while `me.unread` covers top-level messages only. A muted channel counts the same. **All chats** opens the first tab with a badge:
+Joined, DMs, Browse, Archived. [apps/web/src/banneret/chat/chats.logic.ts:28-52]
+
+**Settings.** Settings → Chat holds a person's choices for their agents in company chat: the wake default under
+**Wake agents**, then **My agents can read my DMs**, **Asks and auto-accept rules** and **Automatically accept
+hand-offs from**. Both sections read and save one copy of the relay's settings object, which the relay replaces
+whole. [apps/web/src/banneret/chat/AgentSettings.tsx:91-265]
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                                           | Kind                | Shipped value                                       | Where it is set                  | Source                                                               |
-| ------------------------------------------------------------------------- | ------------------- | --------------------------------------------------- | -------------------------------- | -------------------------------------------------------------------- |
-| `chat.enabled`                                                            | mechanism           | off                                                 | relay `hub.json`                 | [relay config/config.go:127]                                         |
-| `chat.defaultChannels`                                                    | default             | `["general"]`                                       | relay `hub.json`                 | [relay chat/store.go:206-208]                                        |
-| `chat.channels.privateAllowed`                                            | mechanism           | on                                                  | relay `hub.json`                 | [relay cmd/hub/main.go:313]                                          |
-| `chat.dms.enabled` / `groupMax`                                           | mechanism           | on / 8 (2–8)                                        | relay `hub.json`                 | [relay chat/dms.go:12-21]                                            |
-| `chat.outside.dmEachOther`                                                | default             | off                                                 | relay `hub.json`                 | [relay config/config.go:157-159]                                     |
-| `chat.editWindowSeconds`                                                  | default             | 0 (no limit)                                        | relay `hub.json`                 | [relay chat/messages.go:272]                                         |
-| `chat.requests.expireAfter` / `retryAfterDecline` / `maxPendingPerPerson` | default             | 14 d / 7 d / 5                                      | relay `hub.json`                 | [relay chat/store.go:173-196]                                        |
-| `chat.deliveries.expireAfter` / `inboxExpireAfter`                        | default             | 24 h / 7 d                                          | relay `hub.json`                 | [relay chat/store.go:179-184]                                        |
-| `chat.agents.enabled` / `readPublic` / `ownerDmRead`                      | mechanism           | on / on / on (offered; each person's switch is off) | relay `hub.json`; person setting | [relay cmd/hub/main.go:304-306] [relay chat/handles.go:17-24]        |
-| `chat.search.enabled`                                                     | mechanism           | on                                                  | relay `hub.json`                 | [relay config/config.go:148-151]                                     |
-| `chat.promote.enabled`                                                    | mechanism           | off                                                 | relay `hub.json`                 | [relay config/config.go:152-155]                                     |
-| `chat.taskLinks.enabled` / `leaseEvents`, `chat.boards`                   | mechanism           | on / on, no board mapped (so off)                   | relay `hub.json`                 | [relay chat/tasklinks.go:69-78]                                      |
-| Person wake default and handle wake                                       | opt-in (per person) | `everyone` (see Known gaps)                         | person setting                   | [relay chat/handles.go:27, 206]                                      |
-| Message text / card size                                                  | safety              | 16,384 / 4,096 bytes                                | code literal                     | [relay chat/messages.go:65-83]                                       |
-| Mentions per message                                                      | safety              | 50                                                  | code literal                     | [relay chat/messages.go:95]                                          |
-| Agent posts per minute / hour, hop cap, pair per minute                   | safety              | 10 / 120 / 4 / 20                                   | code literal, no key             | [relay chat/store.go:291-308]                                        |
-| Channels / members per channel                                            | safety              | 500 / 200                                           | code literal, no key             | [relay chat/conversations.go:167, 416]                               |
-| Search size / budget                                                      | safety              | 256 bytes, 16 terms / 2 s                           | code literal / option            | [relay chat/search.go:27-31]                                         |
-| Progress edits                                                            | safety              | 10 per 10 s; steps 4,096 bytes, 12                  | code literal                     | [relay chat/progress.go:44-47, 117-121] [relay-v1/openapi.yaml:5458] |
-| Change feed retention                                                     | safety              | 30 days                                             | code literal                     | [relay chat/changes.go:129]                                          |
-| Join-request note                                                         | safety              | 200 bytes                                           | code literal                     | [relay chat/requests.go:39]                                          |
+| Setting or rule                                                           | Kind                | Shipped value                                                                   | Where it is set                  | Source                                                               |
+| ------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------------- |
+| `chat.enabled`                                                            | mechanism           | off                                                                             | relay `hub.json`                 | [relay config/config.go:127]                                         |
+| `chat.defaultChannels`                                                    | default             | `["general"]`                                                                   | relay `hub.json`                 | [relay chat/store.go:206-208]                                        |
+| `chat.channels.privateAllowed`                                            | mechanism           | on                                                                              | relay `hub.json`                 | [relay cmd/hub/main.go:313]                                          |
+| `chat.dms.enabled` / `groupMax`                                           | mechanism           | on / 8 (2–8)                                                                    | relay `hub.json`                 | [relay chat/dms.go:12-21]                                            |
+| `chat.outside.dmEachOther`                                                | default             | off                                                                             | relay `hub.json`                 | [relay config/config.go:157-159]                                     |
+| `chat.editWindowSeconds`                                                  | default             | 0 (no limit)                                                                    | relay `hub.json`                 | [relay chat/messages.go:272]                                         |
+| `chat.requests.expireAfter` / `retryAfterDecline` / `maxPendingPerPerson` | default             | 14 d / 7 d / 5                                                                  | relay `hub.json`                 | [relay chat/store.go:173-196]                                        |
+| `chat.deliveries.expireAfter` / `inboxExpireAfter`                        | default             | 24 h / 7 d                                                                      | relay `hub.json`                 | [relay chat/store.go:179-184]                                        |
+| `chat.agents.enabled` / `readPublic` / `ownerDmRead`                      | mechanism           | on / on / on (offered; each person's switch is off)                             | relay `hub.json`; person setting | [relay cmd/hub/main.go:304-306] [relay chat/handles.go:17-24]        |
+| `chat.search.enabled`                                                     | mechanism           | on                                                                              | relay `hub.json`                 | [relay config/config.go:148-151]                                     |
+| `chat.promote.enabled`                                                    | mechanism           | off                                                                             | relay `hub.json`                 | [relay config/config.go:152-155]                                     |
+| `pins` chat flag                                                          | mechanism           | offered by a relay that stores pins                                             | relay capabilities               | [relay-v1/README.md:1111-1140]                                       |
+| `chat.pinSuggestions`                                                     | default             | absent: default channels and board channels; a list replaces them; empty is off | relay capabilities               | [relay-v1/openapi.yaml:5702]                                         |
+| Pins at the start                                                         | default             | none                                                                            | person                           | [apps/web/src/banneret/chat/chats.logic.ts:120-139]                  |
+| `chat.taskLinks.enabled` / `leaseEvents`, `chat.boards`                   | mechanism           | on / on, no board mapped (so off)                                               | relay `hub.json`                 | [relay chat/tasklinks.go:69-78]                                      |
+| Person wake default and handle wake                                       | opt-in (per person) | `everyone` (see Known gaps)                                                     | person setting                   | [relay chat/handles.go:27, 206]                                      |
+| Message text / card size                                                  | safety              | 16,384 / 4,096 bytes                                                            | code literal                     | [relay chat/messages.go:65-83]                                       |
+| Mentions per message                                                      | safety              | 50                                                                              | code literal                     | [relay chat/messages.go:95]                                          |
+| Agent posts per minute / hour, hop cap, pair per minute                   | safety              | 10 / 120 / 4 / 20                                                               | code literal, no key             | [relay chat/store.go:291-308]                                        |
+| Channels / members per channel                                            | safety              | 500 / 200                                                                       | code literal, no key             | [relay chat/conversations.go:167, 416]                               |
+| Search size / budget                                                      | safety              | 256 bytes, 16 terms / 2 s                                                       | code literal / option            | [relay chat/search.go:27-31]                                         |
+| Progress edits                                                            | safety              | 10 per 10 s; steps 4,096 bytes, 12                                              | code literal                     | [relay chat/progress.go:44-47, 117-121] [relay-v1/openapi.yaml:5458] |
+| Change feed retention                                                     | safety              | 30 days                                                                         | code literal                     | [relay chat/changes.go:129]                                          |
+| Join-request note                                                         | safety              | 200 bytes                                                                       | code literal                     | [relay chat/requests.go:39]                                          |
 
 A company's own values are its configuration, not part of this map.
 
 ## Known gaps
 
-- Sidebar lists every visible channel plus Browse and archived rows, with no pinned chats and no Chats screen. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)
+- The shipped relay stores no pins and sends neither `pins` nor `pinSuggestions`, so the Hub offers no pin control and
+  the sidebar holds All chats alone until it does. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)
+- The shipped relay counts a conversation's mentions over top-level messages only [relay chat/conversations.go:87-92],
+  so a mention inside a reply thread raises its Needs item but not the All chats badge until the relay counts it.
+  → no PRD.
 - The wake default is `everyone`, and under `everyone` a message (a plain mention included) from a person whose
   role has `agents.wakeOthers` wakes another owner's agent [relay chat/deliveries.go:106-112]. A mention across
   owners should be inbox-only and waking should ship off (`owner`) ([CHAT-03](../decisions/CHAT-03-waking-optional.md)). →

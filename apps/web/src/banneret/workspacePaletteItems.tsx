@@ -8,8 +8,13 @@ import { changePause, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
 import { useEnvironmentFeed } from "./relayFeedStore";
 import { useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { chatsHref } from "./chat/chatLinks";
 import {
   ClipboardCheckIcon,
+  HashIcon,
+  MessageSquareIcon,
+  MessagesSquareIcon,
   PauseIcon,
   LayersIcon,
   PanelTopIcon,
@@ -73,6 +78,46 @@ export function useBanneretPaletteItems(
     { id: null, name: "Personal" },
     ...workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name })),
   ];
+  // A relay sends chat flags only with its chat section.
+  const chatOffered = relayFeed.chatFlags?.includes("channels") === true;
+  const chat = (value: string, title: string, href: string, icon: ReactNode) => ({
+    kind: "action" as const,
+    value,
+    title,
+    searchTerms: ["chat", "chats", "channel", "channels", "dm", "direct message"],
+    icon,
+    run: async () => {
+      await paletteGone();
+      await navigate({ href });
+    },
+  });
+  const chats: CommandPaletteActionItem[] =
+    activeId && relayOrigin && chatOffered
+      ? [
+          chat(
+            "action:open-chats",
+            "Open chats",
+            chatsHref(),
+            <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+          ),
+          chat(
+            "action:create-channel",
+            "Create channel…",
+            chatsHref("joined", "channel"),
+            <HashIcon className={ITEM_ICON_CLASS} />,
+          ),
+          ...(relayFeed.chatFlags?.includes("dms")
+            ? [
+                chat(
+                  "action:start-dm",
+                  "Start DM…",
+                  chatsHref("dms", "dm"),
+                  <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+                ),
+              ]
+            : []),
+        ]
+      : [];
   const search: CommandPaletteActionItem[] = searchAvailable
     ? [
         {
@@ -91,6 +136,7 @@ export function useBanneretPaletteItems(
   return [
     ...(showPorts ? [showPorts] : []),
     ...search,
+    ...chats,
     ...(machine && pause
       ? [
           {

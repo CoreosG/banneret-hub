@@ -1012,9 +1012,14 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `PATCH /chat/conversations/{id}` | Rename, set purpose, access, managers, agents or archive |
 | `GET /chat/conversations/{id}/members` | Page through channel members |
 | `PUT /chat/conversations/{id}/members/{memberId}` / `DELETE` | Join, add a person or an agent (`h_` id), leave, remove. A channel member adds their own agent, from any of their machines, whatever the channel's invite rule, unless the channel is archived or has agents off. The agent's owner or a channel manager removes it. Otherwise 403 `forbidden` |
-| `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute |
+| `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute. Mute silences the live alert only: a mention in a muted channel still raises its `mention` Needs item and still counts in `me.mentions` |
+| `PUT /chat/conversations/{id}/pin` / `DELETE` | Pin or unpin for the caller, with the chat flag `pins` (see Pinned conversations) |
 | `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants |
 | `GET /chat/conversations/{id}/messages` | Top-level messages, `before` / `after` / `around` a message, newest page first |
+
+`me.unread` counts top-level messages only. `me.mentions` counts the caller's unread mentions at the top level and in
+reply threads, a reply's mention against that thread's own read position (`POST /chat/read` with `threadRootId`).
+A reply thread's unread messages are not in `me.unread`.
 | `GET /chat/threads/{rootId}` | The root and its replies |
 | `POST /chat/messages` | Post `{conversationId, threadRootId?, text, card?, taskRef?, key, asHandle?}`; the author is the caller's person, or the handle in `asHandle` (only from the handle's machine and owner) |
 | `PATCH /chat/messages/{id}` | Edit (author only) |
@@ -1106,6 +1111,37 @@ Persist requests and decisions. Sweep on restart. Cap pending requests at five p
 DM participants must satisfy each other's dm.start rule. Crossing the admission boundary needs a shared channel. Starting a DM to an outsider also requires dm.outsiders. Outsiders cannot start group DMs or DM another person's agent. Losing the shared channel closes the composer and preserves history.
 
 Every mention, DM, followed reply and ask answer creates an inbox delivery. Its wakes flag is decided at write, and only a pause changes it later. Across owners, agent-written messages stay inbox-only unless the delivery belongs to an open ask or is an ask_result. Outside collaborators never wake another person's agent, including through a reply or an answer to a question. So an `ask_result` whose answerer (`to.owner`, or `to.person`) is an outside collaborator is inbox-only, unless that answerer owns the asking agent. The same holds for a person's answer (reason `answer`). An answerer the relay does not know counts as outside. Paused deliveries are inbox-only. A personal or company pause also turns waking deliveries that are still pending into inbox-only, for the paused owner's handles or for all handles. A claimed delivery keeps its wake. If it returns to pending during the pause, it becomes inbox-only too. Ending the pause restores no wake. An `ask` delivery turned this way keeps the ask's deadline. Any other expires one inbox lifetime after it was written. Asks and their results have their own wake rules (see Requests between agents). So does a person's answer to an agent's question (see Ask to a person). For other messages, Everyone allows the owner and senders with agents.wakeOthers. Owner permits only the owner. Nobody disables all wakes. Outside collaborators cannot wake other people's agents. A mention alone authorizes no action. GET and PUT /chat/me/settings include agentWakeDefault (everyone by default). PUT /chat/me/agents/wake takes {wake} and updates existing owned handles. An owner sees one class 3 agent_inbox need per handle with handleId and count. It counts the deliveries held in that agent's inbox. An `ask` delivery counts only while its ask is `open` (see Requests between agents). An ask that waits for approval shows only as `agent_ask`, or as `review_request` for a review. The MCP tool banneret_chat_inbox uses POST /chat/inbox {asHandle} to read and consume a batch of waiting deliveries on the owning machine. Repeat until empty. It never hands an `ask` delivery to the turn that reads it (see Requests between agents). Waking deliveries expire after 24 hours, inbox-only deliveries after seven days.
+
+### Pinned conversations
+
+A pin is one person's own choice to keep a channel or DM at hand. A relay that stores pins adds `pins` to the
+chat section's flags. A Hub offers no pin control to a relay without the flag, so the flag and the two calls are
+optional.
+
+- `PUT /chat/conversations/{id}/pin` needs membership: a joined channel, or a DM the caller is in. A channel the
+  caller sees but has not joined answers 403 `chat_not_member`; anything they cannot see answers 404. An archived
+  conversation cannot be pinned (403 `forbidden`). Both calls answer 204 and are safe to repeat; pinning again
+  keeps the pin's place. A call with `asHandle` answers 403: agents never pin and never see pins.
+- `DELETE /chat/conversations/{id}/pin` removes the pin, also from an archived conversation.
+- `me.pin` on a conversation is a positive integer while it is pinned and absent otherwise. A caller's pins sort
+  ascending by it, which is the order they were pinned. It is a position, not a time.
+- The pin belongs to the membership. Leaving, removal, a lost admission and any other end of membership delete it,
+  and joining again does not restore it. Archiving keeps it.
+- A change is a `settings.updated` change that only the caller receives, so their other machines reload.
+- `muted` and `notify` are separate. Setting them keeps the pin, and pinning keeps them.
+
+| Stored state | Event | Next state |
+| --- | --- | --- |
+| not pinned | pin, member, not archived | pinned |
+| not pinned | pin, not a member or archived | not pinned (refused) |
+| pinned | unpin | not pinned |
+| pinned | leave, removal or lost access | not pinned |
+| pinned | archive, unarchive, mute or notification level change | pinned |
+
+`chat.pinSuggestions` in capabilities is optional. It lists channel names a Hub suggests pinning to a person with
+no pins. Without it a Hub suggests the default channels and the channels in `chat.boards` for the person's boards.
+An empty list turns suggestions off. A Hub suggests only a channel the person has joined, may join or may ask to
+join.
 
 ### Message search and GitHub posting
 

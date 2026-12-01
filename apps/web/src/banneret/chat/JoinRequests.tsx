@@ -1,19 +1,14 @@
-import { countLabel } from "../countLabel";
 import { useState } from "react";
 import * as Schema from "effect/Schema";
 import {
-  ChatConversations,
   ChatPerson,
   type BanneretFeedNeedsItem,
   type ChannelAction,
   type ChatConversation,
 } from "@t3tools/contracts";
 import type { RelayTarget } from "../enrolmentStore";
-import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { chatRpc, pageItems, useChatRead } from "./client";
-import { ArchiveChannel } from "./ArchiveChannel";
 
-const decodeDirectory = Schema.decodeUnknownSync(ChatConversations);
 const decodeRequests = Schema.decodeUnknownSync(
   Schema.Struct({
     items: Schema.Array(
@@ -74,67 +69,6 @@ export function RequestControl({
       <input aria-label="Request note" name="note" placeholder="Optional note" maxLength={200} />
       <button disabled={busy}>Request</button>
     </form>
-  );
-}
-
-export function Directory({
-  enterprise,
-  open,
-}: {
-  enterprise: EnterpriseFeed;
-  open: (id: string) => void;
-}) {
-  const { change, busy, error, revision } = useChange(enterprise.target);
-  const [archives, setArchives] = useState(0);
-  const rows = useChatRead(
-    () =>
-      pageItems(async (cursor) =>
-        decodeDirectory(
-          await chatRpc.run(enterprise.target, {
-            kind: "directory",
-            ...(cursor ? { cursor } : {}),
-          }),
-        ),
-      ),
-    revision + ":" + archives + ":" + enterprise.feed.chatRevision,
-  );
-  return (
-    <section className="grid gap-2 p-2 text-xs" aria-label="Channel directory">
-      <h3 className="font-semibold">Channels you haven't joined</h3>
-      {rows.value?.map(
-        (c) =>
-          c.kind === "channel" && (
-            <div key={c.id} className="grid gap-1 rounded border p-2 wrap-anywhere">
-              {c.me.can.read ? (
-                <button onClick={() => open(c.id)}>#{c.name}</button>
-              ) : (
-                <strong>#{c.name}</strong>
-              )}
-              <span>{c.purpose}</span>
-              <small>
-                {countLabel(c.memberCount.people, "person", "people")} · {c.access.join}
-                {c.archived && " · archived"}
-              </small>
-              {c.me.can.join && (
-                <button disabled={busy} onClick={() => void change({ kind: "join", id: c.id })}>
-                  Join
-                </button>
-              )}
-              <RequestControl channel={c} busy={busy} change={change} />
-              {/* A listing-only channel has no settings sheet, so its managers archive it here. */}
-              {!c.me.can.read && (
-                <ArchiveChannel
-                  target={enterprise.target}
-                  channel={c}
-                  done={() => setArchives((n) => n + 1)}
-                />
-              )}
-            </div>
-          ),
-      )}
-      {rows.value?.length === 0 && <p>You're in every channel you can see.</p>}
-      {(error || rows.error) && <p role="alert">{error || rows.error}</p>}
-    </section>
   );
 }
 

@@ -14,7 +14,12 @@ import type { ChatConversation, ChatMember, ChatMessage, ChannelAction } from "@
 import { allBoardCards } from "@t3tools/contracts";
 import { useOpenTask } from "../useOpenTask";
 import { LeaseChip } from "../ui/Chips";
-import { HashIcon, LockIcon, SendIcon, XIcon, UsersIcon } from "lucide-react";
+import { BellOffIcon, HashIcon, LockIcon, SendIcon, XIcon, UsersIcon } from "lucide-react";
+import { Button, InlineButton } from "../../components/ui/button";
+import { chatsHref } from "./chatLinks";
+import { leaveRule } from "./chats.logic";
+import { LeaveConfirm } from "./chatParts";
+import { chatsChanged, useChatActions, useChatEditRevision } from "./useChats";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
@@ -118,7 +123,8 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   const revision = enterprise.feed.chatRevision ?? 0;
   const [membershipRevision, updateMembership] = useState(0);
   const membershipChanged = () => updateMembership((n) => n + 1);
-  const rows = useChatRead(load, revision + ":" + membershipRevision);
+  const edits = useChatEditRevision();
+  const rows = useChatRead(load, revision + ":" + membershipRevision + ":" + edits);
   const agents = useChatRead(
     () =>
       enterprise.feed.chatFlags?.includes("agents")
@@ -148,11 +154,36 @@ function ChannelView({ enterprise, id, root, focus }: View) {
     (s) => s.tabs.find((t) => t.href === href && t.workspaceId === enterprise.workspace.id)?.id,
   );
   const open = (thread?: string) => void router.navigate({ href: chatHref(id, thread) });
+  const actions = useChatActions(enterprise.target);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const me = enterprise.enrolment.me;
+  const leave = channel && me ? leaveRule(channel, me) : "hidden";
+  async function leaveChannel(left: ChatConversation) {
+    const done = await actions.leave(left);
+    setConfirmLeave(false);
+    if (!done) return;
+    membershipChanged();
+    setMembers(false);
+  }
   return (
     <SidebarInset data-chat-shell role="main">
       <WorkspacePageHeader electron={isElectron} className="border-b">
-        <span className="text-sm">
-          {enterprise.workspace.name} / {channel?.kind === "dm" ? "Direct messages" : "Channels"}
+        <span className="flex min-w-0 items-center gap-1.5 text-sm">
+          <span className="truncate text-muted-foreground">{enterprise.workspace.name}</span>
+          <span aria-hidden className="text-muted-foreground">
+            /
+          </span>
+          <InlineButton tone="muted" onClick={() => void router.navigate({ href: chatsHref() })}>
+            Chats
+          </InlineButton>
+          {channel && (
+            <>
+              <span aria-hidden className="text-muted-foreground">
+                /
+              </span>
+              <span className="truncate font-medium">{title}</span>
+            </>
+          )}
         </span>
       </WorkspacePageHeader>
       {rows.error && <p role="alert">{rows.error}</p>}
@@ -208,31 +239,48 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                   ` · ${countLabel(channel.memberCount.agents, "agent")}`}
               </button>
               {channel.kind === "channel" && channel.me.member && (
-                <label data-chat-notifications>
-                  Notifications{" "}
-                  <select
-                    aria-label="Channel notifications"
-                    value={channel.me.notify}
-                    onChange={async (e) => {
-                      const level = e.target.value;
-                      if (level !== "all" && level !== "mentions" && level !== "nothing") return;
-                      try {
-                        await chatRpc.run(enterprise.target, {
-                          kind: "notifications",
-                          id,
-                          settings: { notify: level, muted: false },
-                        });
-                        setError("");
-                      } catch (e) {
-                        setError(String(e));
-                      }
-                    }}
-                  >
-                    <option value="all">All</option>
-                    <option value="mentions">Mentions</option>
-                    <option value="nothing">Nothing</option>
-                  </select>
-                </label>
+                // The muted state sits beside the level it silences.
+                <div className="flex items-center gap-2">
+                  <label data-chat-notifications>
+                    Notifications{" "}
+                    <select
+                      aria-label="Channel notifications"
+                      value={channel.me.notify}
+                      onChange={async (e) => {
+                        const level = e.target.value;
+                        if (level !== "all" && level !== "mentions" && level !== "nothing") return;
+                        try {
+                          await chatRpc.run(enterprise.target, {
+                            kind: "notifications",
+                            id,
+                            // The level and Mute are separate: changing one keeps the other.
+                            settings: { notify: level, muted: channel.me.muted },
+                          });
+                          chatsChanged();
+                          setError("");
+                        } catch (e) {
+                          setError(String(e));
+                        }
+                      }}
+                    >
+                      <option value="all">All</option>
+                      <option value="mentions">Mentions</option>
+                      <option value="nothing">Nothing</option>
+                    </select>
+                  </label>
+                  {channel.me.muted && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-label="Unmute this channel: its alerts are off"
+                      disabled={actions.isBusy(channel.id)}
+                      onClick={() => void actions.toggleMute(channel)}
+                    >
+                      <BellOffIcon aria-hidden />
+                      Unmute
+                    </Button>
+                  )}
+                </div>
               )}
               {flags.includes("search") && (
                 <FilterBox
@@ -271,19 +319,12 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                       />
                     )}{" "}
                     {roster.error}
-                    {channel.kind === "channel" && !channel.defaultChannel && channel.me.member && (
+                    {channel.kind === "channel" && leave !== "hidden" && (
                       <button
-                        onClick={async () => {
-                          try {
-                            await chatRpc.run(enterprise.target, {
-                              kind: "leave",
-                              id,
-                            });
-                            membershipChanged();
-                            setMembers(false);
-                          } catch (e) {
-                            setError(String(e));
-                          }
+                        disabled={actions.isBusy(channel.id)}
+                        onClick={() => {
+                          if (leave === "confirm") setConfirmLeave(true);
+                          else void leaveChannel(channel);
                         }}
                       >
                         Leave channel
@@ -294,6 +335,12 @@ function ChannelView({ enterprise, id, root, focus }: View) {
               </Sheet>
             )}
             {error && <p role="alert">{error}</p>}
+            <LeaveConfirm
+              chat={confirmLeave && channel.kind === "channel" ? channel : undefined}
+              busy={actions.isBusy(channel.id)}
+              onCancel={() => setConfirmLeave(false)}
+              onLeave={() => void leaveChannel(channel)}
+            />
             <Timeline
               enterprise={enterprise}
               channel={channel}
