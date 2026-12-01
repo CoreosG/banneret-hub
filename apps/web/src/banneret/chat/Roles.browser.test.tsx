@@ -1,6 +1,7 @@
 import { EnvironmentId, type ChannelAction, type PermissionKey } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
+import rolesExample from "../../../../../docs/banneret/relay-v1/examples/roles.json" with { type: "json" };
 import { render } from "../../../test/render";
 import { WorkspacePageContainer } from "../../components/WorkspacePageContainer";
 import appCss from "../../index.css?inline";
@@ -18,7 +19,6 @@ import {
 } from "../test/viewports";
 import { useWorkspacesStore } from "../workspacesStore";
 import { chatRpc } from "./client";
-import { fallbackPermissionCatalog } from "./fallbackPermissionCatalog";
 import { WorkspaceRoles } from "./Roles";
 
 const { useEnterpriseFeed } = vi.hoisted(() => ({ useEnterpriseFeed: vi.fn() }));
@@ -52,12 +52,6 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
     feed: { sections: ["roles"], team: { value: { people } } },
   };
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterprise);
-  const listed = (await commands.companyChat("roles:call", {
-    kind: "roles",
-    action: { op: "list" },
-  })) as { value: { catalog: unknown } };
-  // The built-in list stands in for the relay's catalog, so the two must not drift.
-  expect(listed.value.catalog).toEqual(fallbackPermissionCatalog);
   await using screen = await render(<WorkspaceRoles />);
   const button = (name: string | RegExp) => screen.getByRole("button", { name });
   await button("Roles").click();
@@ -110,8 +104,16 @@ const role = (permissions: Record<string, unknown> = {}) => ({
   memberCount: 0,
 });
 
+const exampleCatalog: readonly PermissionKey[] = rolesExample.catalog;
+
 /** A relay that lists one role, with the given catalog or none, and records what is saved. */
-function mockedRelay(catalog?: readonly PermissionKey[], permissions?: Parameters<typeof role>[0]) {
+function mockedRelay({
+  catalog = exampleCatalog,
+  permissions,
+}: {
+  catalog?: readonly PermissionKey[] | null;
+  permissions?: Parameters<typeof role>[0];
+} = {}) {
   const saved: Extract<ChannelAction, { kind: "roles" }>["action"][] = [];
   const spy = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
     if (action.kind !== "roles") return {};
@@ -180,10 +182,9 @@ it("builds its controls from the relay's catalog, including keys this Hub never 
       outsideAllowed: true,
     },
   ];
-  using relay = mockedRelay(catalog, {
-    "tasks.later": "5",
-    "unlisted.key": true,
-    "tasks.boards": [],
+  using relay = mockedRelay({
+    catalog,
+    permissions: { "tasks.later": "5", "unlisted.key": true, "tasks.boards": [] },
   });
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(<WorkspaceRoles />);
@@ -220,7 +221,26 @@ it("builds its controls from the relay's catalog, including keys this Hub never 
   });
 });
 
-it("offers Ask other agents under Agents when the relay sends no catalog, and saves it", async () => {
+it("says to update a relay that sends no catalog, and saves permissions as stored", async () => {
+  const stored = { "relay.admin": true, "dm.start": "anyone", "scope.boards": ["platform"] };
+  using relay = mockedRelay({ catalog: null, permissions: stored });
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  await expect
+    .element(screen.getByText("This relay doesn't list its permissions; update the relay."))
+    .toBeVisible();
+  expect(permissionControls(screen.container)).toEqual([]);
+  expect(groupNames(screen.container)).toEqual([]);
+  // The Hub holds no list of keys an outside role cannot hold, so the relay judges the save.
+  await screen.getByLabelText("For outside collaborators").click();
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toMatchObject({ role: { forOutside: true } });
+  expect(relay.saved[0]).toHaveProperty(["role", "permissions"], stored);
+});
+
+it("offers Ask other agents under Agents, and saves it", async () => {
   using relay = mockedRelay();
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(<WorkspaceRoles />);
@@ -241,10 +261,8 @@ it("offers Ask other agents under Agents when the relay sends no catalog, and sa
 });
 
 it("disables and clears exactly the keys an outside role cannot hold", async () => {
-  using relay = mockedRelay(undefined, {
-    "relay.admin": true,
-    "channels.manageAll": true,
-    "agents.ask": true,
+  using relay = mockedRelay({
+    permissions: { "relay.admin": true, "channels.manageAll": true, "agents.ask": true },
   });
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(<WorkspaceRoles />);
@@ -271,7 +289,7 @@ it("disables and clears exactly the keys an outside role cannot hold", async () 
 
 it("keeps a number or an object under a key it does not know, and edits the rest", async () => {
   const unknown = { "later.limit": 5, "later.rules": { max: 3, boards: ["platform"] } };
-  using relay = mockedRelay(undefined, { ...unknown, "agents.mention": true });
+  using relay = mockedRelay({ permissions: { ...unknown, "agents.mention": true } });
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(<WorkspaceRoles />);
   await openEditor(screen);
@@ -288,7 +306,7 @@ it("keeps a number or an object under a key it does not know, and edits the rest
 it.each([true, { max: 3 }, [1], "platform"])(
   "shows a board value that is no board list as stored, until replaced: %j",
   async (stored) => {
-    using relay = mockedRelay(undefined, { "scope.boards": stored });
+    using relay = mockedRelay({ permissions: { "scope.boards": stored } });
     vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
     await using screen = await render(<WorkspaceRoles />);
     await openEditor(screen);
@@ -312,7 +330,7 @@ it.each([true, { max: 3 }, [1], "platform"])(
 
 it("shows a choice the catalog does not list, and saves what it shows", async () => {
   const stored = { "dm.start": "teammates", "scope.people": { teams: ["core"] } };
-  using relay = mockedRelay(undefined, stored);
+  using relay = mockedRelay({ permissions: stored });
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(<WorkspaceRoles />);
   await openEditor(screen);
@@ -442,14 +460,14 @@ forEachViewport("the roles editor shows an outside role", async (at) => {
   using stack = new DisposableStack();
   stack.use(keepBrowserStorage());
   stack.use(styles());
-  stack.use(mockedRelay(undefined, { "agents.mention": true, "dm.start": "shared_channel" }));
+  stack.use(mockedRelay({ permissions: { "agents.mention": true, "dm.start": "shared_channel" } }));
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(settingsPage());
   await openEditor(screen);
   await screen.getByLabelText("For outside collaborators").click();
   await expect.element(screen.getByLabelText("Administer relay")).toBeDisabled();
   const labels = [...screen.container.querySelectorAll("fieldset fieldset label")];
-  expect(labels).toHaveLength(fallbackPermissionCatalog.length);
+  expect(labels).toHaveLength(exampleCatalog.length);
   expectNoOverlap(numbered("permission", labels));
   for (const [index, label] of labels.entries()) {
     label.scrollIntoView({ block: "nearest" });
@@ -457,6 +475,22 @@ forEachViewport("the roles editor shows an outside role", async (at) => {
   }
   expectNoPageScroll();
   screen.getByRole("group", { name: "Direct messages" }).element().scrollIntoView();
+  await at.screenshot();
+});
+
+forEachViewport("the roles editor says to update a relay without a catalog", async (at) => {
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  stack.use(styles());
+  stack.use(mockedRelay({ catalog: null }));
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(settingsPage());
+  await openEditor(screen);
+  const line = screen.getByText("This relay doesn't list its permissions; update the relay.");
+  await expect.element(line).toBeVisible();
+  expectUnclipped(line.element(), "no catalog");
+  expectClickable(screen.getByRole("button", { name: "Save role" }).element(), "save");
+  expectNoPageScroll();
   await at.screenshot();
 });
 

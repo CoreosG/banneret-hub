@@ -3340,18 +3340,14 @@ describe("chat access and role administration", () => {
   const rolesAndCatalog = async () => {
     const reply = await call(await enrol(), "GET", base + "/roles");
     expectSchema("Roles", reply.body);
-    return reply.body as { items: { permissions: object }[]; catalog?: Catalog };
+    return reply.body as { items: { permissions: object }[]; catalog: Catalog };
   };
-  // Until a relay serves the optional catalog, this runs against the fake.
-  it.skipIf(external)(
-    "serves the permission catalog (pending relay change, role permission catalog)",
-    async () => {
-      expect((await rolesAndCatalog()).catalog).toBeDefined();
-    },
-  );
-  it("describes each key in a served catalog as roles accept it", async (context) => {
+  it("serves the permission catalog", async () => {
+    expect((await rolesAndCatalog()).catalog).toBeDefined();
+  });
+  it("describes each key in a served catalog as roles accept it", async () => {
     const { items, catalog } = await rolesAndCatalog();
-    if (!catalog) return context.skip();
+    expect(catalog).toBeDefined();
     const ids = catalog.map((key) => key.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual(

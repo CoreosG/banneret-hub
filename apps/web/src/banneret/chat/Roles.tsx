@@ -22,7 +22,6 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnterpriseFeed, type EnterpriseFeed } from "../useEnterpriseFeed";
 import { chatRpc, useChatRead } from "./client";
-import { fallbackPermissionCatalog } from "./fallbackPermissionCatalog";
 import { PermissionControls, permissionValues } from "./PermissionControls";
 
 const decode = Schema.decodeUnknownSync(RolesResponse);
@@ -140,7 +139,7 @@ function RoleList({ enterprise, close }: { enterprise: EnterpriseFeed; close: ()
     rev + ":" + (enterprise.feed.chatRevision ?? 0),
   );
   const roles = list.value?.items;
-  const catalog = list.value?.catalog ?? fallbackPermissionCatalog;
+  const catalog = list.value?.catalog;
   const [selection, select] = useState<string | null>(null),
     [draft, newDraft] = useState<RoleDetail | null>(null);
   const role = draft ?? roles?.find((r) => r.id === selection) ?? roles?.[0];
@@ -225,7 +224,7 @@ function RoleEditor({
   duplicate,
 }: {
   role: RoleDetail;
-  catalog: readonly PermissionKey[];
+  catalog: readonly PermissionKey[] | undefined;
   creating: boolean;
   roles: readonly RoleDetail[];
   enterprise: EnterpriseFeed;
@@ -296,7 +295,7 @@ function RoleEditor({
               setOutside(e.target.checked);
               if (!e.target.checked) return;
               const refused = new Set(
-                catalog.filter((key) => !key.outsideAllowed).map((key) => key.id),
+                catalog?.filter((key) => !key.outsideAllowed).map((key) => key.id),
               );
               const allowed = <T,>(record: Readonly<Record<string, T>>) =>
                 Object.fromEntries(Object.entries(record).filter(([key]) => !refused.has(key)));
@@ -306,14 +305,18 @@ function RoleEditor({
           />{" "}
           For outside collaborators
         </label>
-        <PermissionControls
-          catalog={catalog}
-          outside={outside}
-          permissions={permissions}
-          boardText={boardText}
-          set={set}
-          setBoards={(key, text) => setBoardText((current) => ({ ...current, [key]: text }))}
-        />
+        {catalog ? (
+          <PermissionControls
+            catalog={catalog}
+            outside={outside}
+            permissions={permissions}
+            boardText={boardText}
+            set={set}
+            setBoards={(key, text) => setBoardText((current) => ({ ...current, [key]: text }))}
+          />
+        ) : (
+          <p>This relay doesn't list its permissions; update the relay.</p>
+        )}
         {role.memberCount > 0 && (
           <p>
             Changes apply to{" "}
