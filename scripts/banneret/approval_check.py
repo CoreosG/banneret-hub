@@ -3,16 +3,16 @@
 
 The check lists every approved record a pull request adds, changes, un-marks or deletes. A record is marked
 approved by a status line that starts "Approved: approving review", "Approved decision ·" or "Approved PRD ·",
-by "Status: approved", or by "Kind: approved decision". A record counts when its version on --base or on the head
-is marked approved.
+by "Status: approved", or by "Kind: approved decision". Lines in HTML comments and fenced code blocks do not
+count. A record counts when its version on --base or on the head is marked approved.
 
 approvalMode in scripts/banneret/approval.json sets what the list means:
 
     merge   Merging after CI passes is the approval. The check always passes.
     review  A listed record needs an approving review, on the current head, from someone the CODEOWNERS file lists.
 
-The mode is read from --base, so a pull request cannot switch its own check. The head copy counts only while the
-base has none, and with no copy at all the mode is review.
+The mode is read only from --base, so a pull request cannot switch its own check. With no config on the base the
+mode is review, whatever the head carries.
 
     git diff --name-only "$BASE"...HEAD > changed.txt
     gh api "repos/$REPO/pulls/$PR/reviews" --paginate > reviews.json
@@ -33,18 +33,25 @@ import sys
 from pathlib import Path
 
 APPROVED_RE = re.compile(
-    r"^(?:- \*\*Kind:\*\*\s*approved decision\b|(?:- )?\*\*Status:\*\*\s*approved\b|Approved: approving review\b"
-    r"|Approved (?:decision|PRD) \u00b7)",
+    r"^(?:- \*\*Kind:\*\*\s*approved decision\b|(?:- )?\*\*Status:\*\*\s*approved(?=[ \t\u00b7.,]|$)"
+    r"|(?:(?:- )?\*\*Status:\*\*\s*)?Approved: approving review\b|Approved (?:decision|PRD) \u00b7)",
     re.M | re.I,
 )
 CONFIG = "scripts/banneret/approval.json"
 MODES = ("merge", "review")
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
-COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+# One pass, so whichever opens first wins: a fence marker in a comment, or "<!--" in a fenced block, opens nothing.
+# As in Markdown, a fence closes on at least as many of its own character, and an unclosed one runs to the end.
+SKIPPED_RE = re.compile(
+    r"<!--.*?-->"
+    r"|^ {0,3}(?P<fence>`{3,}(?=[^`\n]*$)|~{3,}(?!~))"
+    r".*?(?:^ {0,3}(?P=fence)(?:(?<=`)`*|(?<=~)~*)[ \t]*$|\Z)",
+    re.M | re.S,
+)
 
 
 def is_approved(text: str) -> bool:
-    return bool(APPROVED_RE.search(COMMENT_RE.sub("", text)))
+    return bool(APPROVED_RE.search(SKIPPED_RE.sub("", text)))
 
 
 def base_text(base: str, name: str) -> str:
@@ -69,10 +76,12 @@ def record_change(base: str, name: str) -> str:
 def approval_mode(base: str) -> str:
     text = base_text(base, CONFIG)
     if not text:
-        if not Path(CONFIG).exists():
-            return "review"
-        text = Path(CONFIG).read_text(encoding="utf-8")
-    mode = json.loads(text).get("approvalMode")
+        return "review"
+    try:
+        config = json.loads(text)
+    except json.JSONDecodeError:
+        config = None
+    mode = config.get("approvalMode") if isinstance(config, dict) else None
     if mode not in MODES:
         raise SystemExit(f"approval-check: approvalMode in {CONFIG} must be one of: {', '.join(MODES)}")
     return mode

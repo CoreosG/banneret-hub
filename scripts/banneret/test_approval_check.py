@@ -105,11 +105,41 @@ class ApprovalCheck(unittest.TestCase):
                 self.setUp()
                 self.assertEqual(self.check(None, f"## Status\n\n{line}\n")[0], 1)
 
+    def test_a_status_line_ending_in_approved_is_a_record(self):
+        for line in ("**Status:** Approved", "**Status:** approved by the owner", "**Status:** Approved.",
+                     "**Status:** Approved, partly built.", "**Status:** Approved\u00b7 2026-01-01",
+                     "- **Status:** Approved · 2026-01-01"):
+            with self.subTest(line):
+                self.setUp()
+                self.assertEqual(self.check(None, f"## Status\n\n{line}\n")[0], 1)
+
+    def test_a_longer_word_is_not_approved(self):
+        for line in ("**Status:** approved-ish", "**Status:** approvedly", "**Status:** Approved?"):
+            with self.subTest(line):
+                self.setUp()
+                self.assertEqual(self.check(None, f"## Status\n\n{line}\n")[0], 0)
+
+    def test_a_fenced_example_is_not_a_record(self):
+        line = "Approved decision · 2026-01-01"
+        for text in (f"```\n{line}\n```\n", f"~~~markdown\n{line}\n~~~\n", f"  ```md\n{line}\n  ```\n",
+                     f"````\n```\n{line}\n```\n````\n", f"```\n~~~\n{line}\n```\n", f"```\n{line}\n"):
+            with self.subTest(text):
+                self.setUp()
+                self.assertEqual(self.check(None, PENDING + text)[0], 0)
+
+    def test_a_status_line_outside_a_fence_is_a_record(self):
+        for text in (f"```\nexample\n```\n\n{APPROVED}", f"{APPROVED}\n```\nexample\n```\n",
+                     f"```\n<!--\n```\n\n{APPROVED}\n<!-- note -->\n", f"<!--\n```\n-->\n\n{APPROVED}",
+                     f"``` inline ``` code\n\n{APPROVED}"):
+            with self.subTest(text):
+                self.setUp()
+                self.assertEqual(self.check(None, text)[0], 1)
+
     def test_the_head_cannot_switch_the_mode(self):
         self.assertEqual(self.check(None, APPROVED, mode="review", head_mode="merge")[0], 1)
 
-    def test_the_head_mode_counts_while_the_base_has_none(self):
-        self.assertEqual(self.check(None, APPROVED, mode=None, head_mode="merge")[0], 0)
+    def test_the_head_mode_does_not_count_while_the_base_has_none(self):
+        self.assertEqual(self.check(None, APPROVED, mode=None, head_mode="merge")[0], 1)
 
     def test_no_mode_means_review(self):
         self.assertEqual(self.check(None, APPROVED, mode=None)[0], 1)
@@ -118,6 +148,16 @@ class ApprovalCheck(unittest.TestCase):
         code, out = self.check(None, APPROVED, mode="off")
         self.assertEqual(code, 1, out)
         self.assertIn("must be one of", out)
+
+    def test_an_unreadable_config_fails_without_a_traceback(self):
+        for text in ("{not json", '["merge"]', '"merge"', "null", "{}", '{"approvalMode": ["merge"]}'):
+            with self.subTest(text):
+                self.setUp()
+                self.write(CONFIG, text)
+                code, out = self.check(None, APPROVED, mode=None)
+                self.assertEqual(code, 1, out)
+                self.assertIn("must be one of", out)
+                self.assertNotIn("Traceback", out)
 
 
 if __name__ == "__main__":

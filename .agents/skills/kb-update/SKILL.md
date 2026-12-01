@@ -84,8 +84,9 @@ own is marked `(agent decision, pending approval)`. The map must be understandab
 
 Rules:
 
-- **One status line,** in the form `INDEX.md` gives: `Pending approval.` or the approved line. A PRD has it under
-  `## Status` and adds its build state while pending.
+- **One status line.** `Pending approval.` until approved. Then a decision reads `Approved decision · <date>` and a
+  PRD reads `Approved PRD · <date>`. A PRD has the line under `## Status` and adds its build state, for example
+  `Approved PRD · <date>. Not built.`
 - **Approval rule.** While the company has a single approver, merging after CI passes is the approval. Review-based
   approval applies once there are other contributors. `approvalMode` in `scripts/banneret/approval.json` switches
   between the two: `merge` or `review`. Never report wording as approved before this rule is met.
@@ -162,7 +163,7 @@ Until then the wording is not approved.
 - [ ] Or the PR says `No behaviour change: <reason>`.
 - [ ] Any shipped PRD is folded and archived.
 - [ ] Every new or changed decision has a status line and two-way supersede links.
-- [ ] Approved records carry the approval line `INDEX.md` gives, and no quotation.
+- [ ] Approved records carry `Approved decision · <date>` or `Approved PRD · <date>`, and no quotation.
 - [ ] New terms are in the glossary; retired words are gone.
 - [ ] Mechanisms and defaults are in the map; one company's choices are in its configuration records.
 - [ ] No tasks, plans or status text were added.
