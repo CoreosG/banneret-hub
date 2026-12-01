@@ -2,7 +2,7 @@
 
 ## Status
 
-Pending approval. Not built.
+Pending approval. Partly built.
 
 ## Current behaviour
 
