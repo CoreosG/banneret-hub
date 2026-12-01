@@ -194,9 +194,22 @@ it("changes the workspace without opening the sidebar", async () => {
   await expect
     .element(page.getByRole("button", { name: "Switch workspace" }))
     .toHaveAttribute("aria-description", "Side work");
-  // The full name as the tooltip, for a name the button cuts short.
-  await page.getByRole("button", { name: "Switch workspace" }).hover();
-  await expect.element(page.getByRole("tooltip")).toHaveTextContent("Side work");
+});
+
+it("shows the full workspace name as its tooltip", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => asFound[Symbol.dispose]());
+  await page.viewport(700, 800);
+  stack.defer(() => page.viewport(1400, 900));
+  await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
+  const trigger = page.getByRole("button", { name: "Switch workspace" });
+  await expect.element(trigger).toBeVisible();
+  // The chat's project belongs to this workspace, so it is the one the switcher names.
+  await expect.element(trigger).toHaveAttribute("aria-description", SHORT.name);
+  await trigger.hover();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(SHORT.name),
+  );
 });
 
 it.each(["{Enter}", " ", "{ArrowDown}"])("opens from the keyboard with %j", async (key) => {
