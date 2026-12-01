@@ -767,7 +767,7 @@ unless capabilities carry the section.
 
 ## Team
 
-The Team section has version 2 and flags `presence`, `status`, `sharing` and `meeting_links`.
+The Team section has version 2. Its flags are the features the company turned on, any of `presence`, `status`, `sharing` and `meeting_links`, possibly none; a relay with none still serves the section.
 Capabilities also supplies `team {preset, stoppedKeptSeconds}`. The company and community presets share the same wire format.
 Read the sections and flags before displaying a feature. The summary keeps all room counts and as many
 agent rows as fit in 65,536 uncompressed bytes. Continue `agentsNextCursor` with `GET /team/agents?cursor=…`
@@ -1653,7 +1653,7 @@ A repeated offer from the same giver and handle with the same key, task and rece
 
 **An `incomplete` lease never closes or voids a hand-off.** Its parts disagree, and the holder it names may have no claim. So it decides neither the step nor a change of holder. An accepted hand-off keeps its step, usually `waiting_take` after a take that did not finish. After the stall time, `handoff_stalled` tells the person whose write is next. Withdrawing an accepted hand-off on such a lease returns 503 `unavailable`. A closed task, lost access or the offer's deadline still end the hand-off. A giver that an `incomplete` lease names can still offer.
 
-The Office shows agent activity that your account can read. Floor and List show it as text. Select a robot to see its question and open the shared thread when available.
+The Office shows agent activity that your account can read. List shows it as text. Select a robot to see its question and open the shared thread when available.
 
 | Agent indicator | Appears when | Clears when |
 | --- | --- | --- |

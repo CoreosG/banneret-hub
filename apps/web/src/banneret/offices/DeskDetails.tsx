@@ -1,18 +1,14 @@
 import type {
   BanneretTeam,
   BanneretBoardCard,
-  OfficeRoomPage,
   OfficeSummary,
   PoolResources,
 } from "@t3tools/contracts";
-import { createContext, useContext, useState } from "react";
-import type { EnterpriseFeed } from "../useEnterpriseFeed";
+import { useState } from "react";
 import type { RelayTarget } from "../enrolmentStore";
 import { MachineResources } from "../ui/MachineResources";
 import { LeaseChip } from "../ui/Chips";
 import { toneProps } from "../ui/tokens";
-import { Message } from "./OfficeChat";
-import { AgentDetails } from "./AgentDetails";
 import { useOpenTask } from "../useOpenTask";
 type Person = BanneretTeam["people"][number];
 type Counts = OfficeSummary["hallway"]["counts"];
@@ -24,7 +20,7 @@ export const labels = {
   stopped: "Stopped",
 };
 export const states = Object.keys(labels) as (keyof Counts)[];
-function SharedMachine({
+export function SharedMachine({
   machine,
   owner,
   target,
@@ -107,79 +103,6 @@ export function Claims({
             </button>
           ),
       )}
-    </>
-  );
-}
-export const DeskEnterprise = createContext<EnterpriseFeed | null>(null);
-export function DeskDetails({
-  p,
-  counts,
-  agents,
-  cards,
-  flags,
-  target,
-  visible,
-  pool,
-}: {
-  p: Person;
-  counts: Counts | undefined;
-  agents: OfficeRoomPage["sessions"];
-  cards: readonly BanneretBoardCard[];
-  flags: readonly string[];
-  target: RelayTarget;
-  visible: boolean;
-  pool: PoolResources | null;
-}) {
-  const enterprise = useContext(DeskEnterprise);
-  const office = enterprise?.feed.team?.value?.office;
-  const own = enterprise?.enrolment.me?.login === p.login;
-  const share =
-    enterprise?.enrolment.sharing?.share ??
-    (office?.preset === "community" ? "hidden" : "agents_only");
-  return (
-    <>
-      <strong>{p.displayName ?? p.login}</strong>
-      <Message person={p} target={target} />
-      {flags.includes("presence") && (
-        <span className="ml-2 text-muted-foreground">{p.presence}</span>
-      )}
-      {flags.includes("status") && p.status && <p>{p.status.text}</p>}
-      <div className="my-1">
-        <AgentCounts counts={counts} />
-      </div>
-      {!agents.length && <p>No agents at this desk.</p>}
-      {agents.map((session) => (
-        <AgentDetails key={session.id} session={session} target={target} />
-      ))}
-      {flags.includes("sharing") &&
-        p.machines.map((m) => (
-          <SharedMachine
-            key={m.id}
-            machine={m}
-            owner={p.login}
-            target={target}
-            visible={visible}
-            pool={pool}
-          />
-        ))}
-      {office?.flags.includes("sharing") &&
-        !p.machines.length &&
-        (own ? (
-          <p>
-            {share === "hidden"
-              ? "Sharing nothing."
-              : share === "agents_only"
-                ? "Machine name hidden."
-                : "No machines listed."}{" "}
-            <a className="underline" href="#office-sharing">
-              Set what colleagues see.
-            </a>
-          </p>
-        ) : (
-          <p>Nothing shared</p>
-        ))}
-      {!cards.some((card) => card.lease) && <p>No claimed tasks.</p>}
-      <Claims cards={cards} login={p.login} target={target} />
     </>
   );
 }

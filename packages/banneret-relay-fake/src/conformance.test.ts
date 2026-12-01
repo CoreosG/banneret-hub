@@ -2847,6 +2847,28 @@ describe("team", () => {
       }
     },
   );
+  it.skipIf(external).each([[[]], [["presence", "meeting_links"]]] as const)(
+    "advertises only the Team features the company turned on: %j",
+    async (features) => {
+      const relay = await startFakeRelay({ teamFeatures: features, autoApprove: false });
+      const original = client;
+      client = new RelayClient(relay.url);
+      try {
+        const reader = await enrol({ login: "ada-example" });
+        const reply = await call(reader, "GET", "/relay/v1/capabilities");
+        expectSchema("Capabilities", reply.body);
+        const team = (
+          reply.body as {
+            sections: { id: string; kind: string; version: number; flags: string[] }[];
+          }
+        ).sections.find((section) => section.kind === "team");
+        expect(team).toMatchObject({ version: 2, flags: features });
+      } finally {
+        client = original;
+        await relay.close();
+      }
+    },
+  );
   it("fits 500 agent owners into a paged summary and finds directory entries past the first page", async () => {
     const isolated = external
       ? undefined

@@ -205,6 +205,8 @@ that was not read whole. The one case that seeds it skips other relays.
 
 Select `"officeFixture": "company"` in the JSON config for 500 people, 50 boards and 1,500 working agents. Select `"officeFixture": "community"` for a directory of 2,000 people. Sign in as the default founder to keep the directory count exact.
 
+Set `"teamFeatures"` to a list of `presence`, `status`, `sharing` and `meeting_links` to advertise only those Team features; the default is all four, and `[]` advertises none.
+
 Pass `--chat` to enable the channel and thread calls. The fake keeps chat in memory. Its JSON config accepts `{"chat":{"enabled":true,"defaultChannels":["general"]}}`. Only org members with channels.seePublic automatically join them. Configure the real conformance target with `chat.enabled: true`.
 
 Task threads are off until `chat.boards`, a list of `{board, channel}`, maps a board to a channel name.

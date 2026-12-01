@@ -619,6 +619,7 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "ports":
     case "task":
+    case "person":
       return BanneretSurfaces.title(surface);
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
@@ -723,6 +724,7 @@ function SurfaceIcon({
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "ports":
     case "task":
+    case "person":
       return BanneretSurfaces.icon(surface);
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;

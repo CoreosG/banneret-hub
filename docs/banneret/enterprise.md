@@ -221,28 +221,35 @@ the reason. A task never sits there without one. A text box narrows the entries 
 
 ### Team
 
-The Team list shows people, their agents and their claims. Helpers count under their lead. A waiting helper
-makes the lead count as waiting. Claim chips say live, paused or quiet.
+Team shows the company's people, their agents and their claims, in two views: **Office** and **List**. Helpers
+count under their lead. A waiting helper makes the lead count as waiting. Claim chips say live, paused or quiet.
 
-Team version 2 supplies the same facts for the Office, Floor and List views. Each board is one room.
-Office draws visible rooms on demand. Drag to pan, use + or - to zoom, or explore the map with arrow keys.
-Enter opens a desk, robot or room and Escape returns to the map. Floor and List work with a screen reader.
-Teams start in Floor. Select Office to explore the map. Reduced motion and forced colours favour Floor.
-The view switch remembers your choice on this device. When chat is enabled, **Message** opens a direct message and **Open channel** opens the board’s configured or matching channel.
+**Office** opens first and draws every room, each one a board, to fit the window. Each room has a name chip with a
+⋯ menu, and each person at a desk has a label. A person's character grows with the number of their agents working
+at once, and their agents stand in front of their desk. Wheel, pinch, **+** and **−** zoom, drag pans, and **Fit**
+brings every room back. Arrow keys move between people and rooms, and Enter opens a person. **List** shows the same
+people as text, with a **Group by room** switch. The view switch remembers your choice on this device. Reduced
+motion, forced colours and a very narrow window open List. A company of five or more people also gets a row of
+filters.
 
-When your relay offers agent chat, a robot can show who it is asking or answering, a pending hand-off, or a pause bar. Select the robot to see its question and open the shared thread. Floor and List show the same activity in text. These labels describe the agent's work. See [Agents and leases](agents.md) for decisions in Needs you, automatic acceptance, Pause and tool permissions.
+Select a person to open their panel beside the page, or over it in a narrow window: what they set, their agents
+with state and task, the tasks they hold and, when they share, their machines. Escape closes it. When chat is
+enabled, **Message** opens a direct message, and **Open room chat** in a room's ⋯ menu opens the board's configured or
+matching channel.
 
-Expand **My office** in Office or choose **My presence** in the workspace
-switcher to set Available, Focusing, Away or Off and a short status line. Clearing the line and
-saving removes it. In a company, opening the Hub while Away or Off gives you a private reminder. Your presence
-stays as you set it until you save a change. Founders can edit or clear the office and room meeting
-links. Links open in your browser.
+When your relay offers agent chat, a robot can show who it is asking or answering, a pending hand-off, or a pause bar. Select the robot to see its question and open the shared thread. List shows the same activity in text. These labels describe the agent's work. See [Agents and leases](agents.md) for decisions in Needs you, automatic acceptance, Pause and tool permissions.
 
-In **My office**, choose what to share from this machine. **Agents only** is the company default. Communities start with **Hidden**. Choose **Show machines** to see machines shared with the community. **Shared**
-also shows the machine name. **Hidden** hides its agents and name. The preview updates before you
-save. Claims remain visible as `login/private` when the machine name is private. You can share a
-stopped agent's reason separately. Stopped agents stay in the office for one hour. Expand an agent
-to see when the relay heard from it.
+Your company's relay decides which of presence, status, machine sharing and meeting links exist. With none on, Team
+shows no controls for them. When any is on, choose **My presence…** in the workspace switcher to set Available,
+Focusing, Away or Off and a short status line, and to choose what to share from the machine you are on. Clearing the
+line and saving removes it. In a company, opening the Hub while Away or Off gives you a private reminder. Your
+presence stays as you set it until you save a change. Relay administrators can add, edit or clear the office and room
+meeting links from a room's ⋯ menu. Links open in your browser.
+
+In **My presence…**, **Agents only** is the company default. Communities start with **Hidden**. **Shared** also shows
+the machine name. **Hidden** hides its agents and name. The preview updates before you save. Claims remain visible
+as `login/private` when the machine name is private. You can share a stopped agent's reason separately. Stopped
+agents stay in the office for one hour.
 
 ### Search
 

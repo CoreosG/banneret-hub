@@ -235,6 +235,7 @@ export function RightPanelSurfaceContent(props: {
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "ports":
     case "task":
+    case "person":
       return rightPanelContent(surface, threadRef, props.environmentId, visible);
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.

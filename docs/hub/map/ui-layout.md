@@ -63,9 +63,12 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   [apps/web/src/banneret/tabs/TabsFrame.tsx:23]. Hiding it never remounts the page
   [apps/web/src/banneret/tabs/TabsFrame.tsx:1-3].
 - **Page area:** every company page is `h-dvh` with `overflow-hidden`; only its inner region scrolls
-  [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamPage.tsx:13-16].
-- **Right panel:** T3's tabbed panel. The fork adds two surfaces: **Ports** and **Task** (one task with its
-  thread) [apps/web/src/banneret/rightPanelSurfaces.tsx:1-20] [apps/web/src/banneret/rightPanelContent.tsx:9-19].
+  [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamFrame.tsx:10-38].
+- **Right panel:** T3's tabbed panel. The fork adds three surfaces: **Ports**, **Task** (one task with its
+  thread) and **Person** (a colleague, opened from Team; its body is drawn by the Team page, which docks the panel
+  beside the whole page and shows it as a sheet at 980 px and narrower)
+  [apps/web/src/banneret/rightPanelSurfaces.tsx:1-25] [apps/web/src/banneret/rightPanelContent.tsx:9-19]
+  [apps/web/src/banneret/offices/TeamDock.tsx:46-127].
 - **Panels beside a chat:** the right panel keeps at least 360 px first, then takes at most the room left after
   the chat column's 480 px [apps/web/src/hooks/usePreviewPanelInlineSize.ts:17]. So in a row narrower than
   840 px the chat gets less than 480 px. In a terminal narrower than 36 rem with a single terminal, the toolbar
@@ -86,13 +89,13 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
   short in a narrow sidebar. Personal, with no name of its own, keeps "Banneret Hub". The button's tooltip is the
   full name. It is a real button: Enter, Space and the down arrow open the menu.
 
-- A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:118-133].
-- Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:134-153].
+- A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:122-137].
+- Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:138-157].
 - For an Enterprise workspace: My presence…, Join again…, Machines…, Leave… or Join on this machine… (shown as
   "Enrolment…" when this machine has a join record but has not joined)
-  [apps/web/src/banneret/WorkspaceSwitcher.tsx:155-208].
-- Always: New workspace…, Manage workspaces, Home [apps/web/src/banneret/WorkspaceSwitcher.tsx:209-224].
-- The trigger shows "Outside collaborator" for an outside admission [apps/web/src/banneret/WorkspaceSwitcher.tsx:105-109].
+  [apps/web/src/banneret/WorkspaceSwitcher.tsx:159-212].
+- Always: New workspace…, Manage workspaces, Home [apps/web/src/banneret/WorkspaceSwitcher.tsx:213-228].
+- The trigger shows "Outside collaborator" for an outside admission [apps/web/src/banneret/WorkspaceSwitcher.tsx:109-113].
 - The choice is kept on this device under `banneret:active-workspace` [apps/web/src/banneret/workspacesStore.ts:61-68, 106-111].
 - Opening a thread of another workspace's project switches to that workspace; a scratch thread does not
   [apps/web/src/banneret/workspaces.logic.ts:164-178].
@@ -211,6 +214,7 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
 | Fork type scale: page title, card title, body, meta, micro, ref                                                          | `ui/tokens.ts`                           | [apps/web/src/banneret/ui/tokens.ts:20-28]                                                    |
 | Spacing only on Tailwind steps 1, 2, 3, 4, 6, 8 (4–32 px)                                                                | convention in the kit                    | [apps/web/src/banneret/ui/tokens.ts:54-56]                                                    |
 | Readable page width at most 1200 px, centred                                                                             | `data-layout="page"`                     | [apps/web/src/banneret/ui/tokens.css:131-133]                                                 |
+| Team Office column: header, filters and canvas, at most 2400 px, centred                                                 | `data-layout="team-wide"`                | [apps/web/src/banneret/ui/tokens.css:137-139]                                                 |
 | Page header: title, one-line summary, actions on the right (toggle group first, then outline small buttons), Search last | `PageHeader`                             | [apps/web/src/banneret/ui/PageHeader.tsx:9-35]                                                |
 | An empty section collapses to one dashed quiet line (fact + hint)                                                        | `QuietLine`                              | [apps/web/src/banneret/ui/QuietLine.tsx:1-30]                                                 |
 | The window never scrolls; panels scroll inside                                                                           | `expectNoPageScroll` in layout tests     | [apps/web/src/banneret/test/viewports.ts:195-201]                                             |
@@ -236,9 +240,9 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
   [apps/web/src/banneret/test/viewports.ts:163-166] [docs/banneret/maintaining.md:36-38].
 - CI runs the matrix as its own step and uploads the `layout-screenshots` artifact; a PR that changes layout shows
   them [docs/banneret/maintaining.md:39-45].
-- About 40 layout cases exist, covering Today, Needs, Board, Map, Team office, Task dialog, channels, tabs, the
+- About 40 layout cases exist, covering Today, Needs, Board, Map, Team (office, list, person panel, empty states), Task dialog, channels, tabs, the
   sidebar and settings [apps/web/src/banneret/EnterpriseFeed.browser.test.tsx:285]
-  [apps/web/src/banneret/TeamPage.browser.test.tsx:405] [apps/web/src/banneret/tabs/TabsLayout.browser.test.tsx:447].
+  [apps/web/src/banneret/TeamPage.browser.test.tsx:430] [apps/web/src/banneret/tabs/TabsLayout.browser.test.tsx:447].
 
 The mobile app has its own layered layout rule (router, workspace shell, feature screens, design system, native;
 a feature screen never asks its width or platform). It is T3's and covers no Banneret page
@@ -251,7 +255,7 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 | Active workspace    | `banneret:active-workspace`      | workspace id, or none for Personal                                                         | [apps/web/src/banneret/workspacesStore.ts:61]                   |
 | Chat tabs           | `banneret.tabs.v1`               | tabs, active tab, hidden flag                                                              | [apps/web/src/banneret/tabs/tabs.logic.ts:8, 37-44]             |
 | Workspace tabs      | `banneret.tabs.workspaces.v2`    | mode, and each workspace's last route (`""` is Personal); the retired `.v1` key is deleted | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:9-12, 41-54] |
-| Team view           | `banneret.team.view.<workspace>` | Floor, List or Office                                                                      | [apps/web/src/banneret/offices/OfficeViews.tsx:318]             |
+| Team view           | `banneret.team.view.<workspace>` | Office or List (an earlier release also saved Floor, which now counts as no choice)        | [apps/web/src/banneret/offices/TeamView.tsx:240]                |
 | Today visit         | `banneret.today.visit.<relay>`   | `{opened, since}`                                                                          | [apps/web/src/banneret/relayFeedStore.ts:248]                   |
 
 ## Mechanism and shipped defaults
@@ -263,7 +267,7 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 | Tabs bar breakpoint       | mechanism        | 48 rem                            | CSS                   | [apps/web/src/banneret/tabs/tabsFrame.css:20]          |
 | Chat tab limit            | safety           | 20                                | code                  | [apps/web/src/banneret/tabs/tabs.logic.ts:7]           |
 | Page width                | mechanism        | 1200 px max                       | CSS                   | [apps/web/src/banneret/ui/tokens.css:131-133]          |
-| Today columns stack below | mechanism        | 1100 px                           | CSS                   | [apps/web/src/banneret/ui/tokens.css:151-155]          |
+| Today columns stack below | mechanism        | 1100 px                           | CSS                   | [apps/web/src/banneret/ui/tokens.css:157-161]          |
 | Viewport matrix           | contributor rule | six sizes                         | `test/viewports.ts`   | [apps/web/src/banneret/test/viewports.ts:21-29]        |
 
 ## Known gaps

@@ -19,7 +19,7 @@ import {
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import { BANNERET_PANEL_KINDS, type BanneretPanelSurface } from "./banneret/panelSurfaces";
-import type { TaskSurface } from "./banneret/taskSurface";
+import type { BTab, OpenedTab } from "./banneret/panelSurfaces";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -191,7 +191,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "task"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | BTab
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -227,7 +227,7 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
-  openTask: (ref: ScopedThreadRef, surface: TaskSurface) => void;
+  openTask: (ref: ScopedThreadRef, surface: OpenedTab) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -266,7 +266,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "task"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | BTab
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -292,7 +292,7 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    "file" | "preview" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "task"
+    "file" | "preview" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | BTab
   >,
 ): RightPanelSurface => {
   switch (kind) {

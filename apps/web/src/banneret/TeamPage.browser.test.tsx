@@ -48,7 +48,16 @@ import { TeamPage } from "./TeamPage";
 // The page loads the office lazily; importing it here keeps its first transform out of a wait.
 import "./offices/office/TeamOffice";
 import { useWorkspacesStore } from "./workspacesStore";
-import { expectCentred, expectClickable, expectUnclipped, forEachViewport } from "./test/viewports";
+import { useRightPanelStore } from "../rightPanelStore";
+import {
+  expectCentred,
+  expectClickable,
+  expectNoOverlap,
+  expectNoPageScroll,
+  expectUnclipped,
+  forEachViewport,
+  numbered,
+} from "./test/viewports";
 import { keepBrowserStorage } from "./test/browserStorage";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -297,6 +306,7 @@ vi.mock("./orchestratorStore", { spy: true });
 
 function setup() {
   vi.mocked(selectOrchestrator).mockResolvedValue(null);
+  useRightPanelStore.setState({ byThreadKey: {} });
   localStorage.removeItem("banneret.team.view." + WORKSPACE_ID);
   useWorkspacesStore.setState({
     byEnvironment: {},
@@ -386,78 +396,45 @@ const ALL = ["today", "board", "team"];
 const sidebar = () => page.getByRole("navigation", { name: "Sidebar" });
 const personRow = (login: string) =>
   document.querySelector<HTMLElement>(`[data-person="${login}"]`);
-forEachViewport("a team room whose board posts to a private channel says so", async (at) => {
-  using stack = new DisposableStack();
-  const { emit, screen } = await openTeam(stack, "/team", null);
-  await using _screen = screen;
-  stack.use(vi.spyOn(chatRpc, "run")).mockResolvedValue({ items: [], nextCursor: null });
-  await emit({
-    ...state([...ALL, "chat"], teamRead(TEAM())),
-    chatFlags: ["channels"],
-    boardChannels: { platform: null },
-  });
-  const note = page.getByText("A private channel").first();
-  await expect.element(note).toBeVisible();
-  expectUnclipped(note.element(), "the private channel note");
-  await at.screenshot();
+const extra = (id: string): BanneretTeam["people"][number] => ({
+  id: "p_" + id,
+  login: id + "-example",
+  role: { id: "staff", name: "Staff" },
+  admission: "member" as const,
+  machines: [],
+  sessions: [],
 });
-
-forEachViewport("the Team office lays out its map", async (at) => {
-  using stack = new DisposableStack();
-  const { emit, screen } = await openTeam(stack, "/team?view=office", null);
-  await using _screen = screen;
-  await emit(state(ALL, teamRead(TEAM())));
-  const map = page.getByRole("group", { name: /Office map/ });
-  // Six sizes on a loaded runner: the first paint can take longer than the default second.
-  await vi.waitFor(
-    () => expect(map.element().querySelector('[data-office-target*="/desk/"]')).toBeTruthy(),
-    { timeout: 5000 },
+/** `n` people in the Platform room, person i running i % 7 agents (five, six and none among them). */
+function crowd(n: number) {
+  const people = Array.from({ length: n }, (_, i) => ({
+    ...extra("w" + String(i).padStart(2, "0")),
+    presence: "available",
+  }));
+  const sessions = people.flatMap((p, i) =>
+    Array.from({ length: i % 7 }, (_, k) => ({
+      id: p.id + "/" + k,
+      personId: p.id,
+      provider: "codex",
+      state: k === 5 ? "idle" : "working",
+      since: ago(2),
+    })),
   );
-  const main = document.querySelector('[role="main"]')!;
-  const content = main.querySelector('[data-layout="page"]')!;
-  expectCentred(content, main, "the Team page");
-  expectUnclipped(map.element(), "the office map");
-  const canvas = map.element().querySelector("canvas")!;
-  // The canvas fills the map, and draws at the window's pixel density up to the 4096px cap.
-  await vi.waitFor(() => {
-    const frame = map.element();
-    expect(canvas.getBoundingClientRect().width).toBeCloseTo(frame.clientWidth, 0);
-    expect(canvas.getBoundingClientRect().height).toBeCloseTo(frame.clientHeight, 0);
-    const ratio = Math.min(
-      at.deviceScaleFactor,
-      4096 / Math.max(frame.clientWidth, frame.clientHeight),
-    );
-    expect(canvas.width).toBe(Math.floor(frame.clientWidth * ratio));
-    expect(canvas.height).toBe(Math.floor(frame.clientHeight * ratio));
-  });
-  const context = canvas.getContext("2d")!;
-  await vi.waitFor(() =>
-    expect(context.getImageData(0, 0, canvas.width, canvas.height).data.some((v) => v > 0)).toBe(
-      true,
-    ),
-  );
-  // These rooms are narrower than any matrix size's map, so what is painted sits in its middle.
-  await vi.waitFor(() => {
-    const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
-    let left = width;
-    let right = 0;
-    for (let y = 0; y < height; y += 4) {
-      for (let x = 0; x < width; x += 1) {
-        if (data[(y * width + x) * 4 + 3] === 0) continue;
-        left = Math.min(left, x);
-        right = Math.max(right, x);
-      }
-    }
-    const scale = width / canvas.clientWidth;
-    expect(Math.abs(left - (width - right)) / scale, "rooms are centred").toBeLessThanOrEqual(48);
-  });
-  expectClickable(page.getByRole("button", { name: "Zoom out" }).element(), "Zoom out");
-  expectClickable(
-    page.getByRole("button", { name: "List", exact: true }).element(),
-    "the List switch",
-  );
-  await at.screenshot();
-});
+  const agents = people.map((p) => ({
+    personId: p.id,
+    counts: {
+      ...counts,
+      working: sessions.filter((s) => s.personId === p.id && s.state === "working").length,
+    },
+    rooms: sessions.some((s) => s.personId === p.id) ? [{ board: "platform", waiting: 0 }] : [],
+  }));
+  return { people, sessions, agents };
+}
+const deskLabels = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLElement>('[data-office-target*="/desk/"]'));
+const chipsOf = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLElement>("[data-office-room]"));
+const spritesOf = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLElement>("[data-office-sprite]"));
 
 describe("Team page", () => {
   it("opens founder approvals and prepares the manual seat command", async () => {
@@ -593,10 +570,10 @@ describe("Team page", () => {
     await expect.element(page.getByText("Your workspace: Requested")).toBeVisible();
   });
 
-  it("keeps quota bars on the owner's card and shares only host pressure with a colleague", async () => {
+  it("keeps quota bars on the owner's panel and shares only host pressure with a colleague", async () => {
     using stack = new DisposableStack();
     vi.mocked(useConnectedEnvironmentIds).mockReturnValue([LOCAL]);
-    const { emit, screen } = await openTeam(stack);
+    const { emit, screen } = await openTeam(stack, "/team?view=list");
     await using _screen = screen;
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({
       ok: true,
@@ -640,16 +617,18 @@ describe("Team page", () => {
       machines: p.machines.slice(0, 1).map((m) => ({ ...m, poolHostId: "dev" })),
     }));
     await emit(state([...ALL, "pool"], teamRead({ people })));
-    await userEvent.click(page.getByText("Ada server", { exact: true }));
-    await userEvent.click(page.getByText("Bo laptop", { exact: true }));
-    await vi.waitFor(() => expect(personRow("ada-example")?.textContent).toContain("14.0 GiB"));
-    const colleague = personRow("bo-example")!;
-    expect(colleague.textContent).toContain("Host available");
-    expect(colleague.textContent).not.toContain("Storage quota");
-    expect(colleague.textContent).not.toContain("CPU cores");
+    await userEvent.click(personRow("ada-example")!.querySelector("button")!);
+    const panel = page.getByTestId("person-panel");
+    await userEvent.click(panel.getByText("Ada server", { exact: true }));
+    await vi.waitFor(() => expect(panel.element().textContent).toContain("14.0 GiB"));
+    await userEvent.click(personRow("bo-example")!.querySelector("button")!);
+    await userEvent.click(panel.getByText("Bo laptop", { exact: true }));
+    await vi.waitFor(() => expect(panel.element().textContent).toContain("Host available"));
+    expect(panel.element().textContent).not.toContain("Storage quota");
+    expect(panel.element().textContent).not.toContain("CPU cores");
     expect(read.mock.calls.every(([id]) => id === LOCAL)).toBe(true);
   });
-  it("loads open rooms on demand, caps desks, and windows 500 people", async () => {
+  it("reads each room's file, draws twelve desks of 500 and windows the list", async () => {
     using stack = new DisposableStack();
     const { emit, screen, router } = await openTeam(stack);
     await using _screen = screen;
@@ -666,10 +645,12 @@ describe("Team page", () => {
         machines: [],
         sessions: [],
       }));
-    vi.mocked(feedRpc.room).mockImplementation(async (_target, _room, cursor) => ({
-      sessions: (cursor
-        ? people.slice(Number(cursor), Number(cursor) + 100)
-        : people.slice(0, 300)
+    vi.mocked(feedRpc.room).mockImplementation(async (_target, room, cursor) => ({
+      sessions: (room !== "platform"
+        ? []
+        : cursor
+          ? people.slice(Number(cursor), Number(cursor) + 100)
+          : people.slice(0, 300)
       ).map((p) => ({
         id: "s" + p.id,
         personId: p.id,
@@ -677,7 +658,7 @@ describe("Team page", () => {
         since: ago(2),
         provider: "codex",
       })),
-      nextCursor: cursor === "400" ? null : cursor ? "400" : "300",
+      nextCursor: room !== "platform" || cursor === "400" ? null : cursor ? "400" : "300",
     }));
     const agents = people
       .map((p) => ({ personId: p.id, counts, rooms: [{ board: "platform", waiting: 0 }] }))
@@ -698,21 +679,17 @@ describe("Team page", () => {
       .spyOn(feedRpc, "agents")
       .mockResolvedValue({ agents: agents.slice(400), nextCursor: null });
     await emit(state(ALL, teamRead({ people, office: largeOffice })));
-    expect(next).not.toHaveBeenCalled();
-    expect(feedRpc.room).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: /Platform.*desks/ }));
-    await vi.waitFor(() =>
-      expect(document.querySelectorAll("article[data-person]")).toHaveLength(12),
-    );
-    await expect.element(page.getByText("488 more")).toBeVisible();
+    const map = page.getByRole("group", { name: /Office map/ });
+    await vi.waitFor(() => expect(deskLabels(map.element())).toHaveLength(12));
+    await expect.element(page.getByRole("button", { name: "488 more" })).toBeVisible();
+    // Platform's three pages, then the Hallway, which the relay counts an agent in.
     expect(vi.mocked(feedRpc.room).mock.calls.map((c) => c[1])).toEqual([
       "platform",
       "platform",
       "platform",
+      null,
     ]);
-    await userEvent.click(page.getByRole("button", { name: /Platform.*desks/ }));
-    expect(document.querySelectorAll("article[data-person]")).toHaveLength(0);
-    await userEvent.click(page.getByRole("button", { name: "List", exact: true }));
+    await page.getByRole("button", { name: "List", exact: true }).click();
     const list = page.getByRole("list", { name: "Team members" });
     await vi.waitFor(() => expect(list.getByRole("listitem").elements()).toHaveLength(25));
     list.element().scrollTop = 4800;
@@ -721,45 +698,7 @@ describe("Team page", () => {
     await userEvent.selectOptions(page.getByLabelText("Presence"), "away");
     await vi.waitFor(() => expect(list.getByRole("listitem").elements()).toHaveLength(1));
     expect(router.state.location.search).toMatchObject({ presence: "away" });
-  });
-  it("loads a waiting room only when scrolled into view and preserves folding on refresh", async () => {
-    using stack = new DisposableStack();
-    const { emit, screen } = await openTeam(stack);
-    await using _screen = screen;
-    const rooms = Array.from({ length: 50 }, (_, i) => ({
-      board: "board-" + i,
-      active: 1,
-      desks: 1,
-      counts,
-    }));
-    const last = rooms[49]!.board;
-    const team = {
-      ...TEAM(),
-      office: {
-        ...office,
-        summary: {
-          ...office.summary,
-          rooms,
-          agents: [
-            {
-              personId: "p_ada",
-              counts: { ...counts, waiting: 1 },
-              rooms: [{ board: last, waiting: 1 }],
-            },
-          ],
-        },
-      },
-    };
-    await emit(state(ALL, teamRead(team)));
-    const button = page.getByRole("button", { name: /board-49.*desk/ });
-    await expect.element(button).toHaveAttribute("aria-expanded", "true");
-    expect(feedRpc.room).not.toHaveBeenCalled();
-    button.element().scrollIntoView();
-    await vi.waitFor(() => expect(feedRpc.room).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(feedRpc.room).mock.calls[0]?.[1]).toBe(last);
-    await userEvent.click(button);
-    await emit(state(ALL, teamRead({ ...team, office: { ...team.office, revision: "two" } })));
-    await expect.element(button).toHaveAttribute("aria-expanded", "false");
+    expect(next).toHaveBeenCalled();
   });
 
   it("pages agent counts only when List needs an uncovered row and restores Team filters", async () => {
@@ -803,7 +742,7 @@ describe("Team page", () => {
     expect(next.mock.calls[0]?.[1]).toBe("opaque");
     await userEvent.fill(page.getByRole("searchbox", { name: "Find a person" }), "worker77");
     await userEvent.selectOptions(page.getByLabelText("Agent states"), "working");
-    await userEvent.selectOptions(page.getByLabelText("Boards"), "other");
+    await userEvent.selectOptions(page.getByLabelText("Rooms"), "other");
     await vi.waitFor(() => expect(list.getByRole("listitem").elements()).toHaveLength(1));
     expect(router.state.location.search).toMatchObject({
       q: "worker77",
@@ -868,51 +807,160 @@ describe("Team page", () => {
       expect(status).toContain("Cannot reach Example Company.");
       expect(status).toMatch(/Showing what Example Company said [67] min ago/);
     });
-    await expect.element(page.getByRole("button", { name: /Platform.*desks/ })).toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Platform" })).toBeVisible();
   });
 
-  it("explains empty desks and opens the owner's sharing setting", async () => {
+  it("opens on the Office view, drops Floor, and keeps the header to the title, the toggle and Search", async () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openTeam(stack);
     await using _screen = screen;
-    const people = TEAM().people.map((p) => ({ ...p, machines: [], sessions: [] }));
-    await emit(
-      state(
-        ["team"],
-        teamRead({
-          people,
-          office: { ...office, preset: "community", summary: { ...office.summary, rooms: [] } },
-        }),
-      ),
+    localStorage.setItem("banneret.team.view." + WORKSPACE_ID, '"Floor"');
+    await emit(state(ALL, teamRead(TEAM())));
+    const toggle = page.getByRole("group", { name: "Team view" });
+    await expect.element(toggle.getByRole("button", { name: "Office" })).toBeVisible();
+    expect(
+      toggle
+        .getByRole("button")
+        .elements()
+        .map((e) => e.textContent),
+    ).toEqual(["Office", "List"]);
+    expect(page.getByRole("button", { name: "Floor", exact: true }).elements()).toHaveLength(0);
+    await expect.element(page.getByRole("group", { name: /Office map/ })).toBeVisible();
+    const header = document.querySelector('[data-layout="team-wide"] header')!;
+    expect(Array.from(header.querySelectorAll("button")).map((b) => b.textContent?.trim())).toEqual(
+      ["Office", "List", expect.stringContaining("Search")],
     );
-    await page.getByText("Hallway", { exact: true }).first().click();
-    const link = page.getByRole("link", { name: "Set what colleagues see." }).first();
-    await expect.element(link).toBeVisible();
-    await expect.element(page.getByText("Nothing shared", { exact: true }).first()).toBeVisible();
-    await expect.element(page.getByText("No claimed tasks.").first()).toBeVisible();
-    await expect.element(page.getByText("No agents at this desk.").first()).toBeVisible();
-    await link.click();
-    await expect.element(page.getByLabelText("Machine sharing")).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/0 desks|My office|Use Floor|Showing \d+ of/);
+    await toggle.getByRole("button", { name: "List" }).click();
+    expect(JSON.parse(localStorage.getItem("banneret.team.view." + WORKSPACE_ID)!)).toBe("List");
   });
-  it("starts a community on Floor with machines hidden and no automatic reminder", async () => {
+
+  it("shows filters only with five or more people, and says so when none match", async () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openTeam(stack);
     await using _screen = screen;
-    const people = TEAM().people.map((p) => ({ ...p, presence: "off" }));
-    await emit(state(ALL, teamRead({ people, office: { ...office, preset: "community" } })));
-    await expect
-      .element(page.getByRole("button", { name: "Floor", exact: true }))
-      .toHaveAttribute("aria-pressed", "true");
-    await expect.element(page.getByRole("checkbox", { name: "Show machines" })).not.toBeChecked();
-    expect(page.getByRole("dialog").elements()).toHaveLength(0);
-    await expect.element(page.getByText("Ada server", { exact: true })).not.toBeInTheDocument();
-    await page.getByLabelText("Show machines").click();
-    await expect.element(page.getByText("Ada server", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Office", exact: true }).click();
-    await page.getByText("My office", { exact: true }).click();
-    await expect.element(page.getByLabelText("Machine sharing")).toHaveValue("hidden");
+    await emit(state(ALL, teamRead(TEAM())));
+    await expect.element(page.getByRole("group", { name: /Office map/ })).toBeVisible();
+    expect(page.getByRole("searchbox", { name: "Find a person" }).elements()).toHaveLength(0);
+    expect(page.getByLabelText("Rooms").elements()).toHaveLength(0);
+    const five = { people: [...TEAM().people, extra("dee"), extra("eve")] };
+    await emit(state(ALL, teamRead(five)));
+    await expect.element(page.getByRole("searchbox", { name: "Find a person" })).toBeVisible();
+    await userEvent.fill(
+      page.getByRole("searchbox", { name: "Find a person" }),
+      "nobody-like-this",
+    );
+    await expect.element(page.getByText("No one matches these filters.")).toBeVisible();
+    expect(page.getByRole("group", { name: /Office map/ }).elements()).toHaveLength(0);
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect.element(page.getByRole("group", { name: /Office map/ })).toBeVisible();
   });
-  it("opens only advertised board channels, preferring a configured channel", async () => {
+
+  it("gives each empty state one sentence and one action", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openTeam(stack);
+    await using _screen = screen;
+    const me = { ...TEAM().people[0]!, machines: [], sessions: [] };
+    const alone = { ...office, summary: { ...office.summary, people: { total: 1 } } };
+    await emit(state(ALL, teamRead({ people: [me], office: alone })));
+    await expect.element(page.getByText("Only you so far.")).toBeVisible();
+    await page.getByRole("button", { name: "Invite people" }).click();
+    await expect.element(page.getByText(configured.relayOrigin, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: /How joining works/ }))
+      .toHaveAttribute("href", expect.stringContaining("#joining-a-relay"));
+    await userEvent.keyboard("{Escape}");
+    const noRooms = { ...office, summary: { ...office.summary, rooms: [] } };
+    await emit(state(ALL, teamRead({ people: TEAM().people, office: noRooms })));
+    await expect.element(page.getByText("No rooms yet.")).toBeVisible();
+    expect(page.getByText("No rooms yet.").element().closest("p")?.textContent).toContain(
+      "Rooms come from boards.",
+    );
+    await expect.element(page.getByRole("link", { name: "Add a board" })).toBeVisible();
+    // Only you and no boards: the rooms line wins, and the canvas shows you alone.
+    await emit(state(ALL, teamRead({ people: [me], office: noRooms })));
+    await expect.element(page.getByText("No rooms yet.")).toBeVisible();
+    expect(page.getByText("Only you so far.").elements()).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/0 desks|0 active/);
+  });
+
+  it("shows no presence, status, sharing or meeting control until the company turns a feature on", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openTeam(stack);
+    await using _screen = screen;
+    const people = TEAM().people.map((p) => ({ ...p, presence: "away", status: { text: "Out" } }));
+    await emit(state(ALL, teamRead({ people, office: { ...office, flags: [] } })));
+    const map = page.getByRole("group", { name: /Office map/ });
+    await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThan(0));
+    // With presence off everyone with a desk is seated, and no label carries presence.
+    expect(map.element().textContent).not.toMatch(/Away|away|Out/);
+    expect(page.getByRole("button", { name: /Platform menu/ }).elements()).toHaveLength(0);
+    await page.getByRole("button", { name: "Switch workspace" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "My presence…" }).elements()).toHaveLength(0);
+  });
+
+  it("shows only the My presence parts whose feature is on", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openTeam(stack);
+    await using _screen = screen;
+    const people = TEAM().people.map((p) => ({ ...p, presence: "available" }));
+    await emit(state(ALL, teamRead({ people, office: { ...office, flags: ["presence"] } })));
+    await page.getByRole("button", { name: "Switch workspace" }).click();
+    await page.getByRole("menuitem", { name: "My presence…" }).click();
+    const dialog = page.getByRole("dialog", { name: "My presence" });
+    await expect.element(dialog.getByRole("combobox", { name: "My presence" })).toBeVisible();
+    expect(dialog.getByLabelText("Status line").elements()).toHaveLength(0);
+    expect(dialog.getByLabelText("Machine sharing").elements()).toHaveLength(0);
+  });
+
+  it("puts the meeting link once in each room's menu, and only a relay admin adds or edits one", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openTeam(stack);
+    await using _screen = screen;
+    const edit = vi
+      .spyOn(enrolmentRpc, "officeEdit")
+      .mockResolvedValue({ ok: true, value: undefined });
+    const rooms = office.summary.rooms.map((r) =>
+      r.board === "platform" ? { ...r, meetingUrl: "https://example.com/meet" } : r,
+    );
+    const withLink = { ...office, summary: { ...office.summary, rooms } };
+    await emit(state(ALL, teamRead({ people: TEAM().people, office: withLink })));
+    await expect.element(page.getByRole("group", { name: "Platform" })).toBeVisible();
+    expect(page.getByRole("link", { name: "Meeting link" }).elements()).toHaveLength(0);
+    await page.getByRole("button", { name: "Platform menu" }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: /Open meeting link/ }))
+      .toHaveAttribute("href", "https://example.com/meet");
+    expect(page.getByRole("menuitem", { name: /Open meeting link/ }).elements()).toHaveLength(1);
+    await page.getByRole("menuitem", { name: /Edit meeting link/ }).click();
+    await userEvent.fill(page.getByLabelText("Meeting URL"), "https://example.com/other");
+    await page.getByRole("button", { name: "Save link" }).click();
+    expect(edit.mock.lastCall?.[1]).toEqual({
+      kind: "meeting",
+      board: "platform",
+      meetingUrl: "https://example.com/other",
+    });
+    // A room with no link offers Add.
+    await page.getByRole("button", { name: "other menu" }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Add meeting link…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    // Someone who is not a relay admin sees the link, never Add or Edit.
+    await act(() =>
+      storeEnrolmentView(LOCAL, {
+        ...configured,
+        me: { ...configured.me!, permissions: ["hub.team"] },
+      }),
+    );
+    await page.getByRole("button", { name: "Platform menu" }).click();
+    await expect.element(page.getByRole("menuitem", { name: /Open meeting link/ })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: /(Add|Edit) meeting link/ }).elements()).toHaveLength(
+      0,
+    );
+  });
+
+  it("opens only advertised board channels from the room menu, preferring a configured channel", async () => {
     using stack = new DisposableStack();
     const { emit, screen, router } = await openTeam(stack);
     await using _screen = screen;
@@ -954,18 +1002,28 @@ describe("Team page", () => {
       },
     }));
     vi.spyOn(chatRpc, "run").mockResolvedValue({ items, nextCursor: null });
-    const base = state([...ALL, "chat"], teamRead(TEAM()));
-    const link = page.getByRole("link", { name: "Open channel" });
+    const base = state(
+      [...ALL, "chat"],
+      teamRead({ people: TEAM().people, office: { ...office, flags: [] } }),
+    );
+    const link = page.getByRole("menuitem", { name: "Open room chat" });
+    const menu = page.getByRole("button", { name: "Platform menu" });
     await emit({ ...base, chatFlags: ["channels"] });
+    await menu.click();
     await expect.element(link).toHaveAttribute("href", "/channels/c_platform");
+    await userEvent.keyboard("{Escape}");
     await emit({ ...base, chatFlags: ["channels"], boardChannels: { platform: "releases" } });
+    await menu.click();
     await expect.element(link).toHaveAttribute("href", "/channels/c_releases");
+    await userEvent.keyboard("{Escape}");
     // A mapped channel this person cannot find gets no link, and none guessed from the room's name.
     await emit({ ...base, chatFlags: ["channels"], boardChannels: { platform: null } });
+    await menu.click();
     await expect.element(page.getByText("A private channel").first()).toBeVisible();
     await expect.element(link).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     await emit({ ...base, chatFlags: ["dms"] });
-    await expect.element(link).not.toBeInTheDocument();
+    expect(menu.elements()).toHaveLength(0);
     const me = items[0]!.me;
     vi.mocked(chatRpc.run).mockResolvedValue({
       kind: "dm",
@@ -980,6 +1038,9 @@ describe("Team page", () => {
       lastSeq: 0,
       me,
     });
+    const map = page.getByRole("group", { name: /Office map/ });
+    await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThan(0));
+    await userEvent.click(map.getByRole("button", { name: /^bo-example/ }));
     await page.getByRole("button", { name: "Direct message bo-example" }).click();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/channels/dm_bo"));
     expect(chatRpc.run).toHaveBeenCalledWith(
@@ -987,6 +1048,7 @@ describe("Team page", () => {
       { kind: "dm", members: ["p_bo"] },
     );
   });
+
   it("reminds only the signed-in person and writes only on Save", async () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openTeam(stack);
@@ -1000,10 +1062,8 @@ describe("Team page", () => {
     }));
     await emit(state(ALL, teamRead({ people })));
     await expect.element(page.getByText("You're shown as Away. Change?")).toBeVisible();
-    if (import.meta.env.VITE_OFFICE_SCREENSHOTS)
-      await page.screenshot({ path: import.meta.env.VITE_OFFICE_SCREENSHOTS + "/reminder.png" });
     await page.getByRole("button", { name: "Change", exact: true }).click();
-    await userEvent.selectOptions(page.getByRole("dialog").getByRole("combobox"), "focusing");
+    await userEvent.selectOptions(page.getByRole("combobox", { name: "My presence" }), "focusing");
     await userEvent.fill(page.getByLabelText("Status line"), "Design review");
     expect(edit).not.toHaveBeenCalled();
     await page.getByRole("button", { name: "Save presence" }).click();
@@ -1017,7 +1077,7 @@ describe("Team page", () => {
     expect(edit.mock.lastCall?.[1]).toMatchObject({ status: null });
   });
 
-  it("previews all machine sharing choices before saving and omits person ages", async () => {
+  it("previews all machine sharing choices in My presence before saving and omits person ages", async () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openTeam(stack);
     await using _screen = screen;
@@ -1025,15 +1085,13 @@ describe("Team page", () => {
       .spyOn(enrolmentRpc, "officeEdit")
       .mockResolvedValue({ ok: true, value: undefined });
     await emit(state(ALL, teamRead(TEAM())));
-    await page.getByRole("button", { name: "Office", exact: true }).click();
-    await page.getByText("My office", { exact: true }).click();
+    await page.getByRole("button", { name: "Switch workspace" }).click();
+    await page.getByRole("menuitem", { name: "My presence…" }).click();
     const sharing = page.getByLabelText("Machine sharing");
     await expect.element(sharing).toHaveValue("agents_only");
     await expect.element(page.getByText("Agents without the machine name")).toBeVisible();
     await userEvent.selectOptions(sharing, "agents_and_name");
     await expect.element(page.getByText("Agents and machine name: Ada server")).toBeVisible();
-    if (import.meta.env.VITE_OFFICE_SCREENSHOTS)
-      await page.screenshot({ path: import.meta.env.VITE_OFFICE_SCREENSHOTS + "/office.png" });
     await userEvent.selectOptions(sharing, "hidden");
     await expect.element(page.getByText("No agents or machine name")).toBeVisible();
     await expect.element(page.getByText("Claims: ada-example/private")).toBeVisible();
@@ -1044,6 +1102,7 @@ describe("Team page", () => {
       share: "hidden",
       shareUsage: false,
     });
+    await userEvent.keyboard("{Escape}");
     await page.getByRole("button", { name: "List", exact: true }).click();
     for (const row of page.getByRole("listitem").elements())
       expect(row.textContent).not.toMatch(/ago|last seen|heard/i);
@@ -1057,7 +1116,7 @@ describe("Team page", () => {
   });
 });
 
-it("opens the company office, reads only visible rooms and makes zero frame requests or paints in two idle seconds", async () => {
+it("opens a 500-person, 50-room office with no desk labels at the fit, and makes zero frame requests or paints in two idle seconds", async () => {
   using stack = new DisposableStack();
   const { emit, screen } = await openTeam(stack, "/team?view=office");
   await using _screen = screen;
@@ -1081,9 +1140,6 @@ it("opens the company office, reads only visible rooms and makes zero frame requ
     counts: { ...counts, working: 3 },
     rooms: [{ board: rooms[Math.floor(i / 10)]!.board, waiting: 0 }],
   }));
-  const next = vi
-    .spyOn(feedRpc, "agents")
-    .mockResolvedValue({ agents: agents.slice(400), nextCursor: null });
   vi.mocked(feedRpc.room).mockImplementation(async (_target, board) => {
     const index = rooms.findIndex((r) => r.board === board);
     return {
@@ -1101,85 +1157,119 @@ it("opens the company office, reads only visible rooms and makes zero frame requ
   });
   localStorage.removeItem("banneret.team.view." + WORKSPACE_ID);
   const map = page.getByRole("group", { name: /Office map/ });
-  {
-    using _frames = fakeTimers();
-    await emit(
-      state(
-        ALL,
-        teamRead({
-          people,
-          office: {
-            ...office,
-            preset: "company",
-            summary: {
-              ...office.summary,
-              people: { total: 500 },
-              rooms,
-              agents: agents.slice(0, 400),
-              agentsNextCursor: "remaining",
-            },
+  await emit(
+    state(
+      ALL,
+      teamRead({
+        people,
+        office: {
+          ...office,
+          preset: "company",
+          summary: {
+            ...office.summary,
+            people: { total: 500 },
+            rooms,
+            agents,
+            agentsNextCursor: null,
           },
-        }),
-      ),
-    );
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector('[data-office-target="team.room.Platform/desk/p000"]'),
-      ).toBeTruthy(),
-    );
-    if (import.meta.env.VITE_SCALE_SCREENSHOTS) {
-      await page.screenshot({ path: import.meta.env.VITE_SCALE_SCREENSHOTS + "/office.png" });
-      await page.getByRole("button", { name: "Floor", exact: true }).click();
-      await page.getByRole("button", { name: /Platform.*desks/ }).click();
-      await expect.element(page.getByText("builder-000", { exact: true })).toBeVisible();
-      await page.screenshot({ path: import.meta.env.VITE_SCALE_SCREENSHOTS + "/floor.png" });
-      await page.getByRole("button", { name: "List", exact: true }).click();
-      await expect.element(page.getByRole("list", { name: "Team members" })).toBeVisible();
-      await page.screenshot({ path: import.meta.env.VITE_SCALE_SCREENSHOTS + "/list.png" });
-      await page.getByRole("button", { name: "Office", exact: true }).click();
-      await expect.element(map).toBeVisible();
-    }
-    // The viewport and room data can invalidate a previously painted map. Flush the
-    // queued paint after the desks appear before measuring an idle interval.
-    vi.advanceTimersToNextFrame();
-    const surface = map.element().querySelector("canvas")!;
-    const context = surface.getContext("2d")!;
+        },
+      }),
+    ),
+  );
+  await vi.waitFor(
+    () => expect(map.element().querySelectorAll("[data-office-room]").length).toBe(51),
+    { timeout: 8000 },
+  );
+  await vi.waitFor(
+    () => expect(vi.mocked(feedRpc.room).mock.calls.length).toBeGreaterThanOrEqual(51),
+    {
+      timeout: 8000,
+    },
+  );
+  const surface = map.element().querySelector("canvas")!;
+  const context = surface.getContext("2d")!;
+  await vi.waitFor(() =>
     expect(context.getImageData(0, 0, surface.width, surface.height).data.some((v) => v > 0)).toBe(
       true,
-    );
-    {
-      using requests = vi.spyOn(window, "requestAnimationFrame");
-      using paints = vi.spyOn(context, "drawImage");
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(requests).toHaveBeenCalledTimes(0);
-      expect(paints).toHaveBeenCalledTimes(0);
-    }
+    ),
+  );
+  expect(Math.max(surface.width, surface.height)).toBeLessThanOrEqual(4096);
+  // At this zoom a room is too small to carry names: the rooms stay, the labels and sprite boxes go.
+  expect(deskLabels(map.element())).toHaveLength(0);
+  expect(map.element().querySelectorAll("button").length).toBeLessThanOrEqual(250);
+  {
+    using _frames = fakeTimers();
+    using requests = vi.spyOn(window, "requestAnimationFrame");
+    using paints = vi.spyOn(context, "drawImage");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(requests).toHaveBeenCalledTimes(0);
+    expect(paints).toHaveBeenCalledTimes(0);
   }
-  for (const label of ["full", "simple", "overview"]) {
-    if (label !== "full") await userEvent.click(page.getByRole("button", { name: "Zoom out" }));
-    const canvas = map.element().querySelector("canvas")!;
-    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4096);
-    expect(map.element().querySelectorAll("button").length).toBeLessThanOrEqual(250);
-  }
-  expect(vi.mocked(feedRpc.room).mock.calls.some(([, id]) => id === "Board 49")).toBe(false);
-  expect(map.element().querySelectorAll('[data-office-target*="/desk/"]')).toHaveLength(0);
-  expect(next).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "List", exact: true }).click();
-  const list = page.getByRole("list", { name: "Team members" });
-  await expect.element(list).toBeVisible();
-  expect(next).not.toHaveBeenCalled();
-  list.element().scrollTop = 48 * 450;
-  await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(1));
-  expect(next.mock.calls[0]?.[1]).toBe("remaining");
+  await expect.element(page.getByRole("list", { name: "Team members" })).toBeVisible();
 });
 
-it("explores desks with the keyboard and restores focus after closing the card", async () => {
+it("zooms by hand and stays there until Fit, and refits while fitted", async () => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team?view=office");
+  await using _screen = screen;
+  const { people, sessions, agents } = crowd(8);
+  const feed = (revision: string) =>
+    state(
+      ALL,
+      teamRead({
+        people,
+        office: {
+          ...office,
+          revision,
+          summary: {
+            ...office.summary,
+            rooms: [{ board: "platform", active: 8, desks: 8, counts }],
+            agents,
+          },
+        },
+      }),
+    );
+  vi.mocked(feedRpc.room).mockImplementation(async (_target, board) => ({
+    sessions: board === "platform" ? sessions : [],
+    nextCursor: null,
+  }));
+  await emit(feed("one"));
+  const map = page.getByRole("group", { name: /Office map/ });
+  const fit = page.getByRole("button", { name: "Fit" });
+  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThan(0));
+  await expect.element(fit).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByRole("button", { name: "Zoom out" })).toBeDisabled();
+  const chipWidth = () => chipsOf(map.element())[0]!.getBoundingClientRect().width;
+  const room = () => map.element().querySelector<HTMLElement>("[data-room-layer]")!;
+  const before = deskLabels(map.element())[0]!.getBoundingClientRect();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect.element(fit).toHaveAttribute("aria-pressed", "false");
+  const zoomed = deskLabels(map.element())[0]?.getBoundingClientRect();
+  expect(
+    zoomed ? Math.abs(zoomed.left - before.left) + Math.abs(zoomed.top - before.top) : 1,
+  ).toBeGreaterThan(1);
+  // A changed team does not undo the zoom.
+  await emit(feed("two"));
+  await expect.element(fit).toHaveAttribute("aria-pressed", "false");
+  expect(chipWidth()).toBeGreaterThan(0);
+  expect(room()).toBeTruthy();
+  await fit.click();
+  await expect.element(fit).toHaveAttribute("aria-pressed", "true");
+  await vi.waitFor(() => {
+    const now = deskLabels(map.element())[0]!.getBoundingClientRect();
+    expect(Math.abs(now.left - before.left)).toBeLessThan(1);
+  });
+});
+
+it("explores desks with the keyboard, opens the person's panel, and returns focus to them on Escape", async () => {
   using stack = new DisposableStack();
   const { emit, screen } = await openTeam(stack, "/team?view=office");
   await using _screen = screen;
   const people = TEAM().people.map((p) => ({
     ...p,
     presence: p.id === "p_ada" ? "focusing" : "available",
+    status: p.id === "p_ada" ? { text: "On the invites" } : undefined,
     seatBoard: "platform",
     machines: p.id === "p_bo" ? [] : p.machines,
   }));
@@ -1190,79 +1280,122 @@ it("explores desks with the keyboard and restores focus after closing the card",
         : [],
     nextCursor: null,
   }));
-  const rooms = office.summary.rooms.map((r) =>
-    r.board === "platform" ? { ...r, meetingUrl: "https://example.com/meet" } : r,
-  );
+  const agents = people.map((p) => ({
+    personId: p.id,
+    counts: { ...counts, working: p.sessions.filter((s) => s.state === "working").length },
+    rooms: p.sessions.length ? [{ board: "platform", waiting: 0 }] : [],
+  }));
   await emit(
-    state(ALL, teamRead({ people, office: { ...office, summary: { ...office.summary, rooms } } })),
+    state(ALL, teamRead({ people, office: { ...office, summary: { ...office.summary, agents } } })),
   );
   const map = page.getByRole("group", { name: /Office map/ });
-  await vi.waitFor(() =>
-    expect(map.element().querySelector('[data-office-target*="/desk/"]')).toBeTruthy(),
-  );
-  const desk = map.getByRole("button", { name: "ada-example", exact: true });
-  await expect.element(desk.getByText("focusing", { exact: true })).toBeVisible();
-  expect(desk.element().getAttribute("aria-description")).toContain("Ada server");
-  expect(
-    map
-      .getByRole("button", { name: "bo-example", exact: true })
-      .element()
-      .getAttribute("aria-description"),
-  ).not.toMatch(/Bo laptop|m_bo_laptop/);
-  const robot = map.getByRole("button", { name: "codex · not_heard_from" });
-  await robot.click();
-  const card = page.getByRole("complementary", { name: "bo-example" });
-  await expect
-    .element(card.getByRole("button", { name: /Direct message/ }))
-    .not.toBeInTheDocument();
-  await expect.element(card.getByText("Nothing shared")).toBeVisible();
-  await card.getByRole("button", { name: /Profile blocks/ }).click();
-  const task = page.getByRole("dialog", { name: "Task" });
-  await expect.element(task).toBeVisible();
-  // Escape before the dialog takes the focus would close the card under it.
-  await vi.waitFor(() => expect(task.element().contains(document.activeElement)).toBe(true));
-  await userEvent.keyboard("{Escape}");
-  await card.getByRole("button", { name: "Close" }).click();
-  expect(document.activeElement).toBe(robot.element());
-  await emit({
-    ...state(
-      ALL,
-      teamRead({ people, office: { ...office, summary: { ...office.summary, rooms } } }),
-    ),
-    sections: [...ALL, "chat"],
-    chatFlags: ["dms"],
-  });
-  await robot.click();
-  await expect
-    .element(card.getByRole("button", { name: "Direct message bo-example" }))
-    .toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await map.getByRole("button", { name: /Platform.*Meeting link/i }).click();
-  await expect
-    .element(page.getByRole("link", { name: "Open Platform board" }))
-    .toHaveAttribute("href", "/board?board=platform");
-  await expect
-    .element(page.getByRole("link", { name: "Meeting link" }))
-    .toHaveAttribute("href", "https://example.com/meet");
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThanOrEqual(2));
+  const ada = map.getByRole("button", { name: /^ada-example/ });
+  await expect.element(ada).toBeVisible();
   map.element().focus();
-  await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
-  await expect.element(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{ArrowRight}");
   expect(document.activeElement?.hasAttribute("data-office-target")).toBe(true);
-  map.element().focus();
-  for (const label of ["full", "simple", "overview"]) {
-    if (label !== "full") await userEvent.click(page.getByRole("button", { name: "Zoom out" }));
-    if (import.meta.env.VITE_OFFICE_SCREENSHOTS)
-      await page.screenshot({
-        path: import.meta.env.VITE_OFFICE_SCREENSHOTS + "/" + label + ".png",
-      });
-  }
+  ada.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).toBeVisible();
+  await expect.element(panel.getByText("On the invites")).toBeVisible();
+  await expect.element(panel.getByText("Focusing", { exact: true })).toBeVisible();
+  // Agents with their state and task, and the tasks this person holds.
+  expect(panel.element().textContent).toContain("Guild invites");
+  await expect.element(panel.getByRole("heading", { name: /^Claimed tasks/ })).toBeVisible();
+  expect(panel.element().textContent).toContain("Rate limits for invites");
+  expect(panel.getByRole("button", { name: /Wake/ }).elements()).toHaveLength(0);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(ada.element());
+  // Choosing another person replaces the tab.
+  await userEvent.click(map.getByRole("button", { name: /^bo-example/ }));
+  await expect.element(panel.getByRole("heading", { name: "bo-example" })).toBeVisible();
+  await userEvent.click(ada);
+  await expect.element(panel.getByRole("heading", { name: "ada-example" })).toBeVisible();
+  expect(page.getByTestId("person-panel").elements()).toHaveLength(1);
+  // A claimed task opens the Task tab.
+  await panel.getByRole("button", { name: /Rate limits for invites/ }).click();
+  await expect.element(page.getByRole("dialog", { name: "Task" })).toBeVisible();
 });
 
-it("shows the same people, presence, claims and agent counts in Floor, List and Office", async () => {
+it("puts an agent whose task is on no board in the Hallway beside its owner, and counts match the relay", async () => {
   using stack = new DisposableStack();
-  const { emit, screen } = await openTeam(stack);
+  const { emit, screen } = await openTeam(stack, "/team?view=office");
+  await using _screen = screen;
+  const [ada, bo, cy] = TEAM().people.map((p) => ({ ...p, presence: "available" }));
+  const loose = {
+    id: "s_loose",
+    personId: "p_ada",
+    provider: "codex",
+    state: "working",
+    since: ago(1),
+  };
+  vi.mocked(feedRpc.room).mockImplementation(async (_t, board) => ({
+    nextCursor: null,
+    sessions:
+      board === "platform"
+        ? [
+            {
+              id: "s_on",
+              personId: "p_ada",
+              provider: "claude",
+              state: "working",
+              since: ago(2),
+              taskId: "t_invites",
+            },
+          ]
+        : board === null
+          ? [loose]
+          : [],
+  }));
+  const agents = [
+    {
+      personId: "p_ada",
+      counts: { ...counts, working: 2 },
+      rooms: [{ board: "platform", waiting: 0 }],
+    },
+  ];
+  await emit(
+    state(
+      ALL,
+      teamRead({
+        people: [ada!, bo!, cy!],
+        office: {
+          ...office,
+          summary: {
+            ...office.summary,
+            agents,
+            hallway: { counts: { ...counts, working: 1 } },
+          },
+          files: { ...office.files, "team.hallway": "hall-file" },
+        },
+      }),
+    ),
+  );
+  const map = page.getByRole("group", { name: /Office map/ });
+  await expect.element(page.getByRole("group", { name: "Hallway" })).toBeVisible();
+  await vi.waitFor(() => {
+    const owners = new Set(
+      spritesOf(map.element())
+        .filter((s) => s.dataset.officeSprite === "agent" && s.dataset.officeOwner === "p_ada")
+        .map((s) => s.closest("[data-room-layer]")?.getAttribute("data-room-layer")),
+    );
+    expect(owners).toEqual(new Set(["team.room.platform", "team.hallway"]));
+  });
+  await userEvent.click(map.getByRole("button", { name: /^ada-example, 1 agents/ }).first());
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel.getByRole("heading", { name: /^Agents/ })).toBeVisible();
+  // The page's count is the relay's count for this person.
+  await expect.element(panel.getByRole("heading", { name: /Agents\s*2/ })).toBeVisible();
+  await vi.waitFor(() => expect(panel.element().textContent).toContain("Hallway"));
+  await expect.element(panel.getByText("Task not on a board")).toBeVisible();
+});
+
+it("shows the same people, presence, claims and agent counts in List and in the person panel", async () => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team?view=list");
   await using _screen = screen;
   const people = TEAM().people.map((p, i) => ({ ...p, presence: i ? "away" : "focusing" }));
   const agents = people.slice(0, 2).map((p, i) => ({
@@ -1291,25 +1424,26 @@ it("shows the same people, presence, claims and agent counts in Floor, List and 
     ["bo-example", "away", "1 waiting", "Profile blocks"],
     ["cy-example", "away"],
   ] as const;
-  for (const view of ["Floor", "List", "Office"]) {
-    if (view !== "Floor") await page.getByRole("button", { name: view, exact: true }).click();
-    if (view === "Floor") await page.getByText("Hallway", { exact: true }).click();
-    for (const [login, ...facts] of expected) {
-      if (view === "Office") await page.getByRole("button", { name: login, exact: true }).click();
-      await vi.waitFor(() => {
-        const row =
-          view === "Office"
-            ? page.getByRole("complementary", { name: login }).element()
-            : personRow(login);
-        for (const fact of [login, ...facts]) expect(row?.textContent).toContain(fact);
-        const chips = Array.from(
-          row!.querySelectorAll('[data-slot="lease-chip"]'),
-          (c) => c.textContent,
-        );
-        expect(chips).toEqual(facts.slice(2).map(() => login + "/privatelive"));
-      });
-      if (view === "Office") await userEvent.keyboard("{Escape}");
-    }
+  for (const [login, ...facts] of expected) {
+    await vi.waitFor(() => {
+      const row = personRow(login);
+      for (const fact of [login, ...facts.filter((f) => !/^[A-Z]/.test(f))])
+        expect(row?.textContent).toContain(fact);
+      const chips = Array.from(
+        row!.querySelectorAll('[data-slot="lease-chip"]'),
+        (c) => c.textContent,
+      );
+      expect(chips).toEqual(facts.slice(2).map(() => login + "/privatelive"));
+    });
+    await userEvent.click(personRow(login)!.querySelector("button")!);
+    const panel = page.getByTestId("person-panel");
+    await vi.waitFor(() => {
+      for (const fact of [
+        login,
+        ...facts.filter((f) => /^[A-Z]/.test(f) || f === "away" || f === "focusing"),
+      ])
+        expect(panel.element().textContent?.toLowerCase()).toContain(fact.toLowerCase());
+    });
   }
 });
 
@@ -1386,8 +1520,6 @@ it("shows relay work on the matching robots and clears it when chat is disabled"
   await emit(feed);
   const robot = page.getByRole("button", { name: "codex · working" }).first();
   await expect.element(robot).toBeVisible();
-  const shots = import.meta.env.VITE_H4_SCREENSHOTS;
-  if (shots) await page.screenshot({ path: shots + "/office-before.png" });
   {
     using _timers = fakeTimers();
     await emit({ ...feed, chatFlags: ["agents", "agent_asks", "handoffs", "agent_pause"] });
@@ -1400,7 +1532,6 @@ it("shows relay work on the matching robots and clears it when chat is disabled"
     await expect.element(page.getByText("pending hand-off", { exact: true })).toBeVisible();
     await expect.element(page.getByText("paused", { exact: true })).toBeVisible();
     vi.advanceTimersToNextFrame();
-    if (shots) await page.screenshot({ path: shots + "/office-after.png" });
     using frames = vi.spyOn(window, "requestAnimationFrame");
     const surface = page
       .getByRole("group", { name: /Office map/ })
@@ -1411,15 +1542,6 @@ it("shows relay work on the matching robots and clears it when chat is disabled"
     expect(frames).not.toHaveBeenCalled();
     expect(paints).not.toHaveBeenCalled();
   }
-  await page.getByRole("button", { name: "Floor", exact: true }).click();
-  const room = page.getByRole("button", { name: /Platform.*desks/ });
-  if (room.element().getAttribute("aria-expanded") === "false") await room.click();
-  await expect
-    .element(page.getByText(/codex · working · asking bo-example\/reviewer · pending hand-off/))
-    .toBeVisible();
-  await expect
-    .element(page.getByText(/codex · working · answering ada-example\/builder · paused/))
-    .toBeVisible();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect.element(page.getByText(/bo-example\/reviewer.*paused/)).toBeVisible();
   rpc.mockImplementation(async (_, action) => ({
@@ -1440,4 +1562,294 @@ it("shows relay work on the matching robots and clears it when chat is disabled"
     expect(page.getByText(/bo-example\/reviewer · paused/).elements()).toHaveLength(0),
   );
   expect(rpc).toHaveBeenCalled();
+});
+
+/** Seats `n` people with a task each in the Platform room and opens the first of them. */
+async function openCrowd(stack: DisposableStack, path: string, n: number, viewer = "w01-example") {
+  const { emit, screen } = await openTeam(stack, path, null);
+  const { people, sessions, agents } = crowd(n);
+  vi.mocked(feedRpc.room).mockImplementation(async (_target, board) => ({
+    sessions: board === "platform" ? sessions : [],
+    nextCursor: null,
+  }));
+  storeEnrolmentView(LOCAL, {
+    ...configured,
+    me: { ...configured.me!, login: viewer, id: "p_" + viewer.replace("-example", "") },
+  });
+  const board = BOARD();
+  await emit({
+    ...state(
+      ALL,
+      teamRead({
+        people: people.map((p, i) => ({
+          ...p,
+          presence: i % 4 === 3 ? "away" : "available",
+          status: i === 1 ? { text: "Reviewing the invites" } : undefined,
+        })),
+        office: {
+          ...office,
+          summary: {
+            ...office.summary,
+            rooms: [
+              { board: "platform", active: n, desks: n, counts },
+              { board: "other", active: 0, desks: 0, counts },
+            ],
+            agents,
+          },
+        },
+      }),
+    ),
+    board,
+  });
+  return { emit, screen, people };
+}
+
+it("lays out the office in a phone-width window", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => void page.viewport(1280, 800));
+  await page.viewport(390, 844);
+  const { screen } = await openCrowd(stack, "/team", 6);
+  await using _screen = screen;
+  // A narrow window opens List, and nothing scrolls sideways.
+  const list = page.getByRole("list", { name: "Team members" });
+  await vi.waitFor(() => expect(list.getByRole("listitem").elements().length).toBe(6));
+  expectNoPageScroll();
+  await page.getByRole("button", { name: "Office", exact: true }).click();
+  const map = page.getByRole("group", { name: /Office map/ });
+  await vi.waitFor(() => expect(chipsOf(map.element()).length).toBeGreaterThan(0), {
+    timeout: 5000,
+  });
+  expectUnclipped(map.element(), "the office map");
+  expectNoPageScroll();
+  expectNoOverlap({
+    ...numbered("a room name", chipsOf(map.element())),
+    "the zoom group": page.getByRole("group", { name: "Zoom" }).element(),
+  });
+  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThan(0));
+  await userEvent.click(deskLabels(map.element())[0]!);
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel).toBeVisible();
+  expectUnclipped(panel.element(), "the person sheet", "x");
+  expectNoPageScroll();
+});
+
+forEachViewport("a team room whose board posts to a private channel says so", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team", null);
+  await using _screen = screen;
+  stack.use(vi.spyOn(chatRpc, "run")).mockResolvedValue({ items: [], nextCursor: null });
+  await emit({
+    ...state([...ALL, "chat"], teamRead(TEAM())),
+    chatFlags: ["channels"],
+    boardChannels: { platform: null },
+  });
+  await page.getByRole("button", { name: "Platform menu" }).click();
+  const note = page.getByText("A private channel").first();
+  await expect.element(note).toBeVisible();
+  expectUnclipped(note.element(), "the private channel note");
+  await at.screenshot();
+});
+
+forEachViewport("the Team office lays out its map", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team?view=office", null);
+  await using _screen = screen;
+  const { people, sessions, agents } = crowd(12);
+  vi.mocked(feedRpc.room).mockImplementation(async (_target, board) => ({
+    sessions: board === "platform" ? sessions : [],
+    nextCursor: null,
+  }));
+  await emit(
+    state(
+      ALL,
+      teamRead({
+        people,
+        office: {
+          ...office,
+          summary: {
+            ...office.summary,
+            rooms: [{ board: "platform", active: 12, desks: 12, counts }],
+            agents,
+          },
+        },
+      }),
+    ),
+  );
+  const map = page.getByRole("group", { name: /Office map/ });
+  // Six sizes on a loaded runner: the first paint can take longer than the default second.
+  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBe(12), { timeout: 5000 });
+  const main = document.querySelector('[role="main"]')!;
+  const column = main.querySelector('[data-layout="team-wide"]')!;
+  expectCentred(column, main, "the Team page");
+  expectUnclipped(map.element(), "the office map");
+  // The canvas frame lines up with the header's column, and the canvas fills the frame.
+  const header = column.querySelector("header")!;
+  expect(map.element().getBoundingClientRect().left).toBeCloseTo(
+    header.getBoundingClientRect().left,
+    0,
+  );
+  expect(map.element().getBoundingClientRect().right).toBeCloseTo(
+    header.getBoundingClientRect().right,
+    0,
+  );
+  const canvas = map.element().querySelector("canvas")!;
+  await vi.waitFor(() => {
+    const frame = map.element();
+    expect(canvas.getBoundingClientRect().width).toBeCloseTo(frame.clientWidth, 0);
+    expect(canvas.getBoundingClientRect().height).toBeCloseTo(frame.clientHeight, 0);
+    const ratio = Math.min(
+      at.deviceScaleFactor,
+      4096 / Math.max(frame.clientWidth, frame.clientHeight),
+    );
+    expect(canvas.width).toBe(Math.floor(frame.clientWidth * ratio));
+    expect(canvas.height).toBe(Math.floor(frame.clientHeight * ratio));
+  });
+  const context = canvas.getContext("2d")!;
+  // What is painted fills the frame: the rooms use at least half its height or width, centred.
+  await vi.waitFor(() => {
+    const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+    let left = width,
+      right = 0,
+      top = height,
+      bottom = 0;
+    for (let y = 0; y < height; y += 2)
+      for (let x = 0; x < width; x += 2) {
+        if (data[(y * width + x) * 4 + 3] === 0) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+    const scale = width / canvas.clientWidth;
+    expect(Math.abs(left - (width - right)) / scale, "rooms are centred").toBeLessThanOrEqual(48);
+    expect(
+      Math.max((right - left) / width, (bottom - top) / height),
+      "the rooms scale with the canvas",
+    ).toBeGreaterThan(0.5);
+  });
+  // Nothing on the stage touches anything it should not: room names, labels and the people they name.
+  const stage = map.element();
+  const labels = deskLabels(stage);
+  const chips = chipsOf(stage);
+  expectNoOverlap({ ...numbered("a label", labels), ...numbered("a room name", chips) });
+  const zoom = page.getByRole("group", { name: "Zoom" }).element();
+  expectNoOverlap({ ...numbered("a room name", chips), "the zoom group": zoom });
+  for (const label of labels)
+    for (const sprite of spritesOf(stage))
+      expectNoOverlap({
+        [`label ${label.getAttribute("aria-label")}`]: label,
+        [`a ${sprite.dataset.officeSprite}`]: sprite,
+      });
+  for (const sprite of spritesOf(stage))
+    for (const chip of chips)
+      expectNoOverlap({ "a room name": chip, [`a ${sprite.dataset.officeSprite}`]: sprite });
+  for (const control of [
+    ...labels,
+    ...chips.flatMap((c) => Array.from(c.querySelectorAll("button"))),
+  ])
+    expectUnclipped(control, "a stage control");
+  expectClickable(page.getByRole("button", { name: "Zoom in" }).element(), "Zoom in");
+  expectClickable(
+    page.getByRole("button", { name: "List", exact: true }).element(),
+    "the List switch",
+  );
+  await at.screenshot();
+});
+
+forEachViewport("the Team office opens with a small company", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team?view=office", null);
+  await using _screen = screen;
+  await emit(state(ALL, teamRead(TEAM())));
+  const map = page.getByRole("group", { name: /Office map/ });
+  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThan(0), {
+    timeout: 5000,
+  });
+  const main = document.querySelector('[role="main"]')!;
+  expectCentred(main.querySelector('[data-layout="team-wide"]')!, main, "the Team page");
+  expectUnclipped(map.element(), "the office map");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("the Team list lays out its card", async (at) => {
+  using stack = new DisposableStack();
+  const { screen } = await openCrowd(stack, "/team?view=list", 9);
+  await using _screen = screen;
+  const list = page.getByRole("list", { name: "Team members" });
+  await vi.waitFor(() => expect(list.getByRole("listitem").elements().length).toBe(9));
+  const main = document.querySelector('[role="main"]')!;
+  const column = main.querySelector('[data-layout="page"]')!;
+  expectCentred(column, main, "the Team page");
+  const card = list.element().closest("section")!;
+  expectUnclipped(card, "the list card");
+  // The card stops at its content: nine rows and a header, not the height of the window.
+  expect(card.getBoundingClientRect().height).toBeLessThan(48 * 9 + 41 + 4);
+  expect(column.getBoundingClientRect().width).toBeLessThanOrEqual(1200 + 1);
+  for (const row of list.getByRole("listitem").elements())
+    expectUnclipped(row, "a person row", "x");
+  await page.getByRole("switch", { name: "Group by room" }).click();
+  await vi.waitFor(() => expect(list.element().textContent, "DEBUG grouped").toContain("Platform"));
+  expectUnclipped(card, "the grouped list card");
+  await at.screenshot();
+});
+
+forEachViewport(
+  "the person panel opens beside the office, or over it in a narrow window",
+  async (at) => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openCrowd(stack, "/team?view=office", 12);
+    await using _screen = screen;
+    const map = page.getByRole("group", { name: /Office map/ });
+    await vi.waitFor(() => expect(deskLabels(map.element()).length).toBe(12), { timeout: 5000 });
+    const before = map.element().getBoundingClientRect().width;
+    await userEvent.click(map.getByRole("button", { name: /^w01-example/ }));
+    const panel = page.getByTestId("person-panel");
+    await expect
+      .element(panel.getByRole("heading", { name: /w01 Example|w01-example/ }))
+      .toBeVisible();
+    await expect.element(panel.getByText("Reviewing the invites")).toBeVisible();
+    const docked = window.innerWidth > 980;
+    const frame = panel.element().getBoundingClientRect();
+    expect(frame.width).toBeGreaterThan(0);
+    expectUnclipped(panel.element(), "the person panel", "x");
+    if (docked) {
+      // The canvas refits to what the panel leaves, and the panel does not cover it.
+      await vi.waitFor(() =>
+        expect(map.element().getBoundingClientRect().right).toBeLessThanOrEqual(frame.left + 1),
+      );
+      expect(map.element().getBoundingClientRect().width).toBeLessThanOrEqual(before);
+    }
+    expectNoPageScroll();
+    await at.screenshot();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(panel).not.toBeInTheDocument();
+    await emit(state(ALL, teamRead(TEAM())));
+  },
+);
+
+forEachViewport("the Team empty states lay out above the canvas", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openTeam(stack, "/team?view=office", null);
+  await using _screen = screen;
+  const me = { ...TEAM().people[0]!, machines: [], sessions: [] };
+  await emit(
+    state(
+      ALL,
+      teamRead({
+        people: [me],
+        office: { ...office, summary: { ...office.summary, people: { total: 1 } } },
+      }),
+    ),
+  );
+  const line = page.getByText("Only you so far.");
+  await expect.element(line).toBeVisible();
+  const quiet = line.element().closest('[data-slot="quiet-line"]')!;
+  const map = page.getByRole("group", { name: /Office map/ }).element();
+  expectNoOverlap({ "the empty-state line": quiet, "the office map": map });
+  expectUnclipped(quiet, "the empty-state line");
+  await page.getByRole("button", { name: "Invite people" }).click();
+  await expect.element(page.getByText("Relay address")).toBeVisible();
+  expectUnclipped(page.getByText("Relay address").element(), "the invite popover");
+  await at.screenshot();
 });

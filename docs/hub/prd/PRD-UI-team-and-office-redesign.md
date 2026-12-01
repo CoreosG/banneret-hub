@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built, except R9's Wake, R13 and the relay half of R10 (see Agent decisions).
 
 ## Current behaviour (the known gap)
 
@@ -128,6 +128,26 @@ Approved PRD · 2026-12-01. Not built.
 - The exact empty-state target of **Add a board**: boards are relay configuration today
   ([map/boards-and-maps.md](../map/boards-and-maps.md)); there is no in-app board editor.
 - Whether the presence reminder ("You're shown as Away. Change?") stays.
+
+## Agent decisions
+
+Each is an agent decision pending approval, not an approved decision. They were made while building.
+
+1. **Size steps are 1.0, 1.35, 1.7 and 2.0**, not R6's 1.0, 1.25, 1.5 and 1.75. Basis: at 900 × 700 the narrower
+   steps drew within a few pixels of each other. The steps are still none, 1, 2 to 3, and 4 or more working agents,
+   and each step is drawn at whole device pixels so no two merge.
+2. **Wake is unbuilt** (R9). Waking an agent is a chat message that mentions it, which CHAT owns and this PRD puts
+   out of scope; the relay has no wake call of its own.
+3. **The usage percentage is unbuilt** (R13). The relay advertises no flag for it, so there is nothing to turn on.
+   It needs a relay flag first.
+4. **R10, the relay half**: the Hub shows only the features the relay advertises, and the fake relay can advertise
+   fewer. A new relay still starts with all four, because the relay is another repository.
+5. **The office column is wider than a page of text**: header, filters and canvas share one column of at most
+   2,400 px, so the canvas frame lines up with the header and rooms scale up on a 4K screen; List keeps 1,200 px.
+6. **The community "Show machines" checkbox is gone.** Machine sharing is already each person's choice, hidden by
+   default in a community, so a shared machine is listed in the person panel.
+7. **Below a fit of 22 %** (a company of dozens of rooms) rooms draw without labels; zoom in to read them.
+8. **Rooms with no desk** draw as a full room with only their name.
 
 ## Folds into
 

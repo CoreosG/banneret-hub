@@ -62,20 +62,21 @@ const tones = {
 } satisfies Record<Theme, Record<Tone, string>>;
 
 export const palettes = {
+  // Floor, walls and furniture follow the Hub's own cool neutrals (zinc and its primary blue), not a cream and maroon room.
   light: {
-    floor: "#f5ede1",
-    ink: "#362e3a",
-    shade: "#746071",
-    wood: "#ab7751",
+    floor: "#eceef3",
+    ink: "#27272a",
+    shade: "#6b7385",
+    wood: "#7482a8",
     leaf: "#386954",
     skin: "#b56f46",
     tones: tones.light,
   },
   dark: {
-    floor: "#28263a",
-    ink: "#b7aabf",
-    shade: "#807796",
-    wood: "#c79471",
+    floor: "#262932",
+    ink: "#c9cdd8",
+    shade: "#6e7488",
+    wood: "#8e9bc0",
     leaf: "#8bca97",
     skin: "#efb99a",
     tones: tones.dark,
@@ -181,6 +182,34 @@ export function drawSprite(
     if (!idle) stamp(ctx, glyph, panel ? 11 : 10, panel ? 8 : 10, paints);
   }
   ctx.restore();
+}
+
+const boundsCache = new Map<string, { left: number; top: number; right: number; bottom: number }>();
+/**
+ * The box that a sprite's visible pixels fill, in the sprite's own 24 x 24 grid: `right` and
+ * `bottom` are the first empty column and row. Labels hang from this, not from the cell's corner.
+ */
+export function spriteBounds(sprite: Sprite, detail: Detail) {
+  const key = [sprite.kind, sprite.name, sprite.kind === "person" ? sprite.coat : "", detail].join(
+    "/",
+  );
+  const known = boundsCache.get(key);
+  if (known) return known;
+  const canvas = new OffscreenCanvas(spriteSize, spriteSize);
+  const ctx = canvas.getContext("2d")!;
+  drawSprite(ctx, sprite, 0, 0, 1, "light", detail);
+  const { data } = ctx.getImageData(0, 0, spriteSize, spriteSize);
+  const box = { left: spriteSize, top: spriteSize, right: 0, bottom: 0 };
+  for (let y = 0; y < spriteSize; y++)
+    for (let x = 0; x < spriteSize; x++)
+      if (data[(y * spriteSize + x) * 4 + 3]) {
+        box.left = Math.min(box.left, x);
+        box.top = Math.min(box.top, y);
+        box.right = Math.max(box.right, x + 1);
+        box.bottom = Math.max(box.bottom, y + 1);
+      }
+  boundsCache.set(key, box);
+  return box;
 }
 
 export function createSpriteCache() {

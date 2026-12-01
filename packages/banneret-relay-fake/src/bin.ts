@@ -31,6 +31,7 @@ const settings: {
   | "owners"
   | "sources"
   | "officeFixture"
+  | "teamFeatures"
   | "pool"
   | "healthSources"
   | "dashboards"
@@ -43,6 +44,7 @@ const relay = await startFakeRelay({
   ...(settings.owners !== undefined && { owners: settings.owners }),
   ...(settings.sources !== undefined && { sources: settings.sources }),
   ...(settings.officeFixture && { officeFixture: settings.officeFixture }),
+  ...(settings.teamFeatures && { teamFeatures: settings.teamFeatures }),
   ...(settings.pool && { pool: settings.pool }),
   ...(settings.healthSources && { healthSources: settings.healthSources }),
   ...(settings.dashboards && { dashboards: settings.dashboards }),

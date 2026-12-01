@@ -9,22 +9,26 @@ export function QuietLine(props: {
   readonly fact: string;
   readonly hint?: ReactNode;
   readonly icon?: LucideIcon;
+  /** The one thing to do about it, at the end of the line. */
+  readonly action?: ReactNode;
   readonly className?: string;
 }) {
   const Icon = props.icon;
   return (
-    <p
+    <div
       data-slot="quiet-line"
       className={cn(
         "flex min-w-0 items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-muted-foreground text-xs",
+        props.action !== undefined && "min-h-10 py-1.5 pe-2",
         props.className,
       )}
     >
       {Icon === undefined ? null : <Icon aria-hidden className="size-3.5 shrink-0" />}
-      <span className="min-w-0">
+      <p className="min-w-0">
         <span className="font-semibold text-foreground">{props.fact}</span>
         {props.hint === undefined ? null : <> {props.hint}</>}
-      </span>
-    </p>
+      </p>
+      {props.action === undefined ? null : <span className="ms-auto shrink-0">{props.action}</span>}
+    </div>
   );
 }

@@ -174,7 +174,8 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
   always wires one [enrolment/server.go:291-308; cmd/hub/main.go:336-337, 355]. This is the shipped mechanism, not
   an opt-in feature.
 - The Team section and its four flags (`presence`, `status`, `sharing`, `meeting_links`) are always served; the
-  office features are not off on a new relay [enrolment/server.go:313-316; cmd/hub/main.go:356, 365].
+  office features are not off on a new relay [enrolment/server.go:313-316; cmd/hub/main.go:356, 365]. The Hub
+  already shows only the flags it is sent, and the fake relay can send fewer.
   [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md)
 - Within chat, agents, DMs, search, private channels and task links are on unless set to false once `chat.enabled`
   is true [config/config.go:97-98; cmd/hub/main.go:304-313]. → no PRD.

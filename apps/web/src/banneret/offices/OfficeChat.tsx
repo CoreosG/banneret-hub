@@ -1,6 +1,8 @@
 import { OfficeActivity } from "./AgentActivity";
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { Link, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
+import { MessageSquareIcon } from "lucide-react";
+import { Button } from "../../components/ui/button";
 import * as Schema from "effect/Schema";
 import { ChatConversation } from "@t3tools/contracts";
 import { conversations, offersConversation, chatRpc, useChatRead } from "../chat/client";
@@ -72,41 +74,58 @@ export function OfficeChat({
 export function useBoardChat(): BoardChat {
   return useContext(Chat)?.boardChat ?? null;
 }
-export function RoomChannel({ board, title }: { board: string; title: string }) {
+/**
+ * The channel a room's board posts to: `private` when it is mapped to one this person cannot find (no
+ * link, and no guess by the room's name), an id when they can open it, null when there is none.
+ */
+export function useRoomChannel(): (
+  board: string,
+  title: string,
+) => { readonly kind: "private" } | { readonly kind: "channel"; readonly id: string } | null {
   const chat = useContext(Chat);
-  const configured =
-    chat?.mapping && Object.hasOwn(chat.mapping, board) ? chat.mapping[board] : undefined;
-  // Mapped to a channel this person cannot find: no link, and no guess by the room's name.
-  if (configured === null)
-    return <span className="text-xs text-muted-foreground">A private channel</span>;
-  const id = configured
-    ? chat?.channels.get(configured)
-    : (chat?.channels.get(board.toLowerCase()) ?? chat?.channels.get(title.toLowerCase()));
-  return id ? (
-    <Link
-      className="underline"
-      to="/channels/$channelId"
-      params={{ channelId: id }}
-      search={{ thread: undefined, message: undefined }}
-    >
-      Open channel
-    </Link>
-  ) : null;
+  return (board, title) => {
+    const configured =
+      chat?.mapping && Object.hasOwn(chat.mapping, board) ? chat.mapping[board] : undefined;
+    if (configured === null) return { kind: "private" };
+    const id = configured
+      ? chat?.channels.get(configured)
+      : (chat?.channels.get(board.toLowerCase()) ?? chat?.channels.get(title.toLowerCase()));
+    return id ? { kind: "channel", id } : null;
+  };
 }
-export function Message({ person, target }: { person: Person; target: RelayTarget }) {
+export function Message({
+  person,
+  target,
+  primary = false,
+}: {
+  person: Person;
+  target: RelayTarget;
+  /** The one primary button of its region. */
+  primary?: boolean;
+}) {
   const chat = useContext(Chat);
   return chat?.dms && chat.viewer !== person.login ? (
-    <DirectMessage person={person} target={target} />
+    <DirectMessage person={person} target={target} primary={primary} />
   ) : null;
 }
 const decodeConversation = Schema.decodeUnknownSync(ChatConversation);
-function DirectMessage({ person, target }: { person: Person; target: RelayTarget }) {
+function DirectMessage({
+  person,
+  target,
+  primary,
+}: {
+  person: Person;
+  target: RelayTarget;
+  primary: boolean;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   return (
     <>
-      <button
+      <Button
+        size={primary ? "sm" : "xs"}
+        variant={primary ? "default" : "outline"}
         disabled={pending}
         aria-label={"Direct message " + person.login}
         onClick={async () => {
@@ -122,8 +141,9 @@ function DirectMessage({ person, target }: { person: Person; target: RelayTarget
           setPending(false);
         }}
       >
+        <MessageSquareIcon aria-hidden />
         Message
-      </button>
+      </Button>
       {error && <p role="alert">{error}</p>}
     </>
   );

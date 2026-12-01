@@ -223,6 +223,8 @@ export interface FakeRelayOptions extends RelayOwnershipFields {
       };
   readonly officeFixture?: "company" | "community";
   readonly teamPreset?: "company" | "community";
+  /** The Team features the relay advertises (`team.features`); all four when unset. */
+  readonly teamFeatures?: readonly ("presence" | "status" | "sharing" | "meeting_links")[];
   readonly promote?: boolean;
   readonly search?: boolean;
   readonly pool?: PoolConfig;
@@ -4020,7 +4022,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                     id: "team",
                     kind: "team",
                     version: 2,
-                    flags: ["presence", "status", "sharing", "meeting_links"],
+                    flags: options.teamFeatures ?? [
+                      "presence",
+                      "status",
+                      "sharing",
+                      "meeting_links",
+                    ],
                   },
                 ]
               : []),
