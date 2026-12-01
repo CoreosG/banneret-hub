@@ -56,7 +56,16 @@ describe("the tab list", () => {
   });
 
   it("counts the company pages, channels and linked threads as company routes", () => {
-    for (const path of ["/today", "/needs", "/board", "/map", "/feed", "/team", "/channels/c1"]) {
+    for (const path of [
+      "/today",
+      "/needs",
+      "/board",
+      "/map",
+      "/feed",
+      "/team",
+      "/chats",
+      "/channels/c1",
+    ]) {
       expect([path, isCompanyPath(path)]).toEqual([path, true]);
     }
     for (const path of ["/", "/settings/appearance", "/pull-requests", "/draft/d", "/env/t"]) {

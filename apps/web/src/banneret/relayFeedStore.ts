@@ -156,6 +156,7 @@ export interface OlderPages<T> {
 export interface EnvironmentFeed {
   readonly boardChannels?: Readonly<Record<string, string | null>> | undefined;
   readonly chatFlags?: readonly string[] | undefined;
+  readonly chatPinSuggestions?: readonly string[] | undefined;
   readonly chatRevision?: number | undefined;
   readonly joined: boolean;
   readonly live: boolean;
@@ -430,6 +431,7 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     liveSince: state.since,
     chatRevision: state.chatRevision,
     chatFlags: state.chatFlags,
+    chatPinSuggestions: state.chatPinSuggestions,
     boardChannels: state.boardChannels,
     sectionsKnown: state.sectionsKnown,
     sections: state.sections,

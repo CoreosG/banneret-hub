@@ -55,6 +55,8 @@ export const ChatMe = Schema.Struct({
   member: Schema.Boolean,
   notify: Schema.Literals(["all", "mentions", "nothing"]),
   muted: Schema.Boolean,
+  /** Present while the caller has pinned the conversation. Pins sort ascending, in the order pinned. */
+  pin: Schema.optionalKey(PositiveInt),
   readSeq: Schema.Int,
   unread: Schema.Int,
   mentions: Schema.Int,
@@ -881,6 +883,7 @@ export const ChatAction = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("dm"), members: Schema.Array(Id) }),
   Schema.Struct({ kind: Schema.Literal("notifications"), id: Id, settings: ChatNotifications }),
+  Schema.Struct({ kind: Schema.Literals(["pin", "unpin"]), id: Id }),
   Schema.Struct({ kind: Schema.Literal("search"), query: Schema.String, ...Page }),
   Schema.Struct({
     kind: Schema.Literal("promote"),
@@ -1024,6 +1027,9 @@ export function callChannel<A>(
         action.add ? "PUT" : "DELETE",
         "messages/" + action.id + "/reactions/" + encodeURIComponent(action.emoji),
       );
+    case "pin":
+    case "unpin":
+      return call(action.kind === "pin" ? "PUT" : "DELETE", "conversations/" + action.id + "/pin");
     case "join":
     case "leave":
       return call(

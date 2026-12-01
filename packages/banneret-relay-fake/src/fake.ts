@@ -214,6 +214,10 @@ export interface FakeRelayOptions extends RelayOwnershipFields {
         /** The channel, by name, where each board's task threads live. */
         readonly boards?: readonly { board: string; channel: string }[];
         readonly taskLinks?: { readonly enabled?: boolean };
+        /** False plays a relay without pinned conversations: no `pins` flag and no pin calls. */
+        readonly pins?: boolean;
+        /** The channels a Hub suggests pinning; absent leaves the Hub's default, empty turns it off. */
+        readonly pinSuggestions?: readonly string[];
       };
   readonly officeFixture?: "company" | "community";
   readonly teamPreset?: "company" | "community";
@@ -2584,6 +2588,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const ownersAllowingDmReads = new Set<string>();
   const preferences = new Map<string, ChatNotifications>();
+  const pinsEnabled = chatConfig?.pins !== false;
+  /** By `cursorKey`. `order` is the pin's place among its person's pins. */
+  const pins = new Map<string, { person: string; channel: Channel; order: number }>();
+  let pinSeq = 0;
+  /** A pin belongs to the membership, so it ends with it. */
+  const dropEndedPins = () => {
+    for (const [key, pin] of pins) if (!pin.channel.members.has(pin.person)) pins.delete(key);
+  };
   type Access = Extract<ChatConversation, { kind: "channel" }>["access"];
   const channelAccess = (template = "team"): Access => ({
     visibility: ["private", "shared"].includes(template) ? "private" : "public",
@@ -2891,7 +2903,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
   const requests = new Map<string, JoinRequest>();
   const declinedAt = new Map<string, number>();
+  // Every change of membership settles requests, so pins end here too.
   const settleRequests = () => {
+    dropEndedPins();
     for (const r of requests.values()) {
       if (r.state !== "pending") continue;
       const c = channels.get(r.conversationId),
@@ -3097,6 +3111,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         ...(preferences.get(cursorKey(person.id, channel.id)) ?? {
           notify: "mentions",
           muted: false,
+        }),
+        ...(pins.has(cursorKey(person.id, channel.id)) && {
+          pin: pins.get(cursorKey(person.id, channel.id))!.order,
         }),
         readSeq,
         unread: unread.length,
@@ -3872,6 +3889,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ? {
                 chat: {
                   ...(taskLinksEnabled && boardChannels(caller.person)),
+                  ...(chatConfig?.pinSuggestions && {
+                    pinSuggestions: chatConfig.pinSuggestions,
+                  }),
                   maxTextBytes: 16384,
                   editWindowSeconds: 0,
                   rate: {
@@ -3904,6 +3924,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       ...(taskLinksEnabled ? ["task_links"] : []),
                       "channel_access",
                       "join_requests",
+                      ...(pinsEnabled ? ["pins"] : []),
                       ...(agentAsksEnabled ? ["agent_asks"] : []),
                       ...(handoffsEnabled ? ["handoffs"] : []),
                       ...(reviewsEnabled ? ["reviews"] : []),
@@ -5732,6 +5753,25 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           method === "GET" && (action === "messages" || (action === "members" && !memberId));
         if (reader && !agentRead)
           throw new RelayError("forbidden", "Choose a conversation to read.");
+        if (action === "pin" && !memberId && (method === "PUT" || method === "DELETE")) {
+          if (!pinsEnabled) throw new RelayError("not_found", "Not found.");
+          if (!c.members.has(person.id))
+            deny("chat_not_member", "Join the channel before you pin it.", c);
+          if (method === "PUT" && c.archived)
+            throw new RelayError("forbidden", "An archived conversation cannot be pinned.");
+          const key = cursorKey(person.id, c.id);
+          if (pins.has(key) !== (method === "PUT")) {
+            if (method === "PUT") pins.set(key, { person: person.id, channel: c, order: ++pinSeq });
+            else pins.delete(key);
+            chatChange(
+              c,
+              { kind: "settings.updated", seq: ++chatSeq, refId: id, conversationId: id },
+              person.id,
+            );
+          }
+          response.writeHead(204).end();
+          return;
+        }
         if (c.dmKey && method !== "GET")
           throw new RelayError("forbidden", "DM participants are fixed.");
         if (action === "requests") {

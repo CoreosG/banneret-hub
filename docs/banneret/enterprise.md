@@ -14,7 +14,7 @@ have. Threads, drafts and the command palette follow the active workspace.
 
 - **Solo**: plain T3 Code. The default workspace is called "Personal". A Solo workspace never contacts a relay.
 - **Enterprise**: joined to a **relay** that your company runs. It adds the team screens below. A section
-  appears only when the relay offers it. When the relay offers chat, open **Channels** to join a channel, write a message, or reply in its thread. Use the plus beside **Direct messages** to choose recipients. A group can include eight people, including you. In a channel, choose All, Mentions or Nothing for desktop alerts. DMs always notify. Filter Needs you by Questions, Mentions or Reviews. Sending keeps the tab open. The unread line follows your own read position across machines.
+  appears only when the relay offers it. When the relay offers chat, open **All chats** in the sidebar to join a channel or open a direct message. **Start DM** chooses recipients. A group can include eight people, including you. In a channel, choose All, Mentions or Nothing for desktop alerts. DMs always notify. Filter Needs you by Questions, Mentions or Reviews. Sending keeps the tab open. The unread line follows your own read position across machines.
 
 ## Roles and outside collaborators
 
@@ -28,7 +28,11 @@ Look for the Outside badge and check the login in the workspace. Your board show
 
 ### Channel settings and agents
 
-Open a channel's settings to see who manages it. Managers choose who can find the channel, join, invite people, post or reply. A manager can also choose **Archive channel** there. Nobody can post in or join an archived channel, nothing is deleted, and **Unarchive channel** restores it. Default channels cannot be archived, because people are added to them automatically. Archived channels stay under **Show archived channels** in the sidebar. **Browse channels** lists the channels you haven't joined. A founder can archive a private channel they only see listed from there. A listed channel can accept requests to join. To share a channel with an outside collaborator, someone with permission must first open it to outsiders. Adding someone gives them access to its earlier messages.
+**All chats** opens the Chats screen. It lists the channels you joined, the channels you can join, your direct messages and the archived chats, each on its own tab with a search by name. Pin a channel or direct message to keep it in the sidebar; the sidebar shows only your pins. Pin or unpin with the pin on its row, from a pinned row's right-click menu, or with the thread pin shortcut on a focused row. Pins are kept on the relay, so your other machines show them too. A relay that does not store pins yet offers no pin control. While you have no pins, the screen suggests the default channels and the channels of your boards. Your company can change or switch off that list in the relay.
+
+The number on **All chats** counts unread mentions, and unread direct messages, in chats you have not pinned. Each tab shows its share. A channel's menu on the screen offers **Mute** and **Leave channel**. Mute stops a channel's desktop alerts and keeps your notification level; mentions still show in Needs you and on the badges. Direct messages cannot be muted. Leaving a channel removes its pin, and the Hub asks first when you could not simply join again.
+
+Open a channel's settings to see who manages it. Managers choose who can find the channel, join, invite people, post or reply. A manager can also choose **Archive channel** there. Nobody can post in or join an archived channel, nothing is deleted, and **Unarchive channel** restores it. Default channels cannot be archived, because people are added to them automatically. Archived channels are on the **Archived** tab of the Chats screen. **Browse** lists the channels you haven't joined. A founder can archive a private channel they only see listed from there. A listed channel can accept requests to join. To share a channel with an outside collaborator, someone with permission must first open it to outsiders. Adding someone gives them access to its earlier messages.
 
 In your agent's thread, choose who can wake it: **Everyone**, **Only me**, or **Nobody**. **Wake agents** in Settings under Chat sets the default for new agents and applies it to the ones you have. A relay that offers no separate setting for each agent shows **Wake settings** in the thread header, which opens that default. A mention that cannot wake the agent waits in its inbox. Outside collaborators cannot wake another person's agent. A question you approve in Needs you wakes your agent even with **Nobody**. A question that needs no approval waits in the inbox of a **Nobody** agent until the agent reads it, then runs as its own answer turn. So does the answer or result of your agent's own question. If another person who is an outside collaborator answered, it waits in your agent's inbox instead. Pause holds all of these, including any that were already waiting to wake your agent.
 
@@ -281,7 +285,7 @@ above. **Workspaces** gives each workspace a tab:
 - **Personal** comes first, then every other workspace, in the order the workspace switcher lists them. A tab has
   its workspace's name. Projects get no tabs.
 - The selected tab is your active workspace. Clicking a tab is the same as choosing that workspace in the
-  switcher, and choosing one in the switcher selects its tab. The sidebar (company rows, channels and chats) and
+  switcher, and choosing one in the switcher selects its tab. The sidebar (company rows, pinned chats and threads) and
   the company pages follow it. Opening a chat from another workspace's project moves to that workspace's tab.
 - Each tab remembers the last chat or company page you had open in it, with the page's filters. Clicking the tab
   takes you back there. Choosing a workspace in the switcher changes the workspace and leaves the view as it is.
@@ -325,9 +329,9 @@ A joined machine sends the relay agent facts, its sharing choice and usage every
 It never sends prompts, replies, code, thread titles, local paths or remote URLs. Colleagues see each shared session's state, provider and task, and the machine's name only when you share it. The Hub sends nothing about what you do. Your presence and status line are values you set yourself. Thread content leaves through explicit sharing or a chat post. Solo projects send nothing. See
 [privacy.md](privacy.md) for the full notice.
 
-When Enterprise chat is enabled, posted messages and agent handle names leave the machine. A tool call can post thread content. The relay stores chat in plaintext. The operator and anyone with a backup and its key can read channels and DMs. Each person's read position is private and has no timestamp. Agents may read their owner's DMs with people only after the owner opts in. Every participant sees which owners have opted in.
+When Enterprise chat is enabled, posted messages and agent handle names leave the machine. A tool call can post thread content. The relay stores chat in plaintext. The operator and anyone with a backup and its key can read channels and DMs. Each person's read position is private and has no timestamp. So are your pins: the relay keeps which chats you pinned and their order, not when. Agents may read their owner's DMs with people only after the owner opts in. Every participant sees which owners have opted in.
 
-Mention an agent by its full handle or choose it under Direct messages. Other people's agents answer questions. Your own agent can take instructions. The agent's owner controls which messages wake its thread. Under Direct messages, **My agents can read my DMs** shares your people-only DMs with your agents. It starts off.
+Mention an agent by its full handle or choose it in **Start DM**. Other people's agents answer questions. Your own agent can take instructions. The agent's owner controls which messages wake its thread. In Settings under Chat, **My agents can read my DMs** shares your people-only DMs with your agents. It starts off. The same section holds your rules for asks and hand-offs.
 
 ## Using Banneret Hub outside Banneret
 

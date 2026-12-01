@@ -723,7 +723,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       // An open project list pins its highlighted project with this key instead.
       if (
         event.target instanceof Element &&
-        event.target.closest('[role="combobox"][aria-expanded="true"]') !== null
+        event.target.closest('[role="combobox"][aria-expanded="true"], [data-pin-shortcut]') !==
+          null
       ) {
         return false;
       }

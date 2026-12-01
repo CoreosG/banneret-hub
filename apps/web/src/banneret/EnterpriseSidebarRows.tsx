@@ -100,8 +100,9 @@ function CompanyRows() {
     more: feed.needsNextCursor !== null,
   });
   return (
-    <SidebarGroup className="shrink-0">
-      <SidebarMenu aria-label={workspace.name}>
+    // It gives up height only through the pinned chats, which scroll (chat.css).
+    <SidebarGroup data-banneret-company className="min-h-0 overflow-y-auto">
+      <SidebarMenu aria-label={workspace.name} className="shrink-0">
         {enterprise.enrolment.me?.admission !== "outside" && (
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -204,7 +205,7 @@ function CompanyRows() {
           </SidebarMenuItem>
         ) : null}
       </SidebarMenu>
-      <OwnedElsewhere capabilities={["tasks", "chat"]} className="mx-2 mt-1" />
+      <OwnedElsewhere capabilities={["tasks", "chat"]} className="mx-2 mt-1 shrink-0" />
       {feed.sectionsKnown && feed.sections.includes("chat") && (
         <ChannelRows
           key={relayKey(enterprise.target)}

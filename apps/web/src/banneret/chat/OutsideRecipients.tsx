@@ -1,17 +1,22 @@
 import type { ChatConversation } from "@t3tools/contracts";
+import type { ReactNode } from "react";
+
 import type { RelayTarget } from "../enrolmentStore";
 import { members, useChatRead } from "./client";
 
+/** An outside collaborator's recipients: the people in the channels they have joined. */
 export function OutsideRecipients({
   target,
   channels,
   personId,
   includeOutside,
+  children,
 }: {
   target: RelayTarget;
   channels: readonly ChatConversation[];
   personId: string;
   includeOutside: boolean;
+  children: (people: ReadonlyArray<{ id: string; login: string }>) => ReactNode;
 }) {
   const list = useChatRead(async () => {
     const people = new Map<string, string>();
@@ -22,18 +27,25 @@ export function OutsideRecipients({
           people.set(person.id, person.login);
       }
     }
-    return [...people].sort((a, b) => a[1].localeCompare(b[1]));
+    return [...people]
+      .map(([id, login]) => ({ id, login }))
+      .sort((a, b) => a.login.localeCompare(b.login));
   }, 0);
-  if (list.error) return <p role="alert">{list.error}</p>;
-  if (!list.value) return <p role="status">Checking shared channels…</p>;
-  if (!list.value.length) return <p>No eligible recipients in your channels.</p>;
-  return (
-    <>
-      {list.value.map(([id, login]) => (
-        <label key={id}>
-          <input type="radio" name="recipient" value={id} /> {login}
-        </label>
-      ))}
-    </>
-  );
+  if (list.error)
+    return (
+      <p role="alert" className="text-sm">
+        {list.error}
+      </p>
+    );
+  if (!list.value)
+    return (
+      <p role="status" className="text-muted-foreground text-sm">
+        Checking shared channels…
+      </p>
+    );
+  if (!list.value.length)
+    return (
+      <p className="text-muted-foreground text-sm">No eligible recipients in your channels.</p>
+    );
+  return children(list.value);
 }

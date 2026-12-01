@@ -669,6 +669,8 @@ export const BanneretFeedState = Schema.Struct({
   needsCount: Schema.NullOr(Schema.Number),
   boardChannels: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
   chatFlags: Schema.optional(Schema.Array(Schema.String)),
+  /** Channel names the relay says to suggest pinning. Absent keeps the Hub's default; empty is off. */
+  chatPinSuggestions: Schema.optional(Schema.Array(Schema.String)),
   chatNotice: Schema.optional(ChatNotice),
   chatRevision: Schema.optional(Schema.Number),
   revision: Schema.Number,

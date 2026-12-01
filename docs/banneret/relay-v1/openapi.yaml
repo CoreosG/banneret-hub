@@ -894,6 +894,47 @@ paths:
                 $ref: '#/components/schemas/ChatNotifications'
         default:
           $ref: '#/components/responses/Error'
+  /chat/conversations/{id}/pin:
+    put:
+      tags:
+      - chat
+      operationId: pinConversation
+      description: Pin a channel the caller has joined, or a DM of theirs. Offered with the chat flag `pins`.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      - in: path
+        name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '204':
+          description: Pinned. Pinning again keeps its place.
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - chat
+      operationId: unpinConversation
+      description: Remove the caller's pin. Offered with the chat flag `pins`.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      - in: path
+        name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '204':
+          description: Not pinned.
+        default:
+          $ref: '#/components/responses/Error'
   /chat/me/settings:
     get:
       tags:
@@ -3950,6 +3991,12 @@ components:
           - nothing
         muted:
           type: boolean
+        pin:
+          description: >-
+            Present while the caller has pinned this conversation. A caller's pins sort ascending, in the order
+            they were pinned. Never sent on an agent's read. Absent from a relay without the chat flag `pins`.
+          type: integer
+          minimum: 1
         readSeq:
           type: integer
           minimum: 0
@@ -5652,6 +5699,17 @@ components:
       - rate
       - retentionDays
       properties:
+        pinSuggestions:
+          description: >-
+            The channels, by name, a Hub suggests pinning to a person who has no pins. Optional: when absent a Hub
+            uses its default (the default channels and the channels of the person's boards). An empty list turns
+            suggestions off. See README, Pinned conversations.
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{0,39}$'
         boards:
           description: >-
             Each board that has task threads, with its channel. Lists only boards the caller's role lets them see.
@@ -6076,7 +6134,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:

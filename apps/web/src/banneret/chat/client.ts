@@ -20,6 +20,23 @@ const decodeChatThread = Schema.decodeUnknownSync(ChatThread);
 const decodeChatMembers = Schema.decodeUnknownSync(ChatMembers);
 const decodeChatMessages = Schema.decodeUnknownSync(ChatMessages);
 
+/** The refusals `chatRpc` already tells the person about. */
+const ANNOUNCED_REFUSALS: ReadonlySet<string> = new Set([
+  "role_in_use",
+  "role_not_for_outside",
+  "role_permission_missing",
+  "chat_post_restricted",
+  "chat_not_member",
+  "chat_invite_restricted",
+  "chat_outsiders_not_allowed",
+  "chat_manage_restricted",
+  "chat_dm_restricted",
+  "chat_agent_capped",
+  "chat_request_closed",
+]);
+export const isAnnouncedRefusal = (error: unknown) =>
+  ANNOUNCED_REFUSALS.has((error as { code?: string } | null)?.code ?? "");
+
 const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:company-chat",
   tag: BANNERET_RELAY_FEED_WS_METHODS.chat,
@@ -43,22 +60,7 @@ export const chatRpc = {
     if (result._tag !== "Success") throw new Error("Cannot reach this machine.");
     if (!result.value.ok) {
       const { code, message } = result.value;
-      if (
-        code &&
-        [
-          "role_in_use",
-          "role_not_for_outside",
-          "role_permission_missing",
-          "chat_post_restricted",
-          "chat_not_member",
-          "chat_invite_restricted",
-          "chat_outsiders_not_allowed",
-          "chat_manage_restricted",
-          "chat_dm_restricted",
-          "chat_agent_capped",
-          "chat_request_closed",
-        ].includes(code)
-      ) {
+      if (isAnnouncedRefusal({ code })) {
         const login = useEnrolmentStore
           .getState()
           .views[environmentId]?.find((v) => v.relayOrigin === relayOrigin)?.me?.login;

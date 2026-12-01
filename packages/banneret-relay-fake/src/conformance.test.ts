@@ -8067,6 +8067,151 @@ describe("chat contract", () => {
       items: expect.not.arrayContaining([expect.objectContaining({ id: m.id })]),
     });
   });
+  /** Pins are optional in the contract, so these run against any relay that advertises them. */
+  const offersPins = async (context: TestContext, machine: Enrolled) => {
+    const { sections } = (await call(machine, "GET", "/relay/v1/capabilities")).body as {
+      sections: { kind: string; flags: string[] }[];
+    };
+    const offered = sections.find((s) => s.kind === "chat")?.flags.includes("pins") === true;
+    if (!external) expect(offered).toBe(true);
+    if (!offered) context.skip("This relay does not offer pinned conversations yet.");
+  };
+  const personOf = async (machine: Enrolled) =>
+    ((await call(machine, "GET", "/relay/v1/capabilities")).body as { me: { id: string } }).me.id;
+  const meIn = async (machine: Enrolled, id: string) => {
+    const rows = (await allConversations(machine)) as {
+      id: string;
+      me?: { member: boolean; pin?: number; muted: boolean; notify: string };
+    }[];
+    return rows.find((c) => c.id === id)?.me;
+  };
+  const teamChannel = async (creator: Enrolled, template = "team") => {
+    const reply = await call(creator, "POST", "/relay/v1/chat/conversations", {
+      kind: "channel",
+      name: "pin-" + randomText(4),
+      template,
+    });
+    expectSchema("ChatConversation", reply.body);
+    return (reply.body as { id: string }).id;
+  };
+
+  it("keeps a person's pins in the order pinned, on all of their machines only", async (context) => {
+    const creator = await enrol(),
+      otherMachine = await enrol({ login: creator.login }),
+      colleague = await enrol();
+    await offersPins(context, creator);
+    const first = await teamChannel(creator),
+      second = await teamChannel(creator);
+    const dm = await call(creator, "POST", "/relay/v1/chat/conversations", {
+      kind: "dm",
+      members: [await personOf(colleague)],
+    });
+    const dmId = (dm.body as { id: string }).id;
+    const pin = (machine: Enrolled, id: string, method = "PUT") =>
+      call(machine, method, "/relay/v1/chat/conversations/" + id + "/pin");
+    const stream = await openEvents(otherMachine);
+    try {
+      expect((await pin(creator, second)).status).toBe(204);
+      expect(await nextEvent(stream)).toMatchObject({
+        event: "chat.changed",
+        data: { change: { kind: "settings.updated", conversationId: second } },
+      });
+    } finally {
+      await stream.cancel();
+    }
+    expect((await pin(creator, dmId)).status).toBe(204);
+    expect((await pin(creator, first)).status).toBe(204);
+    // Pinning again keeps the pin's place.
+    expect((await pin(creator, second)).status).toBe(204);
+    const orders = await Promise.all(
+      [second, dmId, first].map(async (id) => (await meIn(otherMachine, id))?.pin),
+    );
+    expect(orders.every((order) => typeof order === "number")).toBe(true);
+    expect(orders.toSorted((a, b) => a! - b!)).toEqual(orders);
+    expect(await meIn(colleague, dmId)).not.toHaveProperty("pin");
+    const listing = await call(creator, "GET", "/relay/v1/chat/conversations");
+    expectSchema("ChatConversations", listing.body);
+    expect((await pin(creator, second, "DELETE")).status).toBe(204);
+    expect((await pin(creator, second, "DELETE")).status).toBe(204);
+    expect(await meIn(otherMachine, second)).not.toHaveProperty("pin");
+  });
+
+  it("pins only for members, ends a pin with the membership and keeps it while muted or archived", async (context) => {
+    const creator = await enrol(),
+      reader = await enrol();
+    await offersPins(context, creator);
+    const id = await teamChannel(creator),
+      path = "/relay/v1/chat/conversations/" + id,
+      readerId = await personOf(reader);
+    const pin = (machine: Enrolled, method = "PUT") => call(machine, method, path + "/pin");
+    expectError(await pin(reader), 403, "chat_not_member");
+    const join = () => call(reader, "PUT", path + "/members/" + readerId);
+    await join();
+    expect((await pin(reader)).status).toBe(204);
+    const order = (await meIn(reader, id))?.pin;
+    const muted = { notify: "all", muted: true };
+    expect((await call(reader, "PUT", path + "/settings", muted)).body).toEqual(muted);
+    expect(await meIn(reader, id)).toMatchObject({ ...muted, pin: order });
+    await call(creator, "PATCH", path, { archived: true });
+    expect(await meIn(reader, id)).toMatchObject({ pin: order });
+    expect((await pin(reader, "DELETE")).status).toBe(204);
+    expectError(await pin(reader), 403, "forbidden");
+    await call(creator, "PATCH", path, { archived: false });
+    expect((await pin(reader)).status).toBe(204);
+    expect((await call(reader, "DELETE", path + "/members/" + readerId)).status).toBe(204);
+    expect(await meIn(reader, id)).not.toHaveProperty("pin");
+    await join();
+    expect(await meIn(reader, id)).not.toHaveProperty("pin");
+    // Removal by a manager ends it too.
+    expect((await pin(reader)).status).toBe(204);
+    expect((await call(creator, "DELETE", path + "/members/" + readerId)).status).toBe(204);
+    await join();
+    expect(await meIn(reader, id)).not.toHaveProperty("pin");
+    const hidden = await teamChannel(creator, "private");
+    expectError(
+      await call(reader, "PUT", "/relay/v1/chat/conversations/" + hidden + "/pin"),
+      404,
+      "not_found",
+    );
+  });
+
+  it("raises a Needs item for a mention in a muted channel", async () => {
+    const creator = await enrol(),
+      reader = await enrol();
+    const id = await teamChannel(creator),
+      path = "/relay/v1/chat/conversations/" + id;
+    await call(reader, "PUT", path + "/members/" + (await personOf(reader)));
+    await call(reader, "PUT", path + "/settings", { notify: "nothing", muted: true });
+    const posted = await call(creator, "POST", "/relay/v1/chat/messages", {
+      conversationId: id,
+      key: randomText(5),
+      text: "@" + reader.login + " the build is red",
+    });
+    expect((await call(reader, "GET", "/relay/v1/needs")).body).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ id: (posted.body as { id: string }).id, kind: "mention" }),
+      ]),
+    });
+  });
+
+  it.skipIf(external)("offers no pin calls with pins off, and sends its suggestions", async () => {
+    await onOwnFake({ chat: { pins: false, pinSuggestions: ["general"] } }, async () => {
+      const member = await enrol();
+      const caps = (await call(member, "GET", "/relay/v1/capabilities")).body as {
+        sections: { kind: string; flags: string[] }[];
+        chat: { pinSuggestions?: string[] };
+      };
+      expect(caps.sections.find((s) => s.kind === "chat")!.flags).not.toContain("pins");
+      expect(caps.chat.pinSuggestions).toEqual(["general"]);
+      expectSchema("ChatLimits", caps.chat);
+      const general = (await allConversations(member)).find((c) => c.name === "general")!;
+      expectError(
+        await call(member, "PUT", "/relay/v1/chat/conversations/" + general.id + "/pin"),
+        404,
+        "not_found",
+      );
+    });
+  });
   it("delivers a mention alert only to the mentioned person's machines", async () => {
     const sender = await enrol(),
       second = await enrol({ login: sender.login }),

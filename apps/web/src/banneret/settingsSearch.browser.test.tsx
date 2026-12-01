@@ -31,6 +31,9 @@ it.each([
   ["wake", "Wake agents", "agent-wake"],
   ["wake agents", "Wake agents", "agent-wake"],
   ["who can wake", "Wake agents", "agent-wake"],
+  ["read my dms", "My agents can read my DMs", "agent-chat"],
+  ["auto-accept hand", "Automatically accept hand-offs", "agent-chat"],
+  ["asks and auto", "Asks and auto-accept rules", "agent-chat"],
   ["pause", "Pause new work", "automatic-work"],
   ["stop all", "Stop all", "automatic-work"],
 ])("jumps from a search for %s to %s", async (query, title, target) => {

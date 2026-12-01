@@ -279,6 +279,8 @@ describe("chat privacy", () => {
       "mentions",
       "muted",
       "notify",
+      // A pin's place in the person's own order, never a time.
+      "pin",
       "readSeq",
       "request",
       "unread",

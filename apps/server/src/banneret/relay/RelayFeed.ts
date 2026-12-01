@@ -653,6 +653,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;
   let boardChannels: Record<string, string | null> = {};
+  /** The channels the relay says to suggest pinning; undefined leaves the client's default. */
+  let chatPinSuggestions: ReadonlyArray<string> | undefined;
   let chatRevision = 0;
   let revision = 0;
   let needsCount: number | null = null;
@@ -711,7 +713,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     sections,
     ...(elsewhere && { elsewhere }),
     needsCount,
-    ...(sections.includes("chat") ? { chatRevision, chatFlags, boardChannels } : {}),
+    ...(sections.includes("chat")
+      ? {
+          chatRevision,
+          chatFlags,
+          boardChannels,
+          ...optional("chatPinSuggestions", chatPinSuggestions),
+        }
+      : {}),
     revision,
     board,
     map: mapRead,
@@ -885,6 +894,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
               },
             ),
           );
+          const suggestions = fields(body?.chat)?.pinSuggestions;
+          chatPinSuggestions = Array.isArray(suggestions)
+            ? list(suggestions, 20).flatMap((name) => text(name, 40) ?? [])
+            : undefined;
           sectionsKnown = true;
           const dashboards = defined(
             list(fields(reply.body)?.dashboards, 32).map((value) => {
@@ -1533,6 +1546,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* enrolment.setBoardTasks([]);
         chatSeq = 0;
         chatFlags = [];
+        chatPinSuggestions = undefined;
         joined = next;
         lastEventId = undefined;
         live = false;
