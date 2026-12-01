@@ -130,45 +130,49 @@ const draftPath = () => {
   return `/draft/${draftId}`;
 };
 
-it("sits in the header of every page below 768 px, clear of the toggle and the title", async () => {
-  await using stack = new AsyncDisposableStack();
-  stack.defer(() => asFound[Symbol.dispose]());
-  await page.viewport(700, 800);
-  stack.defer(() => page.viewport(1400, 900));
-  const router = await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
-  await act(() => setActiveWorkspace(OTHER.id));
-  for (const path of [
-    `/${ENVIRONMENT_ID}/${THREAD.id}`,
-    draftPath(),
-    "/today",
-    "/board",
-    "/map",
-    "/feed",
-    "/needs",
-    "/pull-requests",
-  ]) {
-    await act(() => router.navigate({ href: path }));
-    await vi.waitFor(() => expect(narrowSwitcher()).not.toBeNull());
-    const trigger = narrowSwitcher()!;
-    const toggle = document.querySelector<HTMLElement>("[data-sidebar-control] button")!;
-    await vi.waitFor(() => {
-      expectClickable(trigger, `the switcher on ${path}`);
-      expectNoOverlap({ switcher: trigger, toggle });
-      const switcherBox = trigger.getBoundingClientRect();
-      for (const { text, box } of headerText()) {
-        // The fixed controls sit in the header's first 52 px; what shares their line starts after.
-        if (box.top > switcherBox.bottom || box.bottom < switcherBox.top) continue;
-        expect(
-          box.left >= switcherBox.right - 0.5,
-          `"${text}" on ${path} starts after the switcher`,
-        ).toBe(true);
-      }
-      expectNoPageScroll();
-    });
-    // The shut sheet keeps its own, out of sight.
-    expect(sidebarSwitcher()?.checkVisibility() ?? false).toBe(false);
-  }
-}, 90_000);
+it.each([
+  ["a chat and a draft", ["thread", "draft"]],
+  ["Today, Board and Map", ["/today", "/board", "/map"]],
+  ["Feed, Needs you and Pull requests", ["/feed", "/needs", "/pull-requests"]],
+] as const)(
+  "sits in the header of %s below 768 px, clear of the toggle and the title",
+  async (_, pages) => {
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => asFound[Symbol.dispose]());
+    await page.viewport(700, 800);
+    stack.defer(() => page.viewport(1400, 900));
+    const router = await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
+    await act(() => setActiveWorkspace(OTHER.id));
+    for (const kind of pages) {
+      const path =
+        kind === "thread"
+          ? `/${ENVIRONMENT_ID}/${THREAD.id}`
+          : kind === "draft"
+            ? draftPath()
+            : kind;
+      await act(() => router.navigate({ href: path }));
+      await vi.waitFor(() => expect(narrowSwitcher()).not.toBeNull());
+      const trigger = narrowSwitcher()!;
+      const toggle = document.querySelector<HTMLElement>("[data-sidebar-control] button")!;
+      await vi.waitFor(() => {
+        expectClickable(trigger, `the switcher on ${kind}`);
+        expectNoOverlap({ switcher: trigger, toggle });
+        const switcherBox = trigger.getBoundingClientRect();
+        for (const { text, box } of headerText()) {
+          // The fixed controls sit in the header's first 52 px; what shares their line starts after.
+          if (box.top > switcherBox.bottom || box.bottom < switcherBox.top) continue;
+          expect(
+            box.left >= switcherBox.right - 0.5,
+            `"${text}" on ${kind} starts after the switcher`,
+          ).toBe(true);
+        }
+        expectNoPageScroll();
+      });
+      // The shut sheet keeps its own, out of sight.
+      expect(sidebarSwitcher()?.checkVisibility() ?? false).toBe(false);
+    }
+  },
+);
 
 it("changes the workspace without opening the sidebar", async () => {
   await using stack = new AsyncDisposableStack();
@@ -189,9 +193,9 @@ it("changes the workspace without opening the sidebar", async () => {
   await expect
     .element(page.getByRole("button", { name: "Switch workspace" }))
     .toHaveAttribute("aria-description", "Side work");
-}, 60_000);
+});
 
-it("opens from the keyboard", async () => {
+it.each(["{Enter}", " ", "{ArrowDown}"])("opens from the keyboard with %j", async (key) => {
   await using stack = new AsyncDisposableStack();
   stack.defer(() => asFound[Symbol.dispose]());
   await page.viewport(700, 800);
@@ -199,14 +203,12 @@ it("opens from the keyboard", async () => {
   await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
   const trigger = page.getByRole("button", { name: /^Switch workspace/ });
   await expect.element(trigger).toBeVisible();
-  for (const key of ["{Enter}", " ", "{ArrowDown}"]) {
-    trigger.element().focus();
-    await userEvent.keyboard(key);
-    await expect.element(page.getByRole("menu")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-  }
-}, 60_000);
+  trigger.element().focus();
+  await userEvent.keyboard(key);
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+});
 
 it("gives way to the sidebar's switcher from 768 px", async () => {
   await using stack = new AsyncDisposableStack();
@@ -216,7 +218,7 @@ it("gives way to the sidebar's switcher from 768 px", async () => {
   await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
   await vi.waitFor(() => expect(sidebarSwitcher()).not.toBeNull());
   expect(narrowSwitcher()).toBeNull();
-}, 60_000);
+});
 
 // Keep last: layout tests.
 forEachViewport("names the workspace in the sidebar switcher without clipping it", async (at) => {

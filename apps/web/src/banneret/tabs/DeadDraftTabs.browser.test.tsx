@@ -5,8 +5,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createMemoryHistory } from "@tanstack/react-router";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
-import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -18,15 +17,15 @@ import { ENVIRONMENT_ID, PROJECT_ID, type FakeDriver } from "../../../test/fakeE
 import { render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { within } from "../test/viewports";
+import { TABS_STORAGE_KEY } from "./tabs.logic";
 import { __reloadTabsForTests, useTabsStore } from "./tabsStore";
 
 // App imports start primary discovery, so its HTTP fixture must already be installed.
-const { THREAD } = await vi.hoisted(async () => {
+await vi.hoisted(async () => {
   const { installFakeEnvironment, threadWithHistory } =
     await import("../../../test/fakeEnvironment");
   const THREAD = threadWithHistory("thread-dead-draft", 3);
   installFakeEnvironment([THREAD]);
-  return { THREAD };
 });
 
 vi.mock(
@@ -67,46 +66,60 @@ async function mountApp(path: string) {
 const tabTitles = () =>
   [...document.querySelectorAll<HTMLElement>('[role="tab"]')].map((tab) => tab.textContent);
 
-/** A kept tab for a new draft, then the app closed: what a quit leaves saved. */
-async function quitWithDraftTab(options: { readonly text?: string }) {
-  const first = await mountApp(`/${ENVIRONMENT_ID}/${THREAD.id}`);
-  await createNewThreadHandler(first.router)(
-    scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID),
-    options.text === undefined ? undefined : { prompt: options.text },
+const SEEDED = DraftId.make("draft-saved-last-run");
+
+/** What a quit leaves saved: one kept tab for a draft. */
+function saveDraftTab() {
+  localStorage.setItem(
+    TABS_STORAGE_KEY,
+    JSON.stringify({
+      tabs: [
+        {
+          id: "tab-saved",
+          kind: "thread",
+          href: `/draft/${SEEDED}`,
+          workspaceId: null,
+          threadRef: { environmentId: ENVIRONMENT_ID, threadId: "thread-saved" },
+          title: "New thread",
+          pinned: false,
+          kept: true,
+          lastActiveAt: 1,
+        },
+      ],
+      activeId: null,
+      hidden: false,
+    }),
   );
-  await vi.waitFor(() => expect(first.router.state.location.pathname).toMatch(/^\/draft\//));
-  const draftTab = () =>
-    [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) =>
-      tab.textContent?.includes("New thread"),
-    );
-  await vi.waitFor(() => expect(draftTab()).toBeDefined());
-  await userEvent.dblClick(draftTab()!);
-  const draftId = DraftId.make(first.router.state.location.pathname.slice("/draft/".length));
-  await first.screen[Symbol.asyncDispose]();
-  return draftId;
+  __reloadTabsForTests();
 }
 
 it("drops a saved draft tab whose draft is gone, so a start has one New thread tab", async () => {
   using _storage = keepBrowserStorage();
-  const draftId = await quitWithDraftTab({});
-  // An empty draft that no project reopens on is not saved with the drafts.
-  useComposerDraftStore.getState().clearDraftThread(draftId);
-  __reloadTabsForTests();
-  const second = await mountApp("/");
-  await using _screen = second.screen;
-  await vi.waitFor(() => expect(second.router.state.location.pathname).toMatch(/^\/draft\//));
-  await vi.waitFor(() => expect(tabTitles()).toEqual(["New thread"]));
-  expect(second.router.state.location.pathname).not.toBe(`/draft/${draftId}`);
-}, 60_000);
+  // An empty draft that no project reopens on is not saved with the drafts, so there is none here.
+  saveDraftTab();
+  const app = await mountApp("/");
+  await using _screen = app.screen;
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  const opened = app.router.state.location.pathname;
+  expect(opened).not.toBe(`/draft/${SEEDED}`);
+  // The new draft has its tab; the dead one is not beside it.
+  await vi.waitFor(() =>
+    expect(useTabsStore.getState().tabs.map((tab) => tab.href)).toEqual([opened]),
+  );
+  expect(tabTitles()).toEqual(["New thread"]);
+});
 
 it("keeps a saved draft tab whose draft has text", async () => {
   using _storage = keepBrowserStorage();
-  const draftId = await quitWithDraftTab({ text: "Plan the work" });
-  __reloadTabsForTests();
-  const second = await mountApp("/");
-  await using _screen = second.screen;
-  await vi.waitFor(() => expect(second.router.state.location.pathname).toMatch(/^\/draft\//));
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), SEEDED);
+  drafts.setPrompt(SEEDED, "Plan the work");
+  using _draft = { [Symbol.dispose]: () => drafts.clearDraftThread(SEEDED) };
+  saveDraftTab();
+  const app = await mountApp("/");
+  await using _screen = app.screen;
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
   // The start page opens a draft of its own beside it; text is never dropped.
   await vi.waitFor(() => expect(tabTitles()).toEqual(["New thread", "New thread"]));
-  expect(useTabsStore.getState().tabs.map((tab) => tab.href)).toContain(`/draft/${draftId}`);
-}, 60_000);
+  expect(useTabsStore.getState().tabs.map((tab) => tab.href)).toContain(`/draft/${SEEDED}`);
+});
