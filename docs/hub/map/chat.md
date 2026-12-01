@@ -387,9 +387,10 @@ agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37
 `docs/banneret/relay-v1/examples/chat-*.json`).
 
 **Capabilities.** The chat section's flags: `channels`, `threads`, `channel_access`, `join_requests`, and when on
-`agent_inbox`, `agent_pause`, `asks`, `agent_asks`, `reviews`, `handoffs`, `task_links`, `dms`, `group_dms`,
-`private_channels`, `search`, `promote`, `agent_owner_dm_read`, `pins`. The `chat` object carries the limits and, when
-the relay sends it, `pinSuggestions`.
+`agent_inbox`, `agent_pause` and `asks` (with agents on), `agent_asks` (with agent asks on), `reviews`, `handoffs`,
+`task_links`, `dms`, `group_dms`, `private_channels`, `search`, `promote`, `agent_owner_dm_read`, `pins`. A question to
+a person works with `agent_asks` absent ([asks-handoffs-reviews.md](asks-handoffs-reviews.md)). The `chat` object
+carries the limits and, when the relay sends it, `pinSuggestions`.
 [relay enrolment/server.go:247-286] [relay chat/store.go:291-308]
 
 **Flow: a person posts a message mentioning an agent**

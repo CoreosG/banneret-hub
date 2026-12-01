@@ -196,7 +196,7 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 - Sections a person may not use are left out (`team`, `pool`, `health` by permission; `map` for an outside
   collaborator without plan access). `roles` is added for `relay.admin` holders [enrolment/machines.go:231-247].
 - `mcpTools` are the tools `hub.json` lists in `mcpTools` plus the tools of switched-on features (chat, agent asks,
-  hand-offs, the pool), less the tools of a feature that is off and those `mcpToolsRemove` names. A role does not
+  hand-offs, the pool), less the tools of a feature that is off and the chat tools `mcpToolsRemove` names. A role does not
   shorten the list: a tool's `requires` names the permission, and the machine reading the list applies it
   [enrolment/agent_tools.go:37-89; cmd/hub/relay_config_test.go:10-22].
 - `capabilitiesVersion` is `c-` + 16 hex of a hash of the caller's document; the `ETag` is the same value in
