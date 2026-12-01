@@ -235,7 +235,9 @@ A retry of a stored ask returns it. [relay-v1/README.md:1510]
 **The asked agent's owner.** By the contract, a new ask to an agent whose owner lacks `agents.ask` is refused,
 because nobody could answer it. The check comes after the request's input, the open-ask limit, the caller's own
 permission and the shared thread, and before `agent_ask_paused` and `agent_ask_off`. Without a thread both agents may
-reply in, the ask gets `agent_ask_no_home`, so the refusal does not name the asked agent's owner. `account`, `owner`
+reply in, the ask gets `agent_ask_no_home` instead. Its step text may name the asked agent's handle and owner, but only
+for an agent the caller's own handle list already shows. It has no `targetHandle` or `targetOwner` fields, and its body
+reads the same whether or not the owner holds `agents.ask`. `account`, `owner`
 and `asHandle` still name the caller; `details` adds `targetHandle` (the asked agent's handle id) and `targetOwner`
 (its owner's login), which no other refusal carries. [relay-v1/README.md:1510] The fake relay does this
 [packages/banneret-relay-fake/src/fake.ts:5176-5187]; for the relay, see Known gaps. On that refusal Banneret Hub

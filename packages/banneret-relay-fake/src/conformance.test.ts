@@ -4386,7 +4386,7 @@ describe("chat contract", () => {
   );
 
   it.skipIf(external)(
-    `names no target owner to an ask with no shared thread ${TARGET}`,
+    `names no target fields to an ask with no shared thread, whatever the target owner holds ${TARGET}`,
     async () => {
       const t = await sharedAskThread({ answerer: { role: "staff" } });
       const muted = await withoutAsks();
@@ -4424,7 +4424,12 @@ describe("chat contract", () => {
       expectError(apart, 403, "agent_ask_no_home");
       expect(apart.body).not.toHaveProperty(["error", "details", "targetHandle"]);
       expect(apart.body).not.toHaveProperty(["error", "details", "targetOwner"]);
-      expect(JSON.stringify(apart.body)).not.toContain(t.to.owner.login);
+      // The refusal reads the same whether or not the asked agent's owner holds agents.ask.
+      await muted.unmute(t.to.owner.id);
+      const apartAllowed = await ask();
+      expectError(apartAllowed, 403, "agent_ask_no_home");
+      expect(apartAllowed.body).toEqual(apart.body);
+      await muted.mute(t.to.owner.id, "staff");
       // With a shared thread, the same ask is refused for the asked agent's owner.
       const added = await call(
         t.answerer,
