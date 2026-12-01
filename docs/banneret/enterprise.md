@@ -20,6 +20,8 @@ have. Threads, drafts and the command palette follow the active workspace.
 
 A founder assigns each person one role. Staff can create channels and start group conversations. Contractors can work in the channels they join. Founders can change a role's permissions or create a role for a particular team.
 
+To manage roles, open **Settings**, then **Accounts**, in the company workspace. You need a role with **Administer relay**. In Personal, the same place offers **Switch** to each company whose roles you manage.
+
 To join from outside the organization, ask a founder to list your GitHub account and repositories and assign a role marked **For outside collaborators**. Choose **New workspace**, then **Enterprise**, enter the relay address and sign in with the listed account. The network identity must match, the organization must require two-factor authentication and your GitHub grant must still be active.
 
 Look for the Outside badge and check the login in the workspace. Your board shows work in the repositories you can access. To send a direct message, choose one person from a channel you share. If GitHub cannot confirm access, the Hub retries. If access ends, the banner explains why and lets you switch accounts or leave.
