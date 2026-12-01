@@ -1,4 +1,4 @@
-// Banneret Hub: Settings → Appearance → "Tabs show": a tab per chat, or per workspace (project).
+// Banneret Hub: Settings → Appearance → "Tabs show": a tab per chat, or per Banneret workspace.
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { useSearchableSetting } from "../../components/settings/settingsSearch";
 import {
@@ -8,7 +8,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../components/ui/select";
-import { useProjectWorkspaces } from "./useProjectWorkspaces";
 import type { TabsMode } from "./workspaceTabs.logic";
 import { showChatTabs, showWorkspaceTabs } from "./workspaceTabsActions";
 import { useWorkspaceTabsStore } from "./workspaceTabsStore";
@@ -18,18 +17,17 @@ const LABELS: Record<TabsMode, string> = { chats: "Chats", workspaces: "Workspac
 export function TabsShowSetting() {
   const searchableSetting = useSearchableSetting();
   const mode = useWorkspaceTabsStore((state) => state.mode);
-  const workspaces = useProjectWorkspaces();
   return (
     <SettingsRow
       {...searchableSetting("tabs-show")}
-      description="Chats gives each open chat a tab. Workspaces gives each project a tab and lists only that project's chats in the sidebar, for wide windows."
+      description="Chats gives each open chat a tab. Workspaces gives Personal and each other workspace a tab, which switches like the switcher and returns to what you last had open there."
       control={
         <div className="w-full sm:w-40">
           <Select
             value={mode}
             onValueChange={(value) => {
               if (value === mode) return;
-              if (value === "workspaces") showWorkspaceTabs(workspaces);
+              if (value === "workspaces") showWorkspaceTabs();
               if (value === "chats") showChatTabs();
             }}
           >

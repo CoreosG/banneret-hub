@@ -218,8 +218,7 @@ export function TabsBar() {
   return (
     <TabStrip
       label="Open tabs"
-      ids={tabs.map((tab) => tab.id)}
-      onMove={move}
+      reorder={{ ids: tabs.map((tab) => tab.id), onMove: move }}
       menu={
         menu === null ? null : (
           <TabMenu

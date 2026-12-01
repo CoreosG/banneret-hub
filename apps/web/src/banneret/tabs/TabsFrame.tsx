@@ -31,7 +31,7 @@ export function TabsFrame() {
       >
         {!on ? null : workspaces ? <WorkspaceTabsBar /> : <TabsBar />}
       </div>
-      {workspaces ? <WorkspaceTabsFollower /> : null}
+      <WorkspaceTabsFollower />
       <div data-banneret-tabs-body="">
         <Outlet />
       </div>

@@ -1,6 +1,6 @@
-// Banneret Hub: what the chats bar and the workspaces bar share: the sortable strip, its options
-// menu, a tab's look and its arrow keys. Drag reorders with pointer events (dnd-kit), since HTML5
-// drag events miss the desktop window's drag region on Windows.
+// Banneret Hub: what the chats bar and the workspaces bar share: the strip, its options menu, a
+// tab's look and its arrow keys. Where tabs can be reordered, drag does it with pointer events
+// (dnd-kit), since HTML5 drag events miss the desktop window's drag region on Windows.
 import {
   closestCenter,
   DndContext,
@@ -27,9 +27,12 @@ export const tabClassName = (tab: {
   offline: boolean;
   dragging: boolean;
   preview?: boolean;
+  /** False for a tab with no button at its end, which then pads both sides alike. */
+  closable?: boolean;
 }) =>
   cn(
     "group/tab relative flex h-7 max-w-52 min-w-0 shrink-0 cursor-default select-none items-center gap-1 rounded-md border border-transparent ps-2 pe-1 text-xs [-webkit-app-region:no-drag]",
+    tab.closable === false && "pe-2",
     tab.active
       ? "border-border bg-accent text-foreground"
       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -91,16 +94,14 @@ export function useKeepTabInView(item: RefObject<HTMLElement | null>, active: bo
   }, [active, item]);
 }
 
-export function TabStrip(props: {
-  label: string;
-  ids: ReadonlyArray<string>;
+interface TabReorder {
+  readonly ids: ReadonlyArray<string>;
   /** `id` was dropped before `beforeId`, or at the end for null. */
-  onMove: (id: string, beforeId: string | null) => void;
-  /** The tab menu. Outside the tabs, so its clicks never bubble into one. */
-  menu: ReactNode;
-  children: ReactNode;
-}) {
-  const { ids } = props;
+  readonly onMove: (id: string, beforeId: string | null) => void;
+}
+
+/** Lets the tabs inside be dragged into another order; each is a dnd-kit sortable. */
+function SortableTabs({ ids, onMove, children }: TabReorder & { children: ReactNode }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (over === null || active.id === over.id) return;
@@ -108,9 +109,31 @@ export function TabStrip(props: {
     const to = ids.indexOf(String(over.id));
     if (from === -1 || to === -1) return;
     // Dropped on a tab to its right: it lands after that tab; to its left: before it.
-    props.onMove(String(active.id), from < to ? (ids[to + 1] ?? null) : ids[to]!);
+    onMove(String(active.id), from < to ? (ids[to + 1] ?? null) : ids[to]!);
   };
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={TAB_DRAG_MODIFIERS}
+      onDragEnd={onDragEnd}
+    >
+      <SortableContext items={[...ids]} strategy={horizontalListSortingStrategy}>
+        {children}
+      </SortableContext>
+    </DndContext>
+  );
+}
 
+export function TabStrip(props: {
+  label: string;
+  /** Absent for tabs with a fixed order. */
+  reorder?: TabReorder;
+  /** The tab menu. Outside the tabs, so its clicks never bubble into one. */
+  menu?: ReactNode;
+  children: ReactNode;
+}) {
+  const { reorder } = props;
   return (
     <>
       <div
@@ -118,16 +141,11 @@ export function TabStrip(props: {
         aria-label={props.label}
         className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
       >
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          modifiers={TAB_DRAG_MODIFIERS}
-          onDragEnd={onDragEnd}
-        >
-          <SortableContext items={[...ids]} strategy={horizontalListSortingStrategy}>
-            {props.children}
-          </SortableContext>
-        </DndContext>
+        {reorder === undefined ? (
+          props.children
+        ) : (
+          <SortableTabs {...reorder}>{props.children}</SortableTabs>
+        )}
       </div>
       {props.menu}
       <Menu>

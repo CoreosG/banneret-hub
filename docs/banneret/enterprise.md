@@ -274,19 +274,23 @@ as tabs. A page tab keeps the page's board and filters.
 - Up to 20 tabs are kept. Pinned tabs are never dropped.
 
 **Tabs show.** Settings → Appearance → **Tabs show** picks what a tab is. **Chats** is the default and works as
-above. **Workspaces** is for people with many projects:
+above. **Workspaces** gives each workspace a tab:
 
-- There is one tab per project. Here a workspace means a project, not a choice in the workspace switcher. The
-  No project folders of every machine are one tab.
-- The sidebar lists only the shown project's chats. Click a tab to go back to the chat you last had open in it,
-  like a separate browser window. A project with no chat starts a new one.
-- Pin, close, drag and the tab menu work as above. There are no preview tabs, no Keep and no 20-tab limit. Copy
-  link copies the tab's last chat.
-- Closing a tab only hides it. The workspace list at the top of the sidebar shows every project and brings the
-  tab back. After you close the last tab, the chat stays on screen and the sidebar lists every chat.
-- Pages such as Board get no tab of their own in this mode. The shown project stays selected.
-- With the tabs bar hidden, or in a window too narrow for it, the sidebar lists every chat again.
-- Switching between the two keeps your chat tabs and the chat in front. The choice is saved on this device.
+- **Personal** comes first, then every other workspace, in the order the workspace switcher lists them. A tab has
+  its workspace's name. Projects get no tabs.
+- The selected tab is your active workspace. Clicking a tab is the same as choosing that workspace in the
+  switcher, and choosing one in the switcher selects its tab. The sidebar (company rows, channels and chats) and
+  the company pages follow it. Opening a chat from another workspace's project moves to that workspace's tab.
+- Each tab remembers the last chat or company page you had open in it, with the page's filters. Clicking the tab
+  takes you back there. Choosing a workspace in the switcher changes the workspace and leaves the view as it is.
+- If that chat was deleted or archived, moved to another workspace, or its machine is not connected, the tab opens
+  Today for a company that offers it. Otherwise it opens the workspace's newest chat, or a new one. A tab you
+  have not used yet does the same.
+- You cannot close, pin or reorder these tabs. A tab leaves the bar when you delete or leave its workspace. Arrow
+  keys move between tabs, and Enter opens one.
+- With the tabs bar hidden, or in a window too narrow for it, use the workspace switcher.
+- Switching between Chats and Workspaces keeps your chat tabs and the chat in front. The choice is saved on this
+  device. If you used the earlier per-project Workspaces tabs, the setting starts at Chats again.
 
 ## Ports, file transfer and Save As
 
