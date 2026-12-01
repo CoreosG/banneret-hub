@@ -219,7 +219,8 @@ async function setupChannel(
     } as BanneretFeedState);
   const rpc = resources.use(vi.spyOn(chatRpc, "run")).mockImplementation(async (target, action) => {
     if (action.kind === "addMember" && action.member === access.refusedAgent)
-      throw new Error("The channel is full.");
+      // As the relay words it: accounts and rules that a person need not read.
+      throw Object.assign(new Error("Refused for ada (staff): capacity"), { code: "capacity" });
     if (access.hiddenTask && (action.kind === "thread" || action.kind === "around"))
       throw Object.assign(new Error("Unknown thread."), { code: "not_found" });
     // The example lines carry sequence numbers the relay never gave out.
@@ -746,6 +747,12 @@ it("adds several of a member's own agents at once and names the one the relay re
   await expect.element(box("ada/builder")).not.toBeInTheDocument();
   await expect.element(sheet.getByText("ada/builder Agent of ada")).toBeVisible();
   await expect.element(box("ada/release-notes-writer")).toBeChecked();
+  await expect.element(sheet.getByRole("alert")).not.toHaveTextContent("Refused for");
+  // Unticking the refused agent clears its message.
+  await box("ada/release-notes-writer").click();
+  await expect.element(sheet.getByRole("alert")).not.toBeInTheDocument();
+  await box("ada/release-notes-writer").click();
+  await expect.element(sheet.getByRole("alert")).not.toBeInTheDocument();
   access.refusedAgent = "";
   await box("ada/claude-9f3c2ab1").click();
   await sheet.getByRole("button", { name: "Add 2 agents" }).click();

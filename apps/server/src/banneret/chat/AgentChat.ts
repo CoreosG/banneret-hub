@@ -14,6 +14,7 @@ import {
   type ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -46,6 +47,19 @@ export interface AgentChannel {
   readonly agents: ReadonlyArray<AgentMember>;
 }
 
+/**
+ * What one discovery of an agent's channels reads at most: 500 conversations, and the members of 40
+ * channels, so a large company costs a bounded number of signed calls.
+ */
+const CONVERSATION_PAGES = 5;
+export const CHANNELS_READ = 40;
+/** How long each of the two reads behind `banneret_chat_handles` may take before it answers in part. */
+const ASKABLE_TIMEOUT = "10 seconds";
+/** A refusal still has to be answered when the relay is slow. */
+const MISSING_STEP_TIMEOUT = "5 seconds";
+const PARTIAL_LIST =
+  "This list may be incomplete: Banneret Hub could not check every channel and agent. An agent missing here may still be one you can ask.";
+
 /** This agent in a refusal, when its own handle cannot be read. */
 const unknownSelf = { handle: "your agent", ownerLogin: "your owner" };
 
@@ -56,6 +70,14 @@ const channelPlace = (channel: ChannelRow | undefined) =>
 interface Asked {
   readonly ownerLogin: string;
   readonly noHome: Effect.Effect<string>;
+}
+
+/** The agent that a missing step would let this one ask. */
+interface Target {
+  readonly handle: string;
+  readonly ownerLogin: string;
+  /** Its owner's list does not show it, so the answer never says whether it is in the channel. */
+  readonly unlisted?: boolean;
 }
 
 /** What a refused chat call tells the agent. */
@@ -176,20 +198,35 @@ export function chatClient(
     } while (cursor);
     return result;
   });
-  /** The channels the agent may read. */
-  const readableChannels = pages((params) =>
+  /** One page of the conversations the agent may read. */
+  const conversations = (
+    params: Record<string, string>,
+    unreadable = "Cannot read your channels.",
+  ) =>
     read("conversations", params).pipe(
       Effect.flatMap(decodeConversations),
-      Effect.mapError(() => invalid("Cannot read your channels.")),
-    ),
-  ).pipe(
-    Effect.map((all) =>
-      all.flatMap((page) => page.items.filter((c): c is ChannelRow => c.kind === "channel")),
-    ),
-  );
-  const agentsIn = (conversation: string) =>
+      Effect.mapError(() => invalid(unreadable)),
+    );
+  /** One of them by id, reading no further than the page that has it. */
+  const conversation = Effect.fn("BanneretAgentChat.conversation")(function* (
+    id: string,
+    unreadable?: string,
+  ) {
+    let cursor: string | null = null;
+    do {
+      const page: ChatConversations = yield* conversations(
+        { limit: "100", ...(cursor ? { cursor } : {}) },
+        unreadable,
+      );
+      const found = page.items.find((c) => c.id === id);
+      if (found) return found;
+      cursor = page.nextCursor;
+    } while (cursor);
+    return undefined;
+  });
+  const agentsIn = (conversationId: string) =>
     pages((params) =>
-      read(`conversations/${conversation}/members`, params).pipe(
+      read(`conversations/${conversationId}/members`, params).pipe(
         Effect.flatMap(decodeMembers),
         Effect.mapError(() => invalid("Cannot read channel members.")),
       ),
@@ -198,35 +235,49 @@ export function chatClient(
         all.flatMap((page) => page.items.filter((m): m is AgentMember => m.kind === "agent")),
       ),
     );
-  // The relay marks `me.member` for the owner, even on an agent's read, so membership is read from members.
-  const channels = readableChannels.pipe(
-    Effect.flatMap((rows) =>
-      Effect.forEach(
-        rows.filter((c) => !c.archived && c.agents !== "off" && c.memberCount.agents > 0),
+  /**
+   * The channels the agent is in. Only a channel's member adds their own agent, and an ask there needs both
+   * owners to be members, so members are read only where `me.member` (the owner's, even on an agent's read)
+   * is set. Reads are capped and stop after `within`; what was found by then is returned as incomplete.
+   */
+  const discover = Effect.fn("BanneretAgentChat.discover")(function* (within: Duration.Input) {
+    const found: AgentChannel[] = [];
+    let incomplete = true;
+    yield* Effect.gen(function* () {
+      const rows: ChannelRow[] = [];
+      let cursor: string | null = null;
+      let read = 0;
+      do {
+        const page: ChatConversations = yield* conversations({
+          limit: "100",
+          ...(cursor ? { cursor } : {}),
+        });
+        rows.push(...page.items.filter((c): c is ChannelRow => c.kind === "channel"));
+        cursor = page.nextCursor;
+      } while (cursor && ++read < CONVERSATION_PAGES);
+      const candidates = rows.filter(
+        (c) => c.me.member && !c.archived && c.agents !== "off" && c.memberCount.agents > 0,
+      );
+      yield* Effect.forEach(
+        candidates.slice(0, CHANNELS_READ),
         (c) =>
           agentsIn(c.id).pipe(
-            Effect.map((agents): AgentChannel => ({
-              id: c.id,
-              name: c.name,
-              mentionsOnly: c.agents === "mentions_only",
-              agents,
-            })),
+            Effect.map((agents) => {
+              if (agents.some((m) => m.id === asHandle))
+                found.push({
+                  id: c.id,
+                  name: c.name,
+                  mentionsOnly: c.agents === "mentions_only",
+                  agents,
+                });
+            }),
           ),
-        { concurrency: 4 },
-      ),
-    ),
-    Effect.map((all) =>
-      all
-        .filter((c) => c.agents.some((m) => m.id === asHandle))
-        .toSorted((a, b) => a.name.localeCompare(b.name)),
-    ),
-  );
-  const ownerHandles = pages((params) =>
-    ownerLookup(`handles?${new URLSearchParams(params).toString()}`).pipe(
-      Effect.flatMap(decodeHandlePage),
-      Effect.mapError(() => invalid("Cannot read agent handles.")),
-    ),
-  ).pipe(Effect.map((all) => all.flatMap((page) => page.items)));
+        { concurrency: 4, discard: true },
+      );
+      incomplete = !!cursor || candidates.length > CHANNELS_READ;
+    }).pipe(Effect.timeoutOption(within));
+    return { channels: found.toSorted((a, b) => a.name.localeCompare(b.name)), incomplete };
+  });
   const ensure = request("PUT", "handles/" + asHandle, {
     threadRef: thread,
     provider,
@@ -240,59 +291,89 @@ export function chatClient(
   );
   /**
    * The step that lets this agent ask `target` in a thread, from what the agent may read there. Never
-   * fails: what cannot be read is named in general words.
+   * fails: what cannot be read in time is named in general words.
    */
-  const missingStep = Effect.fn("BanneretAgentChat.missingStep")(function* (
-    threadRootId: string,
-    target: { readonly handle: string; readonly ownerLogin: string },
-  ) {
-    const own = yield* identity.pipe(Effect.orElseSucceed(() => unknownSelf));
-    const channel = yield* Effect.all([root(threadRootId), readableChannels]).pipe(
-      Effect.map(([message, rows]) => rows.find((c) => c.id === message.conversationId)),
-      Effect.orElseSucceed(() => undefined),
-    );
-    const members = channel
-      ? yield* agentsIn(channel.id).pipe(Effect.orElseSucceed(() => undefined))
-      : undefined;
-    const place = channelPlace(channel);
-    const steps = [
-      { ...target, present: members?.some((m) => m.handle === target.handle) },
-      { ...own, present: members?.some((m) => m.id === asHandle) },
-    ].flatMap((agent) =>
-      agent.present ? [] : [`${agent.ownerLogin} must add ${agent.handle} to ${place}`],
-    );
-    if (steps.length)
-      return `${steps.join(", and ")}, with Add my agents in the channel's members panel.`;
-    return [
-      `Both agents are already in ${place}, but ${target.handle} cannot be asked in this thread.`,
-      `${own.ownerLogin} and ${target.ownerLogin} must both be members who may reply there, and the thread id must be its first message.`,
-      channel?.agents === "mentions_only" &&
-        `${place} admits agents by mention only: a person starts the thread and mentions both agents.`,
-    ]
-      .filter(Boolean)
-      .join(" ");
-  });
+  const missingStep = Effect.fn("BanneretAgentChat.missingStep")(
+    function* (threadRootId: string, target: Target) {
+      const own = yield* identity.pipe(Effect.orElseSucceed(() => unknownSelf));
+      const channel = yield* root(threadRootId).pipe(
+        Effect.flatMap((message) => conversation(message.conversationId)),
+        Effect.map((c) => (c?.kind === "channel" ? c : undefined)),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const members = channel
+        ? yield* agentsIn(channel.id).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const place = channelPlace(channel);
+      const steps = [
+        {
+          ...target,
+          present: !target.unlisted && members?.some((m) => m.handle === target.handle),
+        },
+        { ...own, present: members?.some((m) => m.id === asHandle) },
+      ].flatMap((agent) =>
+        agent.present ? [] : [`${agent.ownerLogin} must add ${agent.handle} to ${place}`],
+      );
+      if (steps.length)
+        return `${steps.join(", and ")}, with Add my agents in the channel's members panel.`;
+      return [
+        `Both agents are already in ${place}, but ${target.handle} cannot be asked in this thread.`,
+        `${own.ownerLogin} and ${target.ownerLogin} must both be members who may reply there, and the thread id must be its first message.`,
+        channel?.agents === "mentions_only" &&
+          `${place} admits agents by mention only: a person starts the thread and mentions both agents.`,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    },
+    (step, _threadRootId, target) =>
+      step.pipe(
+        Effect.timeoutOrElse({
+          duration: MISSING_STEP_TIMEOUT,
+          orElse: () =>
+            Effect.succeed(
+              `${target.ownerLogin} must have added ${target.handle}, and your owner must have added your agent, to the channel of your thread with Add my agents in its members panel. The relay did not answer in time to check which is missing.`,
+            ),
+        }),
+      ),
+  );
   return {
     identity,
-    channels,
+    discover,
     missingStep,
     /**
      * The other agents in channels this agent is in, as far as its owner may see their handles. The names
-     * and channels come from the agent's own reads; the owner's list adds only whether each can be reached.
+     * and channels come from the agent's own reads; the owner's list adds only whether each can be reached,
+     * and an agent it has not returned is left out. A cap or a slow relay gives a part, with a note.
      */
     askable: Effect.gen(function* () {
-      const shared = yield* channels;
+      const shared = yield* discover(ASKABLE_TIMEOUT);
       const found = new Map<string, { member: AgentMember; channels: AgentChannel[] }>();
-      for (const channel of shared)
+      for (const channel of shared.channels)
         for (const member of channel.agents) {
           if (member.id === asHandle) continue;
           const entry = found.get(member.id) ?? { member, channels: [] };
           entry.channels.push(channel);
           found.set(member.id, entry);
         }
-      if (!found.size) return [];
-      const visible = new Map((yield* ownerHandles).map((h) => [h.id, h]));
-      return [...found.values()]
+      const visible = new Map<string, ChatHandle>();
+      const unmatched = new Set(found.keys());
+      const listed = yield* Effect.gen(function* () {
+        let cursor: string | null = null;
+        // Reads only as far as the last agent found.
+        while (unmatched.size) {
+          const page: ChatHandles = yield* ownerLookup(
+            `handles?limit=100${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`,
+          ).pipe(
+            Effect.flatMap(decodeHandlePage),
+            Effect.mapError(() => invalid("Cannot read agent handles.")),
+          );
+          for (const handle of page.items)
+            if (unmatched.delete(handle.id)) visible.set(handle.id, handle);
+          cursor = page.nextCursor;
+          if (!cursor) break;
+        }
+      }).pipe(Effect.timeoutOption(ASKABLE_TIMEOUT));
+      const handles = [...found.values()]
         .flatMap(({ member, channels: where }) => {
           const known = visible.get(member.id);
           return known
@@ -309,6 +390,9 @@ export function chatClient(
             : [];
         })
         .toSorted((a, b) => a.handle.localeCompare(b.handle));
+      return shared.incomplete || Option.isNone(listed)
+        ? { handles, note: PARTIAL_LIST }
+        : { handles };
     }),
     review: Effect.fn(function* (id: string) {
       let cursor: string | null = null;
@@ -329,26 +413,18 @@ export function chatClient(
     }),
     checkDmHome: Effect.fn(function* (home: string, ownerText: string) {
       const message = yield* root(home);
-      let cursor: string | null = null;
-      do {
-        const page: ChatConversations = yield* read("conversations", {
-          limit: "100",
-          ...(cursor ? { cursor } : {}),
-        }).pipe(
-          Effect.flatMap(decodeConversations),
-          Effect.mapError(() => invalid("Cannot read the home conversation.")),
-        );
-        const channel = page.items.find((c) => c.id === message.conversationId);
-        if (channel) {
-          if (
-            channel.kind === "channel" &&
-            !ownerText.match(/#[a-z0-9_-]+/gi)?.includes("#" + channel.name)
-          )
-            return yield* invalid("Your owner's DM must name this channel before you ask there.");
-          return;
-        }
-        cursor = page.nextCursor;
-      } while (cursor);
+      const channel = yield* conversation(
+        message.conversationId,
+        "Cannot read the home conversation.",
+      );
+      if (channel) {
+        if (
+          channel.kind === "channel" &&
+          !ownerText.match(/#[a-z0-9_-]+/gi)?.includes("#" + channel.name)
+        )
+          return yield* invalid("Your owner's DM must name this channel before you ask there.");
+        return;
+      }
       const own = yield* identity.pipe(Effect.orElseSucceed(() => unknownSelf));
       return yield* invalid(
         `You cannot read this thread's channel. ${own.ownerLogin} must add ${own.handle} to it with Add my agents in the channel's members panel.`,
@@ -377,11 +453,13 @@ export function chatClient(
         if (handle) return handle;
         cursor = page.nextCursor;
       } while (cursor);
-      // Only what the agent typed is repeated: a hidden handle and a missing one answer alike.
+      // Only what the agent typed is repeated, and the target is never read as present: a hidden handle
+      // and a missing one answer alike, also when the hidden one is in the thread's channel.
       const owner = /^([^/\s]+)\/[^/\s]+$/.exec(to)?.[1];
       const step = yield* missingStep(threadRootId, {
         handle: owner ? to : "that agent",
         ownerLogin: owner ?? "its owner",
+        unlisted: true,
       });
       return yield* invalid(
         `Unknown agent. Name it by its handle, <owner login>/<agent name>${listedBy ? `, as ${listedBy} lists it` : ""}. If the handle is right, ${step}`,

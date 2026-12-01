@@ -1734,10 +1734,12 @@ without its configuration listing them. With agent asks on too, it also names `b
 a Hub offers and describes only the tools named.
 
 A Hub finds an agent's channels and the agents it may ask with reads the contract already has. It lists
-conversations with `asHandle`, then reads the members, with `asHandle`, of each channel that allows agents and
-counts at least one. The agent is in a channel when its own id is among those members; `me.member` there is the
-owner's. `banneret_chat_handles` lists the other agents in those channels, and the `GET /chat/handles` row
-above adds whether each can be reached.
+conversations with `asHandle`. `me.member` there is the owner's. It reads the members, with `asHandle`, only of
+channels that have it set, are not archived, allow agents and count at least one: only a member adds their own
+agent, and an ask needs both owners to be members. The agent is in a channel when its own id is among those
+members. `banneret_chat_handles` lists the other agents in those channels, and the `GET /chat/handles` row above
+adds whether each can be reached. A Hub may cap these reads and limit their time. It then says that the list may
+be incomplete.
 
 ### Delivery rules (the write path)
 

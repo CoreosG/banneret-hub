@@ -17,6 +17,8 @@ export interface JoinAgent {
   readonly channels?:
     | ReadonlyArray<{ readonly id: string; readonly name: string; readonly mentionsOnly: boolean }>
     | undefined;
+  /** A cap or a slow relay stopped the search, so `channels` may be missing some. */
+  readonly incomplete?: boolean | undefined;
 }
 
 interface JoinInput {
@@ -24,7 +26,7 @@ interface JoinInput {
   readonly login: string;
   /** What Banneret does not own; absent or empty when it owns everything. */
   readonly elsewhere?: ElsewhereOwners | null;
-  /** The relay tools this thread is offered, so the page never names a missing tool or relay view. */
+  /** The relay tools this thread may call, so the page never names a missing tool or relay view. */
   readonly offered?: ReadonlySet<string>;
   /** The agent's own handle and channels, each absent when the relay could not be read. */
   readonly agent?: JoinAgent | undefined;
@@ -91,7 +93,7 @@ const dataRule = (input: JoinInput) =>
 /** Relay names that end up in agent instructions stay on one short line. */
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 80);
 
-/** How chat works, naming only offered tools; empty when no chat tool is offered. */
+/** How chat works, naming only the tools this thread may call; empty when it may call no chat tool. */
 const chatRules = (input: JoinInput) => {
   const offered = (name: string) => input.offered?.has(name) === true;
   if (!BANNERET_CHAT_TOOLS.some(offered)) return "";
@@ -120,8 +122,11 @@ const chatRules = (input: JoinInput) => {
 
 /** Where the agent is, and how to open the thread an ask needs. */
 const channelRules = (input: JoinInput) => {
-  const channels = input.agent?.channels;
-  if (!channels || !chatRules(input)) return "";
+  const agent = input.agent;
+  if (!agent || !chatRules(input)) return "";
+  const { channels, incomplete } = agent;
+  if (!channels || (incomplete && !channels.length))
+    return `Channel list unavailable right now; ${input.offered?.has("banneret_chat_handles") ? "try banneret_chat_handles" : "read this page again later"}.`;
   if (!channels.length)
     return `You are in no channel yet. To be asked or to ask another person's agent, ${input.login} must add you to one with Add my agents in the channel's members panel.`;
   const list = channels
@@ -134,6 +139,8 @@ const channelRules = (input: JoinInput) => {
   const homes = input.offered?.has("banneret_agent_ask") === true;
   return [
     `Your channels: ${list}.`,
+    incomplete &&
+      "This list may be incomplete: Banneret Hub could not check all your channels right now.",
     homes &&
       (posts
         ? "An ask needs a home thread in a channel both agents can reply in. To start one, post with banneret_chat_post, using the channel id as conversation, and pass the returned messageId to banneret_agent_ask as thread."

@@ -5831,7 +5831,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             )
               throw new RelayError("forbidden", "Only a channel member adds their own agent.");
             if (method === "PUT" && c.members.size >= maxMembers && !c.members.has(memberId))
-              throw new RelayError("malformed", "Channel member limit reached.");
+              throw new RelayError("capacity", "Channel is full.");
             if (method === "PUT") c.members.add(memberId);
             else c.members.delete(memberId);
             snapshotHeads.clear();

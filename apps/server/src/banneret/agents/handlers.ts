@@ -443,7 +443,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_chat_handles: McpToolAccess.readsAsCaller(() =>
       Effect.gen(function* () {
-        return { handles: yield* (yield* chat).askable };
+        return yield* (yield* chat).askable;
       }),
     ),
     banneret_chat_post: McpToolAccess.actsAsCaller(({ conversation, text, key, card, task }) =>

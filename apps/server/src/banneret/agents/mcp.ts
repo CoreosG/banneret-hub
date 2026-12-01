@@ -32,6 +32,15 @@ import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
+/** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
+const levelAllows = (level: Parameters<typeof allows>[0], name: string, tool: Tool.Any) =>
+  allows(level, {
+    name,
+    annotations: {
+      readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+      destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+    },
+  });
 const toolkitLevels = McpServer.visibility(
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
@@ -58,15 +67,7 @@ const toolkitLevels = McpServer.visibility(
           answering && target === "banneret_agent_answer" && level !== "none";
         const effective =
           answering && level === "read_write" && method !== "tools/call" ? "read" : level;
-        const allowed =
-          answeringThisAsk ||
-          allows(effective, {
-            name: target,
-            annotations: {
-              readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-              destructiveHint: Context.get(tool.annotations, Tool.Destructive),
-            },
-          });
+        const allowed = answeringThisAsk || levelAllows(effective, target, tool);
         if (method !== "tools/call") return allowed;
         if (!allowed)
           return yield* new McpSchema.InvalidParams({
@@ -164,6 +165,7 @@ const CHAT_READ_TIMEOUT = "5 seconds";
 
 const joinResource = Layer.effectDiscard(
   Effect.gen(function* () {
+    const tools = new Map(Object.entries(AgentToolkit.tools));
     const relays = yield* AgentRelays.BanneretAgentRelays;
     const enrolment = yield* BanneretEnrolment;
     const providers = yield* Effect.serviceOption(ProviderRegistry);
@@ -175,13 +177,14 @@ const joinResource = Layer.effectDiscard(
     ) {
       const client = yield* threadChat({ enrolment, providers, thread, relayOrigin });
       const own = yield* client.identity.pipe(Effect.timeout(CHAT_READ_TIMEOUT));
-      const channels = yield* client.channels.pipe(
-        Effect.timeout(CHAT_READ_TIMEOUT),
-        Effect.catch((error) =>
-          Effect.logWarning("Banneret join channels failed", error).pipe(Effect.as(undefined)),
-        ),
-      );
-      return { handle: own.handle, channels } satisfies JoinAgent;
+      const found = yield* client
+        .discover(CHAT_READ_TIMEOUT)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Banneret join channels failed", error).pipe(Effect.as(undefined)),
+          ),
+        );
+      return { handle: own.handle, ...found } satisfies JoinAgent;
     });
     const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
     const skillResource = Effect.fn("BanneretSkills.resource")(function* (name: string) {
@@ -264,15 +267,24 @@ const joinResource = Layer.effectDiscard(
           return yield* new McpSchema.InvalidParams({
             message: "No join resource for this thread.",
           });
-        // A thread whose Banneret tool access is None registers and reads nothing at the relay.
+        const level = yield* levelFor(id, toolkitSource).pipe(
+          Effect.provideContext(levelContext),
+          Effect.orElseSucceed(() => "none" as const),
+        );
+        // The page names only what this thread may call, by the rule that refuses a call. An answer turn
+        // may return its answer at any access but None.
+        const callable = new Set(
+          [...offered].filter((name) => {
+            const tool = tools.get(name);
+            if (name === "banneret_agent_answer") return level !== "none";
+            return !tool || levelAllows(level, name, tool);
+          }),
+        );
+        // With no chat tool to call, as at None, nothing is registered or read at the relay.
         const chats =
           relay !== null &&
           !elsewhere?.chat &&
-          BANNERET_CHAT_TOOLS.some((tool) => offered.has(tool)) &&
-          (yield* levelFor(id, toolkitSource).pipe(
-            Effect.provideContext(levelContext),
-            Effect.orElseSucceed(() => "none" as const),
-          )) !== "none";
+          BANNERET_CHAT_TOOLS.some((tool) => callable.has(tool));
         const agent =
           relay && chats
             ? yield* joinAgent(scope.thread, relay.relayOrigin).pipe(
@@ -290,7 +302,7 @@ const joinResource = Layer.effectDiscard(
               company: relay.company,
               login: relay.me.login,
               elsewhere,
-              offered,
+              offered: callable,
               renamed: renamedServersOf(id),
             }),
           !relay && skillsOffered && skillRules,

@@ -1,8 +1,13 @@
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
-import { chatClient, handleId } from "./AgentChat.ts";
+import conversationsExample from "../../../../../docs/banneret/relay-v1/examples/chat-conversations.json" with { type: "json" };
+import handleExample from "../../../../../docs/banneret/relay-v1/examples/chat-handle.json" with { type: "json" };
+import threadExample from "../../../../../docs/banneret/relay-v1/examples/chat-thread.json" with { type: "json" };
+import { CHANNELS_READ, chatClient, handleId } from "./AgentChat.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 
 it.effect("consumes the invoking thread's inbox using a signed POST", () =>
@@ -118,5 +123,127 @@ it.effect("names the asked owner in plain words when their agents take no asks",
       })
       .pipe(Effect.flip);
     expect(refusal.message).toBe("leo doesn't take asks from other people's agents.");
+  }),
+);
+
+/**
+ * A relay in memory. `channels` are public channels its owner is in, each holding this thread's agent and
+ * leo/reviewer. A call whose path starts with one of `hangs` is never answered.
+ */
+const discoveryRelay = (channels: number, hangs: ReadonlyArray<string> = []) => {
+  const own = handleId("thread");
+  const rows = Array.from({ length: channels }, (_, i) => {
+    const row = conversationsExample.items[0]!;
+    return {
+      ...row,
+      id: "c_" + i,
+      name: "room-" + String(i).padStart(3, "0"),
+      memberCount: { people: 2, agents: 2 },
+      me: { ...row.me, member: true },
+    };
+  });
+  const agent = (id: string, ownerLogin: string, name: string) => ({
+    kind: "agent",
+    id,
+    ownerLogin,
+    handle: ownerLogin + "/" + name,
+  });
+  const listed = (id: string, login: string, claimName: string) => ({
+    ...handleExample,
+    id,
+    owner: { id: login, login },
+    claimName,
+    reachable: true,
+  });
+  const paths: string[] = [];
+  const signedChat: RelayEnrolment["signedChat"] = (method, path) => {
+    paths.push(path);
+    if (hangs.some((start) => path.startsWith(start))) return Effect.never;
+    const body =
+      method === "PUT"
+        ? listed(own, "ada", "builder")
+        : path.startsWith("threads/")
+          ? { ...threadExample, root: { ...threadExample.root, conversationId: "c_0" } }
+          : path.startsWith("conversations?")
+            ? { items: rows, nextCursor: null }
+            : path.startsWith("conversations/")
+              ? {
+                  items: [agent(own, "ada", "builder"), agent("h_leo", "leo", "reviewer")],
+                  nextCursor: null,
+                }
+              : // The owner's list leaves leo/reviewer out until a test gives it.
+                { items: [], nextCursor: null };
+    return Effect.succeed({ status: 200, etag: undefined, bytes: new Uint8Array(), body });
+  };
+  return {
+    client: chatClient({ signedChat }, "thread", "codex", "desk"),
+    memberReads: () => paths.filter((path) => /^conversations\/[^?]+\/members/.test(path)),
+  };
+};
+
+it.effect("reads the members of a capped number of channels and says the rest were left out", () =>
+  Effect.gen(function* () {
+    const { client, memberReads } = discoveryRelay(CHANNELS_READ + 5);
+    const found = yield* client.discover("5 seconds");
+    expect(found.channels).toHaveLength(CHANNELS_READ);
+    expect(found.incomplete).toBe(true);
+    expect(memberReads()).toHaveLength(CHANNELS_READ);
+  }),
+);
+
+it.effect("keeps what it found when the relay stops answering, and says the list is partial", () =>
+  Effect.gen(function* () {
+    const { client } = discoveryRelay(3, ["conversations/c_1/"]);
+    const search = yield* Effect.forkChild(client.discover("5 seconds"), {
+      startImmediately: true,
+    });
+    yield* TestClock.adjust("5 seconds");
+    const found = yield* Fiber.join(search);
+    expect(found.incomplete).toBe(true);
+    expect(found.channels.map((c) => c.id)).toEqual(["c_0", "c_2"]);
+  }),
+);
+
+it.effect.each([["conversations?"], ["conversations/"], ["handles?"]])(
+  "banneret_chat_handles answers with a note when %s is never answered",
+  ([hangs]) =>
+    Effect.gen(function* () {
+      const { client } = discoveryRelay(1, [hangs!]);
+      const listing = yield* Effect.forkChild(client.askable, { startImmediately: true });
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Fiber.join(listing)).toEqual({
+        handles: [],
+        note: expect.stringContaining("may be incomplete"),
+      });
+    }),
+);
+
+it.effect("still refuses in time when the relay stops answering during the missing step", () =>
+  Effect.gen(function* () {
+    const { client } = discoveryRelay(1, ["threads/"]);
+    const step = yield* Effect.forkChild(
+      client.missingStep("m_root", { handle: "leo/reviewer", ownerLogin: "leo" }),
+      { startImmediately: true },
+    );
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* Fiber.join(step)).toMatch(
+      /^leo must have added leo\/reviewer, .* The relay did not answer in time/,
+    );
+  }),
+);
+
+it.effect("refuses a hidden agent like a missing one, even one in the thread's channel", () =>
+  Effect.gen(function* () {
+    // leo/reviewer is in the channel, but the owner's handle list does not show it.
+    const { client } = discoveryRelay(1);
+    const refusal = (to: string) =>
+      client.resolveHandle(to, "m_root").pipe(
+        Effect.flip,
+        Effect.map((e) => e.message.replaceAll(to, "<handle>")),
+      );
+    const hidden = yield* refusal("leo/reviewer");
+    expect(hidden).toBe(yield* refusal("leo/ghost"));
+    expect(hidden).toContain("If the handle is right, leo must add <handle> to #room-000, with");
+    expect(hidden).not.toContain("Both agents");
   }),
 );

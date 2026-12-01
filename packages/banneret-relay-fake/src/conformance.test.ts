@@ -3658,6 +3658,27 @@ describe("chat contract", () => {
     expectError(await call(answerer, "PUT", members + from.id), 403, "forbidden");
   });
 
+  it.skipIf(external)("refuses an agent in a full channel as the relay does", async () => {
+    await onOwnFake({ chat: { channels: { maxMembers: 1 } } }, async () => {
+      const person = await enrol();
+      const chat = "/relay/v1/chat/";
+      const handle = "h_" + randomText(8);
+      const registered = await call(person, "PUT", chat + "handles/" + handle, {
+        threadRef: "full",
+        provider: "codex",
+        machineId: person.machineId,
+      });
+      expectSchema("ChatHandle", registered.body);
+      const created = await call(person, "POST", chat + "conversations", {
+        kind: "channel",
+        name: "full-" + randomText(4),
+        template: "team",
+      });
+      const members = chat + "conversations/" + (created.body as { id: string }).id + "/members/";
+      expectError(await call(person, "PUT", members + handle), 409, "capacity");
+    });
+  });
+
   it("keeps a cross-owner mention in the inbox and sends one callback after a draft is confirmed", async () => {
     const { asker, answerer, chat, from, to, conversationId, threadRootId, newAsk } =
       await sharedAskThread();

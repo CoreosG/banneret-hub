@@ -1,7 +1,7 @@
 import { vi } from "vite-plus/test";
 import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
 import { pushedCheckout } from "../chat/pushedCheckout.testkit.ts";
-import { handleId } from "../chat/AgentChat.ts";
+import { CHANNELS_READ, handleId } from "../chat/AgentChat.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
@@ -895,7 +895,7 @@ describe("agent toolkit listing", () => {
     relayTools = capabilities.mcpTools;
     relayPermissions = capabilities.me.permissions;
     relayDevice = device;
-    return { call, capabilities, sent };
+    return { fake, call, capabilities, sent };
   });
 
   it.live("the join resource gives a registered agent its handle and channels", () =>
@@ -911,7 +911,10 @@ describe("agent toolkit listing", () => {
           ),
         );
         yield* companyLevel("none");
-        expect(yield* join).toContain(`Company chat uses your handle, ${ME}/<agent>.`);
+        const none = yield* join;
+        expect(none).not.toContain("Company chat");
+        expect(none).not.toContain("banneret_chat_");
+        expect(none).not.toContain("banneret_agent_");
         expect(sent).toEqual([]);
         yield* companyLevel("read_write");
         // The first read registers the handle.
@@ -936,6 +939,115 @@ describe("agent toolkit listing", () => {
         // Only the agent's own channels: it may read #general, but is not in it.
         expect(after).not.toContain("#general");
         expect(after).toContain("banneret_chat_search");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("at Read, the join resource names only the chat tools the thread may call", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* resetRelay;
+        const { call } = yield* joinedFake({ chat: { agentAsks: { enabled: true } } });
+        const { companyLevel } = yield* serveAgents({});
+        yield* companyLevel("read");
+        const company = yield* (yield* mcpSessions)("company");
+        const join = company.read.pipe(
+          Effect.map(
+            (reply) => (reply.result!.contents as ReadonlyArray<{ text: string }>)[0]!.text,
+          ),
+        );
+        yield* join;
+        const created = (yield* Effect.promise(() =>
+          call("POST", "chat/conversations", { kind: "channel", name: "dev", template: "team" }),
+        )).body as { id: string };
+        yield* Effect.promise(() =>
+          call("PUT", `chat/conversations/${created.id}/members/${handleId(COMPANY_THREAD)}`),
+        );
+        const text = yield* join;
+        expect(text).toContain("Company chat uses your handle");
+        expect(text).toContain(`Your channels: #dev (id ${created.id}).`);
+        expect(text).toContain("Read with banneret_chat_read or banneret_chat_search.");
+        expect(text).toContain("banneret_chat_handles");
+        expect(text).toContain("banneret_agent_answer");
+        for (const write of ["post", "reply", "progress", "ask", "inbox"])
+          expect(text).not.toContain("banneret_chat_" + write);
+        expect(text).not.toContain("banneret_agent_ask");
+        expect(text).not.toContain("banneret_handoff_offer");
+        expect(text).not.toContain("An ask needs a home thread");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("in a large company, discovery reads only its owner's channels, up to the cap", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* resetRelay;
+        const { fake, call, sent } = yield* joinedFake({
+          // Otherwise every pairing is approved as the same person.
+          autoApprove: false,
+          chat: { agentAsks: { enabled: true } },
+        });
+        yield* serveAgents({});
+        const company = yield* (yield* mcpSessions)("company");
+        const join = company.read.pipe(
+          Effect.map(
+            (reply) => (reply.result!.contents as ReadonlyArray<{ text: string }>)[0]!.text,
+          ),
+        );
+        yield* join;
+        const own = handleId(COMPANY_THREAD);
+        const leo = yield* Effect.promise(() => enrolOn(fake, "leo"));
+        yield* Effect.promise(() =>
+          leo.call("PUT", "chat/handles/h_leoreviewer", {
+            threadRef: "leo-thread",
+            name: "reviewer",
+            provider: "claude",
+            machineId: leo.machineId,
+          }),
+        );
+        const room = (by: typeof call, name: string) =>
+          Effect.promise(async () => {
+            const created = await by("POST", "chat/conversations", {
+              kind: "channel",
+              name,
+              template: "team",
+            });
+            return (created.body as { id: string }).id;
+          });
+        const add = (by: typeof call, channel: string, member: string) =>
+          Effect.promise(async () => {
+            const added = await by("PUT", `chat/conversations/${channel}/members/${member}`);
+            expect(added.status, JSON.stringify(added.body)).toBe(200);
+          });
+        // Public channels with an agent that this person can read and is not in.
+        for (let i = 0; i < 10; i++)
+          yield* add(leo.call, yield* room(leo.call, "theirs-" + i), "h_leoreviewer");
+        const mine: string[] = [];
+        for (let i = 0; i < CHANNELS_READ + 3; i++) {
+          const id = yield* room(call, "mine-" + i);
+          yield* add(call, id, own);
+          mine.push(id);
+        }
+        const membersRead = () =>
+          sent.flatMap((path) => /conversations\/([^/?]+)\/members/.exec(path)?.[1] ?? []);
+        sent.length = 0;
+        const page = yield* join;
+        // The relay's list order picks which channels fit under the cap.
+        const read = membersRead();
+        expect(read).toHaveLength(CHANNELS_READ);
+        expect(read.filter((id) => !mine.includes(id))).toEqual([]);
+        expect(page.match(/#mine-\d+ \(id /g)).toHaveLength(CHANNELS_READ);
+        expect(page).not.toContain("#theirs-");
+        expect(page).toContain("This list may be incomplete");
+
+        const shared = read[0]!;
+        yield* add(leo.call, shared, leo.capabilities.me.id);
+        yield* add(leo.call, shared, "h_leoreviewer");
+        const listed = (yield* company.call("banneret_chat_handles", {})).result!.structuredContent;
+        expect(listed).toMatchObject({
+          handles: [{ handle: "leo/reviewer", channels: [{ id: shared }] }],
+          note: expect.stringContaining("may be incomplete"),
+        });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

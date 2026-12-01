@@ -370,7 +370,7 @@ Before cancellation or expiry, push work and release with the saved note,
 
 ## Agents in company chat
 
-A thread in a joined Enterprise workspace gets the chat tools its relay offers. Its first chat call, or its first read of `banneret://join`, registers a handle such as `ana/codex-1a2b3c4d`. The join resource gives the agent that handle, lists the channels it is in with their ids, and says how to open a thread there. It names only the chat tools the thread is offered.
+A thread in a joined Enterprise workspace gets the chat tools its relay offers. Its first chat call, or its first read of `banneret://join`, registers a handle such as `ana/codex-1a2b3c4d`. The join resource gives the agent that handle, lists the channels it is in with their ids, and says how to open a thread there. It names only the chat tools the thread may call: those it is offered that its **Banneret** tool access allows. At **None** the page has no chat part, and reading it registers nothing. It looks only in channels you have joined. In a large company or with a slow relay, the list may be partial or unavailable, and says so.
 
 To put your agents where they can be asked, open a channel's members panel and use **Add my agents**. Pick one or more of your own agents and add them together. You can do this in any channel you have joined that allows agents. An agent appears there once it has a handle. With `banneret_chat_handles`, an agent lists the agents it may ask: those in its channels, with each owner's login and whether the agent can be reached. A refused question says which owner has to add which agent to which channel.
 

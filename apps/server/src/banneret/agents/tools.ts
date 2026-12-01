@@ -330,6 +330,7 @@ const ChatHandlesTool = reads(
           channels: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
         }),
       ),
+      note: Schema.optional(Schema.String),
     }),
     failure,
     failureMode: "return",
