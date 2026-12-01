@@ -17,6 +17,19 @@ const outputDir = NodePath.resolve(process.argv[2] ?? "release-assets");
 const REPO = "CoreosG/banneret-hub";
 const INSTALL_BASE = `https://github.com/${REPO}/releases/latest/download`;
 
+// PATH offer (PRD-MACH-service-stop-start-and-path R5, R6). These rules run last, so they match
+// the already renamed text.
+const SH_PRINT_PATH = String.raw`      if [ -n "$path_command" ]; then
+        printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %sbanneret%s.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
+      else
+        printf '  Add %s to your PATH, then run %sbanneret%s.\n\n' "$bin_dir" "$bold" "$reset"
+      fi
+`;
+const SH_PATH_FUNCTIONS_ANCHOR =
+  "# A t3 earlier on PATH runs instead; the PATH command adds this folder last.\n";
+const shText = (name) =>
+  NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/banneret", name), "utf8");
+
 /** [from, to, minimum count]: a count of 0 found means upstream changed the script; fail loudly. */
 const shRules = [
   ["T3CODE_", "BANNERET_", 15],
@@ -55,6 +68,8 @@ const shRules = [
   ["Run %st3%s", "Run %sbanneret%s", 1],
   ["%st3 up%s", "%sbanneret up%s", 1],
   ["run %st3%s", "run %sbanneret%s", 2],
+  [SH_PATH_FUNCTIONS_ANCHOR, `${shText("install-path.sh")}${SH_PATH_FUNCTIONS_ANCHOR}`, 1],
+  [SH_PRINT_PATH, "      banneret_offer_path\n", 1],
 ];
 const ps1Rules = [
   ["T3CODE_", "BANNERET_", 15],
@@ -83,6 +98,11 @@ const ps1Rules = [
   [`"t3 $version`, `"banneret $version`, 2],
   ["another t3 is already at", "another banneret is already at", 1],
   ["Another t3 at", "Another banneret at", 1],
+  [
+    '    Write-Host "  Run ${bold}banneret$reset to get started. For new windows, add $binDir to your PATH.`n"\n',
+    shText("install-path.ps1"),
+    1,
+  ],
 ];
 
 function transform(file, rules) {

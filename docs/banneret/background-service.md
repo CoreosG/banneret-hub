@@ -1,0 +1,42 @@
+# The background service and the `banneret` command
+
+Banneret Hub can run as a background service for your user, so agents keep working when no window
+is open. Install it with `banneret service install`.
+
+## Stop and start
+
+| Command                      | What it does                                                                       |
+| ---------------------------- | ---------------------------------------------------------------------------------- |
+| `banneret service stop`      | Stops the service. It stays installed and starts again at your next login or boot. |
+| `banneret service start`     | Starts an installed, stopped service. It keeps its port.                           |
+| `banneret service status`    | Shows whether it runs or is stopped, its process id and port, and any problem.     |
+| `banneret service uninstall` | Stops the service and removes it from startup.                                     |
+
+`stop` and `start` can be run twice. Run from a thread inside the service, `stop` ends that
+thread's session; start the service again from a terminal.
+
+On Windows, `stop` turns the scheduled task off, because the task would otherwise start the
+service again within a minute. It also adds a one-time entry under your user's `RunOnce` key that
+turns the task on again at your next sign-in. Windows removes that entry before it runs it. When
+the entry is gone, `status` no longer says the service starts by itself: run
+`banneret service start`. Uninstalling the service removes the entry.
+
+Only one server can use a home. If you start the service while another server uses it, the
+service waits and takes over when that server stops.
+
+## Putting `banneret` on PATH
+
+The installer links the command into `~/.local/bin`. If that folder is not on your PATH, an
+installer run at a terminal asks once whether to add it, and names what it will change:
+
+| Shell         | File                                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| zsh           | `~/.zshrc` (or `$ZDOTDIR/.zshrc`)                                                                                               |
+| bash on Linux | `~/.bashrc`                                                                                                                     |
+| bash on macOS | `~/.bash_profile`. If you do not have one, the new file also loads your `~/.profile` or `~/.bash_login`, so those keep working. |
+| fish          | `~/.config/fish/config.fish`                                                                                                    |
+| Windows       | your user PATH                                                                                                                  |
+
+Nothing changes unless you answer yes, and no answer within 30 seconds counts as no. The folder
+goes last, and your other PATH entries keep their order. Without a terminal, the installer only
+prints the command that would add it.

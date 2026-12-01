@@ -12,6 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { offerPathSetup, terminalPrompt } from "../banneret/service/pathOffer.ts";
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
@@ -200,6 +201,7 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
   installed: Effect.Success<ReturnType<typeof installCli>>,
 ) {
   yield* Console.log(`Installed t3 ${packageJson.version} at ${installed.link}.`);
+  if (yield* offerPathSetup(installed, terminalPrompt(inTerminalForeground))) return;
   if (installed.shadowedBy !== undefined) {
     return yield* Console.log(
       `Another t3 at ${installed.shadowedBy} runs first, so run ${installed.link} to use this one.`,
