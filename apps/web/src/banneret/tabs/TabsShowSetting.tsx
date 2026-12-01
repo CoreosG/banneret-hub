@@ -20,7 +20,7 @@ export function TabsShowSetting() {
   return (
     <SettingsRow
       {...searchableSetting("tabs-show")}
-      description="Chats gives each open chat a tab. Workspaces gives Personal and each other workspace a tab, which switches like the switcher and returns to what you last had open there."
+      description="Chats gives each open chat a tab. Workspaces gives Personal and each workspace a tab, which switches to it and reopens your last view there."
       control={
         <div className="w-full sm:w-40">
           <Select
