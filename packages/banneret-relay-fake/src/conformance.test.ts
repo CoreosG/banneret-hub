@@ -4379,6 +4379,57 @@ describe("chat contract", () => {
     },
   );
 
+  it.skipIf(external)(
+    `names no target owner to an ask with no shared thread ${TARGET}`,
+    async () => {
+      const t = await sharedAskThread({ answerer: { role: "staff" } });
+      const muted = await withoutAsks();
+      const created = await call(t.asker, "POST", t.chat + "conversations", {
+        kind: "channel",
+        template: "private",
+        name: "apart-" + randomText(4),
+      });
+      const conversationId = (created.body as { id: string }).id;
+      const join = async (id: string) =>
+        expect(
+          (
+            await call(
+              t.asker,
+              "PUT",
+              t.chat + "conversations/" + conversationId + "/members/" + id,
+            )
+          ).status,
+        ).toBe(200);
+      // Both owners and the asking agent are in. The asked agent is not, so it cannot reply there.
+      await join(t.to.owner.id);
+      await join(t.from.id);
+      const root = await call(t.asker, "POST", t.chat + "messages", {
+        conversationId,
+        text: "Apart",
+        key: randomText(8),
+      });
+      const ask = () =>
+        call(t.asker, "POST", t.chat + "asks", {
+          ...t.newAsk,
+          threadRootId: (root.body as { id: string }).id,
+        });
+      await muted.mute(t.to.owner.id, "staff");
+      const apart = await ask();
+      expectError(apart, 403, "agent_ask_no_home");
+      expect(apart.body).not.toHaveProperty(["error", "details", "targetHandle"]);
+      expect(apart.body).not.toHaveProperty(["error", "details", "targetOwner"]);
+      expect(JSON.stringify(apart.body)).not.toContain(t.to.owner.login);
+      // With a shared thread, the same ask is refused for the asked agent's owner.
+      const added = await call(
+        t.answerer,
+        "PUT",
+        t.chat + "conversations/" + conversationId + "/members/" + t.to.id,
+      );
+      expect(added.status, JSON.stringify(added.body)).toBe(200);
+      expectNeedsAsks(await ask(), { targetHandle: t.to.id, targetOwner: t.to.owner.login });
+    },
+  );
+
   /** More agents of the asking owner, and thread helpers for them. */
   const ownAgents = async (t: AskThread) => {
     const own = async (name: string, wake?: "nobody") => {

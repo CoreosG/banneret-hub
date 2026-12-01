@@ -5157,19 +5157,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             )
               reject("malformed");
             if (!has(person, "agents.ask")) reject("role_permission_missing");
-            if (!has(to, "agents.ask"))
-              throw new RelayError(
-                "role_permission_missing",
-                "The asked agent's owner cannot answer without agents.ask.",
-                {
-                  rule: "agents.ask",
-                  account: account(person),
-                  asHandle: h.id,
-                  owner: from.owner,
-                  targetHandle: target.id,
-                  targetOwner: to.login,
-                },
-              );
             if (
               !root ||
               root.deleted ||
@@ -5186,6 +5173,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 !follows.get(root.id)?.has(target.id))
             )
               reject("agent_ask_no_home");
+            if (!has(to, "agents.ask"))
+              throw new RelayError(
+                "role_permission_missing",
+                "The asked agent's owner cannot answer without agents.ask.",
+                {
+                  rule: "agents.ask",
+                  account: account(person),
+                  asHandle: h.id,
+                  owner: from.owner,
+                  targetHandle: target.id,
+                  targetOwner: to.login,
+                },
+              );
             if (paused.has(to.id) || companyPaused) reject("agent_ask_paused");
             const policy = policyFor(to.id);
             const sameOwner = person.id === to.id;
