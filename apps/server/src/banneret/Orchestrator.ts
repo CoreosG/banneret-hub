@@ -11,8 +11,9 @@ import {
   type OrchestratorSelection,
   type TaskLeaseTakeInput,
 } from "@t3tools/contracts";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { resolveNewThreadModel } from "../../../web/src/banneret/newThreadModel.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { emptyDesignations, readDesignations, saveDesignations } from "./OrchestratorState.ts";
@@ -37,6 +38,9 @@ import * as Workspaces from "./Workspaces.ts";
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const lock = Semaphore.makeUnsafe(1);
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
+const isTaskLeaseError = Schema.is(TaskLeaseError);
+export const isNoModel = (error: unknown): error is TaskLeaseError =>
+  isTaskLeaseError(error) && error.reason === "no_model";
 
 export const clearThreadDesignations = (threadId: ThreadId) =>
   lock.withPermits(1)(
@@ -90,16 +94,18 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   commandId: CommandId,
 ) {
   const settings = yield* (yield* ServerSettingsService).getSettings;
-  const { selection: modelSelection } = resolveNewThreadModelSelection({
-    defaultSelection: settings.defaultModelSelection,
-    fallbackSelection: settings.fallbackModelSelection,
+  const modelSelection = resolveNewThreadModel({
     providers: yield* (yield* ProviderRegistry).getProviders,
     settings,
     projectId,
+    project: Option.getOrUndefined(yield* (yield* ProjectService).getShell(projectId)),
     now: DateTime.toEpochMillis(yield* DateTime.now),
   });
   if (!modelSelection)
-    return yield* unavailable("Choose a default provider and model on this machine.");
+    return yield* new TaskLeaseError({
+      reason: "no_model",
+      detail: "No model is available on this machine.",
+    });
   const thread = yield* (yield* ThreadLaunchService).launch({
     commandId,
     projectId,
@@ -188,7 +194,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
 export const selection = (input: OrchestratorSelection) =>
   lock
     .withPermits(1)(select(input))
-    .pipe(Effect.mapError((error) => unavailable(error.message)));
+    .pipe(Effect.mapError((error) => (isNoModel(error) ? error : unavailable(error.message))));
 
 export interface TaskHandoff {
   readonly newThread?: true;

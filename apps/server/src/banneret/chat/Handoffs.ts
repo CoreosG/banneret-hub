@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
-import { sendTask } from "../Orchestrator.ts";
+import { isNoModel, sendTask } from "../Orchestrator.ts";
 import type { RelayEnrolment as FullEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { invalid } from "./AgentChat.ts";
@@ -219,6 +219,7 @@ export function handoffsForMachine(
             ok: false as const,
             message: e.message,
             ...(isRelayRefusal(e) && { code: e.code }),
+            ...(isNoModel(e) && { code: e.reason }),
           }),
         }),
       );

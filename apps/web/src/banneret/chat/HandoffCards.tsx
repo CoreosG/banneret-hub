@@ -7,6 +7,7 @@ import { useEnrolmentStore, type RelayTarget } from "../enrolmentStore";
 import { useEnvironmentFeed } from "../relayFeedStore";
 import { useLeaseRoute } from "../leaseMachineStore";
 import { openLeaseConfirm } from "../leaseStore";
+import { showNoModelToast } from "../noModel";
 import { useTaskRead } from "../taskStore";
 import type { TaskIdentity } from "../taskSurface";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
@@ -149,8 +150,8 @@ function HandoffCard({
   const giver = h.from.id === enrolment.me?.id;
   async function change(kind: "advanceHandoff" | "withdrawHandoff" | "declineHandoff") {
     setBusy(true);
+    let device = target;
     try {
-      let device = target;
       const selected = giver ? h.fromMachineId : h.machineId;
       if (kind === "advanceHandoff" && selected) {
         const route = Object.entries(useEnrolmentStore.getState().views).find(([, views]) =>
@@ -175,7 +176,11 @@ function HandoffCard({
       setProblem(null);
       refresh();
     } catch (e) {
-      setProblem(handoffProblem(e));
+      // The toast says there is no model and links to the setting; the card keeps its status.
+      if ((e as { code?: unknown }).code === "no_model") {
+        setProblem(null);
+        showNoModelToast(device.environmentId);
+      } else setProblem(handoffProblem(e));
     }
     setBusy(false);
   }
