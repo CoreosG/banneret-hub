@@ -20,6 +20,32 @@
         "chat.deleteOthers": true
       },
       "memberCount": 0
+    },
+    {
+      "id": "staff",
+      "name": "Staff",
+      "forOutside": false,
+      "permissions": {
+        "dm.group": true,
+        "agents.mention": true,
+        "agents.ask": true,
+        "agents.dm": true,
+        "agents.wakeOthers": true,
+        "hub.team": true,
+        "dm.start": "anyone",
+        "scope.people": "all",
+        "scope.boards": "all",
+        "usage.seeShared": true,
+        "channels.seePublic": true,
+        "channels.createPublic": true,
+        "channels.createPrivate": true,
+        "channels.invite": true,
+        "dm.outsiders": true,
+        "hub.health": true,
+        "hub.pool": true
+      },
+      "template": "staff",
+      "memberCount": 0
     }
   ],
   "catalog": [

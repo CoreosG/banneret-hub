@@ -3717,41 +3717,7 @@ components:
         permissions:
           $ref: '#/components/schemas/RolePermissions'
       allOf:
-      - if:
-          properties:
-            forOutside:
-              const: true
-        then:
-          properties:
-            permissions:
-              not:
-                anyOf:
-                - required:
-                  - relay.admin
-                - required:
-                  - channels.manageAll
-                - required:
-                  - channels.openToOutside
-                - required:
-                  - channels.directoryAll
-                - required:
-                  - chat.deleteOthers
-                - required:
-                  - health.details
-                - required:
-                  - usage.seeShared
-                - required:
-                  - enrolment.approve
-                - required:
-                  - pool.manage
-                - required:
-                  - alarms.critical
-                - required:
-                  - leases.releaseOthers
-                - required:
-                  - requests.approve
-                - required:
-                  - board.signOff
+      - $ref: '#/components/schemas/OutsideRolePermissionConstraint'
     RoleDetail:
       type: object
       additionalProperties: false
@@ -3782,23 +3748,44 @@ components:
           type: integer
           minimum: 0
       allOf:
-      - if:
-          properties:
-            forOutside:
-              const: true
-        then:
-          properties:
-            permissions:
-              not:
-                anyOf:
-                - required:
-                  - relay.admin
-                - required:
-                  - channels.manageAll
-                - required:
-                  - channels.openToOutside
-                - required:
-                  - channels.directoryAll
+      - $ref: '#/components/schemas/OutsideRolePermissionConstraint'
+    OutsideRolePermissionConstraint:
+      type: object
+      if:
+        properties:
+          forOutside:
+            const: true
+      then:
+        properties:
+          permissions:
+            not:
+              anyOf:
+              - required:
+                - relay.admin
+              - required:
+                - channels.manageAll
+              - required:
+                - channels.openToOutside
+              - required:
+                - channels.directoryAll
+              - required:
+                - chat.deleteOthers
+              - required:
+                - health.details
+              - required:
+                - usage.seeShared
+              - required:
+                - enrolment.approve
+              - required:
+                - pool.manage
+              - required:
+                - alarms.critical
+              - required:
+                - leases.releaseOthers
+              - required:
+                - requests.approve
+              - required:
+                - board.signOff
     PermissionChoice:
       type: object
       additionalProperties: false
@@ -5977,6 +5964,11 @@ components:
         role: { $ref: "#/components/schemas/RoleRef" }
         admission: { $ref: "#/components/schemas/Admission" }
         permissions: {type: array, uniqueItems: true, items: {type: string}}
+        namedPermissions:
+          description: Named delegation keys enforced by the relay, whether or not the caller holds them.
+          type: array
+          uniqueItems: true
+          items: {type: string}
         machineId: { $ref: "#/components/schemas/Id" }
     RelayCapability:
       description: |
@@ -6222,7 +6214,9 @@ components:
         kind:
           description: |
             One of the fixed section types: today, needs, machines, health, board, map, feed, task, chat, team,
-            knowledge, pool, roles. Clients ignore kinds they do not know.
+            knowledge, pool, pool_manage, roles. Clients ignore kinds they do not know.
+            A relay with pool enabled advertises pool to holders of hub.pool and pool_manage (version 1)
+            to holders of pool.manage.
           not: { const: channel }
           type: string
           pattern: "^[a-z][a-z0-9_]{0,31}$"

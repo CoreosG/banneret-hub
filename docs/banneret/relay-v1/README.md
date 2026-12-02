@@ -1015,8 +1015,14 @@ Admission is either `member` (org membership) or `outside` (an approved named gr
 
 Channel permissions have the `channels.` prefix. The Hub reads enabled names from `me.permissions`. A valued permission includes its value after a colon, for example `dm.start:shared_channel` or one `scope.boards:<id>` per allowed board. Ignore unfamiliar permissions.
 
-The Founder template grants the following optional flags. Staff, Contractor and Outside collaborator omit them.
-Set a flag to `true` to grant it. Omit it on a role write to clear it.
+The Founder template grants all nine flags below. Staff grants only `usage.seeShared` from this list.
+Contractor and Outside collaborator omit all nine. Set a flag to `true` to grant it. Omit it on a role write
+to clear it.
+
+In authenticated capabilities, `me.namedPermissions` lists the named delegation keys the relay enforces,
+regardless of which keys the caller holds. `me.permissions` lists the caller's grants. When the relay
+advertises `leases.releaseOthers` in `me.namedPermissions`, the Hub uses that grant for its tracker fold.
+The Hub falls back to `relay.admin` on older relays.
 
 | Flag | Allows |
 |---|---|
@@ -1038,7 +1044,7 @@ Set a flag to `true` to grant it. Omit it on a role write to clear it.
 | `type` | `flag`, `choice` or `boards` | `flag` holds `true`. `choice` holds one `values[].value`. `boards` holds `all` or a list of board ids. |
 | `label` | string | Plain words, shown as they are. |
 | `group` | string | The heading the key is shown under, shown as it is. |
-| `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys `RoleWrite` refuses on such a role. |
+| `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys refused on outside roles in writes and reads. |
 | `values` | array of `{value, label}` | `choice` only, and required there: the allowed values, each with a plain label. |
 
 Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. A relay must send it; the conformance suite checks this. The schema keeps the field optional only so that a Hub can read an older relay: Banneret Hub's role editor then shows no permission controls, asks for a relay update and saves stored permissions unchanged.
@@ -1078,7 +1084,7 @@ A reply thread's unread messages are not in `me.unread`.
 | `GET /chat/threads/{rootId}` | The root and its replies |
 | `POST /chat/messages` | Post `{conversationId, threadRootId?, text, card?, taskRef?, key, asHandle?}`; the author is the caller's person, or the handle in `asHandle` (only from the handle's machine and owner) |
 | `PATCH /chat/messages/{id}` | Edit (author only) |
-| `DELETE /chat/messages/{id}` | Delete (author or reader with `chat.deleteOthers`) |
+| `DELETE /chat/messages/{id}` | Delete (author, or channel reader with `chat.deleteOthers`) |
 | `PUT /chat/messages/{id}/progress` | Create or edit the caller agent's progress message in a thread (relay slice CR6) |
 | `PUT /chat/messages/{id}/reactions/{emoji}` / `DELETE` | React |
 | `PUT /chat/tasks/{taskId}/thread` | Open or create the board task's canonical discussion, in its board's channel only (see Task threads); no request body (relay slice CR5) |
@@ -2012,8 +2018,10 @@ running sandbox and an empty line. Use the normal error envelope with 409 pool_l
 
 #### Founder pool controls
 
-A signed Hub device belonging to a person with `pool.manage` can GET or POST `/pool/founder`.
-Both return `PoolFounderView`. Host credentials and roles without the permission receive 403.
+With the pool enabled, capabilities advertise the `pool_manage` section (version 1) to callers with
+`pool.manage`. The `pool` section and its browsing tools require `hub.pool`. A signed Hub device
+belonging to a person with `pool.manage` can GET or POST `/pool/founder`. Both return
+`PoolFounderView`. Host credentials and roles without the permission receive 403.
 List pending unexpired host pairings by pairing ID and host ID only. Confirm using
 `{action:"confirm",pairingId,code}` with the code supplied by the admin, or refuse
 using `{action:"refuse",pairingId}`. Apply the existing pairing expiry and attempt limit.

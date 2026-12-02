@@ -100,23 +100,26 @@ check the literal `founder` role. See Known gaps.
 ### Named permissions
 
 The relay contract and fake relay define nine optional flags. A role grants a flag by storing `true` and
-clears it by omitting the key on save. The Founder template holds all nine. Staff, Contractor and Outside
-collaborator omit them. Roles marked for outside collaborators cannot hold these flags.
+clears it by omitting the key on save. Role writes and reads exclude these flags on roles marked for
+outside collaborators. Authenticated capabilities list the enforced keys in `me.namedPermissions` and
+the caller's grants in `me.permissions`.
 [relay-v1/openapi.yaml](../../banneret/relay-v1/openapi.yaml)
 [relay-v1/examples/roles.json](../../banneret/relay-v1/examples/roles.json)
 [packages/banneret-relay-fake/src/roles.ts](../../../packages/banneret-relay-fake/src/roles.ts)
 
-| Flag                   | Catalog group   | Operation                                                      |
-| ---------------------- | --------------- | -------------------------------------------------------------- |
-| `enrolment.approve`    | Relay           | Decide new-person pairings                                     |
-| `leases.releaseOthers` | Work and people | Release a lease someone else holds                             |
-| `requests.approve`     | Work and people | Decide approval requests                                       |
-| `pool.manage`          | Relay           | Manage the pool queue, limits and host pairings                |
-| `alarms.critical`      | Relay           | Receive critical alarm needs when the recipient list is absent |
-| `health.details`       | Hub pages       | See backup and server details and items marked not measured    |
-| `usage.seeShared`      | Hub pages       | See usage colleagues choose to share                           |
-| `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     |
-| `board.signOff`        | Work and people | Mark a task checked                                            |
+| Flag                   | Catalog group   | Operation                                                      | Template grants |
+| ---------------------- | --------------- | -------------------------------------------------------------- | --------------- |
+| `enrolment.approve`    | Relay           | Decide new-person pairings                                     | Founder         |
+| `leases.releaseOthers` | Work and people | Release a lease someone else holds                             | Founder         |
+| `requests.approve`     | Work and people | Decide approval requests                                       | Founder         |
+| `pool.manage`          | Relay           | Manage the pool queue, limits and host pairings                | Founder         |
+| `alarms.critical`      | Relay           | Receive critical alarm needs when the recipient list is absent | Founder         |
+| `health.details`       | Hub pages       | See backup and server details and items marked not measured    | Founder         |
+| `usage.seeShared`      | Hub pages       | See usage colleagues choose to share                           | Founder, Staff  |
+| `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     | Founder         |
+| `board.signOff`        | Work and people | Mark a task checked                                            | Founder         |
+
+Contractor and Outside collaborator hold none of these flags.
 
 The fake enforces the named flags for the lease fold, pool management and host pairings, critical alarm
 needs, unmeasured health items, chat deletion and the Checked fixture. Its new-member approvals use

@@ -171,8 +171,9 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
   `@here` and `@channel` are refused for agents. [relay chat/messages.go:17, 76-99] [relay chat/handles.go:289-292, 354, 426-462]
 - **Edit.** Only the author edits, within `chat.editWindowSeconds` when that is set (0 = no limit). Edits keep no
   history; the message shows `editedAt`. An agent cannot edit through its handle. [relay chat/messages.go:238-286]
-- **Delete.** The author may delete. A delete leaves a tombstone: empty text, no card, `deleted: true`.
-  [relay chat/messages.go:250-263] Who else may delete: see Known gaps.
+- **Delete.** Authors may delete their own messages. In the relay contract and fake relay, a holder of
+  `chat.deleteOthers` may also delete messages in a channel they can read. A delete leaves a tombstone with
+  empty text, no card and `deleted: true`. [relay-v1/README.md](../../banneret/relay-v1/README.md#chat)
 - **Unreadable items.** The Hub reads a page of messages, thread replies, asks, deliveries or changes one item at a
   time. An item it cannot read (for example an ask saved in an older shape) is left out of its page and logged once;
   the rest of the page shows and is delivered. A page whose own fields cannot be read fails as a whole, and so does
@@ -505,7 +506,8 @@ A company's own values are its configuration, not part of this map.
   [relay chat/handles.go:27, 206] [relay chat/deliveries.go:107, 111]. An outside collaborator never wakes another
   person's agent, but by a fixed check on admission, not a role permission [relay chat/deliveries.go:107, 116]. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R17
-- Channel managers may delete other people's messages; no record of who deleted. →
+- The external relay still lets channel managers delete other people's messages and sends no record of who
+  deleted. [relay chat/messages.go:250-263] →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R7–R8
 - Agent post rates, channel count and member cap have no configuration key. →
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)

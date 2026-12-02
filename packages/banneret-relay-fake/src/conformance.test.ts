@@ -3740,7 +3740,13 @@ describe("chat access and role administration", () => {
   const base = "/relay/v1";
   const me = async (machine: Enrolled) =>
     (await call(machine, "GET", base + "/capabilities")).body as {
-      me: { id: string; role: { id: string }; permissions: string[] };
+      me: {
+        id: string;
+        role: { id: string };
+        permissions: string[];
+        namedPermissions?: string[];
+      };
+      sections: { kind: string }[];
     };
   type Catalog = {
     id: string;
@@ -3813,7 +3819,7 @@ describe("chat access and role administration", () => {
       for (const item of items) {
         if (["founder", "staff", "contractor", "outside"].includes(item.id))
           expect(flags.filter((key) => item.permissions[key] === true)).toEqual(
-            item.id === "founder" ? flags : [],
+            item.id === "founder" ? flags : item.id === "staff" ? ["usage.seeShared"] : [],
           );
       }
       const id = "delegate_" + randomText(6);
@@ -3829,7 +3835,17 @@ describe("chat access and role administration", () => {
       expect((await assign(id)).status).toBe(204);
 
       const poolView = () => call(worker, "GET", base + "/pool/founder");
+      const sections = async () => (await me(worker)).sections.map((entry) => entry.kind);
+      expect((await me(worker)).me.namedPermissions?.toSorted()).toEqual(flags.toSorted());
       expectError(await poolView(), 403, "forbidden");
+      expect(await sections()).not.toContain("pool_manage");
+      expect((await save({ "pool.manage": true })).status).toBe(200);
+      expect((await me(worker)).me.permissions).toEqual(["pool.manage"]);
+      expect(await sections()).toContain("pool_manage");
+      expect(await sections()).not.toContain("pool");
+      expectSchema("PoolFounderView", (await poolView()).body);
+      expectError(await call(worker, "GET", base + "/pool"), 404, "not_found");
+
       expect((await save(permissions)).status).toBe(200);
       expect((await me(worker)).me.permissions.toSorted()).toEqual(flags.toSorted());
       expectSchema("PoolFounderView", (await poolView()).body);
@@ -3842,6 +3858,7 @@ describe("chat access and role administration", () => {
       expect((await save({})).status).toBe(200);
       expect((await me(worker)).me.permissions).toEqual([]);
       expectError(await poolView(), 403, "forbidden");
+      expect(await sections()).not.toContain("pool_manage");
       expect(await signOff()).toEqual({ valid: false });
       expect((await assign("staff")).status).toBe(204);
       expect((await call(admin, "DELETE", rolePath)).status).toBe(204);
@@ -3890,14 +3907,30 @@ describe("chat access and role administration", () => {
       };
       const readable = await channel(true);
       const hidden = await channel(false);
-      expect((await save({ "channels.manageAll": true })).status).toBe(200);
       const personId = (await me(moderator)).me.id;
+      const dm = await call(owner, "POST", base + "/chat/conversations", {
+        kind: "dm",
+        members: [personId],
+      });
+      expectSchema("ChatConversation", dm.body);
+      const privateMessage = await call(owner, "POST", base + "/chat/messages", {
+        conversationId: (dm.body as { id: string }).id,
+        key: randomText(8),
+        text: "A private message",
+      });
+      expectSchema("ChatMessage", privateMessage.body);
+      const privatePath = base + "/chat/messages/" + (privateMessage.body as { id: string }).id;
+      expect((await save({ "channels.manageAll": true })).status).toBe(200);
       expect(
         (await call(owner, "PUT", base + "/staff/" + personId + "/role", { roleId })).status,
       ).toBe(204);
       expectError(await call(moderator, "DELETE", readable), 403, "forbidden");
       expect((await save({ "chat.deleteOthers": true })).status).toBe(200);
       expectError(await call(moderator, "DELETE", hidden), 404, "not_found");
+      expectError(await call(moderator, "DELETE", privatePath), 403, "forbidden");
+      const ownDeletion = await call(owner, "DELETE", privatePath);
+      expect(ownDeletion.status).toBe(200);
+      expect(ownDeletion.body).toMatchObject({ deleted: true });
       expectError(await call(moderator, "PATCH", readable, { text: "Edited" }), 403, "forbidden");
       const deleted = await call(moderator, "DELETE", readable);
       expect(deleted.status).toBe(200);

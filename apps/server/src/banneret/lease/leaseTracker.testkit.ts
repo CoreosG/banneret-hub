@@ -298,7 +298,11 @@ export const commentEdits = (tracker: FakeTracker) =>
       }),
   });
 
-export const enrolledAs = (login: string, role = "staff") =>
+export const enrolledAs = (
+  login: string,
+  permissions: ReadonlyArray<string> = [],
+  namedPermissions?: ReadonlyArray<string>,
+) =>
   Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
     ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
     status: (relayOrigin: string) =>
@@ -309,9 +313,10 @@ export const enrolledAs = (login: string, role = "staff") =>
         me: {
           id: "p_me",
           login,
-          role: { id: role, name: role },
+          role: { id: "member", name: "Member" },
           admission: "member" as const,
-          permissions: role === "founder" ? ["relay.admin"] : [],
+          permissions,
+          ...(namedPermissions === undefined ? {} : { namedPermissions }),
         },
       }),
   });

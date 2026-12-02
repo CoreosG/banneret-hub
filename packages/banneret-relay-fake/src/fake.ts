@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
-import { templates, type RoleWrite } from "./roles.ts";
+import { namedPermissions, templates, type RoleWrite } from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -3985,6 +3985,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             permissions: Object.entries(roleOf(caller.person).permissions).flatMap(([k, v]) =>
               v === true ? [k] : [v].flat().map((x) => k + ":" + x),
             ),
+            namedPermissions,
             machineId: caller.machine.id,
           },
           ...(chatEnabled
@@ -4049,6 +4050,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               : []),
             ...(options.pool?.enabled && has(caller.person, "hub.pool")
               ? [{ id: "pool", kind: "pool", version: 1, flags: [] }]
+              : []),
+            ...(options.pool?.enabled && has(caller.person, "pool.manage")
+              ? [{ id: "pool_manage", kind: "pool_manage", version: 1, flags: [] }]
               : []),
             ...(sources.size && has(caller.person, "hub.health")
               ? [{ id: "health", kind: "health", version: 1, flags: [] }]
@@ -6487,9 +6491,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       }
       if (resource === "messages" && id && !action && (method === "PATCH" || method === "DELETE")) {
         const m = messageFor(id);
+        const conversation = channelFor(m.conversationId);
         if (
           (m.author.kind !== "person" || m.author.id !== person.id) &&
-          !(method === "DELETE" && has(person, "chat.deleteOthers"))
+          !(method === "DELETE" && !conversation.dmKey && has(person, "chat.deleteOthers"))
         )
           throw new RelayError("forbidden", "Cannot change this message.");
         if (m.deleted) throw new RelayError("malformed", "This message has been deleted.");
@@ -6522,7 +6527,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (m.taskRef && taskThreads.get(m.taskRef)?.root === id) taskThreads.delete(m.taskRef);
         }
         messages.set(id, edited);
-        chatChange(channelFor(m.conversationId), {
+        chatChange(conversation, {
           kind: input ? "message.edited" : "message.deleted",
           seq: ++chatSeq,
           message: edited,

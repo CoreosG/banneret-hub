@@ -12,7 +12,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { useEnvironmentScope } from "../state/session";
 import { enrolmentRpc, relayKey, type RelayTarget } from "./enrolmentStore";
-import { useEnterpriseFeed } from "./useEnterpriseFeed";
+import { offersPoolManagement, useEnterpriseFeed } from "./useEnterpriseFeed";
 import { PageHeader } from "./ui/PageHeader";
 import { Section } from "./ui/Section";
 
@@ -283,23 +283,15 @@ export function PoolFounderPage() {
     company?.environmentId ?? null,
     AuthEnvironmentMaintainScope,
   );
-  if (
-    !company ||
-    !permitted ||
-    !company.enrolment.me?.permissions.includes("relay.admin") ||
-    !company.feed.sections.includes("pool")
-  )
-    return null;
+  const me = company?.enrolment.me;
+  if (!company || !me || !permitted || !offersPoolManagement(company)) return null;
   return (
     <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron}>
         {company.workspace.name} / Offer a machine
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <Controls
-          key={relayKey(company.target) + company.enrolment.me.login}
-          target={company.target}
-        />
+        <Controls key={relayKey(company.target) + me.login} target={company.target} />
       </div>
     </SidebarInset>
   );

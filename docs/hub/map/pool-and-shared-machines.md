@@ -22,20 +22,20 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 
 ## Parts
 
-| Part                                         | Where it lives                                         | What it does                                                                                                                                                                                                                      |
-| -------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pool configuration                           | relay config block `pool` (`PoolConfig`)               | Hosts, their ceilings, warning thresholds, sandbox sizes, time limits, per-person caps, approved images [relay internal/hub/pool/config.go:14-29] [relay-v1/openapi.yaml:3114-3143]                                               |
-| Pool store                                   | relay SQLite, four tables                              | Host reports, seat quotas, seat requests, sandbox bookings [relay internal/hub/pool/schema.go:13-18]                                                                                                                              |
-| Pool routes                                  | relay, under `/relay/v1/pool`                          | Host enrolment, host facts and next-offer calls, Pool view, seat requests, bookings, admin view [relay internal/hub/enrolment/pool.go:104-176]                                                                                    |
-| Pool service (`banneret-pool.service`)       | host, `/opt/banneret-pool/banneret pool agent --apply` | Reads host pressure and seat quotas, posts facts every 30 s, pulls sandbox offers, runs bookings [scripts/banneret/pool/banneret-pool.service:8] [scripts/banneret/pool/banneret:84-130]                                          |
-| Host kit commands                            | host, `/opt/banneret-pool/banneret pool <cmd>`         | `filesystem`, `join`, `agent`, `seat`, `cleanup`; each previews unless `--apply` [scripts/banneret/pool/banneret:21-52]                                                                                                           |
-| Seat service (`banneret-seat-<uid>.service`) | host, in `user-<uid>.slice`                            | The person's own Banneret Hub on a loopback port [scripts/banneret/pool/provision.py:128-141]                                                                                                                                     |
-| Sandbox runner                               | host, `sandbox.py`                                     | Durable bookings; rootless Podman with the gVisor runtime under the person's user manager [scripts/banneret/pool/sandbox.py:28-81, 83-257]                                                                                        |
-| Pool page (`/pool`)                          | web                                                    | Host cards, seat request, own quota, sandbox launch and booking cards [apps/web/src/banneret/PoolPage.tsx:115-151] [apps/web/src/banneret/SandboxControls.tsx]                                                                    |
-| Offer a machine page (`/offer-machine`)      | web                                                    | For the **pool administrator** (whoever may use Offer a machine; see Known gaps): confirm host pairings, approve seat requests, show the seat command, set requested ceilings [apps/web/src/banneret/PoolFounderPage.tsx:177-306] |
-| Resource readings                            | web `MachineResources`, app server `OwnCgroup.ts`      | Host pressure chip, own memory, CPU, PIDs, disk and inode bars [apps/web/src/banneret/ui/MachineResources.tsx:95-339] [apps/server/src/banneret/resources/OwnCgroup.ts]                                                           |
-| Agent tools                                  | app server MCP                                         | `banneret_pool_status`, `banneret_sandbox_request`, `banneret_sandbox_status`, `banneret_sandbox_cancel` [apps/server/src/banneret/agents/tools.ts:603-638]                                                                       |
-| Sandbox hand-off watcher                     | app server                                             | Tells the requesting thread when a task's booking changes state [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148]                                                                                                        |
+| Part                                         | Where it lives                                         | What it does                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pool configuration                           | relay config block `pool` (`PoolConfig`)               | Hosts, their ceilings, warning thresholds, sandbox sizes, time limits, per-person caps, approved images [relay internal/hub/pool/config.go:14-29] [relay-v1/openapi.yaml:3114-3143]                       |
+| Pool store                                   | relay SQLite, four tables                              | Host reports, seat quotas, seat requests, sandbox bookings [relay internal/hub/pool/schema.go:13-18]                                                                                                      |
+| Pool routes                                  | relay, under `/relay/v1/pool`                          | Host enrolment, host facts and next-offer calls, Pool view, seat requests, bookings, admin view [relay internal/hub/enrolment/pool.go:104-176]                                                            |
+| Pool service (`banneret-pool.service`)       | host, `/opt/banneret-pool/banneret pool agent --apply` | Reads host pressure and seat quotas, posts facts every 30 s, pulls sandbox offers, runs bookings [scripts/banneret/pool/banneret-pool.service:8] [scripts/banneret/pool/banneret:84-130]                  |
+| Host kit commands                            | host, `/opt/banneret-pool/banneret pool <cmd>`         | `filesystem`, `join`, `agent`, `seat`, `cleanup`; each previews unless `--apply` [scripts/banneret/pool/banneret:21-52]                                                                                   |
+| Seat service (`banneret-seat-<uid>.service`) | host, in `user-<uid>.slice`                            | The person's own Banneret Hub on a loopback port [scripts/banneret/pool/provision.py:128-141]                                                                                                             |
+| Sandbox runner                               | host, `sandbox.py`                                     | Durable bookings; rootless Podman with the gVisor runtime under the person's user manager [scripts/banneret/pool/sandbox.py:28-81, 83-257]                                                                |
+| Pool page (`/pool`)                          | web                                                    | Host cards, seat request, own quota, sandbox launch and booking cards [apps/web/src/banneret/PoolPage.tsx:115-151] [apps/web/src/banneret/SandboxControls.tsx]                                            |
+| Offer a machine page (`/offer-machine`)      | web                                                    | For the **pool administrator** (holder of `pool.manage`): confirm host pairings, approve seat requests, show the seat command, set requested ceilings [apps/web/src/banneret/PoolFounderPage.tsx:177-306] |
+| Resource readings                            | web `MachineResources`, app server `OwnCgroup.ts`      | Host pressure chip, own memory, CPU, PIDs, disk and inode bars [apps/web/src/banneret/ui/MachineResources.tsx:95-339] [apps/server/src/banneret/resources/OwnCgroup.ts]                                   |
+| Agent tools                                  | app server MCP                                         | `banneret_pool_status`, `banneret_sandbox_request`, `banneret_sandbox_status`, `banneret_sandbox_cancel` [apps/server/src/banneret/agents/tools.ts:603-638]                                               |
+| Sandbox hand-off watcher                     | app server                                             | Tells the requesting thread when a task's booking changes state [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148]                                                                                |
 
 ## Behaviour
 
@@ -45,6 +45,11 @@ It never shows human activity [relay-v1/README.md:1840-1842].
   true [relay internal/hub/enrolment/server.go:315-318].
 - A person sees the section, the Pool page and the agent tools only with permission `hub.pool`
   [relay internal/hub/enrolment/machines.go:230-233, 271-272] [relay internal/hub/enrolment/pool.go:87].
+- With the pool enabled, the relay advertises `pool_manage` to holders of `pool.manage`. The client shows
+  **Offer a machine** in the sidebar and opens its page when the environment grants maintain access and
+  the relay advertises this section for a holder. On older relays that omit support for `pool.manage`,
+  the client uses the `pool` section and `relay.admin`.
+  [relay-v1/README.md](../../banneret/relay-v1/README.md#founder-pool-controls)
 - A relay schema change of any pool table drops and recreates all four tables [relay internal/hub/pool/schema.go:21-50].
 - At start the relay ends bookings on hosts no longer configured (reason `host_removed`) and deletes their
   reports, quotas and requests [relay internal/hub/pool/schema.go:62-71].
@@ -305,10 +310,8 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [PRD-POOL-sandbox-release-neutral](../prd/PRD-POOL-sandbox-release-neutral.md).
 - Seat memory, CPU and PID warnings reach the Pool page only through a direct link to the seat →
   [PRD-POOL-quota-and-pressure-display](../prd/PRD-POOL-quota-and-pressure-display.md).
-- The pool administrator is whoever holds the Founder role template plus `hub.pool` on the relay
-  [relay internal/hub/enrolment/pool.go:87; relay internal/hub/enrolment/needs.go:165], and `relay.admin` in the
-  Hub [apps/web/src/banneret/PoolFounderPage.tsx:289]: a role name, not a named permission →
-  [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8 (`pool.manage`).
+- The external relay still checks the Founder template and `hub.pool` for pool administration.
+  [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
 - Seats cannot be removed; suspension and "active" are documented but not built →
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.

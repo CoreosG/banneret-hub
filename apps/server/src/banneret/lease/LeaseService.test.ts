@@ -355,6 +355,26 @@ describe("LeaseService take", () => {
 });
 
 describe("LeaseService release", () => {
+  it.effect.each([
+    { grant: "leases.releaseOthers", advertised: true, counts: true },
+    { grant: "relay.admin", advertised: true, counts: false },
+    { grant: "relay.admin", advertised: false, counts: true },
+  ])("folds a release with $grant and named support $advertised", ({ grant, advertised, counts }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker(counts ? {} : { assignees: [OTHER], labels: ["claimed"] });
+      addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 300);
+      addComment(tracker, ME, `release: done · @${OTHER}`, 120);
+      const service = yield* leases(
+        tracker,
+        enrolledAs(ME, [grant], advertised ? ["leases.releaseOthers"] : undefined),
+      );
+      const result = yield* service.check(ref);
+      if (counts) expect(result.lease).toBeNull();
+      else expect(result.lease).toMatchObject({ holder: OTHER, state: "active" });
+    }),
+  );
+
   const held = () => {
     const tracker = newTracker({
       assignees: [ME],

@@ -55,9 +55,10 @@ document to every enrolled caller. Its board lives on the code host `github.com`
 With chat on, the fake names the chat tools in `mcpTools` by itself (README, "Chat tools follow chat"). It leaves
 out `banneret_chat_search` with `search: false`, and every chat tool with chat off.
 
-The fake serves the nine [named role flags](README.md#roles) in its catalog. Pool management and host
-pairing use `pool.manage`. The lease fold uses `leases.releaseOthers`, the Checked fixture uses
-`board.signOff`, and chat deletion uses `chat.deleteOthers` for messages by anyone else. Where Health is
+The fake serves the nine [named role flags](README.md#roles) in its catalog and in capabilities
+under `me.namedPermissions`. Pool management and host pairing use `pool.manage`. The lease fold uses
+`leases.releaseOthers`, the Checked fixture uses `board.signOff`, and channel moderation uses
+`chat.deleteOthers`. In direct messages, authors can delete their own messages. Where Health is
 visible, `health.details` shows items marked not measured and `alarms.critical` selects recipients when
 no list is configured. The fake accepts the flag for new-member approval, approval requests and shared
 usage in roles. Member pairing decisions use the test control surface, and general approval requests and
