@@ -3890,7 +3890,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
-    /** A thread folder inside the project that the thread already works in; it is kept as the thread's folder. */
     folder: Schema.optional(TrimmedNonEmptyString),
   }),
   /**

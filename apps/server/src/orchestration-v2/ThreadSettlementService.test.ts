@@ -40,6 +40,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { saveDesignations } from "../banneret/OrchestratorState.ts";
+import * as ServerConfig from "../config.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -895,6 +898,32 @@ describe("ThreadSettlementServiceV2 worker", () => {
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+  it.effect("never auto-settles a thread that holds an orchestrator role", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const idle = { latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - 30 * DAY_MS) };
+      const orchestrator = makeThread("orchestrator", idle);
+      const ordinary = makeThread("ordinary", idle);
+      yield* saveDesignations("personal", { main: orchestrator.id, projects: {} });
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([orchestrator, ordinary]),
+        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 7 },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        const settled = (yield* Ref.get(fixture.commands)).map((command) => command.threadId);
+        assert.deepEqual(settled, [ordinary.id]);
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfig.layerTest(process.cwd(), { prefix: "settle-orchestrator-" }),
+          NodeServices.layer,
+        ),
+      ),
+    ),
   );
   it.effect("settles a merged pull request stored only in the thread links", () =>
     Effect.gen(function* () {

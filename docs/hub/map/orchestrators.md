@@ -215,15 +215,25 @@ settled or archived in another window [OrchestratorMarker.tsx:7-21].
 | Listed with `projectOrchestratorFor` in thread tools              | no                                         | yes                                     | [OrchestratorThreadList.ts:35-48]                                                                                 |
 | Left alone by T3's automatic settlement                           | yes                                        | yes                                     | [ThreadSettlementService.ts:383-389]                                                                              |
 
+**Personal.** A Personal main or project orchestrator gets the settlement skip and the thread menu items only. The
+memory strip, review cards, workflow review, `banneret_pause`, the reminder watcher, the `projectOrchestratorFor`
+marker and `memory.targets` follow company designations: each reads the thread's company from its project or from a
+company's designation, and a Personal thread has none [apps/server/src/banneret/plugins/workspace.ts:20-31]
+[apps/server/src/banneret/OrchestratorThreadList.ts:28-50] [apps/server/src/banneret/lease/LeaseService.ts:860-870]. The company agent tools in a No project
+folder follow the company's main only [apps/server/src/banneret/agents/AgentRelays.ts:113-123].
+
 ### Agent tools
 
-Every thread is offered two tools, whatever its workspace, and a thread's tool access level decides whether it may
-use them (both are writes, so a read-only thread cannot) [apps/server/src/banneret/agents/mcp.ts]:
+Every thread is offered two tools, whatever its workspace. Both write, so a thread's tool access level decides
+whether it may use them: a read-only thread cannot. A thread that came from a linked environment or a guest link
+is refused. Each call also checks the thread it acts on, as `t3_thread_transfer` does, so a thread cannot act on
+one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts]
+[apps/server/src/banneret/agents/handlers.ts:368-390]:
 
-| Tool                    | Input                                                                                                                                                | Effect                                                                     |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                   | `plan`, `move` and `copy` of "Moving a thread"                             |
-| `banneret_orchestrator` | `action` get or set; `workspace` (Personal or a company's name); `projectId`; `threadId` (this thread if omitted, null retires); `replace`; `moveIn` | `get` and `set` of the designation slot, with the same answers as the menu |
+| Tool                    | Input                                                                                                                                         | Effect                                                                                                                                                                                |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                            | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                        |
+| `banneret_orchestrator` | `action` get, set or clear; `workspace` (Personal or a company's name); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get`; `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it. `replace` can only be keep: an agent never settles a thread, its person does |
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 

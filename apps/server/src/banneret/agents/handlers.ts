@@ -365,19 +365,23 @@ const make = Effect.gen(function* () {
         return { key, status: "proposed" as const };
       }),
     ),
-    banneret_thread_move: McpToolAccess.actsAsCaller((input) =>
-      callerThreadId.pipe(
-        Effect.flatMap((caller) => moveHandler(caller, input)),
-        Effect.provideContext(threadContext),
-      ),
-    ),
-    banneret_orchestrator: McpToolAccess.actsAsCaller((input) =>
-      callerThreadId.pipe(
-        Effect.flatMap((caller) =>
-          orchestratorHandler(caller, input).pipe(Effect.mapError(reason)),
+    banneret_thread_move: McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        callerThreadId.pipe(
+          Effect.flatMap((caller) => moveHandler(caller, input)),
+          Effect.mapError(reason),
+          Effect.provideContext(threadContext),
         ),
-        Effect.provideContext(threadContext),
-      ),
+    ),
+    banneret_orchestrator: McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        callerThreadId.pipe(
+          Effect.flatMap((caller) => orchestratorHandler(caller, input)),
+          Effect.mapError(reason),
+          Effect.provideContext(threadContext),
+        ),
     ),
     banneret_pause: McpToolAccess.actsAsCaller(() =>
       Effect.gen(function* () {

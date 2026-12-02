@@ -37,13 +37,13 @@ export const ThreadMoveTool = Tool.make("banneret_thread_move", {
 
 export const OrchestratorTool = Tool.make("banneret_orchestrator", {
   description:
-    "Read or change who is your person's orchestrator. `workspace` is Personal or a company's name. `get` lists the main orchestrator and the project orchestrators. `set` designates `threadId` (this thread if omitted; null retires the slot) as main, or as the orchestrator of `projectId`. When the slot already holds another thread, `replace` must say settle or keep. A thread outside the workspace is moved into No project first, only with `moveIn` true.",
+    "Read or change who is your person's orchestrator. `workspace` is Personal or a company's name. `get` lists the main orchestrator and the project orchestrators. `set` designates `threadId` (this thread if omitted) as main, or as the orchestrator of `projectId`. `clear` takes the role away from `threadId` (this thread if omitted). When the slot already holds another thread, `replace` must be keep: that thread stays active, and only your person settles it. A thread outside the workspace is moved into No project first, only with `moveIn` true.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["get", "set"]),
+    action: Schema.Literals(["get", "set", "clear"]),
     workspace: Schema.NonEmptyString,
     projectId: Schema.optional(ProjectId),
-    threadId: Schema.optional(Schema.NullOr(ThreadId)),
-    replace: Schema.optional(Schema.Literals(["settle", "keep"])),
+    threadId: Schema.optional(ThreadId),
+    replace: Schema.optional(Schema.Literal("keep")),
     moveIn: Schema.optional(Schema.Boolean),
   }),
   success: OrchestratorDesignations,

@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
@@ -28,7 +29,6 @@ import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy, move, plan } from "./ThreadMove.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
-import { AutomaticRemovalGuard } from "./worktrees/guard.ts";
 
 const company = ProjectId.make("company-app");
 const personal = ProjectId.make("personal-app");
@@ -51,8 +51,6 @@ interface Options {
   readonly running?: ReadonlyArray<string>;
   /** Fail the second command of a move, to prove the folder goes back. */
   readonly failAdopt?: boolean;
-  /** The scratch folder of a thread has files in it. */
-  readonly filesInScratch?: boolean;
 }
 
 /** A company with one project, a Personal project, and No project; threads change as commands run. */
@@ -140,10 +138,6 @@ function world(options: Options = {}) {
           return { sequence: 1 } as never;
         })) as never,
     }),
-    Layer.succeed(AutomaticRemovalGuard, {
-      ...AutomaticRemovalGuard.defaultValue(),
-      folder: () => Effect.succeed(options.filesInScratch ? "has local files" : null),
-    }),
   );
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services>>) =>
     Workspaces.put({
@@ -230,12 +224,30 @@ it.effect("a thread with a worktree is offered a copy, and a move is refused", (
   );
 });
 
-it.effect("a No project thread with files in its folder is offered a copy", () => {
-  const w = world({ filesInScratch: true });
+it.effect("a No project thread is copied only when its folder holds files", () => {
+  const w = world();
   return w.run(
-    Effect.gen(function* () {
-      expect((yield* plan({ threadId: id("in-scratch"), projectId: personal })).mode).toBe("copy");
-    }),
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped({ prefix: "thread-move-" });
+        w.threads.set("in-scratch", {
+          ...(w.threads.get("in-scratch") as OrchestrationV2ThreadShell),
+          worktreePath: folder,
+        });
+        const modeOf = Effect.map(
+          plan({ threadId: id("in-scratch"), projectId: personal }),
+          (result) => result.mode,
+        );
+        expect(yield* modeOf).toBe("move");
+        yield* fs.makeDirectory(`${folder}/node_modules`);
+        expect(yield* modeOf).toBe("move");
+        yield* fs.writeFileString(`${folder}/notes.md`, "work in progress");
+        expect(yield* modeOf).toBe("copy");
+        yield* fs.remove(folder, { recursive: true });
+        expect(yield* modeOf).toBe("move");
+      }),
+    ),
   );
 });
 

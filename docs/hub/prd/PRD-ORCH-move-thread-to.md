@@ -1,4 +1,4 @@
-# PRD-ORCH-move-thread-to: the parts of moving a thread and of orchestrator designation that are not built
+# PRD-ORCH-move-thread-to: move a thread, and designate, replace, retire and archive orchestrators
 
 ## Status
 
@@ -20,20 +20,12 @@ retiring, archiving and the settlement skip are built and described in
 
 ## Requirements
 
-- **R2 (rest).** A move lands in a new worktree of the target project when that project's settings ask for one for
-  new threads. A thread that cannot get one lands in the root and says so.
-- **R7 (rest).** In a company workspace, the relay keeps each person's main orchestrator as a machine and a thread.
-  Designating on one machine replaces the record. Another machine of the same person shows it as "on
-  `<machine>`", offers no **Retire** for it, and offers **Make my main orchestrator** as a replacement of that
-  record. Personal has no relay and stays per machine. A relay that does not offer the record leaves designation
-  per machine, as now.
+- **R2 (rest).** A move makes the thread's folder a new worktree of the target project when the project's
+  settings ask for one.
 
 ## Acceptance criteria
 
-1. With the relay record offered, designating a main orchestrator on a second machine of the same person moves the
-   record to it, and the first machine shows the main orchestrator "on `<second machine>`".
-2. A move into a project whose settings ask for a worktree gives the thread a new worktree of that project.
-3. **Archive orchestrator** archives the thread and the sidebar row then shows the onboarding state from
+7. **Archive orchestrator** archives the thread and the sidebar row then shows the onboarding state from
    [PRD-ORCH-onboarding](PRD-ORCH-onboarding.md).
 
 ## Mechanism vs default
@@ -43,6 +35,12 @@ All of this is mechanism. No company setting changes it.
 ## Out of scope
 
 Moving a thread to another machine (that stays `banneret_move_task` and `delegate_task`). Company personas.
+
+## Settled points
+
+- **One main per person across machines.** Designation is stored per machine today. In a company workspace, the
+  relay keeps each person's designation (machine id and thread id), and other machines show it as "on
+  `<machine>`"; in Personal, which has no relay, it stays per machine.
 
 ## Open points
 

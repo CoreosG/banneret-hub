@@ -7,7 +7,7 @@ import { enterpriseRelayOf, ownerOf, ownersByKey, type FactsProject } from "./re
 import * as Workspaces from "./Workspaces.ts";
 
 /** The key under which `orchestrators.json` holds a person's Personal designations. */
-const PERSONAL_KEY = "personal";
+export const PERSONAL_KEY = "personal";
 
 export interface DesignationScope {
   readonly key: string;

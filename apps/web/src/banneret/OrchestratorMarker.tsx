@@ -14,7 +14,7 @@ export function useRefreshInactiveDesignation(
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a settlement or archive invalidates the designation cached by this window
   useEffect(() => {
-    if (inactive && environmentId && relayOrigin)
+    if (inactive && environmentId && relayOrigin !== undefined)
       void selectOrchestrator({ environmentId, relayOrigin }, { action: "get", relayOrigin });
   }, [inactive, environmentId, relayOrigin]);
   return inactive;

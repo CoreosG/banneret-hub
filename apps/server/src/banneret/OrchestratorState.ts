@@ -1,10 +1,13 @@
 import { OrchestratorDesignations } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { ThreadId } from "@t3tools/contracts";
+import * as ServerConfig from "../config.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
 
 /** One lock for every change to the designations file, and for every move that rewrites it. */
@@ -63,17 +66,25 @@ export const dropThreadRoles = Effect.fn("BanneretOrchestrator.dropThreadRoles")
 
 /**
  * Threads that hold an orchestrator role. T3's automatic settlement leaves them alone: a person
- * settles an orchestrator by hand, or answers Settle when replacing it. An unreadable file
- * excludes none, since a missed exclusion is the lesser harm.
+ * settles an orchestrator by hand, or answers Settle when replacing it. Where the server's files
+ * cannot be read, none is excluded, since a missed exclusion is the lesser harm.
  */
-export const designatedThreads = readDesignations.pipe(
-  Effect.map((all) => {
-    const held = new Set<ThreadId>();
-    for (const state of Object.values(all)) {
-      if (state.main) held.add(state.main);
-      for (const id of Object.values(state.projects)) held.add(id);
-    }
-    return held as ReadonlySet<ThreadId>;
-  }),
-  Effect.orElseSucceed(() => new Set<ThreadId>() as ReadonlySet<ThreadId>),
-);
+export const designatedThreads = Effect.gen(function* () {
+  const services = yield* Effect.context<never>();
+  const config = Context.getOption(services, ServerConfig.ServerConfig);
+  const fs = Context.getOption(services, FileSystem.FileSystem);
+  const path = Context.getOption(services, Path.Path);
+  const held = new Set<ThreadId>();
+  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return held;
+  const all = yield* readDesignations.pipe(
+    Effect.provideService(ServerConfig.ServerConfig, config.value),
+    Effect.provideService(FileSystem.FileSystem, fs.value),
+    Effect.provideService(Path.Path, path.value),
+    Effect.orElseSucceed(() => ({})),
+  );
+  for (const state of Object.values(all)) {
+    if (state.main) held.add(state.main);
+    for (const id of Object.values(state.projects)) held.add(id);
+  }
+  return held as ReadonlySet<ThreadId>;
+});

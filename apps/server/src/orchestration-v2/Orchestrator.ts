@@ -6016,9 +6016,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // The thread always lands in the project root, so the move must not change its cwd.
     const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
-    const expectedCwd = command.folder ?? target.value.workspaceRoot;
-    if (cwd !== expectedCwd) {
-      return yield* reject(`does not work in ${expectedCwd}.`);
+    const folder = command.folder ?? null;
+    if (cwd !== (folder ?? target.value.workspaceRoot)) {
+      return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -6029,12 +6029,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: {
-        ...thread,
-        projectId: command.projectId,
-        worktreePath: command.folder ?? null,
-        updatedAt: now,
-      },
+      payload: { ...thread, projectId: command.projectId, worktreePath: folder, updatedAt: now },
     });
   });
 

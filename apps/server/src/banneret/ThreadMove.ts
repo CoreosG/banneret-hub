@@ -14,7 +14,9 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -23,7 +25,6 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { designationLock, dropThreadRoles, readDesignations } from "./OrchestratorState.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
-import { AutomaticRemovalGuard } from "./worktrees/guard.ts";
 
 const refuse = (message: string) => new BanneretThreadMoveError({ message });
 
@@ -116,18 +117,24 @@ const readThread = Effect.fn("BanneretThreadMove.readThread")(function* (threadI
   return thread;
 });
 
-/** Whether the thread has a folder of its own that a raw move would leave behind. */
+/**
+ * Whether the thread has a folder of its own that a move would leave behind: a worktree, or a No
+ * project folder with files in it. Installed packages do not count, and a folder that is gone holds
+ * nothing. A folder that cannot be read counts as holding files.
+ */
 const ownFolderReason = Effect.fn("BanneretThreadMove.ownFolderReason")(function* (
   thread: OrchestrationV2ThreadShell,
 ) {
   if (thread.worktreePath === null) return null;
-  const folders = yield* ManagedProjectFolders;
-  if (yield* folders.isScratchProject(thread.projectId)) {
-    return (yield* (yield* AutomaticRemovalGuard).folder(thread.worktreePath)) === null
-      ? null
-      : "This thread has files in its folder.";
-  }
-  return "This thread works in a worktree.";
+  if (!(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId)))
+    return "This thread works in a worktree.";
+  const fs = yield* FileSystem.FileSystem;
+  const folder = thread.worktreePath;
+  if (!(yield* fs.exists(folder).pipe(Effect.orElseSucceed(() => true)))) return null;
+  const names = yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => [folder]));
+  return names.some((name) => name !== "node_modules")
+    ? "This thread has files in its folder."
+    : null;
 });
 
 /** What a move would do, decided the way `move` decides it. */
@@ -297,8 +304,15 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (input: Threa
   return { threadId: copyId };
 });
 
+const isMoveError = Schema.is(BanneretThreadMoveError);
+/** Whatever went wrong below, a person sees one error with its reason. */
+const asMoveError = (error: unknown) => (isMoveError(error) ? error : refuse(reasonOf(error)));
+
 export const rpcHandlers = {
-  [BANNERET_THREAD_MOVE_WS_METHODS.plan]: plan,
-  [BANNERET_THREAD_MOVE_WS_METHODS.move]: move,
-  [BANNERET_THREAD_MOVE_WS_METHODS.copy]: copy,
+  [BANNERET_THREAD_MOVE_WS_METHODS.plan]: (input: ThreadMoveInput) =>
+    plan(input).pipe(Effect.mapError(asMoveError)),
+  [BANNERET_THREAD_MOVE_WS_METHODS.move]: (input: ThreadMoveInput) =>
+    move(input).pipe(Effect.mapError(asMoveError)),
+  [BANNERET_THREAD_MOVE_WS_METHODS.copy]: (input: ThreadMoveInput) =>
+    copy(input).pipe(Effect.mapError(asMoveError)),
 };
