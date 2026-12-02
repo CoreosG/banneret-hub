@@ -13,7 +13,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ModelSelection,
-  type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -70,7 +70,7 @@ const provider = (instanceId: string, status: "ready" | "error" = "ready") =>
 function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } = {}) {
   const launched: Array<{ projectId: ProjectId; title: string; modelSelection: ModelSelection }> =
     [];
-  const commands: OrchestrationV2Command[] = [];
+  const commands: OrchestrationV2ServerCommand[] = [];
   const gone = new Set<ThreadId>();
   const providers = options.providers ?? [provider("claudeAgent")];
   const layer = (baseDir: string) =>
@@ -371,11 +371,11 @@ const current = Schema.fromJsonString(Schema.Record(Schema.String, OrchestratorD
 
 it("the file shape loads in both directions", () => {
   const written = JSON.stringify({ company: { main: null, projects: {}, choice: "declined" } });
-  expect(Schema.decodeUnknownSync(previousRelease)(written)).toEqual({
+  expect(Schema.decodeSync(previousRelease)(written)).toEqual({
     company: { main: null, projects: {} },
   });
   const old = JSON.stringify({ personal: { main: "mine", projects: { p: "t" } } });
-  expect(Schema.decodeUnknownSync(current)(old)).toEqual({
+  expect(Schema.decodeSync(current)(old)).toEqual({
     personal: { main: "mine", projects: { p: "t" } },
   });
 });
