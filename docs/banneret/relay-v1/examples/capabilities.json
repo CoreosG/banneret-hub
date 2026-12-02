@@ -245,5 +245,46 @@
   "snapshot": {
     "version": 1,
     "head": "/relay/v1/snapshot/head"
+  },
+  "workflow": {
+    "release": {
+      "reasons": [
+        {
+          "id": "done",
+          "label": "Done",
+          "freeToContinueDefault": false
+        },
+        {
+          "id": "blocked",
+          "label": "Blocked",
+          "freeToContinueDefault": true
+        },
+        {
+          "id": "handing_over",
+          "label": "Handing over",
+          "freeToContinueDefault": true
+        },
+        {
+          "id": "out_of_usage",
+          "label": "Out of usage",
+          "freeToContinueDefault": true
+        },
+        {
+          "id": "wrong_approach",
+          "label": "Wrong approach",
+          "freeToContinueDefault": false
+        },
+        {
+          "id": "duplicate",
+          "label": "Duplicate",
+          "freeToContinueDefault": false
+        },
+        {
+          "id": "deprioritised",
+          "label": "Deprioritised",
+          "freeToContinueDefault": false
+        }
+      ]
+    }
   }
 }

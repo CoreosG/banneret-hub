@@ -6,7 +6,7 @@ import { feedTypeLabel, importanceOf, mergeFeedEntries, mergeGraveyardEntries } 
 const task = (id: string, url = `https://github.com/example-org/app/issues/${id}`) => ({
   id,
   title: `Task ${id}`,
-  ref: { tracker: "github", scope: "example-org/app", key: id, url },
+  ref: { tracker: "github", host: "github.com", scope: "example-org/app", key: id, url },
   openedAt: "2026-11-20T09:00:00.000Z",
   closedAt: null,
 });

@@ -2,7 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { elsewhereOwners, ownedElsewhereNote, toolCapability } from "./banneretCapabilityOwners.ts";
 
-const capabilities = ["tasks", "skills", "memory", "chat", "search", "health"] as const;
+const capabilities = [
+  "tasks",
+  "skills",
+  "memory",
+  "chat",
+  "search",
+  "health",
+  "changes",
+  "identity",
+  "repoAccess",
+] as const;
 const all = (owner: object) =>
   Object.fromEntries(capabilities.map((capability) => [capability, owner]));
 
@@ -71,6 +81,13 @@ describe("toolCapability", () => {
       "banneret_pause",
     ])
       expect(toolCapability(name)).toBeNull();
+  });
+
+  it("reads the lower-case capability in a tool name, so repoAccess is repoaccess", () => {
+    expect(toolCapability("banneret_repoaccess_list")).toBe("repoAccess");
+    expect(toolCapability("banneret_changes_read")).toBe("changes");
+    expect(toolCapability("banneret_identity_is_member")).toBe("identity");
+    expect(toolCapability("banneret_repoAccess_list")).toBeNull();
   });
 });
 

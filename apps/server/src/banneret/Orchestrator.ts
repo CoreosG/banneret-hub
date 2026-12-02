@@ -342,7 +342,7 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
 ) {
   const { relayOrigin } = input;
   const current = yield* selection({ relayOrigin, action: "get" });
-  const repo = projectKeyFromRemote(`https://${input.host ?? "github.com"}/${input.scope}`);
+  const repo = projectKeyFromRemote(`https://${input.host}/${input.scope}`);
   const projects = yield* (yield* ProjectService).listShells();
   const project = projects.find(
     (p) =>

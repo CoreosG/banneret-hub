@@ -20,7 +20,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { randomUUID } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { reviewRepository } from "./chat/reviewPr";
+import { reviewPullRequest } from "./chat/reviewPr";
 import { TaskReviews } from "./chat/AgentAskCards";
 import { chatRpc } from "./chat/client";
 import { chatHref } from "./chat/ChannelRows";
@@ -745,7 +745,7 @@ function TaskPanelBody(props: {
       {feed.chatFlags?.includes("reviews") &&
         feed.team?.value?.people.length === 1 &&
         shown?.prs
-          .filter((pr) => pr.state === "open" && pr.headSha && reviewRepository(pr))
+          .filter((pr) => pr.state === "open" && pr.headSha && reviewPullRequest(pr))
           .map((pr) => (
             <div key={pr.number} className="px-4 pb-2">
               <Button
@@ -757,7 +757,7 @@ function TaskPanelBody(props: {
                   try {
                     const threadId = await chatRpc.run(target, {
                       kind: "selfCheck",
-                      pr: { repo: reviewRepository(pr)!, number: pr.number, headSha: pr.headSha! },
+                      pr: { ...reviewPullRequest(pr)!, number: pr.number, headSha: pr.headSha! },
                       key: randomUUID(),
                       ...(props.threadRef && { thread: props.threadRef.threadId }),
                     });

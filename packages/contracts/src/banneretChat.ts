@@ -122,6 +122,10 @@ export const AskTarget = Schema.Union([
 export type AskTarget = typeof AskTarget.Type;
 
 export const AskPr = Schema.Struct({
+  /** The code host's tracker kind (an open token; known: `github`). */
+  tracker: Schema.String,
+  host: Schema.String,
+  /** The repository path on `host`; nested groups are allowed. */
   repo: Schema.String,
   number: PositiveInt,
   headSha: Schema.String,
@@ -561,6 +565,69 @@ export const ChatThread = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.String),
 });
 export type ChatThread = typeof ChatThread.Type;
+
+const droppedSeen = new Set<string>();
+const MAX_DROPPED_SEEN = 500;
+
+export interface LenientPage<P> {
+  readonly page: P;
+  /** Ids of the items that did not decode, every one of them. */
+  readonly dropped: ReadonlyArray<string>;
+  /** The dropped ids not reported before in this process: log these, so a bad item is logged once. */
+  readonly fresh: ReadonlyArray<string>;
+  /** How many items the relay sent, kept or not. */
+  readonly received: number;
+}
+
+const droppedId = (item: unknown): string => {
+  const source = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {};
+  const id = source.id ?? source.seq;
+  return typeof id === "string" || typeof id === "number" ? String(id) : "unknown";
+};
+
+/**
+ * Decodes a page of the relay one item at a time. The page's own fields (cursor, thread root, change
+ * watermark) must decode, or the whole call throws. An item that does not decode, such as a stored ask
+ * written in an older shape, is dropped, so one bad row cannot hide the rest of the page.
+ */
+function lenientPage<P extends { readonly items: ReadonlyArray<unknown> }>(
+  pageSchema: Schema.Decoder<P>,
+  itemSchema: Schema.Decoder<P["items"][number]>,
+) {
+  const decodePage = Schema.decodeUnknownSync(pageSchema);
+  const decodeItem = Schema.decodeUnknownOption(itemSchema);
+  return (body: unknown): LenientPage<P> => {
+    const items: unknown =
+      typeof body === "object" && body !== null ? (body as { items?: unknown }).items : undefined;
+    if (!Array.isArray(items))
+      return { page: decodePage(body), dropped: [], fresh: [], received: 0 };
+    const shell = decodePage({ ...(body as object), items: [] });
+    const kept: Array<P["items"][number]> = [];
+    const dropped: string[] = [];
+    for (const item of items) {
+      const decoded = decodeItem(item);
+      if (decoded._tag === "Some") kept.push(decoded.value);
+      else dropped.push(droppedId(item));
+    }
+    const fresh = dropped.filter((id) => !droppedSeen.has(id));
+    for (const id of fresh) {
+      if (droppedSeen.size >= MAX_DROPPED_SEEN) droppedSeen.clear();
+      droppedSeen.add(id);
+    }
+    return {
+      page: { ...shell, items: kept },
+      dropped,
+      fresh,
+      received: items.length,
+    };
+  };
+}
+
+export const lenientAsks = lenientPage(ChatAsks, ChatAsk);
+export const lenientMessages = lenientPage(ChatMessages, ChatMessage);
+export const lenientThread = lenientPage(ChatThread, ChatMessage);
+export const lenientDeliveries = lenientPage(ChatDeliveries, ChatDelivery);
+export const lenientChanges = lenientPage(ChatChanges, ChatChange);
 
 export const ChannelTemplate = Schema.Literals([
   "general",

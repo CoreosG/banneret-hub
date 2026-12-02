@@ -251,7 +251,7 @@ const make = Effect.gen(function* () {
     }
     return {
       tracker: IssueTrackerKind.make(task.ref.tracker),
-      host: task.ref.host ?? "github.com",
+      host: task.ref.host,
       scope: task.ref.scope,
       key: task.ref.key,
       relayOrigin: relay.relayOrigin,

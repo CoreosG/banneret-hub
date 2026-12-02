@@ -77,6 +77,7 @@ const task = (id: string, title: string) => ({
   title,
   ref: {
     tracker: "github",
+    host: "github.com",
     scope: "example-org/example-app",
     key: id,
     url: `https://github.com/example-org/example-app/issues/${id}`,

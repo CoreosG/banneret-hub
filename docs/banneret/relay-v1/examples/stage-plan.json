@@ -11,14 +11,14 @@
       "id": "sign-in",
       "stageId": "s1",
       "title": "Sign-in page",
-      "task": { "tracker": "github", "scope": "example-org/example-app", "key": "39" }
+      "task": { "tracker": "github", "host": "github.com", "scope": "example-org/example-app", "key": "39" }
     },
     {
       "id": "guild-invites",
       "stageId": "s2",
       "title": "Guild invites",
       "restsOn": ["sign-in"],
-      "task": { "tracker": "github", "scope": "example-org/example-app", "key": "42" }
+      "task": { "tracker": "github", "host": "github.com", "scope": "example-org/example-app", "key": "42" }
     },
     {
       "id": "rate-limits",

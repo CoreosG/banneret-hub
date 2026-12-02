@@ -95,7 +95,7 @@ it("shows the reviewed commit and findings and posts only on a person's click at
     kind: "review",
     state: "answered",
     question: "Does retrying a failed upload preserve its batch?",
-    pr: { repo: "acme/platform", number: 17, headSha },
+    pr: { tracker: "github", host: "github.com", repo: "acme/platform", number: 17, headSha },
     receipts: [{ handle: "leo/reviewer", tokens: 1278, seconds: 19, tools: ["read"] }],
     answer: {
       by: "leo/reviewer",
@@ -125,6 +125,9 @@ it("shows the reviewed commit and findings and posts only on a person's click at
   await userEvent.hover(sha);
   await expect.element(page.getByText(headSha, { exact: true })).toBeVisible();
   await userEvent.unhover(sha);
+  // A screen's queries use the position of its container in <body>. The tooltip's portal sits
+  // after this card until it closes, so wait for it to go before rendering the next cards.
+  await expect.element(page.getByText(headSha, { exact: true })).not.toBeInTheDocument();
   if (import.meta.env.VITE_H4_SCREENSHOTS)
     await page.screenshot({ path: import.meta.env.VITE_H4_SCREENSHOTS + "/card-after.png" });
   expect(postReview).not.toHaveBeenCalled();
@@ -135,6 +138,17 @@ it("shows the reviewed commit and findings and posts only on a person's click at
   );
   await expect.element(stale.getByText(/Stale: reviewed at/)).toBeVisible();
   expect(stale.getByRole("button", { name: "Post as review" }).elements()).toHaveLength(0);
+  // Only github.com is posted to: another host's pull request has no button.
+  await using elsewhere = await render(
+    <AskCard
+      viewer={owner}
+      ask={{ ...result, pr: { ...result.pr, tracker: "gitlab", host: "gitlab.example.com" } }}
+      currentHead={headSha}
+      postReview={postReview}
+    />,
+  );
+  await expect.element(elsewhere.getByText("Review result: findings")).toBeVisible();
+  expect(elsewhere.getByRole("button", { name: "Post as review" }).elements()).toHaveLength(0);
 });
 
 it("says in plain words that a review ended because its pull request left the board", async () => {
@@ -148,7 +162,13 @@ it("says in plain words that a review ended because its pull request left the bo
         to: { kind: "agent", owner: person, handle: "leo/reviewer" },
         onBehalfOf: person,
         question: "Check the retry.",
-        pr: { repo: "acme/platform", number: 17, headSha: "a".repeat(40) },
+        pr: {
+          tracker: "github",
+          host: "github.com",
+          repo: "acme/platform",
+          number: 17,
+          headSha: "a".repeat(40),
+        },
         choices: [],
         depth: 1,
         receipts: [],
@@ -281,7 +301,13 @@ forEachViewport("a review card says in plain words how it ended", async (at) => 
     to: { kind: "agent", owner: person, handle: "leo/reviewer" },
     onBehalfOf: person,
     question: "Check the retry.",
-    pr: { repo: "acme/platform", number: 17, headSha: "a".repeat(40) },
+    pr: {
+      tracker: "github",
+      host: "github.com",
+      repo: "acme/platform",
+      number: 17,
+      headSha: "a".repeat(40),
+    },
     choices: [],
     depth: 1,
     receipts: [],

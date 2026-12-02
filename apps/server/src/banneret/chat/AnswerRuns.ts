@@ -1,7 +1,8 @@
 import * as Clock from "effect/Clock";
 import {
-  ChatAsks,
   ChatSettings,
+  type ChatAsks,
+  type LenientPage,
   CommandId,
   ProjectId,
   RunId,
@@ -14,9 +15,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { capReached, runReceipt, runUsage } from "./AnswerTurn.ts";
+import { readAsks } from "./lenient.ts";
 
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
-const decodeAsks = Schema.decodeUnknownEffect(ChatAsks);
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 interface Row {
   origin: string;
@@ -99,15 +100,17 @@ export const makeAnswerRuns = Effect.gen(function* () {
     if (remote) {
       let cursor: string | null = null;
       do {
-        const page: ChatAsks = yield* relay
+        const listed: LenientPage<ChatAsks> = yield* relay
           .signedChat(
             "GET",
             "asks?role=answerer&state=open&limit=100" +
               (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
           )
-          .pipe(Effect.flatMap((r) => decodeAsks(r.body)));
-        for (const ask of page.items) open.add(ask.id);
-        cursor = page.nextCursor;
+          .pipe(Effect.flatMap((r) => readAsks(r.body)));
+        for (const ask of listed.page.items) open.add(ask.id);
+        // An ask this Hub cannot read is still open on the relay. Leaving it out would end its answer run.
+        for (const id of listed.dropped) open.add(id);
+        cursor = listed.page.nextCursor;
       } while (cursor);
     }
     for (const row of local)

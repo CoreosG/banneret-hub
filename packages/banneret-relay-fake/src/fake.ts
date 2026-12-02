@@ -20,6 +20,8 @@ import type { TeamPresenceEdit, TeamPresenceValues } from "@t3tools/contracts";
 import type {
   RelayOwners,
   RelayOwnershipFields,
+  RelaySource,
+  RelayWorkflow,
   ChatAnswer,
   ChatAsk,
   AgentAskPolicy,
@@ -182,7 +184,24 @@ interface HealthSource {
   };
 }
 
-export interface FakeRelayOptions extends RelayOwnershipFields {
+/** The shipped default list of release reasons, served when a test sets no workflow document. */
+const DEFAULT_WORKFLOW: RelayWorkflow = {
+  release: {
+    reasons: [
+      { id: "done", label: "Done", freeToContinueDefault: false },
+      { id: "blocked", label: "Blocked", freeToContinueDefault: true },
+      { id: "handing_over", label: "Handing over", freeToContinueDefault: true },
+      { id: "out_of_usage", label: "Out of usage", freeToContinueDefault: true },
+      { id: "wrong_approach", label: "Wrong approach", freeToContinueDefault: false },
+      { id: "duplicate", label: "Duplicate", freeToContinueDefault: false },
+      { id: "deprioritised", label: "Deprioritised", freeToContinueDefault: false },
+    ],
+  },
+};
+
+export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> {
+  /** A source's `check` may be left out: the fake reports it as `unchecked`. */
+  readonly sources?: ReadonlyArray<Omit<RelaySource, "check"> & { check?: RelaySource["check"] }>;
   readonly skills?: ReadonlyArray<{
     name: string;
     description: string;
@@ -876,10 +895,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     search: { owner: "banneret" },
     chat: { owner: options.chat ? "banneret" : "off" },
     health: { owner: options.healthSources?.length ? "banneret" : "off" },
+    changes: { owner: "banneret" },
+    identity: { owner: "banneret" },
+    repoAccess: { owner: "banneret" },
   };
-  const pluginSources = options.sources ?? [];
+  // A source that has not been checked yet says so, as a relay does before its first check.
+  const pluginSources = (options.sources ?? []).map((source) => ({
+    ...source,
+    check: source.check ?? { state: "unchecked" as const },
+  }));
+  const workflow: RelayWorkflow = options.workflow ?? DEFAULT_WORKFLOW;
   const invalid =
     spec.check("CapabilityOwners", owners) ??
+    spec.check("Workflow", workflow) ??
     pluginSources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
     ownershipError({ owners, sources: pluginSources });
   if (invalid) throw new Error(invalid);
@@ -1774,6 +1802,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     title: task.title,
     ref: {
       tracker: "github",
+      host: "github.com",
       scope: "example-org/example-app",
       key: String(index + 1),
       url: `https://github.com/example-org/example-app/issues/${index + 1}`,
@@ -1787,14 +1816,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   // The fake cannot read an issue, so the title is the plan item's title, the issue counts as opened when the fake
   // started, and it is open.
   const refOnlyTask = (ref: NonNullable<StagePlan["items"][number]["task"]>, title: string) => ({
-    id: `ref_${sha256Hex(Buffer.from(JSON.stringify([ref.tracker, ref.host ?? null, ref.scope, ref.key]))).slice(0, 24)}`,
+    id: `ref_${sha256Hex(Buffer.from(JSON.stringify([ref.tracker, ref.host, ref.scope, ref.key]))).slice(0, 24)}`,
     title,
     ref: {
       tracker: ref.tracker,
-      ...(ref.host === undefined ? {} : { host: ref.host }),
+      host: ref.host,
       scope: ref.scope,
       key: ref.key,
-      url: `https://${ref.host ?? "github.com"}/${ref.scope}/issues/${ref.key}`,
+      url: `https://${ref.host}/${ref.scope}/issues/${ref.key}`,
     },
     openedAt: iso(startedAt),
     closedAt: null,
@@ -2022,10 +2051,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ({ ref, allowed }) =>
               allowed &&
               ref.ref.tracker === item.task?.tracker &&
+              ref.ref.host === item.task.host &&
               ref.ref.scope === item.task.scope &&
-              ref.ref.key === item.task.key &&
-              // The fake's board has no host, so a plan that names one matches nothing.
-              item.task.host === undefined,
+              ref.ref.key === item.task.key,
           );
     const scopedItems = unrestricted(viewer)
       ? plan.items
@@ -3485,9 +3513,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   /** What the board says about a pull request, across every task that links it. */
   function reviewFacts(pr: NonNullable<ChatAsk["pr"]>) {
-    const tasks = sameText(pr.repo, "example-org/example-app")
-      ? boardTasks.filter((t) => t.prs.some((p) => p.number === pr.number))
-      : [];
+    const tasks =
+      pr.tracker === "github" &&
+      sameText(pr.host, "github.com") &&
+      sameText(pr.repo, "example-org/example-app")
+        ? boardTasks.filter((t) => t.prs.some((p) => p.number === pr.number))
+        : [];
     const links = tasks.flatMap((t) => t.prs.filter((p) => p.number === pr.number));
     return {
       tasks,
@@ -3924,6 +3955,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ...publicCapabilities(),
           owners,
           sources: pluginSources,
+          workflow,
           ...(options.skills && { skills: { registry: true } }),
           me: {
             id: caller.person.id,
@@ -5306,6 +5338,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                     r.ask.to.kind === "agent" &&
                     r.ask.to.owner.id === to.id &&
                     r.ask.kind === "review" &&
+                    r.ask.pr!.tracker === ask.pr!.tracker &&
+                    sameText(r.ask.pr!.host, ask.pr!.host) &&
                     sameText(r.ask.pr!.repo, ask.pr!.repo) &&
                     r.ask.pr!.number === ask.pr!.number &&
                     sameText(r.ask.pr!.headSha, ask.pr!.headSha),
@@ -6890,14 +6924,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           labels: raw.labels === undefined ? [] : seedNames(raw.labels, "labels"),
           releasesFed: 0,
         };
+  // The company's list names the words for a reason, and they are shown exactly as the list gives them; a token it
+  // does not name is shown as written.
   const REASON_WORDS: Readonly<Record<string, string>> = {
-    done: "done",
-    blocked: "blocked",
-    handing_over: "handing over",
-    out_of_usage: "out of usage",
-    wrong_approach: "wrong approach",
-    duplicate: "duplicate",
-    deprioritised: "deprioritised",
+    ...Object.fromEntries(
+      (workflow.release?.reasons ?? []).map((entry) => [entry.id, entry.label]),
+    ),
     other: "other",
   };
   // Every counted release becomes one `released` feed entry, newest first; withdrawals make none.

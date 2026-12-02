@@ -1,6 +1,6 @@
 {
-  "name": "release-unknown-reason",
-  "description": "An unknown reason id reads as other, with the raw text kept.",
+  "name": "release-company-reason",
+  "description": "A release token the shipped list does not name is a reason as written: the fold keeps the token and the text after the separator. The company's workflow document says which tokens it offers; the fold does not check them.",
   "input": {
     "comments": [
       {
@@ -13,7 +13,7 @@
         "id": "11",
         "author": "ada-example",
         "createdAt": "2026-11-20T10:05:00Z",
-        "body": "release: vacation · back on monday"
+        "body": "release: vacation \u00b7 back on monday"
       }
     ],
     "assignees": [],
@@ -26,18 +26,18 @@
     "lastRelease": {
       "by": "ada-example",
       "at": "2026-11-20T10:05:00Z",
-      "reason": "other",
+      "reason": "vacation",
       "freeToContinue": false,
-      "reasonText": "vacation · back on monday"
+      "reasonText": "back on monday"
     },
     "releases": [
       {
         "by": "ada-example",
         "holder": "ada-example",
         "at": "2026-11-20T10:05:00Z",
-        "reason": "other",
+        "reason": "vacation",
         "freeToContinue": false,
-        "reasonText": "vacation · back on monday"
+        "reasonText": "back on monday"
       }
     ]
   }

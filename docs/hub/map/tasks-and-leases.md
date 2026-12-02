@@ -40,7 +40,7 @@ status stay on the tracker.
 
 ### What a task is
 
-- A task has the shape `{id, title, ref{tracker, host?, scope, key, url}, openedAt, closedAt}` everywhere in the
+- A task has the shape `{id, title, ref{tracker, host, scope, key, url}, openedAt, closedAt}` everywhere in the
   contract: board cards, map items, task reads, feed and graveyard [docs/banneret/relay-v1/README.md:436-438].
 - `id` is opaque and relay-wide. A task on two boards is the same task with the same lease
   [docs/banneret/relay-v1/README.md:420-423]. The GitHub adapter forms it as `<repo>-<number>`
@@ -75,8 +75,11 @@ Only line 1 of a comment counts, trimmed. The separator is `·` with one space o
 
 - Prefixes and reason ids match exactly and in lower case. `free to continue` and logins match without case
   [docs/banneret/relay-v1/README.md:497-501].
-- Reason ids: `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised`,
-  `other`. An unknown id reads as `other` and keeps the raw text [relay internal/hub/claims/claims.go:17, 221-229].
+- A reason is an open token (a lower-case letter, then up to 31 of `a-z 0-9 _`). When line 1 holds a token before the
+  separator, the fold keeps it as the reason; line 1 text that is not a token reads as `other` and keeps the raw
+  text. The shipped list the Hub offers is `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`,
+  `duplicate`, `deprioritised`, and `other` always works. The company's own list is `release.reasons` in the
+  workflow document [packages/contracts/src/leaseProtocol.ts; docs/banneret/relay-v1/README.md, "Lease protocol"].
 - `reasonText` is cut to 200 code points and the note to 2,048 UTF-8 bytes on read
   [relay internal/hub/claims/claims.go:27-30]. The Hub refuses to write longer ones, a multi-line reason text,
   a reason text ending in "free to continue", or `other` without text
@@ -366,6 +369,11 @@ Take flow (built-in):
   [PRD-TASK-take-from-any-machine](../prd/PRD-TASK-take-from-any-machine.md).
 - The built-in lease protocol and the machine picker run only on `github` refs, though the tracker seam declares
   comment, label and assign capabilities → PRD-PLUG-neutral-1-provider-seams.
+- The shipped relay sends no `host` on a task ref, so a board, map or task read from it holds no card this Hub can
+  show, take or release: a ref without a host is dropped, and the card with it →
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md).
+- The relay's own fold still reads an id outside the shipped list as `other`, and the Hub offers only the shipped
+  list; both follow the workflow document → PRD-PLUG-neutral-1-provider-seams R6, R7.
 - The contract text still states 6 h / 24 h as fixed and lists `paused` as a lease state no rule produces → no PRD.
 
 ## Decisions

@@ -4,7 +4,10 @@ export const Id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 const BoardTaskRef = z.object({
   tracker: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
-  host: z.string().max(255).optional(),
+  host: z
+    .string()
+    .max(255)
+    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/),
   scope: z.string().max(200),
   key: z.string().max(100),
   url: z.url(),

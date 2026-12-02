@@ -1,12 +1,11 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { Button } from "../../components/ui/button";
-import { matchesReview } from "./reviewPr";
+import { matchesReview, postsToGitHub } from "./reviewPr";
 import { askHome } from "./askHome";
 import { askEnding, stateLabels } from "./askEnding";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import {
-  ChatAsks,
   allBoardCards,
   type BanneretBoardCard,
   ChatSettings,
@@ -18,8 +17,8 @@ import * as Schema from "effect/Schema";
 import type { RelayTarget } from "../enrolmentStore";
 import { useEnvironmentFeed } from "../relayFeedStore";
 import { chatRpc, conversations, handles, members, pageItems, useChatRead } from "./client";
+import { decodeAsksPage } from "./lenient";
 
-const decode = Schema.decodeUnknownSync(ChatAsks);
 const settings = Schema.decodeUnknownSync(ChatSettings);
 function CommitSha({ sha }: { sha: string }) {
   return (
@@ -136,25 +135,29 @@ export function AskCard({
               {r.seconds} s{r.tools.length ? " · " + r.tools.join(", ") : ""}
             </small>
           ))}
-          {ask.kind === "review" && viewer === ask.to.owner.login && postReview && !stale && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={post === "Posting..." || post === "Posted to GitHub"}
-              onClick={async () => {
-                setPost("Posting...");
-                try {
-                  await postReview();
-                  setPost("Posted to GitHub");
-                } catch (e) {
-                  setPost(String(e));
-                }
-              }}
-            >
-              Post as review
-            </Button>
-          )}
+          {ask.kind === "review" &&
+            postsToGitHub(ask.pr) &&
+            viewer === ask.to.owner.login &&
+            postReview &&
+            !stale && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={post === "Posting..." || post === "Posted to GitHub"}
+                onClick={async () => {
+                  setPost("Posting...");
+                  try {
+                    await postReview();
+                    setPost("Posted to GitHub");
+                  } catch (e) {
+                    setPost(String(e));
+                  }
+                }}
+              >
+                Post as review
+              </Button>
+            )}
           {post && <p role="status">{post}</p>}
         </section>
       )}
@@ -178,7 +181,9 @@ export function TaskReviews({
     async () =>
       (
         await pageItems(async (cursor) =>
-          decode(await chatRpc.run(target, { kind: "reviewAsks", ...(cursor && { cursor }) })),
+          decodeAsksPage(
+            await chatRpc.run(target, { kind: "reviewAsks", ...(cursor && { cursor }) }),
+          ),
         )
       ).filter((a) => a.kind === "review" && card.prs.some((p) => matchesReview(p, a.pr))),
     [card.task.id, card.prs.map((p) => p.number).join(","), revision].join(":"),
@@ -318,7 +323,7 @@ export function WaitingAsks({
   const data = useChatRead(async () => {
     const load = (state: "waiting_owner" | "draft") =>
       pageItems(async (cursor) =>
-        decode(
+        decodeAsksPage(
           await chatRpc.run(target, { kind: "ownerAsks", state, ...(cursor ? { cursor } : {}) }),
         ),
       );

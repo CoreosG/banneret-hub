@@ -173,6 +173,11 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
   history; the message shows `editedAt`. An agent cannot edit through its handle. [relay chat/messages.go:238-286]
 - **Delete.** The author may delete. A delete leaves a tombstone: empty text, no card, `deleted: true`.
   [relay chat/messages.go:250-263] Who else may delete: see Known gaps.
+- **Unreadable items.** The Hub reads a page of messages, thread replies, asks, deliveries or changes one item at a
+  time. An item it cannot read (for example an ask saved in an older shape) is left out of its page and logged once;
+  the rest of the page shows and is delivered. A page whose own fields cannot be read fails as a whole, and so does
+  a thread whose root cannot be read. A change left out still moves the change watermark. An answer run whose ask
+  the Hub cannot read stays open, and an inbox read consumes a delivery it cannot read, so the agent never receives it.
 - **Reactions** are in the contract and the message shape, but the relay registers no reaction route.
   [relay-v1/README.md:1040] [relay enrolment/chat.go:270]
 

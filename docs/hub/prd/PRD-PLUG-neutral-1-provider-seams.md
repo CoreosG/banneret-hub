@@ -202,6 +202,27 @@ an external source can own today.
 
 1. The relay's Go module path names a company repository, so criterion 4 excludes import paths.
 2. The exact named permission list belongs to CHAT's roles PRD.
+3. Agent decision (pending approval): the workflow document is one inline `workflow` section of the joined
+   capabilities response, so it always has the version `capabilitiesVersion` names. Basis: R7 says the document is
+   read with the capabilities; one response has one version and no second call that can drift. Rejected: a separate
+   endpoint with its own version tag. Only `release.reasons` has a specified shape (`{id, label,
+   freeToContinueDefault}`; `other` is always accepted and never listed); every other key is an object whose content
+   its area's PRD owns.
+4. Agent decision (pending approval): a task ref always carries its `host`, and a review ask names `tracker`, `host`
+   and a repository path that allows nested groups, so no Hub path defaults to `github.com` or reads `owner/name`.
+   These are replacements, not additions. Basis: R5 and the rule of no backwards compatibility before launch.
+   Rejected: keeping `host` optional with a GitHub default, which picks the wrong host for a non-GitHub ref.
+5. Agent decision (pending approval): a release reason is an open token (a lower-case letter, then up to 31 of
+   `a-z 0-9 _`) read as written from line 1 of the release comment; line 1 text that is not a token reads as
+   `other`. Basis: R6. The fold does not check a token against the company's list, so an old release stays readable
+   when the list changes.
+6. Agent decision (pending approval): the tools of the three new capabilities are named with the lower-case
+   capability, so `repoAccess` tools are `repoaccess_*`, and readers compare capability names without regard to
+   case. The source check requires `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`,
+   `changes_approvers`, `changes_request_review`; `identity_list_members`, `identity_is_member`,
+   `identity_second_factor`; `repoaccess_list`, `repoaccess_can_read`, and treats `repoaccess_grant` and
+   `repoaccess_revoke` as optional. Basis: R2 and the existing `<prefix><capability>_<verb>` rule; tool names are
+   lower case.
 
 ## Folds into
 

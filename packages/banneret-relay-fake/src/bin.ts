@@ -30,6 +30,7 @@ const settings: {
   FakeRelayOptions,
   | "owners"
   | "sources"
+  | "workflow"
   | "officeFixture"
   | "teamFeatures"
   | "pool"
@@ -43,6 +44,7 @@ const settings: {
 const relay = await startFakeRelay({
   ...(settings.owners !== undefined && { owners: settings.owners }),
   ...(settings.sources !== undefined && { sources: settings.sources }),
+  ...(settings.workflow !== undefined && { workflow: settings.workflow }),
   ...(settings.officeFixture && { officeFixture: settings.officeFixture }),
   ...(settings.teamFeatures && { teamFeatures: settings.teamFeatures }),
   ...(settings.pool && { pool: settings.pool }),

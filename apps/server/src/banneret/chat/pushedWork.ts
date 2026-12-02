@@ -11,15 +11,13 @@ export const verifyPushedWork = (
     workspaceRoot: string;
     repositoryIdentity?: { locator: { remoteUrl: string } } | null | undefined;
   }>,
-  ref: { host?: string | undefined; scope: string },
+  ref: { host: string; scope: string },
   branch: string,
   head: string,
 ) =>
   Effect.tryPromise({
     try: async () => {
-      const repository = projectKeyFromRemote(
-        "https://" + (ref.host ?? "github.com") + "/" + ref.scope,
-      );
+      const repository = projectKeyFromRemote("https://" + ref.host + "/" + ref.scope);
       if (!repository || !/^[a-f0-9]{40}$/.test(head)) throw new Error();
       for (const project of projects) {
         if (

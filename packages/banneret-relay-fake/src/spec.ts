@@ -270,6 +270,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "chat-progress.json": "ChatProgress",
   "agent-policy.json": "AgentAskPolicy",
   "review-request.json": "ChatNewAsk",
+  "review-request-nested.json": "ChatNewAsk",
   "handoff.json": "Handoff",
   "handoff-accept.json": "HandoffAccept",
   "ask-receipt.json": "AskReceipt",
@@ -420,6 +421,7 @@ const baseInvalidExampleSchema = (file: string): SchemaName =>
 
 export const invalidExampleSchema = (file: string): SchemaName => {
   if (file.startsWith("ownership-")) return "Capabilities";
+  if (file.startsWith("review-request-")) return "ChatNewAsk";
   if (file.startsWith("roles-")) return "Roles";
   if (file.startsWith("source-")) return "CapabilitySource";
   if (file.startsWith("owners-")) return "CapabilityOwners";

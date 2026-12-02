@@ -27,7 +27,7 @@ it("checks out the requested PR head in a clean directory and rejects a moved he
   const headSha = git(repo, "rev-parse", "HEAD");
   git(repo, "update-ref", "refs/pull/2/head", headSha);
   NodeFS.writeFileSync(NodePath.join(repo, "private"), "builder changes");
-  const pr = { repo: "acme/app", number: 2, headSha };
+  const pr = { tracker: "github", host: "github.com", repo: "acme/app", number: 2, headSha };
   const cwd = await reviewCheckout(pr, repo);
   cleanup.defer(() => NodeFS.rmSync(cwd, { recursive: true, force: true }));
   expect(git(cwd, "status", "--porcelain")).toBe("");
@@ -35,4 +35,11 @@ it("checks out the requested PR head in a clean directory and rejects a moved he
   await expect(reviewCheckout({ ...pr, headSha: "0".repeat(40) }, repo)).rejects.toThrow(
     "head_moved",
   );
+  // The ask's host comes from another agent: only github.com is fetched from, never a host or tracker it names.
+  for (const other of [
+    { tracker: "gitlab", host: "gitlab.example.test" },
+    { tracker: "github", host: "localhost:8080" },
+    { tracker: "github", host: "10.0.0.5" },
+  ])
+    await expect(reviewCheckout({ ...pr, ...other })).rejects.toThrow("GitHub");
 });

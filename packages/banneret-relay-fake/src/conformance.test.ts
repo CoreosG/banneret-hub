@@ -14,6 +14,7 @@ import type {
 import {
   afterAll,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -40,6 +41,28 @@ import { listExamples, loadSpec, readExample } from "./spec.ts";
  */
 const external = process.env.BANNERET_RELAY_URL;
 const spec = loadSpec();
+
+/**
+ * Cases whose payloads carry what the neutral-provider contract made required and a relay has not shipped yet: the
+ * three new capability owners. Against BANNERET_RELAY_URL they are skipped. Remove the name when the relay ships
+ * them.
+ */
+const awaitingNeutralRelay = new Set([
+  "capabilities > names an owner for all nine capabilities and serves the workflow document to an enrolled caller only",
+]);
+
+beforeEach((context) => {
+  if (!external) return;
+  const path: string[] = [];
+  for (let node: { name: string; suite?: unknown } | undefined = context.task; node;) {
+    if (node.name) path.unshift(node.name);
+    node = node.suite as typeof node;
+  }
+  if (awaitingNeutralRelay.has(path.join(" > "))) context.skip();
+});
+
+/** The code host the fake's board lives on, as a review ask names it. */
+const CODE_HOST = { tracker: "github", host: "github.com" };
 
 let fake: FakeRelay | undefined;
 let client: RelayClient;
@@ -356,6 +379,76 @@ describe("capabilities", () => {
           names.filter((name) => /^banneret_(board|task|lease_|chat_|agent_|handoff_)/.test(name)),
         ).toEqual([]);
         expectError(await read("chat/conversations"), 404, "not_found");
+      } finally {
+        await relay.close();
+      }
+    },
+  );
+
+  it("names an owner for all nine capabilities and serves the workflow document to an enrolled caller only", async () => {
+    const machine = await enrol();
+    const reply = await call(machine, "GET", "/relay/v1/capabilities");
+    expectSchema("Capabilities", reply.body);
+    const body = reply.body as {
+      owners: Record<string, { owner: string }>;
+      workflow: { release: { reasons: { id: string }[] } };
+    };
+    expect(Object.keys(body.owners).toSorted()).toEqual(
+      [
+        "tasks",
+        "skills",
+        "memory",
+        "chat",
+        "search",
+        "health",
+        "changes",
+        "identity",
+        "repoAccess",
+      ].toSorted(),
+    );
+    expect(body.workflow.release.reasons.map((reason) => reason.id)).toContain("handing_over");
+    const anonymous = await client.send(generateMachineKey(), "GET", "/relay/v1/capabilities", {
+      unsigned: true,
+    });
+    expect(anonymous.body).not.toHaveProperty("workflow");
+  });
+
+  it.skipIf(external)(
+    "serves the company's own release reasons and an unchecked source",
+    async () => {
+      const example = readExample("capabilities-external.json") as {
+        owners: RelayOwners;
+        sources: RelaySource[];
+      };
+      const { check: _check, ...source } = example.sources[0]!;
+      const workflow = {
+        release: {
+          reasons: [
+            { id: "waiting_on_vendor", label: "Waiting on a vendor", freeToContinueDefault: true },
+          ],
+        },
+      };
+      const relay = await startFakeRelay({ owners: example.owners, sources: [source], workflow });
+      try {
+        const local = new RelayClient(relay.url);
+        const key = generateMachineKey();
+        const start = await local.send(key, "POST", "/relay/v1/enroll/start", {
+          body: { publicKey: key.publicKey, machine: machineFacts("env_" + randomText(12)) },
+        });
+        const { pairingId } = start.body as { pairingId: string };
+        const poll = await local.send(key, "POST", "/relay/v1/enroll/poll", {
+          body: { pairingId },
+        });
+        const { token, machineId } = poll.body as { token: string; machineId: string };
+        const reply = await local.send(key, "GET", "/relay/v1/capabilities", {
+          token,
+          device: machineId,
+        });
+        expectSchema("Capabilities", reply.body);
+        expect(reply.body).toMatchObject({
+          workflow,
+          sources: [{ check: { state: "unchecked" } }],
+        });
       } finally {
         await relay.close();
       }
@@ -2048,6 +2141,7 @@ describe("lease protocol", () => {
     readonly reason?: string;
     readonly freeToContinue?: boolean;
     readonly note?: string;
+    readonly summary?: string;
   }
   const id = () => `t_${randomText(5)}`;
   const headFile = async (machine: Enrolled, kind: "board" | "feed", schema: string) => {
@@ -2139,6 +2233,8 @@ describe("lease protocol", () => {
       reason: "out_of_usage",
       freeToContinue: true,
     });
+    // The list's label, exactly as the workflow document gives it.
+    expect(entries[0]?.summary).toContain("Out of usage");
   });
 
   it("gives a same-second race to the lower comment id and marks the conflict", async () => {
@@ -2501,7 +2597,12 @@ describe("map and the stage plan", () => {
   it("carries task from the plan ref even when the board has no card for it", async () => {
     const machine = await enrol();
     await seedBoard(machine, []);
-    const ref = { tracker: "github", scope: "example-org/example-app", key: "9001" };
+    const ref = {
+      tracker: "github",
+      host: "github.com",
+      scope: "example-org/example-app",
+      key: "9001",
+    };
     await client.control("/map/seed", {
       ...base,
       stages: [{ id: "s", title: "Stage", order: 1 }],
@@ -5580,13 +5681,17 @@ describe("chat contract", () => {
         ],
       });
     };
-    const send = (key: string, head: string, pr: { repo?: string } = {}) =>
+    const send = (
+      key: string,
+      head: string,
+      pr: { repo?: string; tracker?: string; host?: string } = {},
+    ) =>
       call(t.asker, "POST", t.chat + "asks", {
         ...t.newAsk,
         question: key,
         key,
         kind: "review",
-        pr: { repo, number: 17, headSha: head, ...pr },
+        pr: { ...CODE_HOST, repo, number: 17, headSha: head, ...pr },
       });
     // The loop limits count agent asks in a thread since a person last wrote there.
     const speak = () =>
@@ -5714,11 +5819,17 @@ describe("chat contract", () => {
     },
   );
 
-  it("takes a review only for an owner/name repository and a full commit SHA, kept in lower case", async () => {
+  it("takes a review only for a repository path and a full commit SHA, kept in lower case", async () => {
     const t = await reviewWorld();
     await t.seed(oldHead);
     expectError(await t.send("short_sha", oldHead.slice(0, 7)), 400, "malformed");
     expectError(await t.send("bare_repo", oldHead, { repo: "example-app" }), 400, "malformed");
+    expectError(await t.send("dot_segment", oldHead, { repo: "group/../app" }), 400, "malformed");
+    expectError(
+      await t.send("host_with_scheme", oldHead, { host: "https://github.com/" }),
+      400,
+      "malformed",
+    );
     const ask = await t.request("upper_sha", oldHead.toUpperCase());
     expect(ask).toMatchObject({ pr: { headSha: oldHead } });
     await t.allow(ask.id);
@@ -5727,6 +5838,25 @@ describe("chat contract", () => {
       state: "answered",
       answer: { headSha: oldHead },
     });
+  });
+
+  it("finds the pull request by its tracker, host and repository path, not by its number alone", async () => {
+    const t = await reviewWorld();
+    await t.seed(oldHead);
+    expectError(
+      await t.send("other_host", oldHead, { host: "git.example.test" }),
+      404,
+      "not_found",
+    );
+    expectError(
+      await t.send("nested_group", oldHead, {
+        tracker: "gitlab",
+        host: "git.example.test",
+        repo: "example-org/platform/example-app",
+      }),
+      404,
+      "not_found",
+    );
   });
 
   it("refuses a review with 503 when it cannot tell who opened the pull request", async () => {
@@ -5829,7 +5959,7 @@ describe("chat contract", () => {
         ...newAsk,
         key: "review",
         kind: "review",
-        pr: { repo, number: 17, headSha: "d".repeat(40) },
+        pr: { ...CODE_HOST, repo, number: 17, headSha: "d".repeat(40) },
       }),
       403,
       "review_same_owner",
@@ -6350,7 +6480,7 @@ describe("chat contract", () => {
     expect((await call(member, "GET", thread)).body).toMatchObject({
       items: [
         { kind: "system", systemEvent: "lease_taken" },
-        { systemEvent: "lease_released", text: expect.stringContaining("done") },
+        { systemEvent: "lease_released", text: expect.stringContaining("Done") },
         { systemEvent: "lease_taken" },
         { systemEvent: "lease_handed_over" },
       ],
@@ -6419,7 +6549,7 @@ describe("chat contract", () => {
     const review = await call(asker, "POST", chat + "asks", {
       ...newAsk,
       kind: "review",
-      pr: { repo: taskRepo, number: 17, headSha: "a".repeat(40) },
+      pr: { ...CODE_HOST, repo: taskRepo, number: 17, headSha: "a".repeat(40) },
     });
     expectSchema("ChatAsk", review.body);
     expect(review.body).toMatchObject({ state: "waiting_owner" });
@@ -7637,7 +7767,7 @@ describe("chat contract", () => {
         },
       ],
     });
-    return { taskId, pr: { repo: taskRepo, number: 17, headSha } };
+    return { taskId, pr: { ...CODE_HOST, repo: taskRepo, number: 17, headSha } };
   }
   const askBody = (t: SharedThread, to: object, extra: object = {}) => ({
     to,

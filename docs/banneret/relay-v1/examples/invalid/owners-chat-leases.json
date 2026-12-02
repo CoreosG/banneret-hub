@@ -19,5 +19,14 @@
   },
   "health": {
     "owner": "off"
+  },
+  "changes": {
+    "owner": "banneret"
+  },
+  "identity": {
+    "owner": "banneret"
+  },
+  "repoAccess": {
+    "owner": "banneret"
   }
 }

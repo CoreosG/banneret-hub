@@ -5,6 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import conversationsExample from "../../../../../docs/banneret/relay-v1/examples/chat-conversations.json" with { type: "json" };
+import deliveriesExample from "../../../../../docs/banneret/relay-v1/examples/chat-deliveries.json" with { type: "json" };
 import handleExample from "../../../../../docs/banneret/relay-v1/examples/chat-handle.json" with { type: "json" };
 import threadExample from "../../../../../docs/banneret/relay-v1/examples/chat-thread.json" with { type: "json" };
 import { CHANNELS_READ, chatClient, handleId } from "./AgentChat.ts";
@@ -25,6 +26,44 @@ it.effect("consumes the invoking thread's inbox using a signed POST", () =>
     expect(sent).toHaveBeenCalledExactlyOnceWith("POST", "inbox", {
       asHandle: handleId("review-thread"),
     });
+  }),
+);
+
+const oldShapeAsk = {
+  id: "a_old_shape",
+  kind: "review",
+  pr: { repo: "acme/app", number: 1, headSha: "a".repeat(40) },
+};
+
+it.effect("an inbox with one unreadable delivery still returns the others", () =>
+  Effect.gen(function* () {
+    const [good] = deliveriesExample.items;
+    const unreadable = {
+      ...good,
+      id: "d_old_shape",
+      message: { ...good!.message, kind: "ask", ask: oldShapeAsk },
+    };
+    const body = { items: [unreadable, good], nextCursor: null };
+    const signedChat: RelayEnrolment["signedChat"] = () =>
+      Effect.succeed({ status: 200, etag: undefined, bytes: new Uint8Array(), body });
+    const page = yield* chatClient({ signedChat }, "review-thread", "codex", "desk").consumeInbox;
+    expect(page.items.map((d) => d.id)).toEqual([good!.id]);
+  }),
+);
+
+it.effect("a review request this Hub cannot read says so, and the others are still found", () =>
+  Effect.gen(function* () {
+    const signedChat: RelayEnrolment["signedChat"] = () =>
+      Effect.succeed({
+        status: 200,
+        etag: undefined,
+        bytes: new Uint8Array(),
+        body: { items: [oldShapeAsk], nextCursor: null },
+      });
+    const refusal = yield* chatClient({ signedChat }, "t", "codex", "desk")
+      .review("a_old_shape")
+      .pipe(Effect.flip);
+    expect(refusal.message).toBe("Cannot read the review request.");
   }),
 );
 

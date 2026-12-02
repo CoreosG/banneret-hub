@@ -253,6 +253,7 @@ const card = (id: string, key: string, overrides: Partial<BanneretBoardCard> = {
       title: `Task ${id}`,
       ref: {
         tracker: "github",
+        host: "github.com",
         scope: "example-org/example-app",
         key,
         url: `https://github.com/example-org/example-app/issues/${key}`,
@@ -364,6 +365,17 @@ const enrolOn = async (fake: FakeRelay, login: string) => {
     me: { id: string; permissions: ReadonlyArray<string> };
   };
   return { call, machineId, capabilities };
+};
+
+const decodeAskParameters = Schema.decodeOption(
+  AgentToolkit.tools.banneret_agent_ask.parametersSchema,
+);
+const askPr = {
+  tracker: "github",
+  host: "github.com",
+  repo: "example-org/example-app",
+  number: 1,
+  headSha: "a".repeat(40),
 };
 
 describe("agent toolkit listing", () => {
@@ -702,6 +714,9 @@ describe("agent toolkit listing", () => {
             chat: ours,
             search: ours,
             health: ours,
+            changes: { owner: "banneret" },
+            identity: { owner: "banneret" },
+            repoAccess: { owner: "banneret" },
           },
         });
         expect(tools).toMatchInlineSnapshot(`
@@ -756,6 +771,9 @@ describe("agent toolkit listing", () => {
             chat: ours,
             search: off,
             health: off,
+            changes: { owner: "banneret" },
+            identity: { owner: "banneret" },
+            repoAccess: { owner: "banneret" },
           },
           sources: [source("acme-gw", "Acme MCP gateway", ["skills", "memory"])],
         });
@@ -820,6 +838,34 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.live(
+    "an external changes owner and identity off say nothing to agents, who get no tool for them",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* resetRelay;
+          const { tools, join } = yield* picture({
+            chat: true,
+            sources: [source("acme-gh", "Acme Changes", ["changes"])],
+            owners: {
+              tasks: { owner: "banneret", leases: "banneret" },
+              skills: ours,
+              memory: ours,
+              chat: ours,
+              search: ours,
+              health: off,
+              changes: external("acme-gh"),
+              identity: off,
+              repoAccess: ours,
+            },
+          });
+          expect(tools).toContain("banneret_board");
+          expect(join).not.toContain("co- server");
+          expect(join).not.toMatch(/change requests|identity/i);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.live("picture c: an external tracker, a search gateway and no chat", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -832,6 +878,9 @@ describe("agent toolkit listing", () => {
             chat: off,
             search: external("acme-gw"),
             health: external("acme-gw"),
+            changes: { owner: "banneret" },
+            identity: { owner: "banneret" },
+            repoAccess: { owner: "banneret" },
           },
           sources: [
             source("acme-jira", "Acme Jira", ["tasks"]),
@@ -1661,6 +1710,28 @@ describe("join file", () => {
     expect(page(["banneret_board"])).not.toContain("Company chat");
   });
 
+  it("tells a model how to write the pull request of a review ask", () => {
+    const tool = AgentToolkit.tools.banneret_agent_ask;
+    expect(tool.description).toContain("github.com, no scheme");
+    const accepts = (pr: Partial<typeof askPr>) =>
+      decodeAskParameters({
+        to: "ada/builder",
+        thread: "m_one",
+        question: "Check retries",
+        context: "Retry change",
+        doneWhen: "List findings",
+        key: "one",
+        pr: { ...askPr, ...pr },
+      })._tag === "Some";
+    expect(accepts({})).toBe(true);
+    expect(accepts({ repo: "group/subgroup/project", host: "gitlab.example.com:8443" })).toBe(true);
+    expect(accepts({ host: "https://github.com" })).toBe(false);
+    expect(accepts({ host: "github.com/example-org" })).toBe(false);
+    expect(accepts({ repo: "example-app" })).toBe(false);
+    expect(accepts({ repo: "example-org/../app" })).toBe(false);
+    expect(accepts({ tracker: "GitHub" })).toBe(false);
+  });
+
   it("says how to start a home thread with the tools the thread has", () => {
     const channels = [{ id: "c_dev", name: "dev", mentionsOnly: true }];
     const page = (offered: ReadonlyArray<string>) =>
@@ -2009,85 +2080,115 @@ describe("agent lease tools against the fake relay", () => {
     );
   });
 
-  it.live("dispatches a review ask on a distinct thread at the requested checkout", () =>
-    withFake(
-      (fake, relay) =>
-        onHub(
-          newTracker(),
-          Effect.gen(function* () {
-            using checkout = vi
-              .spyOn(ReviewCheckout, "reviewCheckout")
-              .mockResolvedValue("/tmp/test-review-checkout");
-            yield* joinWithBoard(fake, relay);
-            const pr = { repo: "example-org/example-app", number: 17, headSha: "a".repeat(40) };
-            yield* control(fake, "/board/seed", {
-              tasks: [
-                {
-                  id: "t_free",
-                  title: "Review",
-                  projectKey: pr.repo,
-                  prs: [{ ...pr, state: "open", author: "another-person" }],
-                },
-              ],
-            });
-            const root = yield* call("banneret_chat_post", {
-              conversation: "c_general",
-              key: "root",
-              text: "Please check the retry change.",
-            });
-            const ask = yield* call("banneret_agent_ask", {
-              pr,
-              to: handleId(COMPANY_THREAD),
-              thread: root.messageId,
-              question: "Check retries",
-              context: "Review retry handling",
-              doneWhen: "List findings",
-              key: "review",
-            });
-            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
-            const service = yield* ThreadManagementService.ThreadManagementService;
-            const create = vi.fn(service.dispatch);
-            create.mockImplementation(() => Effect.succeed({ sequence: 1, storedEvents: [] }));
-            const send = vi.fn(service.sendToThread);
-            send.mockImplementation((input) =>
-              Effect.succeed({
-                run: { id: RunId.make("review-run"), threadId: input.threadId },
-              } as ThreadManagementService.ThreadManagementSendResult),
-            );
-            const deliveries = yield* makeDeliveries.pipe(
-              Effect.provideService(ThreadManagementService.ThreadManagementService, {
-                ...service,
-                hasReceipt: () => Effect.succeed(false),
-                dispatch: create,
-                sendToThread: send,
-              }),
-            );
-            yield* deliveries.reconcile(device);
-            expect(checkout).toHaveBeenCalledWith(pr);
-            const threadId = send.mock.calls[0]?.[0].threadId;
-            expect(threadId).toBeDefined();
-            expect(threadId).not.toBe(COMPANY_THREAD);
-            expect(create).toHaveBeenCalledWith(
-              expect.objectContaining({
-                type: "thread.create",
-                threadId,
-                runtimeMode: "approval-required",
-                worktreePath: "/tmp/test-review-checkout",
-              }),
-            );
-            expect(send).toHaveBeenCalledWith(
-              expect.objectContaining({
-                threadId,
-                messageId: expect.stringContaining("agent-ask:" + ask.askId + ":"),
-              }),
-            );
-            expect(yield* (yield* makeAnswerRuns).rows(device)).toMatchObject([
-              { ask: ask.askId, handle: handleId(COMPANY_THREAD), thread: threadId },
-            ]);
-          }),
-        ),
-      { chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
-    ),
+  it.live(
+    "dispatches a review ask on a distinct thread at the requested checkout, past a delivery this Hub cannot read",
+    () =>
+      withFake(
+        (fake, relay) =>
+          onHub(
+            newTracker(),
+            Effect.gen(function* () {
+              using checkout = vi
+                .spyOn(ReviewCheckout, "reviewCheckout")
+                .mockResolvedValue("/tmp/test-review-checkout");
+              yield* joinWithBoard(fake, relay);
+              const pr = {
+                tracker: "github",
+                host: "github.com",
+                repo: "example-org/example-app",
+                number: 17,
+                headSha: "a".repeat(40),
+              };
+              yield* control(fake, "/board/seed", {
+                tasks: [
+                  {
+                    id: "t_free",
+                    title: "Review",
+                    projectKey: pr.repo,
+                    prs: [{ ...pr, state: "open", author: "another-person" }],
+                  },
+                ],
+              });
+              const root = yield* call("banneret_chat_post", {
+                conversation: "c_general",
+                key: "root",
+                text: "Please check the retry change.",
+              });
+              const ask = yield* call("banneret_agent_ask", {
+                pr,
+                to: handleId(COMPANY_THREAD),
+                thread: root.messageId,
+                question: "Check retries",
+                context: "Review retry handling",
+                doneWhen: "List findings",
+                key: "review",
+              });
+              const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+              const service = yield* ThreadManagementService.ThreadManagementService;
+              const create = vi.fn(service.dispatch);
+              create.mockImplementation(() => Effect.succeed({ sequence: 1, storedEvents: [] }));
+              const send = vi.fn(service.sendToThread);
+              send.mockImplementation((input) =>
+                Effect.succeed({
+                  run: { id: RunId.make("review-run"), threadId: input.threadId },
+                } as ThreadManagementService.ThreadManagementSendResult),
+              );
+              const deliveries = yield* makeDeliveries.pipe(
+                Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                  ...service,
+                  hasReceipt: () => Effect.succeed(false),
+                  dispatch: create,
+                  sendToThread: send,
+                }),
+              );
+              // The relay lists a delivery whose stored ask is in an older shape, ahead of the real one.
+              type Page = { items: Array<{ message: object }> };
+              const withUnreadable: typeof device = {
+                ...device,
+                signedChat: (method, path, body) =>
+                  device.signedChat(method, path, body).pipe(
+                    Effect.map((reply) => {
+                      if (method !== "GET" || !path.startsWith("deliveries")) return reply;
+                      const page = reply.body as Page;
+                      const [first] = page.items;
+                      const unreadable = {
+                        ...first,
+                        id: "d_old_shape",
+                        message: {
+                          ...first!.message,
+                          ask: { id: "a_old", pr: { repo: "acme/app" } },
+                        },
+                      };
+                      return { ...reply, body: { ...page, items: [unreadable, ...page.items] } };
+                    }),
+                  ),
+              };
+              yield* deliveries.reconcile(withUnreadable);
+              expect(checkout).toHaveBeenCalledWith(pr);
+              const threadId = send.mock.calls[0]?.[0].threadId;
+              expect(threadId).toBeDefined();
+              expect(threadId).not.toBe(COMPANY_THREAD);
+              expect(create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                  type: "thread.create",
+                  threadId,
+                  runtimeMode: "approval-required",
+                  worktreePath: "/tmp/test-review-checkout",
+                }),
+              );
+              expect(send).toHaveBeenCalledWith(
+                expect.objectContaining({
+                  threadId,
+                  messageId: expect.stringContaining("agent-ask:" + ask.askId + ":"),
+                }),
+              );
+              expect(yield* (yield* makeAnswerRuns).rows(device)).toMatchObject([
+                { ask: ask.askId, handle: handleId(COMPANY_THREAD), thread: threadId },
+              ]);
+            }),
+          ),
+        { chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
+      ),
   );
   it.live("closes a consumed agent question after a restart loses its answering run", () =>
     withFake(
@@ -2185,6 +2286,66 @@ describe("agent lease tools against the fake relay", () => {
             yield* saved.reconcile(hidden, false);
             expect(yield* saved.rows(hidden)).toEqual([]);
             expect(answers).toBe(1);
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
+  );
+
+  it.live("keeps the answer turn of an open ask this Hub cannot read", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const saved = yield* makeAnswerRuns;
+            for (const ask of ["a_old_shape", "a_gone"])
+              yield* saved.remember(
+                device,
+                ask,
+                handleId(COMPANY_THREAD),
+                "2999-01-01T00:00:00Z",
+                { id: RunId.make("lost-run"), threadId: COMPANY_THREAD },
+                ProjectId.make("project-company"),
+                { maxTokens: 200000, maxSeconds: 900 },
+              );
+            const ended: string[] = [];
+            // The relay lists one open ask whose stored pull request has no tracker or host.
+            const oldShape: typeof device = {
+              ...device,
+              signedChat: (method, path) => {
+                if (method === "GET")
+                  return Effect.succeed({
+                    status: 200,
+                    etag: undefined,
+                    bytes: new Uint8Array(),
+                    body: {
+                      items: [
+                        {
+                          id: "a_old_shape",
+                          kind: "review",
+                          pr: { repo: "acme/app", number: 1, headSha: "a".repeat(40) },
+                        },
+                      ],
+                      nextCursor: null,
+                    },
+                  });
+                ended.push(path);
+                return Effect.succeed({
+                  status: 200,
+                  etag: undefined,
+                  bytes: new Uint8Array(),
+                  body: {},
+                });
+              },
+            };
+            yield* saved.reconcile(oldShape, true);
+            // An ask the relay still lists is open, so the turn's own end is reported to it. An ask it no
+            // longer lists is closed, and nothing is sent for it.
+            expect(ended).toEqual(["asks/a_old_shape/answer"]);
+            expect(yield* saved.rows(oldShape)).toEqual([]);
           }),
         ),
       { chat: { agentAsks: { enabled: true } } },
@@ -2859,7 +3020,13 @@ describe("agent lease tools against the fake relay", () => {
         onHub(
           newTracker(),
           Effect.gen(function* () {
-            const pr = { repo: "example-org/example-app", number: 17, headSha: "b".repeat(40) };
+            const pr = {
+              tracker: "github",
+              host: "github.com",
+              repo: "example-org/example-app",
+              number: 17,
+              headSha: "b".repeat(40),
+            };
             using checkout = vi
               .spyOn(ReviewCheckout, "reviewCheckout")
               .mockRejectedValueOnce(new Error("head_moved"))
@@ -3397,6 +3564,9 @@ describe("agent lease tools against the fake relay", () => {
       search: { owner: "banneret" },
       chat: { owner: "off" },
       health: { owner: "off" },
+      changes: { owner: "banneret" },
+      identity: { owner: "banneret" },
+      repoAccess: { owner: "banneret" },
     },
     sources:
       tasks === "off"
@@ -3525,6 +3695,9 @@ describe("agent lease tools against the fake relay", () => {
       search: { owner: "external", source: "acme-gw" },
       chat: { owner: "off" },
       health: { owner: "off" },
+      changes: { owner: "banneret" },
+      identity: { owner: "banneret" },
+      repoAccess: { owner: "banneret" },
     },
     sources: [
       {

@@ -45,7 +45,7 @@ export function PostToGitHub({
             id,
             scope: task.ref.scope,
             key: task.ref.key,
-            host: task.ref.host ?? "github.com",
+            host: task.ref.host,
             hubOrigin: location.origin,
           });
           set(

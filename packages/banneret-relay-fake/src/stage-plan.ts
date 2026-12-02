@@ -23,7 +23,7 @@ export interface StagePlan {
     readonly restsOn?: ReadonlyArray<string>;
     readonly task?: {
       readonly tracker: string;
-      readonly host?: string;
+      readonly host: string;
       readonly scope: string;
       readonly key: string;
     };

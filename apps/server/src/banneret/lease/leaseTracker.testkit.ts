@@ -36,6 +36,7 @@ export const EPOCH = Date.UTC(2026, 10, 20, 10);
 export const ref = {
   relayOrigin: "https://relay.example",
   tracker: IssueTrackerKind.make("github"),
+  host: "github.com",
   scope: "example-org/example-app",
   key: "7",
 };

@@ -16,6 +16,7 @@
         "title": "Guild invites",
         "ref": {
           "tracker": "github",
+          "host": "github.com",
           "scope": "example-org/example-app",
           "key": "42",
           "url": "https://github.com/example-org/example-app/issues/42"
@@ -41,6 +42,7 @@
         "title": "Profile blocks",
         "ref": {
           "tracker": "github",
+          "host": "github.com",
           "scope": "example-org/example-app",
           "key": "47",
           "url": "https://github.com/example-org/example-app/issues/47"
@@ -66,6 +68,7 @@
         "title": "Rate limits",
         "ref": {
           "tracker": "github",
+          "host": "github.com",
           "scope": "example-org/example-app",
           "key": "51",
           "url": "https://github.com/example-org/example-app/issues/51"
@@ -89,6 +92,7 @@
         "title": "Rate limits",
         "ref": {
           "tracker": "github",
+          "host": "github.com",
           "scope": "example-org/example-app",
           "key": "51",
           "url": "https://github.com/example-org/example-app/issues/51"

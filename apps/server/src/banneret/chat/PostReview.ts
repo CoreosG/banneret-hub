@@ -1,10 +1,10 @@
-import { ChatAsks, type ChannelResult } from "@t3tools/contracts";
+import type { ChatAsks, ChannelResult } from "@t3tools/contracts";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
+import { readAsks } from "./lenient.ts";
 
-const decodeAsks = Schema.decodeUnknownEffect(ChatAsks);
+const decodeAsks = (body: unknown) => readAsks(body).pipe(Effect.map((r) => r.page));
 
 // Channel RPC only. Resolve text, repository and head from the signed owner's relay.
 export const postReview = Effect.fn("Chat.postReview")(function (
@@ -45,6 +45,12 @@ export const postReview = Effect.fn("Chat.postReview")(function (
         ask.pr &&
         ask.answer.headSha === ask.pr.headSha
       ) {
+        // The ask's host comes from another agent. Only github.com is served here, so the person's github.com
+        // credential is never sent to a host the ask names.
+        if (ask.pr.tracker !== "github" || ask.pr.host.toLowerCase() !== "github.com")
+          return yield* Effect.fail(
+            "Posting a review is supported for github.com pull requests only.",
+          );
         yield* relay.signedChat(
           "POST",
           "messages/" + encodeURIComponent(ask.answerMessageId) + "/promote",

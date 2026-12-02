@@ -114,6 +114,20 @@ describe("company source tool filters", () => {
       expect(offeredToThread(name, source)).toBe(true);
   });
 
+  it("reads repoAccess tools by their lower-case prefix", () => {
+    const source = {
+      prefix: "acme_",
+      provides: ["repoAccess", "changes"] as const,
+      owns: ["changes"] as const,
+    };
+    expect(offeredToThread("acme_repoaccess_list", source)).toBe(false);
+    expect(offeredToThread("repoaccess_can_read", source)).toBe(false);
+    expect(offeredToThread("acme_changes_read", source)).toBe(true);
+    expect(
+      offeredToThread("acme_repoaccess_list", { ...source, owns: ["repoAccess", "changes"] }),
+    ).toBe(true);
+  });
+
   it("never offers a person tool, whoever owns memory", () => {
     for (const owns of [["memory"], ["tasks"]] as const)
       for (const name of [

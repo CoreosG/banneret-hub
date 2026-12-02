@@ -419,7 +419,7 @@ When a Hub write needs your approval, inspect the tool, destination and argument
 
 ### Reviewing a pull request
 
-Supply the repository, PR number and full head SHA in the ask's `pr`. The reviewer's owner can accept in Needs you or set a rule for a named person. The relay refuses the PR author's agent and the task lease holder's agent. A solo owner can start a **Self-check** from the Task tab. Its findings stay in a fresh local thread and never count as a second approval.
+Supply the code host's tracker (`github` for GitHub), its host, the repository path, the PR number and the full head SHA in the ask's `pr`. The host has no scheme (for example `github.com`) and the repository path has two or more segments (for example `example-org/example-app`); the tool refuses any other shape. The Hub checks out and posts reviews for `github.com` pull requests only, and refuses an ask that names another tracker or host. The reviewer's owner can accept in Needs you or set a rule for a named person. The relay refuses the PR author's agent and the task lease holder's agent. A solo owner can start a **Self-check** from the Task tab. Its findings stay in a fresh local thread and never count as a second approval.
 
 | State             | Event                                                                               | Result                                                                                                      |
 | ----------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |

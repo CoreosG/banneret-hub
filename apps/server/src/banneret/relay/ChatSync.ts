@@ -2,15 +2,13 @@ import {
   callChannel,
   CHAT_SEARCH_TOO_LONG,
   chatSearchFits,
-  ChatChanges,
   type ChannelAction,
   type ChannelResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { RelayCallError } from "./RelayClient.ts";
 import type { RelayEnrolment } from "./Enrolment.ts";
-const decodeChatChanges = Schema.decodeUnknownEffect(ChatChanges);
+import { readChanges } from "../chat/lenient.ts";
 
 export const chatUnavailable: ChannelResult = {
   ok: false,
@@ -46,7 +44,8 @@ export const catchUpChat = Effect.fn("ChatSync.catchUp")(function* (
 ) {
   for (;;) {
     const reply = yield* relay.signedGet("/relay/v1/chat/changes?limit=100&after=" + after);
-    const page = yield* decodeChatChanges(reply.body).pipe(
+    // A change this Hub cannot read is skipped, and its sequence number still advances the watermark.
+    const { page, received } = yield* readChanges(reply.body).pipe(
       Effect.mapError(
         () =>
           new RelayCallError({
@@ -57,7 +56,7 @@ export const catchUpChat = Effect.fn("ChatSync.catchUp")(function* (
           }),
       ),
     );
-    if (page.resync || page.items.length < 100 || page.nextSeq <= after) return page.nextSeq;
+    if (page.resync || received < 100 || page.nextSeq <= after) return page.nextSeq;
     after = page.nextSeq;
   }
 });

@@ -100,9 +100,7 @@ export interface LeaseServiceOptions {
 }
 
 const taskKey = (ref: TaskLeaseRef) =>
-  [ref.tracker, ref.host ?? "github.com", ref.scope, ref.key]
-    .map((part) => part.toLowerCase())
-    .join(" ");
+  [ref.tracker, ref.host, ref.scope, ref.key].map((part) => part.toLowerCase()).join(" ");
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

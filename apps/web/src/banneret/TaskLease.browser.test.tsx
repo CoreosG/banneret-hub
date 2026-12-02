@@ -85,6 +85,7 @@ const card = (extra: Partial<BanneretBoardCard> = {}): BanneretBoardCard => ({
     title: "Guild invites",
     ref: {
       tracker: "github",
+      host: "github.com",
       scope: "example-org/example-app",
       key: "2",
       url: "https://github.com/example-org/example-app/issues/2",
@@ -972,6 +973,7 @@ describe("A company's own tracker", () => {
       title: "Guild invites",
       ref: {
         tracker: "acme_jira",
+        host: "jira.example.test",
         scope: "PLAT",
         key: "PLAT-2",
         url: "https://jira.example.test/browse/PLAT-2",

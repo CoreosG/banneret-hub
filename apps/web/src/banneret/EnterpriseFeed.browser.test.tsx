@@ -334,6 +334,7 @@ const boardOf = (id: string, title: string, taskIds: ReadonlyArray<string>) => (
         title: `Task ${taskId}`,
         ref: {
           tracker: "github",
+          host: "github.com",
           scope: "example-org/app",
           key: taskId,
           url: `https://github.com/example-org/app/issues/${taskId.slice(1)}`,
@@ -995,6 +996,7 @@ describe("Enterprise Today and Needs you", () => {
               },
               ref: {
                 tracker: "github",
+                host: "github.com",
                 scope: "example-org/example-app",
                 key: "12",
                 url: "https://github.com/example-org/example-app/issues/12",

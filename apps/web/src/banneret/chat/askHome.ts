@@ -1,6 +1,6 @@
 import {
-  ChatThread,
   ChatSearch,
+  type ChatThread,
   trimChatSearch,
   type ChatAsk,
   type ChatConversation,
@@ -8,8 +8,8 @@ import {
 import * as Schema from "effect/Schema";
 import type { RelayTarget } from "../enrolmentStore";
 import { chatRpc } from "./client";
+import { decodeThreadPage } from "./lenient";
 const decodeSearch = Schema.decodeUnknownSync(ChatSearch);
-const decodeThread = Schema.decodeUnknownSync(ChatThread);
 
 // The owner's grouped ask list carries no location. Match the exact ask in visible chat history.
 export async function askHome(
@@ -39,7 +39,7 @@ export async function askHome(
       let replyCursor: string | null = null;
       let matched = false;
       do {
-        const thread: ChatThread = decodeThread(
+        const thread: ChatThread = decodeThreadPage(
           await chatRpc.run(target, {
             kind: "thread",
             id: threadRoot,

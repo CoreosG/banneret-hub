@@ -39,6 +39,7 @@ import { applyCredential } from "./tokens.ts";
 
 const refOf = (key: string, tracker = "acme_jira") => ({
   tracker,
+  host: "jira.example.test",
   scope: "PLAT",
   key,
   url: `https://jira.example.test/browse/${key}`,
@@ -252,6 +253,7 @@ const setUp = (name: string, links: ThreadIssueLink[] = []) =>
 const input = (taskId: string) => ({
   // Everything but the board id is the client's to invent. The server must not route on it.
   tracker: "external" as never,
+  host: "tasks.example.test",
   scope: "-",
   key: "-",
   relayOrigin: ORIGIN,
@@ -557,9 +559,7 @@ describe("linking a thread to the task its agent claimed", () => {
           url: "https://jira.example.test/browse/PLAT-1",
           source: "agent",
         });
-        expect(
-          taskIdForLinks([{ id: "r1", host: undefined, ...refOf("PLAT-1") }], [links[1]!]),
-        ).toBe("r1");
+        expect(taskIdForLinks([{ id: "r1", ...refOf("PLAT-1") }], [links[1]!])).toBe("r1");
 
         yield* call("tasks_claim", { taskId: "T2" });
         expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);

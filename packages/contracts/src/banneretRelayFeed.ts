@@ -98,7 +98,7 @@ const block = <S extends Schema.Top>(item: S) =>
 /** Where a board task lives in its tracker (relay-v1 `BoardTaskRef`). */
 export const BanneretBoardTaskRef = Schema.Struct({
   tracker: Schema.String,
-  host: Schema.optional(Schema.String),
+  host: Schema.String,
   scope: Schema.String,
   key: Schema.String,
   url: Schema.String,

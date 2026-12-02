@@ -1,16 +1,16 @@
 import { usePause } from "../Pause";
 import { personForLogin } from "./sprites";
 import { toneProps } from "../ui/tokens";
-import { ChatAsks, ChatHandles, ChatHandoffs, type ChatAsk } from "@t3tools/contracts";
+import { ChatHandles, ChatHandoffs, type ChatAsk } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { createContext, useContext, type ReactNode } from "react";
 import { chatRpc, pageItems, useChatRead } from "../chat/client";
 import { askHome } from "../chat/askHome";
+import { decodeAsksPage } from "../chat/lenient";
 import type { RelayTarget } from "../enrolmentStore";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 
 const decodeHandles = Schema.decodeUnknownSync(ChatHandles);
-const decodeAsks = Schema.decodeUnknownSync(ChatAsks);
 const decodeOffers = Schema.decodeUnknownSync(ChatHandoffs);
 type Activity = {
   name: string;
@@ -71,7 +71,7 @@ function ActiveOffice({
         ? Promise.all(
             (["waiting_owner", "open", "draft"] as const).map((state) =>
               pageItems(async (cursor) =>
-                decodeAsks(
+                decodeAsksPage(
                   await chatRpc.run(target, {
                     kind: "officeAsks",
                     state,

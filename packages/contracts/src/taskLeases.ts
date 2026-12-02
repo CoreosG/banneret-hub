@@ -132,7 +132,8 @@ const LeaseRpcError = Schema.Union([EnvironmentAuthorizationError, TaskLeaseErro
  */
 export const TaskLeaseRef = Schema.Struct({
   tracker: IssueRef.fields.tracker,
-  host: IssueRef.fields.host,
+  /** Always set: the task's tracker host (relay-v1 `BoardTaskRef`). */
+  host: Schema.String,
   scope: IssueRef.fields.scope,
   key: IssueRef.fields.key,
   relayOrigin: Schema.NonEmptyString,

@@ -116,6 +116,7 @@ const card = (
     title,
     ref: {
       tracker: "github",
+      host: "github.com",
       scope: "example-org/example-app",
       key: id,
       url: `https://github.com/example-org/example-app/issues/${id}`,
@@ -1129,6 +1130,7 @@ describe("Several boards, filters and search", () => {
         title: "Deploy pipeline",
         ref: {
           tracker: "github",
+          host: "github.com",
           scope: "example-org/example-ops",
           key: "11",
           url: "https://github.com/example-org/example-ops/issues/11",

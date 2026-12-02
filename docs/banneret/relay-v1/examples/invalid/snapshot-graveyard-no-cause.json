@@ -6,6 +6,7 @@
         "title": "Old chat widget",
         "ref": {
           "tracker": "github",
+          "host": "github.com",
           "scope": "example-org/example-app",
           "key": "33",
           "url": "https://github.com/example-org/example-app/issues/33"
@@ -26,6 +27,7 @@
         "title": "Email digests",
         "ref": {
           "tracker": "github",
+          "host": "github.com",
           "scope": "example-org/example-app",
           "key": "29",
           "url": "https://github.com/example-org/example-app/issues/29"

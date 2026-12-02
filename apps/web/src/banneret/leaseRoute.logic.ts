@@ -98,7 +98,7 @@ export function leaseRoute(input: LeaseRouteInput): LeaseRoute {
     const { tracker, host, scope, key } = input.taskRef;
     const ref = {
       tracker: IssueTrackerKind.make(tracker),
-      ...(host === undefined ? {} : { host }),
+      host,
       scope,
       key,
     };
@@ -162,6 +162,7 @@ export function sourceRoute(input: {
     label: view?.label ?? environment.label ?? environment.environmentId,
     ref: {
       tracker: IssueTrackerKind.make("external"),
+      host: input.taskRef.host,
       scope: input.taskRef.scope.trim() || "-",
       key: input.taskRef.key.trim() || "-",
       taskId: input.taskId,

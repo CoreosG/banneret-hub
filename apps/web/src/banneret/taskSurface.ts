@@ -30,7 +30,7 @@ export function taskSurface(
       title: task.title,
       ref: {
         tracker: task.ref.tracker,
-        ...(task.ref.host === undefined ? {} : { host: task.ref.host }),
+        host: task.ref.host,
         scope: task.ref.scope,
         key: task.ref.key,
         url: task.ref.url,
@@ -54,14 +54,15 @@ export function decodeTaskSurface(surface: unknown): TaskSurface | null {
   const { id, title, ref } = task as Record<string, unknown>;
   if (!isName(id) || !isText(title) || typeof ref !== "object" || ref === null) return null;
   const { tracker, host, scope, key, url } = ref as Record<string, unknown>;
-  if (!isText(tracker) || !isText(scope) || !isText(key) || !isText(url)) return null;
-  if (host !== undefined && !isText(host)) return null;
+  // A tab saved before a task ref always carried its host has none: it is dropped, not guessed.
+  if (!isText(tracker) || !isName(host) || !isText(scope) || !isText(key) || !isText(url))
+    return null;
   return taskSurface(
     { environmentId, relayOrigin },
     {
       id,
       title,
-      ref: { tracker, scope, key, url, ...(host === undefined ? {} : { host }) },
+      ref: { tracker, host, scope, key, url },
     },
   );
 }
