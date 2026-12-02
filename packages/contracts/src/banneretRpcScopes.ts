@@ -26,4 +26,7 @@ export const banneretRpcScopes = {
   // As strict as storage cleanup's "Delete now": it removes worktrees and branches.
   "server.banneretWorktreeResolve": AuthSettingsWriteScope,
   "server.banneretWorktreeDisk": AuthOrchestrationReadScope,
+  "server.banneretThreadMovePlan": AuthOrchestrationReadScope,
+  "server.banneretThreadMove": AuthOrchestrationOperateScope,
+  "server.banneretThreadCopy": AuthOrchestrationOperateScope,
 } as const;
