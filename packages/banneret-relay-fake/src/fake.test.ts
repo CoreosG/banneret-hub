@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off - exercises startup through the Node CLI.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { RelayClient } from "./client.ts";
@@ -59,6 +65,26 @@ describe("fake relay publicOrigin", () => {
 });
 
 describe("relay configuration", () => {
+  it("keeps an invalid synthetic secret pattern out of startup errors and stderr", async () => {
+    const pattern = "synthetic-secret-pattern(";
+    const chat = {
+      enabled: false,
+      secretScan: { patterns: [{ id: "fixture", pattern, ignoreCase: false }] },
+    };
+    await expect(startFakeRelay({ chat })).rejects.toThrow(/^Invalid fake secret scan fixture\.$/);
+
+    using directory = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "relay-config-"));
+    const config = NodePath.join(directory.path, "config.json");
+    NodeFS.writeFileSync(config, JSON.stringify({ chat }));
+    const bin = NodeURL.fileURLToPath(new URL("./bin.ts", import.meta.url));
+    const result = NodeChildProcess.spawnSync("node", [bin, "--config", config], {
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Error: Invalid fake secret scan fixture.");
+    expect(result.stderr).not.toContain(pattern);
+  });
+
   it("rejects non-HTTPS dashboards and lease expiry at or before stale", async () => {
     await expect(
       startFakeRelay({

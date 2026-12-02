@@ -862,7 +862,27 @@ export type ChatRefuse = typeof ChatRefuse.Type;
 export const ChatPromotion = Schema.Struct({ text: Schema.String, link: Schema.String });
 export type ChatPromotion = typeof ChatPromotion.Type;
 
+export const CHAT_SECRET_SCAN_FLAG = "secret_scan";
+export const SecretPatternVersion = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/));
+export const ChatSecretPattern = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),
+  pattern: Schema.NonEmptyString,
+  ignoreCase: Schema.Boolean,
+});
+export type ChatSecretPattern = typeof ChatSecretPattern.Type;
+
+export const ChatSecretPatterns = Schema.Struct({
+  version: SecretPatternVersion,
+  patterns: Schema.Array(ChatSecretPattern),
+}).check(
+  Schema.makeFilter(
+    ({ patterns }) => new Set(patterns.map(({ id }) => id)).size === patterns.length,
+  ),
+);
+export type ChatSecretPatterns = typeof ChatSecretPatterns.Type;
+
 export const ChatLimits = Schema.Struct({
+  secretPatternVersion: Schema.optionalKey(SecretPatternVersion),
   boards: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

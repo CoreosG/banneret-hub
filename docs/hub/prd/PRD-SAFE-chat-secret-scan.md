@@ -2,13 +2,11 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Relay-v1 contract adopted. Hub UI pending. Shared Hub pattern integration is pending.
 
 ## Current behaviour
 
-- The relay stores chat messages, DMs and progress messages with no secret scan. The relay chat package never
-  calls the scanner [relay internal/hub/chat/*.go; secretscan is used only by taskthreads, work, personas and
-  requests].
+- Relay-v1 defines [scan before storage and signed discovery](../../banneret/relay-v1/README.md#chat-secret-scan).
 - The Hub composer shows no warning before a chat message with a token is sent.
 - Three pattern lists exist and differ:
   - relay `internal/hub/secretscan/patterns.json` (private keys, `Bearer`, `client_secret`, …);

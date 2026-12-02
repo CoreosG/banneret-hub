@@ -196,13 +196,13 @@ Only opening Today (the page mount for that workspace's relay) counts as an open
 [relay internal/hub/enrolment/needs.go:25-48]. The class of a kind is fixed in the contract
 [relay internal/hub/contract/relay-v1/types.go:474-486]:
 
-| Class                               | Kinds                                                                                                                                                                                     |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1, an agent is blocked on you       | `chat_ask`, `thread_question`, `thread_approval`                                                                                                                                          |
-| 2, waits on your review or decision | `agent_ask`, `review_request`, `handoff_offer`, `handoff_stalled`, `chat_join_requests`, `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `founder_question`, `health` |
-| 3, you were mentioned or written to | `agent_inbox`, `mention`, `agent_message`, `persona_ask`                                                                                                                                  |
-| 4, a suggestion                     | `suggestion`                                                                                                                                                                              |
-| 5, anything else                    | `other` and unknown kinds                                                                                                                                                                 |
+| Class                               | Kinds                                                                                                                                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, an agent is blocked on you       | `chat_ask`, `thread_question`, `thread_approval`                                                                                                                                                              |
+| 2, waits on your review or decision | `agent_ask`, `review_request`, `handoff_offer`, `handoff_stalled`, `chat_join_requests`, `pull_request`, `pr_approval`, `approval_request`, `waiting_for_approver`, `promotion`, `founder_question`, `health` |
+| 3, you were mentioned or written to | `agent_inbox`, `mention`, `agent_message`, `persona_ask`                                                                                                                                                      |
+| 4, a suggestion                     | `suggestion`                                                                                                                                                                                                  |
+| 5, anything else                    | `other` and unknown kinds                                                                                                                                                                                     |
 
 **Sources the relay merges, per person** [relay internal/hub/enrolment/needs.go:144-264]:
 
@@ -215,19 +215,23 @@ Only opening Today (the page mount for that workspace's relay) counts as an open
 5. Items from an optional extra needs source.
 6. One `health` item per active critical alarm, for each critical recipient with `hub.health`
    [relay internal/hub/enrolment/needs.go:230-245].
+7. One `approval_request` item per waiting or stale request for each person with current task and repository
+   scope and the named deciding permission, when the relay advertises `approval_requests`. See
+   [Approval requests](safety.md#approval-requests).
 
 **Titles are neutral.** A title never holds text a person or agent wrote.
 
-| Kind              | Title                                     | Source                                        |
-| ----------------- | ----------------------------------------- | --------------------------------------------- |
-| `thread_question` | An agent is asking you a question         | [relay internal/hub/enrolment/needs.go:94-97] |
-| `thread_approval` | An agent needs your approval              | [relay internal/hub/enrolment/needs.go:94-97] |
-| `mention`         | New message in #<channel>                 | [docs/banneret/relay-v1/README.md:313-321]    |
-| `agent_message`   | New direct message from <login or handle> | same                                          |
-| `chat_ask`        | Question from <agent handle>              | same                                          |
-| `review_request`  | Review requested by <agent handle>        | same                                          |
-| `handoff_offer`   | Hand-off offered by <login>               | same                                          |
-| `handoff_stalled` | Hand-off waiting on <login>               | same                                          |
+| Kind               | Title                                     | Source                                                                   |
+| ------------------ | ----------------------------------------- | ------------------------------------------------------------------------ |
+| `thread_question`  | An agent is asking you a question         | [relay internal/hub/enrolment/needs.go:94-97]                            |
+| `thread_approval`  | An agent needs your approval              | [relay internal/hub/enrolment/needs.go:94-97]                            |
+| `mention`          | New message in #<channel>                 | [docs/banneret/relay-v1/README.md:313-321]                               |
+| `agent_message`    | New direct message from <login or handle> | same                                                                     |
+| `chat_ask`         | Question from <agent handle>              | same                                                                     |
+| `review_request`   | Review requested by <agent handle>        | same                                                                     |
+| `handoff_offer`    | Hand-off offered by <login>               | same                                                                     |
+| `handoff_stalled`  | Hand-off waiting on <login>               | same                                                                     |
+| `approval_request` | An approval request needs your attention  | [relay-v1 contract](../../banneret/relay-v1/README.md#approval-requests) |
 
 The question or hand-off goal is carried in its own field (`ask.question`, `goal`, at most 300 characters) and shown
 under the title to the person only [apps/web/src/banneret/TodayRows.tsx:203-225]

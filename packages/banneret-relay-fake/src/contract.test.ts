@@ -525,3 +525,48 @@ it("keeps local resource samples out of relay payloads and quotas under me", () 
   expect(paths["/pool"]).toBeDefined();
   inspect(paths, [], new Set());
 });
+
+describe("approval requests and chat secret discovery", () => {
+  it("caps compact approval requests at 20,000 UTF-8 bytes", () => {
+    const input = { ...(readExample("approval-request-input.json") as object), risks: "" };
+    const room = 20_000 - Buffer.byteLength(JSON.stringify(input));
+    const risks = "é".repeat(Math.floor(room / 2)) + "a".repeat(room % 2);
+    expect(spec.check("ApprovalRequestInput", { ...input, risks })).toBeNull();
+    expect(spec.check("ApprovalRequestInput", { ...input, risks: risks + "a" })).toContain(
+      "x-maxJsonBytes",
+    );
+  });
+
+  it("pairs secret discovery with the signed chat pattern version", () => {
+    const capabilities = readExample("capabilities.json") as {
+      chat: Record<string, unknown>;
+      sections: { kind: string; flags: string[] }[];
+    };
+    const chat = capabilities.sections.find(({ kind }) => kind === "chat")!;
+    const secretPatternVersion = (readExample("chat-secret-patterns.json") as { version: string })
+      .version;
+    expect(
+      spec.check("Capabilities", {
+        ...capabilities,
+        chat: { ...capabilities.chat, secretPatternVersion },
+      }),
+    ).not.toBeNull();
+    chat.flags.push("secret_scan");
+    expect(spec.check("Capabilities", capabilities)).not.toBeNull();
+    expect(
+      spec.check("Capabilities", {
+        ...capabilities,
+        chat: { ...capabilities.chat, secretPatternVersion },
+      }),
+    ).toBeNull();
+  });
+
+  it("rejects content details on a secret refusal and evidence links in approval Needs", () => {
+    const secret = readExample("chat-secret-detected.json") as { error: Record<string, unknown> };
+    expect(spec.check("Error", { error: { ...secret.error, details: {} } })).not.toBeNull();
+    const needs = readExample("approval-request-needs.json") as { items: object[] };
+    expect(
+      spec.check("NeedsItem", { ...needs.items[0], url: "https://example.org/evidence" }),
+    ).not.toBeNull();
+  });
+});

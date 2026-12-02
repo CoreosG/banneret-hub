@@ -1,0 +1,11 @@
+{
+  "items": [
+    {
+      "kind": "approval_request",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "title": "An approval request needs your attention",
+      "createdAt": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "nextCursor": null
+}

@@ -26,9 +26,78 @@ tags:
   - name: feed
   - name: events
   - name: chat
+  - name: approval-requests
   - name: snapshot
   - name: pool
 paths:
+  /approval-requests:
+    parameters: &approvalSigned
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+    get:
+      tags: [approval-requests]
+      operationId: listApprovalRequests
+      parameters:
+        - name: taskId
+          in: query
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: cursor
+          in: query
+          schema: { $ref: '#/components/schemas/ApprovalFingerprint' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: The caller's page of visible requests, in ascending id order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalRequestPage' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [approval-requests]
+      operationId: ingestApprovalRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalRequestInput' }
+      responses: &approvalDetailResponses
+        '200':
+          description: The recorded request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalRequest' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /approval-requests/{id}:
+    parameters: *approvalSigned
+    get:
+      tags: [approval-requests]
+      operationId: readApprovalRequest
+      parameters: &approvalId
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/ApprovalFingerprint' }
+      responses: *approvalDetailResponses
+  /approval-requests/{id}/decide:
+    parameters: *approvalSigned
+    post:
+      tags: [approval-requests]
+      operationId: decideApprovalRequest
+      parameters: *approvalId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalDecisionInput' }
+      responses: *approvalDetailResponses
   /roles:
     get:
       operationId: listRoles
@@ -1090,6 +1159,24 @@ paths:
                 $ref: '#/components/schemas/ChatThread'
         default:
           $ref: '#/components/responses/Error'
+  /chat/secret-patterns:
+    get:
+      tags: [chat]
+      operationId: chatSecretPatterns
+      description: Returns the effective pattern set when signed chat capabilities advertise secret_scan.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      responses:
+        '200':
+          description: The effective pattern set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatSecretPatterns' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /chat/messages:
     post:
       tags:
@@ -1113,6 +1200,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatMessage'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
   /chat/messages/{id}:
@@ -1143,6 +1231,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatMessage'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -1206,6 +1295,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatMessage'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
   /chat/messages/{id}/reactions/{emoji}:
@@ -1505,6 +1595,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatAsk'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
   /chat/asks/{id}/confirm:
@@ -1538,6 +1629,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatAsk'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
   /chat/handoffs:
@@ -1869,6 +1961,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatAsk'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
   /chat/asks/{id}/answer:
@@ -1904,6 +1997,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatAsk'
+        '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
   /chat/asks/{id}/cancel:
@@ -2998,6 +3092,11 @@ components:
       required: false
       schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
   responses:
+    ChatSecretRefused:
+      description: Malformed request or chat content refused with secret_detected.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Error:
       description: |
         Any failure. 400 malformed, search_query_too_long; 401 unauthenticated, token_revoked, bad_signature, signature_invalid,
@@ -5885,6 +5984,30 @@ components:
         link:
           type: string
           pattern: '^/channels/[A-Za-z0-9_-]+\?(thread=[A-Za-z0-9_-]+&)?message=[A-Za-z0-9_-]+$'
+    SecretPatternVersion:
+      type: string
+      pattern: '^sha256:[0-9a-f]{64}$'
+    ChatSecretPatterns:
+      type: object
+      additionalProperties: false
+      required: [version, patterns]
+      properties:
+        version: { $ref: '#/components/schemas/SecretPatternVersion' }
+        patterns:
+          type: array
+          description: Pattern ids are distinct. An empty list is valid.
+          items: { $ref: '#/components/schemas/ChatSecretPattern' }
+    ChatSecretPattern:
+      type: object
+      additionalProperties: false
+      required: [id, pattern, ignoreCase]
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$' }
+        pattern:
+          type: string
+          minLength: 1
+          description: An RE2 expression, matched anywhere in a text field.
+        ignoreCase: { type: boolean }
     ChatLimits:
       type: object
       additionalProperties: false
@@ -5894,6 +6017,7 @@ components:
       - rate
       - retentionDays
       properties:
+        secretPatternVersion: { $ref: '#/components/schemas/SecretPatternVersion' }
         pinSuggestions:
           description: >-
             The channels, by name, a Hub suggests pinning to a person who has no pins. Optional: when absent a Hub
@@ -6073,6 +6197,20 @@ components:
                       targetOwner:
                         $ref: '#/components/schemas/Login'
                         description: The login of that agent's owner. Sent with targetHandle.
+            - if: {properties: {code: {const: secret_detected}}}
+              then:
+                propertyNames: {enum: [code, message, retryable]}
+                properties: {retryable: {const: false}}
+            - if: {properties: {code: {const: approval_already_decided}}}
+              then:
+                required: [details]
+                properties:
+                  details:
+                    type: object
+                    required: [decider, outcome]
+                    properties:
+                      decider: { $ref: '#/components/schemas/PersonRef' }
+                      outcome: { enum: [approved, declined] }
             - if: {required: [details], properties: {details: {required: [reason], properties: {reason: {const: outside_check_pending}}}}}
               then: {properties: {code: {const: unavailable}, retryable: {const: true}}}
             - if: {required: [details], properties: {details: {required: [reason], properties: {reason: {enum: [outside_grant_lost, outside_entry_removed, outside_2fa_off, outside_identity_mismatch]}}}}}
@@ -6083,7 +6221,8 @@ components:
                 Open set. Known values: `malformed`, `search_query_too_long`, `too_large`, `unauthenticated`, `token_revoked`,
                 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused`, `forbidden`,
                 `network_identity_mismatch`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
-                Role and chat codes: role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
+                Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
+                Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
                 Agent work codes: agent_ask_off, agent_ask_paused, agent_ask_capped, agent_ask_depth, agent_ask_cycle,
                 agent_ask_circle, agent_ask_declined_recently, agent_ask_no_home, auto_accept_scope, review_same_owner,
@@ -6245,6 +6384,22 @@ components:
       allOf:
         - if: {required: [owners], properties: {owners: {properties: {chat: {properties: {owner: {enum: ['off', external]}}}}}}}
           then: {not: {required: [chat]}}
+        - if:
+            required: [sections]
+            properties:
+              sections:
+                contains:
+                  required: [kind, flags]
+                  properties:
+                    kind: { const: chat }
+                    flags: { contains: { const: secret_scan } }
+          then:
+            required: [chat]
+            properties:
+              chat: { required: [secretPatternVersion] }
+          else:
+            properties:
+              chat: { not: { required: [secretPatternVersion] } }
         - if: { required: [sections], properties: { sections: { contains: { properties: { kind: { const: team } } } } } }
           then: { required: [team] }
           else: { not: { required: [team] } }
@@ -6364,7 +6519,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:
@@ -6388,6 +6543,7 @@ components:
           pattern: "^[a-z][a-z0-9_]{0,31}$"
         version: { type: integer, minimum: 1 }
         flags:
+          description: The signed needs section advertises approval_requests when approval request routes are enabled.
           type: array
           maxItems: 32
           items: { type: string, pattern: "^[a-z][a-z0-9_.]{0,63}$" }
@@ -6713,6 +6869,90 @@ components:
       properties:
         environmentId: { $ref: "#/components/schemas/EnvironmentId" }
         threadId: { $ref: "#/components/schemas/Id" }
+    ApprovalFingerprint:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+    ApprovalRequestInput:
+      type: object
+      additionalProperties: false
+      required: [type, projectKey, taskId, changeUrl, head, steps, evidence, risks]
+      x-maxJsonBytes: 20000
+      properties:
+        type: { type: string, pattern: '^[a-z][a-z0-9-]{0,39}$' }
+        projectKey: { type: string, pattern: '^sha256:[a-f0-9]{64}$' }
+        taskId: { $ref: '#/components/schemas/Id' }
+        changeUrl: { type: string, format: uri, maxLength: 2000 }
+        head: { type: string, pattern: '^[a-f0-9]{40}$' }
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { type: string, minLength: 1, maxLength: 2000, x-maxBytes: 2000 }
+        evidence:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { type: string, format: uri, pattern: '^https://[^?#]+(?:#.*)?$', maxLength: 2000 }
+        risks: { type: string, minLength: 1 }
+    ApprovalDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [outcome, fingerprint]
+      properties:
+        outcome: &approvalOutcome { enum: [approved, declined] }
+        fingerprint: { $ref: '#/components/schemas/ApprovalFingerprint' }
+    ApprovalDecision:
+      type: object
+      additionalProperties: false
+      required: [outcome, decider, at, fingerprint]
+      properties:
+        outcome: *approvalOutcome
+        decider: { $ref: '#/components/schemas/PersonRef' }
+        at: { type: string, format: date-time }
+        fingerprint: { $ref: '#/components/schemas/ApprovalFingerprint' }
+    ApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [type, projectKey, taskId, changeUrl, head, steps, evidence, risks, id,
+                 taskUrl, stepsDigest, asker, fingerprint, createdAt, typeTitle, handling, canDecide]
+      dependentRequired: { nextStep: [persona] }
+      properties:
+        type: { $ref: '#/components/schemas/ApprovalRequestInput/properties/type' }
+        projectKey: { $ref: '#/components/schemas/ApprovalRequestInput/properties/projectKey' }
+        taskId: { $ref: '#/components/schemas/ApprovalRequestInput/properties/taskId' }
+        changeUrl: { $ref: '#/components/schemas/ApprovalRequestInput/properties/changeUrl' }
+        head: { $ref: '#/components/schemas/ApprovalRequestInput/properties/head' }
+        steps: { $ref: '#/components/schemas/ApprovalRequestInput/properties/steps' }
+        evidence: { $ref: '#/components/schemas/ApprovalRequestInput/properties/evidence' }
+        risks: { $ref: '#/components/schemas/ApprovalRequestInput/properties/risks' }
+        id: { $ref: '#/components/schemas/ApprovalFingerprint' }
+        taskUrl: { type: string, format: uri, maxLength: 2000 }
+        stepsDigest: { $ref: '#/components/schemas/ApprovalFingerprint' }
+        asker: { $ref: '#/components/schemas/PersonRef' }
+        askerUrl:
+          description: The asker's profile URL when supplied by the configured work tracker.
+          type: string
+          format: uri
+          maxLength: 2000
+        fingerprint: { $ref: '#/components/schemas/ApprovalFingerprint' }
+        createdAt: { type: string, format: date-time }
+        decision: { $ref: '#/components/schemas/ApprovalDecision' }
+        staleAt: { type: string, format: date-time }
+        typeTitle: { type: string, minLength: 1, maxLength: 160 }
+        handling: { enum: [human, persona, auto] }
+        persona: { type: string, minLength: 1, maxLength: 100 }
+        nextStep: { type: string, minLength: 1, maxLength: 2000 }
+        canDecide: { type: boolean }
+    ApprovalRequestPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ApprovalRequest' }
+        nextCursor: { $ref: '#/components/schemas/ApprovalFingerprint' }
     PersonRef:
       type: object
       additionalProperties: false
@@ -6722,6 +6962,12 @@ components:
         login: { $ref: "#/components/schemas/Login" }
     NeedsItem:
       allOf:
+      - if: { properties: { kind: { const: approval_request } } }
+        then:
+          propertyNames: { enum: [id, kind, title, createdAt, updatedAt] }
+          properties:
+            id: { $ref: '#/components/schemas/ApprovalFingerprint' }
+            title: { const: An approval request needs your attention }
       - if:
           properties:
             kind:
@@ -6786,7 +7032,7 @@ components:
           $ref: '#/components/schemas/Id'
         kind:
           description: 'Open set. Known values: `chat_ask`, `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
-            `waiting_for_approver`, `founder_question`,
+            `waiting_for_approver`, `founder_question`, `approval_request`,
 
             `promotion`, `health`, `mention`, `agent_message`, `persona_ask`, `suggestion`, `other` (class 5, the explicit
 
