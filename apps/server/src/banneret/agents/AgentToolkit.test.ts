@@ -100,6 +100,7 @@ import {
 import * as Enrolment from "../relay/Enrolment.ts";
 import * as Facts from "../relay/Facts.ts";
 import * as RelayFeed from "../relay/RelayFeed.ts";
+import * as WorkflowDocument from "../relay/WorkflowDocument.ts";
 import { type Forwarder, withFake } from "../relay/relayHarness.testkit.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { makeDeliveries } from "../chat/Deliveries.ts";
@@ -1817,6 +1818,7 @@ describe("agent lease tools against the fake relay", () => {
           counterSaveMs: 0,
         }),
       ),
+      Layer.provideMerge(WorkflowDocument.layer),
       Layer.provideMerge(
         Layer.mergeAll(
           ServerSecretStore.layer,
@@ -1904,6 +1906,53 @@ describe("agent lease tools against the fake relay", () => {
         orElse: () => Effect.die(new Error("timed out joining")),
       }),
     );
+
+  it.live("releases with a reason the relay's workflow document lists, and its pause label", () => {
+    const tracker = newTracker({ prs: [{ number: 12, isDraft: true, state: "open", labels: [] }] });
+    const vendor = {
+      id: "waiting_on_vendor",
+      label: "Waiting on vendor",
+      freeToContinueDefault: true,
+    };
+    return withFake(
+      (fake, relay) =>
+        onHub(
+          tracker,
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            const state = yield* feed.events(relay.origin).pipe(
+              Stream.filter((next) => next.sectionsKnown),
+              Stream.runHead,
+              Effect.timeout("5 seconds"),
+            );
+            expect(Option.getOrThrow(state).releaseReasons).toEqual([vendor]);
+            const documents = yield* WorkflowDocument.WorkflowDocuments;
+            expect(documents.get(relay.origin)?.pauseLabel).toBe("on-hold");
+            const taskId = "t_free";
+            expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
+              outcome: "taken",
+            });
+            expect((yield* call("banneret_lease_release", { taskId, reason: "done" })).detail).toBe(
+              '"done" is not a release reason here. Use one of: waiting_on_vendor, other.',
+            );
+            expect(
+              yield* call("banneret_lease_release", { taskId, reason: "waiting_on_vendor" }),
+            ).toMatchObject({ outcome: "released" });
+            expect(tracker.writes).toContain(
+              "comment release: waiting_on_vendor · free to continue",
+            );
+            expect(tracker.prs[0]?.labels).toEqual(["on-hold"]);
+          }),
+        ),
+      {
+        workflow: {
+          release: { reasons: [vendor] },
+          leases: { labels: { paused: "on-hold" } },
+        },
+      },
+    );
+  });
 
   it.live(
     "take and release write what the Board's buttons write, and never another person's lease",
