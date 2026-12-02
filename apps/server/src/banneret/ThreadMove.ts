@@ -215,13 +215,9 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (input: Threa
 });
 
 /**
- * Takes a thread from where `progress` says it is to the target: the folder, then the project, then
- * its scheduled tasks. Any designation clean-up is the caller's.
- *
- * | Progress | Next step | On failure |
- * | start | folder, then project | project step fails: the old folder is written back, start |
- * | folder | project | stays at folder: the old folder is not known any more |
- * | project | tasks | stays at project |
+ * Takes a thread from where `progress` says it is to the target: folder, project, then its scheduled
+ * tasks. A failed project step puts the old folder back only from "start", where it is still known.
+ * Any designation clean-up is the caller's.
  */
 const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
   thread: OrchestrationV2ThreadShell,

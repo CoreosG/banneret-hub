@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -55,8 +52,6 @@ interface Options {
   readonly running?: ReadonlyArray<string>;
   /** Fail the second command of a move, to prove the folder goes back. */
   readonly failAdopt?: boolean;
-  /** The root of the Personal project; a real folder where a test needs files in it. */
-  readonly personalRoot?: string;
 }
 
 /** A company with one project, a Personal project, and No project; threads change as commands run. */
@@ -81,7 +76,7 @@ function world(options: Options = {}) {
   const projects = [
     shellOf(company, "/company/app"),
     shellOf(other, "/company/other"),
-    shellOf(personal, options.personalRoot ?? "/me/app"),
+    shellOf(personal, "/me/app"),
     shellOf(scratch, "/scratch"),
   ];
   const patch = (threadId: string, change: Partial<OrchestrationV2ThreadShell>) => {
@@ -179,7 +174,7 @@ function world(options: Options = {}) {
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "thread-move-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { run, threads, commands, tasksMoved, tasks, control, patch };
+  return { run, threads, commands, tasksMoved, tasks, control, patch, projects };
 }
 
 it.effect("a thread in a project moves to another project and keeps its id", () => {
@@ -497,13 +492,17 @@ it.effect("a project move stopped after its folder step is finished by asking ag
 });
 
 it.effect("a No project thread stopped after its folder step finishes into the project", () => {
-  // The target root holds files, which a thread's own folder would make a copy of.
-  const root = mkdtempSync(join(tmpdir(), "thread-move-root-"));
-  writeFileSync(join(root, "README.md"), "a project");
-  const w = world({ personalRoot: root });
-  return w
-    .run(
+  const w = world();
+  return w.run(
+    Effect.scoped(
       Effect.gen(function* () {
+        // The target root holds files, which a thread's own folder would make a copy of.
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "thread-move-root-" });
+        yield* fs.writeFileString(`${root}/README.md`, "a project");
+        (
+          w.projects.find((project) => project.id === personal) as { workspaceRoot: string }
+        ).workspaceRoot = root;
         folderStep(w, "in-scratch", root);
         expect((yield* plan({ threadId: id("in-scratch"), projectId: personal })).mode).toBe(
           "move",
@@ -515,8 +514,8 @@ it.effect("a No project thread stopped after its folder step finishes into the p
         });
         expect(finishedBy(w)).toEqual(["thread.project.adopt-folder"]);
       }),
-    )
-    .pipe(Effect.ensuring(Effect.sync(() => rmSync(root, { recursive: true, force: true }))));
+    ),
+  );
 });
 
 it.effect("a move into No project stopped after its folder step keeps the folder it made", () => {
