@@ -94,7 +94,7 @@ type Set = Extract<OrchestratorSelection, { action: "set" }>;
 export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler")(function* (
   caller: ThreadId,
   input: {
-    readonly action: "get" | "set" | "clear";
+    readonly action: "get" | "set" | "clear" | "create" | "defer" | "decline";
     /** The workspace's id (`personal`, or a company workspace's id). Omitted: the caller's own. */
     readonly workspace?: string | undefined;
     readonly projectId?: Set["projectId"];
@@ -111,6 +111,13 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const target = input.threadId ?? caller;
   const slot = input.projectId ? { projectId: input.projectId } : {};
   if (input.action === "get") return yield* selection({ ...base, action: "get" });
+  if (input.action === "create") return yield* selection({ ...base, action: "create" });
+  if (input.action === "defer" || input.action === "decline")
+    return yield* selection({
+      ...base,
+      action: "choose",
+      choice: input.action === "defer" ? "deferred" : "declined",
+    });
   if (input.action === "clear") {
     const current = yield* selection({ ...base, action: "get" });
     const holder = input.projectId ? current.projects[input.projectId] : current.main;

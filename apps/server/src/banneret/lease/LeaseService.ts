@@ -760,7 +760,7 @@ export const rpcHandlers = {
         true,
       ).pipe(
         Effect.mapError((error) =>
-          Orchestrator.isNoModel(error)
+          Orchestrator.isNoModel(error) || Orchestrator.isNoOrchestrator(error)
             ? error
             : new TaskLeaseError({ reason: "failed", detail: error.message }),
         ),
@@ -1003,11 +1003,18 @@ export const rpcHandlers = {
           orchestratorThreadId: thread.id,
           detail: [result.detail, `Taken. Sent to ${thread.title}.`].filter(Boolean).join(" "),
         }),
-        onFailure: (error) => ({
-          ...result,
-          ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
-          detail: `Taken. Could not send to your orchestrator. ${error.message}`,
-        }),
+        onFailure: (error) =>
+          Orchestrator.isNoOrchestrator(error)
+            ? {
+                ...result,
+                handoffFailure: "no_orchestrator" as const,
+                detail: `Taken. ${error.message}`,
+              }
+            : {
+                ...result,
+                ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
+                detail: `Taken. Could not send to your orchestrator. ${error.message}`,
+              },
       }),
     );
   }),

@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { projectKeyFromRemote } from "../relay/projectKey.ts";
 import { readDesignations } from "../OrchestratorState.ts";
+import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { ownerOf, ownersByKey } from "../relay/Facts.ts";
 
@@ -20,7 +21,8 @@ export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* (
   const main = workspaces.find((w) => !w.deleted && designations[w.id]?.main === threadId);
   if (claimed === null || (main && claimed && main.id !== claimed.id)) return null;
   const owner = claimed ?? main;
-  const roles = owner && designations[owner.id];
+  // A thread no workspace owns is in Personal, whose designations sit under their own key.
+  const roles = designations[owner?.id ?? PERSONAL_KEY];
   return {
     owner,
     root: project.value.workspaceRoot,

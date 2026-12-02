@@ -374,10 +374,10 @@ Every thread is offered two tools. Both write, so a thread whose tool access is 
 agent works in its own workspace (the one its thread's project belongs to; a No project thread: the one it is main
 orchestrator of, else Personal) and in No project. See [Threads and orchestrators](threads-and-orchestrators.md).
 
-| Tool                    | Use                                                                                                                                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `banneret_thread_move`  | `plan`, `move` or `copy` a thread to a project of your workspace or to No project (`projectId` null). A thread with its own folder is copied, not moved. Omit `threadId` for this thread. |
-| `banneret_orchestrator` | `get`, `set` or `clear` the main or project orchestrator of your workspace. A slot that holds another thread needs `replace: keep`; only your person settles it.                          |
+| Tool                    | Use                                                                                                                                                                                                                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `banneret_thread_move`  | `plan`, `move` or `copy` a thread to a project of your workspace or to No project (`projectId` null). A thread with its own folder is copied, not moved. Omit `threadId` for this thread.                                                                                                                                |
+| `banneret_orchestrator` | `get`, `set` or `clear` the main or project orchestrator of your workspace. `create` makes the main orchestrator thread, `defer` and `decline` record that your person said not now or never: use these only when your person asks. A slot that holds another thread needs `replace: keep`; only your person settles it. |
 
 ## Agents in company chat
 

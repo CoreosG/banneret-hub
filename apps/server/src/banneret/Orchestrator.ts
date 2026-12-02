@@ -8,8 +8,11 @@ import {
   MessageId,
   ThreadId,
   TaskLeaseError,
+  type ModelSelection,
+  type OrchestratorDesignations,
   type OrchestratorSelection,
   type TaskLeaseTakeInput,
+  type ToolLevel,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -24,6 +27,7 @@ import {
   saveDesignations,
 } from "./OrchestratorState.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
+import { setLevel, toolkitSource } from "./plugins/levels.ts";
 import { moveLocked } from "./ThreadMove.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import { projectKeyFromRemote } from "./relay/projectKey.ts";
@@ -45,6 +49,8 @@ const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailabl
 const isTaskLeaseError = Schema.is(TaskLeaseError);
 export const isNoModel = (error: unknown): error is TaskLeaseError =>
   isTaskLeaseError(error) && error.reason === "no_model";
+export const isNoOrchestrator = (error: unknown): error is TaskLeaseError =>
+  isTaskLeaseError(error) && error.reason === "no_orchestrator";
 
 export const clearThreadDesignations = (threadId: ThreadId) =>
   designationLock.withPermits(1)(dropThreadRoles(threadId));
@@ -83,15 +89,18 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   projectId: ProjectId,
   title: string,
   commandId: CommandId,
+  chosen?: ModelSelection,
 ) {
   const settings = yield* (yield* ServerSettingsService).getSettings;
-  const modelSelection = resolveNewThreadModel({
-    providers: yield* (yield* ProviderRegistry).getProviders,
-    settings,
-    projectId,
-    project: Option.getOrUndefined(yield* (yield* ProjectService).getShell(projectId)),
-    now: DateTime.toEpochMillis(yield* DateTime.now),
-  });
+  const modelSelection =
+    chosen ??
+    resolveNewThreadModel({
+      providers: yield* (yield* ProviderRegistry).getProviders,
+      settings,
+      projectId,
+      project: Option.getOrUndefined(yield* (yield* ProjectService).getShell(projectId)),
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    });
   if (!modelSelection)
     return yield* new TaskLeaseError({
       reason: "no_model",
@@ -110,6 +119,31 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   });
   return thread;
 });
+/** Applies a model and a Banneret tool level to a thread that already exists. */
+const configureThread = Effect.fn("BanneretOrchestrator.configureThread")(function* (
+  threadId: ThreadId,
+  model: ModelSelection | undefined,
+  toolLevel: ToolLevel | undefined,
+) {
+  if (toolLevel) yield* setLevel(threadId, toolkitSource, toolLevel);
+  if (model)
+    yield* (yield* ThreadManagementService)
+      .dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(
+          `orchestrator-setup:${yield* (yield* SecureRandom.SecureRandom).uuidV4()}`,
+        ),
+        threadId,
+        modelSelection: model,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          unavailable(
+            `Could not change the model. ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        ),
+      );
+});
 const select = Effect.fn("BanneretOrchestrator.select")(function* (input: OrchestratorSelection) {
   const { relayOrigin } = input;
   const scopes = yield* loadScopes();
@@ -122,8 +156,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
     displayName = view.displayName;
   }
   const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
-  if (!scope || (input.action === "ensure" && !company))
-    return yield* unavailable("Choose a company workspace.");
+  if (!scope) return yield* unavailable("Choose a company workspace.");
   const threads = yield* ThreadManagementService;
   const projects = yield* (yield* ProjectService).listShells();
   const folders = yield* ManagedProjectFolders;
@@ -206,23 +239,39 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
       else delete currentProjects[input.projectId];
     } else main = input.threadId;
   }
-  if (input.action === "ensure" && !main) {
+  if (input.action === "create" && !main) {
     const { projectId } = yield* folders.ensureScratchProject;
     const commandId = CommandId.make(yield* (yield* SecureRandom.SecureRandom).uuidV4());
     const thread = yield* launchThread(
       projectId,
-      `${displayName ?? "Company"} orchestrator`,
+      `${displayName ?? (company ? "Company" : "Personal")} orchestrator`,
       commandId,
+      input.model,
     );
+    if (input.toolLevel) yield* setLevel(thread.threadId, toolkitSource, input.toolLevel);
     main = thread.threadId;
   }
-  const next = { main, projects: currentProjects };
+  if (input.action === "configure") {
+    if (!main) return yield* unavailable(`Set up a main orchestrator for ${scope.name} first.`);
+    yield* configureThread(main, input.model, input.toolLevel);
+  }
+  if (input.action === "choose" && main)
+    return yield* unavailable(`You already have a main orchestrator for ${scope.name}.`);
+  const next: OrchestratorDesignations = {
+    main,
+    projects: currentProjects,
+    ...(input.action === "choose" ? { choice: input.choice } : {}),
+  };
+  let saved: OrchestratorDesignations = {
+    ...next,
+    ...(state.choice && !main ? { choice: state.choice } : {}),
+  };
   if (
     input.action !== "get" ||
     main !== state.main ||
     Object.keys(currentProjects).length !== Object.keys(state.projects).length
   )
-    yield* saveDesignations(scope.key, next);
+    saved = yield* saveDesignations(scope.key, next);
   if (input.action === "set" && old && input.replace === "settle") {
     const oldThread = yield* threads.getThreadShell(old);
     yield* threads
@@ -241,7 +290,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
         ),
       );
   }
-  return next;
+  return saved;
 });
 
 export const selection = (input: OrchestratorSelection) =>
@@ -273,9 +322,12 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
       repo &&
       projectKeyFromRemote(p.repositoryIdentity.locator.remoteUrl) === repo,
   );
-  const parentId = project
-    ? current.projects[project.id]
-    : (current.main ?? (yield* selection({ relayOrigin, action: "ensure" })).main);
+  const parentId = project ? current.projects[project.id] : current.main;
+  if (!parentId)
+    return yield* new TaskLeaseError({
+      reason: "no_orchestrator",
+      detail: "No orchestrator to send it to.",
+    });
   const threads = yield* ThreadManagementService;
   const parent = parentId && (yield* threads.getThreadShell(parentId));
   if (!parent) return yield* unavailable("The orchestrator thread could not be opened.");

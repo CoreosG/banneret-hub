@@ -26,6 +26,10 @@ export function NoModelNavigation() {
   return null;
 }
 
+/** Opens Settings, Threads, Model for a machine. */
+export const showModelSettings = (environmentId: EnvironmentId) =>
+  openModelSettings?.(environmentId);
+
 export function showNoModelToast(environmentId: EnvironmentId) {
   const id = toastManager.add({
     type: "error",

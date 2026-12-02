@@ -37,9 +37,9 @@ export const ThreadMoveTool = Tool.make("banneret_thread_move", {
 
 export const OrchestratorTool = Tool.make("banneret_orchestrator", {
   description:
-    "Read or change who is your person's orchestrator, in your own workspace only (the one your thread's project belongs to; a No project thread: the one it is main of, else Personal). `workspace` may name it by id (`personal` or the company workspace's id); leave it out. `get` lists the main orchestrator and the project orchestrators. `set` designates `threadId` (this thread if omitted) as main, or as the orchestrator of `projectId`. `clear` takes the role away from `threadId` (this thread if omitted). When the slot already holds another thread, `replace` must be keep: that thread stays active, and only your person settles it. A thread outside the workspace is moved into No project first, only with `moveIn` true.",
+    "Read or change who is your person's orchestrator, in your own workspace only (the one your thread's project belongs to; a No project thread: the one it is main of, else Personal). `workspace` may name it by id (`personal` or the company workspace's id); leave it out. `get` lists the main orchestrator and the project orchestrators. `set` designates `threadId` (this thread if omitted) as main, or as the orchestrator of `projectId`. `clear` takes the role away from `threadId` (this thread if omitted). `create` starts your person's main orchestrator thread when there is none, and `defer` and `decline` record that they said not now, or that they do not want one; use these only when your person asks, because the Hub never sets up an orchestrator on its own, and `get` shows their answer as `choice`. When the slot already holds another thread, `replace` must be keep: that thread stays active, and only your person settles it. A thread outside the workspace is moved into No project first, only with `moveIn` true.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["get", "set", "clear"]),
+    action: Schema.Literals(["get", "set", "clear", "create", "defer", "decline"]),
     workspace: Schema.optional(Schema.NonEmptyString),
     projectId: Schema.optional(ProjectId),
     threadId: Schema.optional(ThreadId),

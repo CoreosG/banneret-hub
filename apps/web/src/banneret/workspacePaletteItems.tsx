@@ -6,6 +6,10 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { changePause, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
+import { openSetupFor } from "./OrchestratorSetup";
+import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { relayKey } from "./enrolmentStore";
+import { scopeOf } from "./threadMenu";
 import { useEnvironmentFeed } from "./relayFeedStore";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -20,6 +24,7 @@ import {
   PanelTopIcon,
   PlusIcon,
   SearchIcon,
+  UsersIcon,
 } from "lucide-react";
 
 import {
@@ -74,6 +79,17 @@ export function useBanneretPaletteItems(
   const relayFeed = useEnvironmentFeed(
     machine && relayOrigin ? { environmentId: machine, relayOrigin } : null,
   );
+  // Only Personal and company workspaces hold orchestrators; the item is for a workspace with none.
+  const holdsOrchestrators = machine !== null && (activeId === null || relayOrigin !== undefined);
+  const mainNow = useOrchestrators((state) =>
+    holdsOrchestrators
+      ? state.byRelay[
+          relayKey({ environmentId: machine, relayOrigin: relayOrigin ?? PERSONAL_ORIGIN })
+        ]?.main
+      : undefined,
+  );
+  const setupScope =
+    holdsOrchestrators && !mainNow ? scopeOf(machine, relayOrigin ?? PERSONAL_ORIGIN) : null;
   const targets = [
     { id: null, name: "Personal" },
     ...workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name })),
@@ -137,6 +153,21 @@ export function useBanneretPaletteItems(
     ...(showPorts ? [showPorts] : []),
     ...search,
     ...chats,
+    ...(setupScope
+      ? [
+          {
+            kind: "action" as const,
+            value: "action:set-up-orchestrator",
+            title: "Set up orchestrator…",
+            searchTerms: ["orchestrator", "main", "set up", "coordinator"],
+            icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+            run: async () => {
+              await paletteGone();
+              openSetupFor(setupScope);
+            },
+          },
+        ]
+      : []),
     ...(machine && pause
       ? [
           {

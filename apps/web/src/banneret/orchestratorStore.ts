@@ -56,7 +56,8 @@ export const useOrchestrators = create<{ byRelay: Record<string, OrchestratorDes
 const revisions = new Map<string, number>();
 /** The relay origin that stands for the Personal workspace, which has no relay. */
 export const PERSONAL_ORIGIN = "";
-export async function selectOrchestrator(target: RelayTarget, input: OrchestratorSelection) {
+/** The call itself: the server's answer or its failure, with nothing shown. */
+export async function callOrchestrator(target: RelayTarget, input: OrchestratorSelection) {
   const key = relayKey(target);
   const revision = revisions.get(key);
   const { relayOrigin, ...rest } = input;
@@ -69,8 +70,13 @@ export async function selectOrchestrator(target: RelayTarget, input: Orchestrato
       revisions.set(key, (revisions.get(key) ?? 0) + 1);
       useOrchestrators.setState((s) => ({ byRelay: { ...s.byRelay, [key]: result.value } }));
     }
-    return result.value;
+    return { ok: true as const, value: result.value };
   }
+  return { ok: false as const, cause: result.cause };
+}
+export async function selectOrchestrator(target: RelayTarget, input: OrchestratorSelection) {
+  const result = await callOrchestrator(target, input);
+  if (result.ok) return result.value;
   if (input.action !== "get")
     showFailure("Could not select the orchestrator", result.cause, target.environmentId);
   return null;

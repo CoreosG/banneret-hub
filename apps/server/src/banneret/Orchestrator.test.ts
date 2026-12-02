@@ -60,8 +60,8 @@ it.effect(
     const main = ThreadId.make("main");
     const created = ThreadId.make("created");
     const modelSelection = liveThreadShell(first).modelSelection;
-    let savedDefault: ModelSelection | null = modelSelection;
-    let providers = [provider(modelSelection.instanceId, [modelSelection.model])];
+    const savedDefault: ModelSelection | null = modelSelection;
+    const providers = [provider(modelSelection.instanceId, [modelSelection.model])];
     const { relayOrigin } = ref;
     const project = {
       id: projectId,
@@ -167,28 +167,21 @@ it.effect(
       expect((yield* take(ref)).outcome).toBe("taken");
       expect(launches).toEqual([]);
       yield* release();
-      expect((yield* take(withHandoff)).orchestratorThreadId).toBe(created);
-      expect(launches).toEqual([scratch]);
-      expect(messages.map((m) => m.threadId)).toEqual([second, main, created]);
-      expect(messages.map((m) => m.mode)).toEqual(["queue", "queue", "queue"]);
-      expect(messages[0]?.text).toContain("banneret_start_task");
-      expect(messages[2]?.text).toContain("banneret_route_task");
-      expect(messages[2]?.text).toContain("Next: review");
-
-      // No orchestrator and no model: the claim stands, and the result says what is missing.
-      yield* release();
-      yield* clearThreadDesignations(created);
-      savedDefault = null;
-      providers = [];
+      // No orchestrator: the claim stands, no thread is made, and the result says so.
       const untargeted = yield* take(withHandoff);
       expect(untargeted).toMatchObject({
         outcome: "taken",
-        handoffFailure: "no_model",
-        detail: expect.stringContaining(
-          "Could not send to your orchestrator. No model is available on this machine.",
-        ),
+        handoffFailure: "no_orchestrator",
+        detail: "Taken. No orchestrator to send it to.",
       });
-      expect(launches).toEqual([scratch]);
+      expect(untargeted.orchestratorThreadId).toBeUndefined();
+      expect(launches).toEqual([]);
+      expect(messages.map((m) => m.threadId)).toEqual([second, main]);
+      expect(messages.map((m) => m.mode)).toEqual(["queue", "queue"]);
+      expect(messages[0]?.text).toContain("banneret_start_task");
+      expect(messages[1]?.text).toContain("banneret_route_task");
+      expect(messages[1]?.text).toContain("Next: review");
+      yield* release();
     }).pipe(
       Effect.provide(
         LeaseService.layerWith({ readBackDelay: 0 }).pipe(
@@ -365,7 +358,7 @@ it.effect.each<{
   const world = modelWorld({ settings, providers });
   return world.run(
     Effect.gen(function* () {
-      yield* selection({ action: "ensure", relayOrigin: world.relayOrigin });
+      yield* selection({ action: "create", relayOrigin: world.relayOrigin });
       expect(world.launched).toEqual([{ projectId: world.scratch, modelSelection: claudeDefault }]);
     }),
   );
@@ -388,7 +381,7 @@ it.effect.each<{ readonly name: string; readonly settings: Partial<ServerSetting
   return world.run(
     Effect.gen(function* () {
       const error = yield* Effect.flip(
-        selection({ action: "ensure", relayOrigin: world.relayOrigin }),
+        selection({ action: "create", relayOrigin: world.relayOrigin }),
       );
       expect(error).toMatchObject({
         reason: "no_model",

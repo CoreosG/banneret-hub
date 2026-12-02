@@ -77,6 +77,8 @@ function useMachineSwitch(
 }
 
 const memoryCommands = { read, write };
+/** The machine memory switch, read and written by whoever shows it. */
+export const memorySetting = memoryCommands;
 const memoryFailures = {
   read: "Could not read memory setting.",
   save: "Could not save memory setting.",

@@ -8,9 +8,9 @@ import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
-import { useQuietThreadShell } from "../state/entities";
-import { useRefreshInactiveDesignation } from "./OrchestratorMarker";
-import { useOrchestrators, selectOrchestrator } from "./orchestratorStore";
+import { selectOrchestrator } from "./orchestratorStore";
+import { MainOrchestratorRow } from "./MainOrchestratorRow";
+import { PersonalRows } from "./PersonalRows";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ActivityIcon,
@@ -41,6 +41,7 @@ export function EnterpriseSidebarRows() {
     <>
       <OutsideWorkspace />
       <CompanyRows />
+      <PersonalRows />
     </>
   );
 }
@@ -55,13 +56,6 @@ function CompanyRows() {
   const connected = useConnectedEnvironmentIds();
   const views = useEnrolmentStore((state) => state.views);
   const login = enterprise?.enrolment.me?.login.toLowerCase();
-  const main = useOrchestrators(
-    (state) => enterprise && state.byRelay[relayKey(enterprise.target)]?.main,
-  );
-  const pinned = useQuietThreadShell(
-    environmentId && main ? { environmentId, threadId: main } : null,
-  );
-  const pinInactive = useRefreshInactiveDesignation(pinned, environmentId, relayOrigin);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the designation from the selected company's machine
   useEffect(() => {
     if (!login || !relayOrigin) return;
@@ -113,26 +107,7 @@ function CompanyRows() {
       <SidebarGroup className="max-h-full">
         <SidebarMenu aria-label={workspace.name} className="shrink-0">
           {enterprise.enrolment.me?.admission !== "outside" && (
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                onClick={async () => {
-                  const selection = await selectOrchestrator(enterprise.target, {
-                    relayOrigin: enterprise.target.relayOrigin,
-                    action: "ensure",
-                  });
-                  if (selection?.main) {
-                    if (isMobile) setOpenMobile(false);
-                    await navigate({
-                      to: "/$environmentId/$threadId",
-                      params: { environmentId: enterprise.environmentId, threadId: selection.main },
-                    });
-                  }
-                }}
-              >
-                <UsersIcon />
-                <span>{(!pinInactive && pinned?.title) || "Main orchestrator"}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <MainOrchestratorRow target={enterprise.target} />
           )}
           {showToday ? (
             <SidebarMenuItem>
