@@ -1,4 +1,4 @@
-import { refreshDesignations, withBanneretItems } from "../banneret/sidebarSeams";
+import { withBanneretItems } from "../banneret/sidebarSeams";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
@@ -376,7 +376,6 @@ export function useThreadActionMenu(input: {
     void (async () => {
       const api = readLocalApi();
       if (!api || threadRef === null) return;
-      await refreshDesignations(threadRef.environmentId);
       const menu = readMenu();
       if (!menu) {
         failureToast(

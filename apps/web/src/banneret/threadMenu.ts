@@ -384,12 +384,22 @@ export const threadMenuFor =
     return choice;
   };
 
+const refreshedAt = new Map<EnvironmentId, number>();
+/** A menu is built from what this window last read, so a stale read is renewed for the next one. */
+function refreshWhenStale(environmentId: EnvironmentId) {
+  const now = Date.now();
+  if (now - (refreshedAt.get(environmentId) ?? 0) < 5_000) return;
+  refreshedAt.set(environmentId, now);
+  void refreshDesignations(environmentId);
+}
+
 /** A thread menu's items and runner with the Banneret items added; unchanged where there are none. */
 export function withBanneretItems(
   ref: ScopedThreadRef,
   items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
   run: (action: ThreadActionMenuId) => Promise<void>,
 ) {
+  refreshWhenStale(ref.environmentId);
   const extra = banneretThreadMenu(ref);
   if (!extra) return { items, run };
   return {
