@@ -141,7 +141,9 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
 ### Workflow document: what the Hub reads
 
 The [default company template pack](../../banneret/template-pack/README.md) provides the workflow
-values and the relay configuration fragment for a fresh installation. It sets `chat.reviews.sameOwner` to `refuse`,
+values and the relay configuration fragment for a fresh installation. It contains the default board placement
+rules and display order, the Needs-you classes, and the sandbox queue policy. The relay configuration fragment
+keeps the pool off. The workflow sets `chat.reviews.sameOwner` to `refuse`,
 requires new-person approval by a holder of `enrolment.approve`, and sets the approval wait to `7d`.
 It leaves `chat.agents.wakeDefault` absent. The reference relay still implements review refusal and
 the seven-day wait directly.
@@ -195,9 +197,8 @@ While unread, the Hub offers the shipped reasons and adds no pause label.
   [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md)
 - `staff` is keyed by GitHub id and requires a Tailscale login; `role` allows only `founder` or `staff`.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md); [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
-- Stored review asks hold no `tracker` or `host`, and a stage plan's tasks may name no `host`. The relay serves a
-  stored ask as it stored it, so this Hub leaves it out of the page that holds it; a map item built from a plan task
-  without a `host` has no `host` on its ref, so this Hub drops it.
+- The relay serves older review asks as stored. Review asks missing `tracker` or `host` are omitted from the page.
+  A map item is also omitted when its stage-plan task leaves `host` off its ref.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
 - The reference relay serves shipped release reasons and the pause label. Its config has yet to
   load workflow and admission settings from the template.

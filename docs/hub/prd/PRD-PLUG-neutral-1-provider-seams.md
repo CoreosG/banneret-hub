@@ -18,8 +18,10 @@ The relay contract and fake relay define the nine R8 flags in the [roles map](..
 The reference relay uses named permissions internally. Its public role contract has yet to expose the flags.
 
 Banneret Hub ships the neutral [R9 template pack](../../banneret/template-pack/README.md). Loading and applying
-the complete workflow template in the reference relay remains open. R10 is folded into the
-[enterprise guide](../../banneret/enterprise.md#adapters), [plugin guide](../../banneret/plugins.md)
+the complete workflow template in the reference relay remains open. R9 also requires the relay to accept
+built-in chat ownership with `chat.enabled: false` and built-in health ownership with `healthSources: []`.
+The configuration fragment leaves the two owner keys absent and keeps both features disabled.
+R10 is folded into the [enterprise guide](../../banneret/enterprise.md#adapters), [plugin guide](../../banneret/plugins.md)
 and map pages below.
 
 ## Current behaviour

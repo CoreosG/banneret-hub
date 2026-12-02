@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `ce6ec4346`. Map = shipped and approved.
 
 ## What it is
 
@@ -256,7 +256,7 @@ See Known gaps.
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R17
 - The reference relay applies named guards internally but omits their flags in its public role contract.
   Role edits preserve the internal grants. [relay internal/hub/contract/relay-v1/roles.go:10-91;
-  relay internal/hub/enrolment/machines.go:231]
+  relay internal/hub/enrolment/machines.go:233]
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
 - The channel members list styles the role badge by role id (`founder`, `contractor`).
   [apps/web/src/banneret/chat/ChannelMembers.tsx:169] → no PRD.

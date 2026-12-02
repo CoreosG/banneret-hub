@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `ce6ec4346`. Map = shipped and approved.
 
 ## What it is
 
@@ -222,7 +222,7 @@ The relay checks each source's tools and publishes the last result as the source
 with the next capabilities read. The reference relay checks at startup and every `sourceCheckSeconds`
 afterward (900 seconds by default). It persists the last result for the source's configuration.
 The fake relay publishes the configured check or `unchecked`.
-[relay internal/hub/source/check/check.go:91-189; relay internal/hub/config/config.go:355-356;
+[relay internal/hub/source/check/check.go:91-189; relay internal/hub/config/config.go:352;
 packages/banneret-relay-fake/src/fake.ts]
 
 The Hub keeps the state, the check time and, for `shape_missing`, which capabilities lack required tools. A
