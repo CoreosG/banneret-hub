@@ -133,10 +133,13 @@ memory copies [apps/server/src/banneret/trackers.test.ts].
 those two requests (`glab auth login` as another account) would write as that account. The window is the person's own
 machine and their own hands. Basis: adding the binding hook to the GitLab driver costs about fifteen upstream lines.
 
-**Hosts another agent names.** A review ask's tracker, host and repository come from another agent. The drivers
-choose credentials per host (`gh` and `glab` logins per host; the GitHub `GH_TOKEN` only for `github.com` and
-`*.ghe.com`; the GitLab environment token only for its default host), so the Hub uses a credential only on a host the
-person signed in to. A host with no login gets at most the login check, which carries no credential, and is refused.
+**Hosts another agent names.** A review ask's tracker, host and repository come from another agent. The review
+checkout, its head check and Post review refuse an IP literal, `localhost` and a single-label host before any
+request [apps/server/src/banneret/trackers.ts]. The drivers choose credentials per host (`gh` and `glab` logins per
+host; the GitHub `GH_TOKEN` only for `github.com` and `*.ghe.com`; the GitLab environment token only for its default
+host), so the Hub uses a credential only on a host the person signed in to. A named host with no login gets one login
+check that carries no credential, and is refused. For a review that check runs when the ask is delivered, before
+anyone acts.
 
 A task reference and a review ask's pull request both carry the tracker and the host, always: the Hub never
 fills in `github.com`. A pull request path may have nested groups (`group/subgroup/project`).

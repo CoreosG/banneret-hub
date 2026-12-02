@@ -8,7 +8,7 @@ import type { AskPr } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type FindTracker, isHostName, isRepositoryPath } from "../trackers.ts";
+import { type FindTracker, isNamedHost, isRepositoryPath } from "../trackers.ts";
 
 // Git may inherit repository-local paths from the process that started the Hub.
 function gitEnvironment() {
@@ -53,7 +53,7 @@ export const reviewSource = Effect.fn("ReviewCheckout.reviewSource")(function* (
       message: `Reviews of ${name} pull requests are not supported here.`,
     });
   if (
-    !isHostName(pr.host) ||
+    !isNamedHost(pr.host) ||
     !isRepositoryPath(pr.repo) ||
     !Number.isSafeInteger(pr.number) ||
     pr.number < 1 ||

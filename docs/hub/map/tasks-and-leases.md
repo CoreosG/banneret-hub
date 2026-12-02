@@ -103,6 +103,10 @@ Only line 1 of a comment counts, trimmed. The separator is `·` with one space o
   | GitLab      | GraphQL `createdAt` and `lastEditedAt` of each note, 50 notes per request; any `lastEditedAt` reads as an edit  | [packages/source-control-gitlab/src/server/banneretCommentEdits.ts] |
   | Every other | none: the lease read fails with "<tracker> cannot say when comments were edited, so its leases cannot be read." | [apps/server/src/banneret/lease/CommentEdits.ts]                    |
 
+  On GitLab, Release adds `paused` to a draft merge request only when the project or its groups define that label:
+  GitLab's driver never creates one, so without it the release ends `incomplete` and Finish retries.
+  [packages/source-control-gitlab/src/server/GitLabPullRequestCli.ts]
+
   So GitHub and GitLab carry leases. Forgejo, Bitbucket, Azure DevOps, Linear and any tracker without the hook are
   refused before any write. Agent decision, pending approval: fail closed rather than read a comment without an edit
   time as unedited. Basis: the rule above; reading it as unedited would let an edited claim count.

@@ -73,6 +73,21 @@ export const isHostName = (host: string) =>
     host,
   );
 
+/**
+ * A host another agent named that this machine may contact: a public-looking name, never an IP literal,
+ * `localhost` or a single label, so an ask cannot point the reviewer's machine into its own network.
+ */
+export const isNamedHost = (host: string) => {
+  const name = host.replace(/:\d+$/, "").toLowerCase();
+  const labels = name.split(".");
+  return (
+    isHostName(host) &&
+    labels.length > 1 &&
+    /[a-z]/.test(labels.at(-1) ?? "") &&
+    labels.at(-1) !== "localhost"
+  );
+};
+
 /** A repository path on a host: `owner/name`, or nested groups, with no empty, `.` or `..` segment. */
 export const isRepositoryPath = (path: string) =>
   /^[\w.-]+(?:\/[\w.-]+)+$/.test(path) &&

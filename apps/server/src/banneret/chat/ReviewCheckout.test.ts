@@ -97,6 +97,9 @@ it.effect(
         { tracker: "gitlab", host: "gitlab.attacker.test" },
         { tracker: "forgejo", host: "gitlab.example.test" },
         { tracker: "gitlab", host: "gitlab.example.test@evil.test" },
+        { tracker: "gitlab", host: "localhost:8080" },
+        { tracker: "gitlab", host: "10.0.0.5" },
+        { tracker: "gitlab", host: "gitlab" },
         { tracker: "gitlab", repo: "group/../app" },
         { tracker: "gitlab", headSha: "abc" },
       ]) {

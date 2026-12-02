@@ -5,7 +5,7 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import {
   asSignedIn,
   type FindTracker,
-  isHostName,
+  isNamedHost,
   isRepositoryPath,
   TrackerSignInError,
 } from "../trackers.ts";
@@ -56,7 +56,7 @@ export const postReview = Effect.fn("Chat.postReview")(function (
           return yield* Effect.fail(
             `Posting a review to ${driver?.name ?? pr.tracker} is not supported here.`,
           );
-        if (!isHostName(pr.host) || !isRepositoryPath(pr.repo))
+        if (!isNamedHost(pr.host) || !isRepositoryPath(pr.repo))
           return yield* Effect.fail("The review names a pull request this Hub cannot address.");
         const ref = { cwd: "/", host: pr.host, repository: pr.repo, number: pr.number };
         yield* asSignedIn(driver, ref, (login) =>

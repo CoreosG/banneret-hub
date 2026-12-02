@@ -15,6 +15,8 @@ const BY_NAME = [
   /\.(?:get|find)\(\s*["'`]github["'`]\s*\)/,
   /host:\s*["'`]github\.com["'`]/,
   /["'`]https:\/\/github\.com\/["'`]\s*\+/,
+  /=\s*["'`]github["'`]\s*;/,
+  /\.make\(\s*["'`]github["'`]\s*\)/,
 ];
 
 const byNameLines = (text: string) =>
@@ -51,9 +53,11 @@ describe("tracker selection guard", () => {
           'if (ref.tracker !== "github") return;',
           'const ref = { cwd: "/", host: "github.com", repository };',
           'return "https://github.com/" + pr.repo + ".git";',
+          'const GITHUB = "github";',
+          'const kind = IssueTrackerKind.make("github");',
           "const ok = registry.get(ref.tracker);",
         ].join("\n"),
       ),
-    ).toEqual([1, 2, 3, 4]);
+    ).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });

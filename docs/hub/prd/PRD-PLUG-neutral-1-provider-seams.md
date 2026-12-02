@@ -269,9 +269,11 @@ an external source can own today.
     unedited would let an edited claim count. Rejected: REST `updated_at`, which also moves for changes that are not
     edits; a second, fork-owned `glab api` reader.
 16. Agent decision (pending approval): a review's checkout, head check and Post review use only the driver of the
-    ask's tracker and only a host the person has a login on with it, proven by asking that driver for the login.
-    A host with no login gets that one check, which carries no credential. Basis: the ask's host is another agent's
-    word; the drivers pick credentials per host. Rejected: serving only one fixed host.
+    ask's tracker and only a host the person has a login on with it, proven by asking that driver for the login. An
+    IP literal, `localhost` or a single-label host is refused before any request. A named public host with no login
+    gets one login request that carries no credential, sent automatically when the ask is delivered. Basis: the ask's
+    host is another agent's word; the drivers pick credentials per host. Rejected: serving only one fixed host;
+    reading signed-in hosts from discovery, which is built per request.
 
 ## Folds into
 

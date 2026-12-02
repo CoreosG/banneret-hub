@@ -49,6 +49,8 @@ const newLab = () => ({
   assignees: [] as Array<string>,
   labels: [] as Array<string>,
   mr: { draft: true, labels: [] as Array<string> },
+  /** Whether the project or its groups define `paused`; GitLab's driver never creates a label. */
+  pausedLabel: true,
   signedIn: new Set([HOST]),
   calls: [] as Array<{ readonly host: string | undefined; readonly path: string }>,
   writes: [] as Array<string>,
@@ -160,7 +162,7 @@ const glab =
       return json({});
     }
     if (path.startsWith(`projects/${encodeURIComponent(PROJECT)}/labels/paused`))
-      return json({ name: "paused" });
+      return json(lab.pausedLabel ? { name: "paused" } : {});
     if (path.startsWith(MERGE_REQUEST) && method === "PUT") {
       const added = typeof body.add_labels === "string" ? body.add_labels.split(",") : [];
       const removed = typeof body.remove_labels === "string" ? body.remove_labels.split(",") : [];
@@ -256,6 +258,23 @@ describe("leases on GitLab through glab", () => {
       expect(result.outcome).toBe("released");
       expect(lab.writes[0]).toMatch(/^note release: /);
       expect(lab.writes.slice(1)).toEqual(["issue assignees= labels=", "mr labels=paused"]);
+    }),
+  );
+
+  it.effect("reports the release incomplete when the project has no paused label", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const lab = newLab();
+      lab.pausedLabel = false;
+      const service = yield* leases(lab);
+      yield* service.take({ ...ref });
+      const result = yield* service.release({ ...ref, reason: "blocked", freeToContinue: true });
+      expect(result.outcome).toBe("incomplete");
+      expect(result.detail).toMatch(
+        /^Released, but adding paused to the draft pull request failed/,
+      );
+      expect(result.status.actions.finish).toBe(true);
+      expect(lab.mr.labels).toEqual([]);
     }),
   );
 
