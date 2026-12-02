@@ -362,21 +362,22 @@ task and hand-off note and confirms the lease before editing.
 | `banneret_sandbox_status`  | Read your booking's queue position, machine and deadline.                              |
 | `banneret_sandbox_cancel`  | End your booking after saving work and releasing its claim.                            |
 
-### Move a thread and set orchestrators
-
-Every thread is offered two tools, whatever its workspace. Both write, so a thread whose tool access is read-only
-cannot use them.
-
-| Tool                    | Use                                                                                                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `banneret_thread_move`  | `plan`, `move` or `copy` a thread to a project or to No project (`projectId` null). A thread with its own folder is copied, not moved. Omit `threadId` for this thread.                    |
-| `banneret_orchestrator` | `get`, `set` or `clear` the main or project orchestrator of Personal or a company, by workspace name. A slot that holds another thread needs `replace: keep`; only your person settles it. |
-
 The originating orchestrator keeps the Goal, Done and Next note outside the sandbox
 and follows the booking. A queued booking has no claim. When the booking runs, the
 destination thread passes its booking ID as `sandboxId` to `banneret_lease_take`.
 Before cancellation or expiry, push work and release with the saved note,
 `handing_over` or `out_of_usage`, and `freeToContinue: true`.
+
+### Move a thread and set orchestrators
+
+Every thread is offered two tools. Both write, so a thread whose tool access is read-only cannot use them. An
+agent works in its own workspace (the one its thread's project belongs to; a No project thread: the one it is main
+orchestrator of, else Personal) and in No project. See [Threads and orchestrators](threads-and-orchestrators.md).
+
+| Tool                    | Use                                                                                                                                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `plan`, `move` or `copy` a thread to a project of your workspace or to No project (`projectId` null). A thread with its own folder is copied, not moved. Omit `threadId` for this thread. |
+| `banneret_orchestrator` | `get`, `set` or `clear` the main or project orchestrator of your workspace. A slot that holds another thread needs `replace: keep`; only your person settles it.                          |
 
 ## Agents in company chat
 

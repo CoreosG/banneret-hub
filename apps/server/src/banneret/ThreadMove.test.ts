@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -27,6 +30,7 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { selection } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy, move, plan } from "./ThreadMove.ts";
+import { moveHandler, orchestratorHandler } from "./agents/threadHandlers.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 
@@ -51,6 +55,8 @@ interface Options {
   readonly running?: ReadonlyArray<string>;
   /** Fail the second command of a move, to prove the folder goes back. */
   readonly failAdopt?: boolean;
+  /** The root of the Personal project; a real folder where a test needs files in it. */
+  readonly personalRoot?: string;
 }
 
 /** A company with one project, a Personal project, and No project; threads change as commands run. */
@@ -69,10 +75,13 @@ function world(options: Options = {}) {
   put("busy", company);
   const commands: Array<{ type: string; threadId?: string; [key: string]: unknown }> = [];
   const tasksMoved: Array<{ threadIds: ReadonlyArray<string>; projectId: string }> = [];
+  /** Scheduled tasks bound to a thread, and the project each points at. */
+  const tasks: Array<{ threadId: string; projectId: string }> = [];
+  const control = { failTasks: false, folders: 0 };
   const projects = [
     shellOf(company, "/company/app"),
     shellOf(other, "/company/other"),
-    shellOf(personal, "/me/app"),
+    shellOf(personal, options.personalRoot ?? "/me/app"),
     shellOf(scratch, "/scratch"),
   ];
   const patch = (threadId: string, change: Partial<OrchestrationV2ThreadShell>) => {
@@ -95,19 +104,33 @@ function world(options: Options = {}) {
       namedProjectsRoot: "/projects",
       ensureScratchProject: Effect.succeed({ projectId: scratch }),
       isScratchProject: (projectId) => Effect.succeed(projectId === scratch),
-      folderForThread: ({ threadId }) => Effect.succeedSome(`/scratch/new-${threadId}`),
+      scratchRoot: Effect.succeedSome("/scratch"),
+      folderForThread: ({ threadId }) =>
+        Effect.sync(() => {
+          control.folders += 1;
+          return Option.some(`/scratch/2026-01-01-${threadId.replace(/[^a-z0-9]/g, "")}`);
+        }),
     }),
     Layer.mock(ProviderRegistry)({}),
     Layer.mock(ServerSettingsService)({}),
     Layer.mock(ThreadLaunchService)({}),
     Layer.mock(ScheduledTaskService)({
+      list: () => Effect.succeed({ tasks } as never),
       moveThreadTasks: (input) =>
-        Effect.sync(() => void tasksMoved.push({ ...input, threadIds: [...input.threadIds] })),
+        control.failTasks
+          ? Effect.fail({ message: "The task store is busy." } as never)
+          : Effect.sync(() => {
+              tasksMoved.push({ ...input, threadIds: [...input.threadIds] });
+              for (const task of tasks)
+                if (input.threadIds.includes(task.threadId as ThreadId))
+                  task.projectId = input.projectId;
+            }),
     }),
     Layer.mock(ThreadManagementService)({
       getThreadShell: (threadId) => Effect.succeed(threads.get(threadId) ?? null),
       getThreadRecords: ((threadId: string) =>
         Effect.succeed({
+          thread: threads.get(threadId),
           runs: options.running?.includes(threadId) ? [{ status: "running" }] : [],
           runtimeRequests: [],
         })) as never,
@@ -156,7 +179,7 @@ function world(options: Options = {}) {
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "thread-move-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { run, threads, commands, tasksMoved };
+  return { run, threads, commands, tasksMoved, tasks, control, patch };
 }
 
 it.effect("a thread in a project moves to another project and keeps its id", () => {
@@ -187,7 +210,7 @@ it.effect("a thread moves into No project with a folder of its own", () => {
       yield* move({ threadId: id("in-company"), projectId: null });
       expect(w.threads.get("in-company")).toMatchObject({
         projectId: scratch,
-        worktreePath: "/scratch/new-in-company",
+        worktreePath: "/scratch/2026-01-01-incompany",
       });
     }),
   );
@@ -443,6 +466,234 @@ it.effect("a thread is the main orchestrator of one workspace only", () => {
       );
       expect(error.message).toContain("Retire this thread as main orchestrator for Company first.");
       yield* saveDesignations("personal", { main: null, projects: {} });
+    }),
+  );
+});
+
+// A move is stopped between its folder step and its project step: the thread holds the new folder
+// and still the old project. Asking for the same move again finishes it, wherever it was going.
+const folderStep = (w: ReturnType<typeof world>, thread: string, folder: string) =>
+  w.patch(thread, { worktreePath: folder, branch: null });
+const finishedBy = (w: ReturnType<typeof world>) => w.commands.map((command) => command.type);
+
+it.effect("a project move stopped after its folder step is finished by asking again", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      folderStep(w, "in-company", "/me/app");
+      expect(yield* plan({ threadId: id("in-company"), projectId: personal })).toMatchObject({
+        mode: "move",
+      });
+      yield* move({ threadId: id("in-company"), projectId: personal });
+      expect(w.threads.get("in-company")).toMatchObject({
+        projectId: personal,
+        worktreePath: null,
+      });
+      // Only the project step runs: the folder is already the target's.
+      expect(finishedBy(w)).toEqual(["thread.project.adopt-folder"]);
+      expect(w.tasksMoved).toEqual([{ threadIds: ["in-company"], projectId: personal }]);
+    }),
+  );
+});
+
+it.effect("a No project thread stopped after its folder step finishes into the project", () => {
+  // The target root holds files, which a thread's own folder would make a copy of.
+  const root = mkdtempSync(join(tmpdir(), "thread-move-root-"));
+  writeFileSync(join(root, "README.md"), "a project");
+  const w = world({ personalRoot: root });
+  return w
+    .run(
+      Effect.gen(function* () {
+        folderStep(w, "in-scratch", root);
+        expect((yield* plan({ threadId: id("in-scratch"), projectId: personal })).mode).toBe(
+          "move",
+        );
+        yield* move({ threadId: id("in-scratch"), projectId: personal });
+        expect(w.threads.get("in-scratch")).toMatchObject({
+          projectId: personal,
+          worktreePath: null,
+        });
+        expect(finishedBy(w)).toEqual(["thread.project.adopt-folder"]);
+      }),
+    )
+    .pipe(Effect.ensuring(Effect.sync(() => rmSync(root, { recursive: true, force: true }))));
+});
+
+it.effect("a move into No project stopped after its folder step keeps the folder it made", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      folderStep(w, "in-company", "/scratch/2026-01-01-incompany");
+      expect((yield* plan({ threadId: id("in-company"), projectId: null })).mode).toBe("move");
+      yield* move({ threadId: id("in-company"), projectId: null });
+      expect(w.threads.get("in-company")).toMatchObject({
+        projectId: scratch,
+        worktreePath: "/scratch/2026-01-01-incompany",
+      });
+      // No second folder is made, and the folder step is not run again.
+      expect(w.control.folders).toBe(0);
+      expect(finishedBy(w)).toEqual(["thread.project.adopt-folder"]);
+    }),
+  );
+});
+
+it.effect(
+  "a project step that fails after a stopped move leaves the thread to finish later",
+  () => {
+    const w = world({ failAdopt: true });
+    return w.run(
+      Effect.gen(function* () {
+        folderStep(w, "in-company", "/me/app");
+        yield* Effect.flip(move({ threadId: id("in-company"), projectId: personal }));
+        // The old folder is no longer known, so it is not written back over the new one.
+        expect(w.threads.get("in-company")).toMatchObject({
+          projectId: company,
+          worktreePath: "/me/app",
+        });
+        expect(finishedBy(w)).toEqual(["thread.project.adopt-folder"]);
+      }),
+    );
+  },
+);
+
+it.effect("a folder that is only like a thread's own No project folder is still a worktree", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      // Another thread's folder under the No project root is not this thread's halfway state.
+      folderStep(w, "in-company", "/scratch/2026-01-01-someoneelse");
+      expect((yield* plan({ threadId: id("in-company"), projectId: null })).mode).toBe("copy");
+    }),
+  );
+});
+
+it.effect(
+  "designating a thread whose move into No project stopped halfway finishes the move",
+  () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        folderStep(w, "in-personal", "/scratch/2026-01-01-inpersonal");
+        const result = yield* selection({
+          action: "set",
+          relayOrigin,
+          threadId: id("in-personal"),
+          moveIn: true,
+        });
+        expect(result.main).toBe(id("in-personal"));
+        expect(w.threads.get("in-personal")).toMatchObject({
+          projectId: scratch,
+          worktreePath: "/scratch/2026-01-01-inpersonal",
+        });
+        expect(w.control.folders).toBe(0);
+      }),
+    );
+  },
+);
+
+it.effect("a move stopped before its tasks moved finishes them when asked again", () => {
+  const w = world();
+  w.tasks.push({ threadId: "in-company", projectId: company });
+  w.control.failTasks = true;
+  return w.run(
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(move({ threadId: id("in-company"), projectId: personal }));
+      expect(error.message).toContain("The thread moved, but its scheduled tasks did not.");
+      expect(w.threads.get("in-company")?.projectId).toBe(personal);
+      expect(w.tasks[0]?.projectId).toBe(company);
+      // The thread is in the project already, yet the move is not over.
+      expect(yield* plan({ threadId: id("in-company"), projectId: personal })).toMatchObject({
+        mode: "move",
+      });
+      w.control.failTasks = false;
+      const commandsBefore = w.commands.length;
+      yield* move({ threadId: id("in-company"), projectId: personal });
+      expect(w.tasks[0]?.projectId).toBe(personal);
+      expect(w.commands.length).toBe(commandsBefore);
+      // With nothing left to finish, it is there.
+      expect(yield* plan({ threadId: id("in-company"), projectId: personal })).toMatchObject({
+        mode: "refused",
+        reason: "This thread is already there.",
+      });
+    }),
+  );
+});
+
+it.effect("an agent works in its own workspace and No project only", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const into = (caller: string, projectId: ProjectId | null, threadId = caller) =>
+        moveHandler(id(caller), { action: "move", projectId, threadId: id(threadId) });
+      // A company thread: another project of the company, and No project, but not Personal.
+      yield* into("in-company", other);
+      expect(w.threads.get("in-company")?.projectId).toBe(other);
+      const refused = yield* Effect.flip(into("in-other", personal));
+      expect(refused.message).toBe(
+        "Agents work in their own workspace (Company) and No project only.",
+      );
+      yield* into("in-other", null);
+      expect(w.threads.get("in-other")?.projectId).toBe(scratch);
+      // Plan and copy are held to the same rule.
+      const planned = yield* Effect.flip(
+        moveHandler(id("in-company"), { action: "plan", projectId: personal }),
+      );
+      expect(planned.message).toContain("own workspace (Company)");
+      const copied = yield* Effect.flip(
+        moveHandler(id("in-company"), { action: "copy", projectId: personal }),
+      );
+      expect(copied.message).toContain("own workspace (Company)");
+      // A No project thread that is nobody's main orchestrator works in Personal.
+      yield* into("in-scratch", personal);
+      expect(w.threads.get("in-scratch")?.projectId).toBe(personal);
+      const outside = yield* Effect.flip(into("in-personal", company));
+      expect(outside.message).toContain("own workspace (Personal)");
+    }),
+  );
+});
+
+it.effect("an agent's orchestrator tool acts in its own workspace, named by its id", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const asCompany = (input: Partial<Parameters<typeof orchestratorHandler>[1]> = {}) =>
+        orchestratorHandler(id("in-company"), { action: "get", ...input });
+      expect(yield* asCompany()).toEqual({ main: null, projects: {} });
+      // The workspace's name is not its id, and another workspace is not the agent's own.
+      expect((yield* Effect.flip(asCompany({ workspace: "Company" }))).message).toContain(
+        "own workspace (Company)",
+      );
+      expect((yield* Effect.flip(asCompany({ workspace: "personal" }))).message).toContain(
+        "own workspace (Company)",
+      );
+      const set = yield* asCompany({ action: "set", workspace: "company" });
+      expect(set.main).toBe(id("in-company"));
+      expect(
+        (yield* orchestratorHandler(id("in-personal"), { action: "get", workspace: "personal" }))
+          .main,
+      ).toBeNull();
+    }),
+  );
+});
+
+it.effect("a copy an agent asks for is recorded as made by an agent through MCP", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* moveHandler(id("in-company"), {
+        action: "copy",
+        projectId: other,
+        threadId: id("in-worktree"),
+      });
+      expect(w.commands.find((command) => command.type === "thread.fork")).toMatchObject({
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* copy({ threadId: id("in-worktree"), projectId: personal });
+      expect(w.commands.filter((command) => command.type === "thread.fork").at(-1)).toMatchObject({
+        createdBy: "user",
+        creationSource: "web",
+      });
     }),
   );
 });

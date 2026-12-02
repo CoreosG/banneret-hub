@@ -8,8 +8,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { selection } from "../Orchestrator.ts";
-import { loadScopes } from "../OrchestratorScope.ts";
+import { readDesignations } from "../OrchestratorState.ts";
+import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 
 const invalid = (message: string) =>
@@ -33,6 +36,35 @@ const assertOwnCaller = Effect.fn("BanneretAgents.assertOwnCaller")(function* (c
     });
 });
 
+/**
+ * The one workspace an agent may act in: the workspace of its thread's project; for a No project
+ * thread, the workspace it is main orchestrator of, else Personal. A project that belongs to no
+ * workspace (a named Solo one) gives none.
+ */
+const ownScope = Effect.fn("BanneretAgents.ownScope")(function* (caller: ThreadId) {
+  const thread = yield* (yield* ThreadManagementService).getThreadShell(caller);
+  if (!thread) return undefined;
+  const scopes = yield* loadScopes();
+  if (!(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId))) {
+    const project = (yield* (yield* ProjectService).listShells()).find(
+      (candidate) => candidate.id === thread.projectId,
+    );
+    return project && scopes.find((scope) => scope.contains(project));
+  }
+  const designations = yield* readDesignations;
+  return (
+    scopes.find((scope) => designations[scope.key]?.main === caller) ??
+    scopes.find((scope) => scope.key === PERSONAL_KEY)
+  );
+});
+
+const outside = (scope: DesignationScope | undefined) =>
+  invalid(
+    scope === undefined
+      ? "This thread belongs to no workspace, so it can only use No project."
+      : `Agents work in their own workspace (${scope.name}) and No project only.`,
+  );
+
 export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
   caller: ThreadId,
   input: {
@@ -43,9 +75,18 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
 ) {
   yield* assertOwnCaller(caller);
   const move = { threadId: input.threadId ?? caller, projectId: input.projectId };
+  if (move.projectId !== null) {
+    const target = (yield* (yield* ProjectService).listShells()).find(
+      (candidate) => candidate.id === move.projectId,
+    );
+    if (target && !(yield* (yield* ManagedProjectFolders).isScratchProject(target.id))) {
+      const scope = yield* ownScope(caller);
+      if (!scope?.contains(target)) return yield* outside(scope);
+    }
+  }
   if (input.action === "plan") return yield* ThreadMove.plan(move);
   if (input.action === "move") return yield* ThreadMove.move(move);
-  return yield* ThreadMove.copy(move);
+  return yield* ThreadMove.copy(move, "agent");
 });
 
 type Set = Extract<OrchestratorSelection, { action: "set" }>;
@@ -54,7 +95,8 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   caller: ThreadId,
   input: {
     readonly action: "get" | "set" | "clear";
-    readonly workspace: string;
+    /** The workspace's id (`personal`, or a company workspace's id). Omitted: the caller's own. */
+    readonly workspace?: string | undefined;
     readonly projectId?: Set["projectId"];
     readonly threadId?: ThreadId | undefined;
     readonly replace?: "keep" | undefined;
@@ -62,9 +104,9 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   },
 ) {
   yield* assertOwnCaller(caller);
-  const wanted = input.workspace.trim().toLowerCase();
-  const scope = (yield* loadScopes()).find((candidate) => candidate.name.toLowerCase() === wanted);
-  if (!scope) return yield* invalid(`There is no workspace named ${input.workspace}.`);
+  const scope = yield* ownScope(caller);
+  if (!scope || (input.workspace !== undefined && input.workspace.trim() !== scope.key))
+    return yield* outside(scope);
   const base = scope.relayOrigin === undefined ? {} : { relayOrigin: scope.relayOrigin };
   const target = input.threadId ?? caller;
   const slot = input.projectId ? { projectId: input.projectId } : {};

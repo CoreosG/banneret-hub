@@ -144,6 +144,9 @@ const projects = [...roots].map(([id, workspaceRoot]) => ({
   deletedAt: null,
 }));
 
+/** How the real folder names carry a thread id. */
+const normalized = (threadId: string) => threadId.toLowerCase().replace(/[^a-z0-9]/g, "");
+
 /** What the move reads about projects and folders; the thread side is the real orchestrator. */
 const layerAround = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(EnvironmentId.make("local")) }),
@@ -156,8 +159,9 @@ const layerAround = Layer.mergeAll(
     namedProjectsRoot: "/projects",
     ensureScratchProject: Effect.succeed({ projectId: SCRATCH }),
     isScratchProject: (id) => Effect.succeed(id === SCRATCH),
+    scratchRoot: Effect.succeedSome(roots.get(SCRATCH)!),
     folderForThread: ({ threadId }) =>
-      Effect.succeedSome(`${roots.get(SCRATCH)}/2026-01-01-${threadId}`),
+      Effect.succeedSome(`${roots.get(SCRATCH)}/2026-01-01-${normalized(threadId)}`),
   }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({ moveThreadTasks: () => Effect.void }),
 );
@@ -216,11 +220,42 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
 
       yield* around(move({ threadId, projectId: null }));
       assert.equal((yield* shell())?.projectId, SCRATCH);
-      assert.equal((yield* shell())?.worktreePath, `${roots.get(SCRATCH)}/2026-01-01-${threadId}`);
+      assert.equal(
+        (yield* shell())?.worktreePath,
+        `${roots.get(SCRATCH)}/2026-01-01-${normalized(threadId)}`,
+      );
 
       yield* around(move({ threadId, projectId: APP }));
       assert.deepEqual([(yield* shell())?.projectId, (yield* shell())?.worktreePath], [APP, null]);
       assert.equal((yield* shell())?.title, "Plan the menu");
+
+      // A move that stopped after its folder step is finished by asking again, for each way it can go.
+      const folderStep = (worktreePath: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`move-runtime-folder:${worktreePath}`),
+          threadId,
+          worktreePath,
+          branch: null,
+        });
+      yield* folderStep(roots.get(OTHER)!);
+      yield* around(move({ threadId, projectId: OTHER }));
+      assert.deepEqual(
+        [(yield* shell())?.projectId, (yield* shell())?.worktreePath],
+        [OTHER, null],
+      );
+
+      const own = `${roots.get(SCRATCH)}/2026-01-01-${normalized(threadId)}`;
+      yield* folderStep(own);
+      yield* around(move({ threadId, projectId: null }));
+      assert.deepEqual(
+        [(yield* shell())?.projectId, (yield* shell())?.worktreePath],
+        [SCRATCH, own],
+      );
+
+      yield* folderStep(roots.get(APP)!);
+      yield* around(move({ threadId, projectId: APP }));
+      assert.deepEqual([(yield* shell())?.projectId, (yield* shell())?.worktreePath], [APP, null]);
     }),
   );
 });

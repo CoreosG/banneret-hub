@@ -138,6 +138,8 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
     children: places,
   });
 
+  // Every orchestrator item lives in one submenu, so the thread menu grows by two items.
+  const roles: ContextMenuItem<MenuId>[] = [];
   const picked = new Map<MenuId, ThreadId>();
   const candidates = (scope: Scope, only: ProjectId | null) => {
     const found: ContextMenuItem<MenuId>[] = [];
@@ -181,12 +183,11 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
           }).then(() => undefined)
         : designate({ scope, candidate: ref, holder: current.main, workspaces }),
     );
-    items.push({
+    roles.push({
       id: mainId,
       label: isMain
         ? `Retire as main orchestrator for ${scope.name}`
         : `Make my main orchestrator for ${scope.name}`,
-      separatorBefore: scope === scopes[0],
     });
     if (isMain) {
       const picks = candidates(scope, null);
@@ -202,7 +203,7 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
             workspaces,
           }),
         );
-      items.push({
+      roles.push({
         id: `${mainId}:replace`,
         label: `Replace main orchestrator for ${scope.name}…`,
         disabled: picks.length === 0,
@@ -235,11 +236,12 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
             workspaces,
           }),
     );
-    items.push({
+    roles.push({
       id: localId,
       label: isLocal
         ? "Demote (stop being this project's orchestrator)"
         : "Use as this project's orchestrator",
+      separatorBefore: true,
     });
     if (isLocal) {
       const picks = candidates(home, project.id);
@@ -256,7 +258,7 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
             workspaces,
           }),
         );
-      items.push({
+      roles.push({
         id: "banneret-project:replace",
         label: "Replace this project's orchestrator…",
         disabled: picks.length === 0,
@@ -266,6 +268,7 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
   }
   for (const scope of scopes)
     holdsRole ||= Object.values(designationsOf(scope).projects).includes(ref.threadId);
+  items.push({ id: "banneret-orchestrator", label: "Orchestrator", children: roles });
 
   return {
     items,

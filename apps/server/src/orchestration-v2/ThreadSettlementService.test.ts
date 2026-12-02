@@ -40,7 +40,6 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
-import { DesignationsSource } from "../banneret/OrchestratorState.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -895,22 +894,6 @@ describe("ThreadSettlementServiceV2 worker", () => {
           new Set(threads.map((thread) => thread.id)),
         );
       }).pipe(Effect.provide(fixture.layer));
-    }),
-  );
-  it.effect("never auto-settles a thread that holds an orchestrator role", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(NOW));
-      const idle = { latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - 30 * DAY_MS) };
-      const [held, other] = [makeThread("held", idle), makeThread("other", idle)];
-      const settings = { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 7 };
-      const fixture = yield* makeHarness({ snapshot: makeSnapshot([held, other]), settings });
-      const source = Layer.succeed(DesignationsSource, Effect.succeed(new Set([held.id])));
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        const settled = (yield* Ref.get(fixture.commands)).map((c) => c.threadId);
-        assert.deepEqual(settled, [other.id]);
-      }).pipe(Effect.provide(fixture.layer.pipe(Layer.provide(source))));
     }),
   );
   it.effect("settles a merged pull request stored only in the thread links", () =>

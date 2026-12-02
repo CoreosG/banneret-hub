@@ -74,8 +74,7 @@ const base = buildThreadActionMenuItems({
   snoozePresets: [],
 }) as ReadonlyArray<ContextMenuItem<string>>;
 
-forEachViewport("the thread menu lists Move to… with every workspace's projects", async (at) => {
-  using _storage = keepBrowserStorage();
+function showMenu() {
   useWorkspacesStore.setState({
     byEnvironment: {},
     local: [
@@ -103,13 +102,36 @@ forEachViewport("the thread menu lists Move to… with every workspace's project
     [...menu.decorate(base as never), ...menu.items] as ContextMenuItem<string>[],
     { x: 24, y: 24 },
   );
+}
+
+forEachViewport("the thread menu lists Move to… with every workspace's projects", async (at) => {
+  using _storage = keepBrowserStorage();
+  showMenu();
   const moveTo = page.getByRole("menuitem", { name: "Move to…" });
   await expect.element(moveTo).toBeVisible();
   await moveTo.click();
   await expect.element(page.getByRole("menuitem", { name: "Guild website" })).toBeVisible();
-  for (const name of ["Move to…", "Retire as main orchestrator for Personal", "Guild website"]) {
+  for (const name of ["Move to…", "Orchestrator", "Guild website"]) {
     const item = page.getByRole("menuitem", { name }).element();
     expectInside(item, windowRect(), name);
+  }
+  await at.screenshot();
+  dismissContextMenu();
+});
+
+forEachViewport("the thread menu's Orchestrator submenu holds the role items", async (at) => {
+  using _storage = keepBrowserStorage();
+  showMenu();
+  const orchestrator = page.getByRole("menuitem", { name: "Orchestrator" });
+  await expect.element(orchestrator).toBeVisible();
+  await orchestrator.click();
+  const retire = page.getByRole("menuitem", { name: "Retire as main orchestrator for Personal" });
+  await expect.element(retire).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Make my main orchestrator for Guild" }))
+    .toBeVisible();
+  for (const name of ["Orchestrator", "Retire as main orchestrator for Personal"]) {
+    expectInside(page.getByRole("menuitem", { name }).element(), windowRect(), name);
   }
   await at.screenshot();
   dismissContextMenu();

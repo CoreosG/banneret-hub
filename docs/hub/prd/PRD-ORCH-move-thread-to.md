@@ -28,6 +28,16 @@ retiring, archiving and the settlement skip are built and described in
 7. **Archive orchestrator** archives the thread and the sidebar row then shows the onboarding state from
    [PRD-ORCH-onboarding](PRD-ORCH-onboarding.md).
 
+## Agent decisions (pending approval)
+
+- **The copy rule covers a thread's own folder only.** Uncommitted changes in a project's shared root belong to
+  every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
+  Basis: a thread working in the shared root has nothing of its own to lose; the rule exists so a move never
+  strands work that only that thread holds (a worktree, or files in its No project folder).
+- **Agents work in their own workspace and No project only.** `banneret_thread_move` and `banneret_orchestrator`
+  refuse a project or workspace of another workspace. Basis: an agent acts for its person inside the workspace its
+  thread belongs to; crossing workspaces stays a person's choice in the menu.
+
 ## Mechanism vs default
 
 All of this is mechanism. No company setting changes it.

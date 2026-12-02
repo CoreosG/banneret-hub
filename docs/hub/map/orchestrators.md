@@ -33,25 +33,25 @@ Company personas (company-wide agents assumed by one person at a time) do not ex
 
 ## Parts
 
-| Part                                 | Where                                                    | What it does                                                                                                                                                                                      |
-| ------------------------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Designation store                    | app server, `<stateDir>/banneret/orchestrators.json`     | Holds `{ main, projects }` per workspace key: a company workspace's id, or `personal` [apps/server/src/banneret/OrchestratorState.ts:11-40] [apps/server/src/banneret/OrchestratorScope.ts:10]    |
-| Workspace scopes                     | app server, `OrchestratorScope.ts`                       | Personal, and each company workspace with a relay; says whether a project belongs to each [apps/server/src/banneret/OrchestratorScope.ts:21-50]                                                   |
-| Selection service                    | app server, `Orchestrator.ts`                            | `get`, `set`, `ensure` under one process-wide lock; `set` carries the answer to "replace?" and the move into No project [apps/server/src/banneret/Orchestrator.ts:113-245]                        |
-| Designation cleaner                  | app server, `OrchestratorState.ts`                       | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]            |
-| Settlement skip                      | app server, `ThreadSettlementService.ts`                 | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100] |
-| Thread move service                  | app server, `ThreadMove.ts`                              | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                          |
-| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts` | `banneret_thread_move` and `banneret_orchestrator`, offered to every thread [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts]                       |
-| Task sender                          | app server, `Orchestrator.ts`                            | Sends a taken or handed-off task to the right orchestrator thread [apps/server/src/banneret/Orchestrator.ts:201-260]                                                                              |
-| Thread-list marker                   | app server, `OrchestratorThreadList.ts`                  | Adds `projectOrchestratorFor: <relay origin>` to designated threads in the upstream thread list tools [apps/server/src/banneret/OrchestratorThreadList.ts:28-50]                                  |
-| Company-thread check                 | app server, `agents/AgentRelays.ts`                      | Treats a designated No project main as a thread of that company [apps/server/src/banneret/agents/AgentRelays.ts:113-123]                                                                          |
-| Role flags for memory, pause, skills | app server, `plugins/workspace.ts`                       | Computes `main` and `orchestrator` for a thread [apps/server/src/banneret/plugins/workspace.ts:20-31]                                                                                             |
-| Web store                            | web, `orchestratorStore.ts`                              | Caches designations per machine and workspace (Personal has an empty relay origin); runs the RPC [apps/web/src/banneret/orchestratorStore.ts:45-78]                                               |
-| Thread menu                          | web, `threadMenu.ts`                                     | Builds the Banneret items of the thread menu for the sidebar, the chat header and the command palette [apps/web/src/banneret/threadMenu.ts:88-262]                                                |
-| Question dialog                      | web, `ThreadMoveHost.tsx`, `threadMoveStore.ts`          | One dialog for every question a move or a designation asks; mounted once [apps/web/src/banneret/ThreadMoveHost.tsx:45-85] [apps/web/src/banneret/threadMoveStore.ts:41-75]                        |
-| Sidebar row                          | web, `EnterpriseSidebarRows.tsx`                         | "Main orchestrator" row above Today [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-127]                                                                                                     |
-| Project marker                       | web, `OrchestratorMarker.tsx`                            | "Project orchestrator" beside a designated thread's title [apps/web/src/banneret/OrchestratorMarker.tsx:23-41]                                                                                    |
-| RPC contract                         | contracts                                                | `leases.orchestrator`, payload `OrchestratorSelection`, result `OrchestratorDesignations` [packages/contracts/src/taskLeases.ts:14, 180-195, 207-210]                                             |
+| Part                                 | Where                                                    | What it does                                                                                                                                                                                                               |
+| ------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Designation store                    | app server, `<stateDir>/banneret/orchestrators.json`     | Holds `{ main, projects }` per workspace key: a company workspace's id, or `personal` [apps/server/src/banneret/OrchestratorState.ts:11-40] [apps/server/src/banneret/OrchestratorScope.ts:10]                             |
+| Workspace scopes                     | app server, `OrchestratorScope.ts`                       | Personal, and each company workspace with a relay; says whether a project belongs to each [apps/server/src/banneret/OrchestratorScope.ts:21-50]                                                                            |
+| Selection service                    | app server, `Orchestrator.ts`                            | `get`, `set`, `ensure` under one process-wide lock; `set` carries the answer to "replace?" and the move into No project [apps/server/src/banneret/Orchestrator.ts:113-245]                                                 |
+| Designation cleaner                  | app server, `OrchestratorState.ts`                       | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                     |
+| Settlement skip                      | app server, `ThreadSettlementService.ts`                 | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100]                          |
+| Thread move service                  | app server, `ThreadMove.ts`                              | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                                                   |
+| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts` | `banneret_thread_move` and `banneret_orchestrator`, offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts] |
+| Task sender                          | app server, `Orchestrator.ts`                            | Sends a taken or handed-off task to the right orchestrator thread [apps/server/src/banneret/Orchestrator.ts:201-260]                                                                                                       |
+| Thread-list marker                   | app server, `OrchestratorThreadList.ts`                  | Adds `projectOrchestratorFor: <relay origin>` to designated threads in the upstream thread list tools [apps/server/src/banneret/OrchestratorThreadList.ts:28-50]                                                           |
+| Company-thread check                 | app server, `agents/AgentRelays.ts`                      | Treats a designated No project main as a thread of that company [apps/server/src/banneret/agents/AgentRelays.ts:113-123]                                                                                                   |
+| Role flags for memory, pause, skills | app server, `plugins/workspace.ts`                       | Computes `main` and `orchestrator` for a thread [apps/server/src/banneret/plugins/workspace.ts:20-31]                                                                                                                      |
+| Web store                            | web, `orchestratorStore.ts`                              | Caches designations per machine and workspace (Personal has an empty relay origin); runs the RPC [apps/web/src/banneret/orchestratorStore.ts:45-78]                                                                        |
+| Thread menu                          | web, `threadMenu.ts`                                     | Builds the Banneret items of the thread menu for the sidebar, the chat header and the command palette [apps/web/src/banneret/threadMenu.ts:88-262]                                                                         |
+| Question dialog                      | web, `ThreadMoveHost.tsx`, `threadMoveStore.ts`          | One dialog for every question a move or a designation asks; mounted once [apps/web/src/banneret/ThreadMoveHost.tsx:45-85] [apps/web/src/banneret/threadMoveStore.ts:41-75]                                                 |
+| Sidebar row                          | web, `EnterpriseSidebarRows.tsx`                         | "Main orchestrator" row above Today [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-127]                                                                                                                              |
+| Project marker                       | web, `OrchestratorMarker.tsx`                            | "Project orchestrator" beside a designated thread's title [apps/web/src/banneret/OrchestratorMarker.tsx:23-41]                                                                                                             |
+| RPC contract                         | contracts                                                | `leases.orchestrator`, payload `OrchestratorSelection`, result `OrchestratorDesignations` [packages/contracts/src/taskLeases.ts:14, 180-195, 207-210]                                                                      |
 
 ## Behaviour
 
@@ -125,9 +125,9 @@ background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.t
 
 ### How a person designates, retires, replaces and archives
 
-The thread menu gains these items for every thread, when the client holds the orchestration-operate scope. The
-sidebar's context menu, the chat header's thread menu and the command palette's thread actions build them from one
-function, so each lists the same items [apps/web/src/banneret/threadMenu.ts:88-262]
+The thread menu gains two items for every thread, when the client holds the orchestration-operate scope: **Move to…**
+and **Orchestrator**, one submenu that holds all the items below. The sidebar's context menu, the chat header's thread
+menu and the command palette's thread actions build them from one function, so each lists the same items [apps/web/src/banneret/threadMenu.ts:88-262]
 [apps/web/src/components/Sidebar.tsx:2725] [apps/web/src/hooks/useThreadActionMenu.ts:372]:
 
 | Thread is…                                                     | Item                                                                                                   | Effect                                                           |
@@ -162,32 +162,39 @@ agent tool (`banneret_thread_move`), so people and agents get the same rules.
 
 `plan` decides, and `move` and `copy` act on what `plan` decides [apps/server/src/banneret/ThreadMove.ts:141-172]:
 
-| Thread is…                                                               | `plan` says | Reason or effect                                                                                                                             |
-| ------------------------------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| archived                                                                 | refused     | Restore this thread before moving it.                                                                                                        |
-| already in the target                                                    | refused     | This thread is already there.                                                                                                                |
-| in a worktree, or in a No project folder that holds files                | copy        | A move would leave its own folder behind. In a No project folder, `node_modules` does not count and a running process inside the folder does |
-| in a project's own folder, or in an empty No project folder, and working | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                                |
-| in a project's own folder, or in an empty No project folder, and idle    | move        | Keeps its id, history and provider session record                                                                                            |
+| Thread is…                                                                             | `plan` says | Reason or effect                                                                                                                          |
+| -------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| archived                                                                               | refused     | Restore this thread before moving it.                                                                                                     |
+| already in the target, and nothing of an earlier move is left                          | refused     | This thread is already there.                                                                                                             |
+| already in the target, but its scheduled tasks or a role did not follow                | move        | Asking again finishes the move: the tasks move, the roles end                                                                             |
+| in its old project, with the target's folder already its own (an earlier move stopped) | move        | Asking again skips the folder step and finishes. The target's folder is the project's root, or the No project folder made for this thread |
+| in a worktree, or in a No project folder that holds files                              | copy        | A move would leave its own folder behind. In a No project folder, `node_modules` does not count. Only files count, not a running process  |
+| in a project's own folder, or in an empty No project folder, and working               | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                             |
+| in a project's own folder, or in an empty No project folder, and idle                  | move        | Keeps its id, history and provider session record                                                                                         |
+
+The copy rule looks at the thread's **own** folder only. Uncommitted changes in a project's shared root belong to
+every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
 
 `plan` also lists the roles a move ends. A main role ends when the target is neither No project nor a project of
 that workspace; a project role ends when the target is another project [ThreadMove.ts:84-117]. The web asks before
 any move or copy, and the question names each ended role: "This thread stops being your main orchestrator for
 `<workspace>`." or "This thread stops being the orchestrator of `<project>`." [apps/web/src/banneret/threadMove.logic.ts:50-80].
 
-A **move** changes the thread's folder and then its project, under the designation lock
-[ThreadMove.ts:175-235]:
+A **move** changes the thread's folder, then its project, then its scheduled tasks, under the designation lock
+[ThreadMove.ts]. Every state below is one that the same move, asked again, continues from:
 
-| State                      | Event                                                                                                 | Next state                                                                                   |
-| -------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| A: old project, old folder | folder command (`thread.metadata.update`: folder = target root or a new No project folder, no branch) | B; live provider sessions end and the next turn continues from a summary of the conversation |
-| B: old project, new folder | project command (`thread.project.adopt-folder`)                                                       | C: target project; the thread's folder is the project root, or its own No project folder     |
-| B                          | project command fails                                                                                 | A: the old folder and branch are written back, and the error is shown                        |
-| B                          | the server stops before the project command                                                           | B; the same move asked again skips the folder command and finishes                           |
-| C                          | scheduled tasks of the thread move to the target project                                              | C; a failure here says the thread moved but its tasks did not                                |
+| State                                  | Event                                                                                                 | Next state                                                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| A: old project, old folder             | folder command (`thread.metadata.update`: folder = target root or a new No project folder, no branch) | B; live provider sessions end and the next turn continues from a summary of the conversation             |
+| B: old project, the target's folder    | project command (`thread.project.adopt-folder`)                                                       | C: target project; the thread's folder is the project root, or its own No project folder                 |
+| A                                      | project command fails                                                                                 | A: the old folder and branch are written back, and the error is shown                                    |
+| B (a move that stopped here)           | project command fails                                                                                 | B: the old folder is no longer known, so nothing is written back; asking again tries the project command |
+| B                                      | the server stops before the project command                                                           | B; asking again skips the folder command (and makes no second No project folder) and finishes            |
+| C: target project, tasks not yet moved | scheduled tasks of the thread move to the target project                                              | D: done                                                                                                  |
+| C                                      | the task move fails, or the server stops before it                                                    | C; the error says the thread moved but its tasks did not. Asking again moves them, and ends the roles    |
 
 A thread in a worktree never takes this path. A **copy** forks the thread from its latest stable run (the original
-shows a "Conversation fork" divider that opens the copy), then moves the fork with the same two commands; a fork that
+shows a "Conversation fork" divider that opens the copy), then moves the fork with the same steps; a fork that
 cannot be placed is deleted. The copy starts a turn from the portable hand-off of the original's context
 [docs/user/portable-handoffs.md]. The original stays where it is. A move lands in the project's root; a project's
 own setting for new worktrees is not applied.
@@ -233,10 +240,17 @@ is refused. Each call also checks the thread it acts on, as `t3_thread_transfer`
 one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts]
 [apps/server/src/banneret/agents/handlers.ts:368-390]:
 
-| Tool                    | Input                                                                                                                                         | Effect                                                                                                                                                                                |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                            | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                        |
-| `banneret_orchestrator` | `action` get, set or clear; `workspace` (Personal or a company's name); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get`; `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it. `replace` can only be keep: an agent never settles a thread, its person does |
+| Tool                    | Input                                                                                                                                                                                                | Effect                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                   | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                        |
+| `banneret_orchestrator` | `action` get, set or clear; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get`; `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it. `replace` can only be keep: an agent never settles a thread, its person does |
+
+An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
+for a No project thread, the one it is main orchestrator of, else Personal; a thread of a named Solo workspace has
+none and can only use No project. `banneret_thread_move` refuses a target project of another workspace, for `plan`
+and `copy` as well as `move`, and `banneret_orchestrator` refuses another workspace, `get` included, with "Agents work
+in their own workspace (`<name>`) and No project only." A copy an agent asks for is recorded as made by an agent
+through MCP, not by a person in the app. A person's menu has no such limit.
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 

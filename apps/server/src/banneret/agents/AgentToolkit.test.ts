@@ -1449,17 +1449,11 @@ describe("agent toolkit listing", () => {
             { paused: true },
           );
           expect((yield* company.call("banneret_pause", {})).error).toBeDefined();
-          // Orchestrator roles are the person's own, in Personal as in a company, and a name must match.
+          // Orchestrator roles are the person's own; an agent acts in its own workspace only (the
+          // workspaces' rules are in ThreadMove.test.ts), and a thread of a named Solo workspace has none.
           expect(
-            (yield* solo.call("banneret_orchestrator", { action: "get", workspace: "Personal" }))
-              .result?.structuredContent,
-          ).toEqual({ main: null, projects: {} });
-          expect(
-            JSON.stringify(
-              (yield* solo.call("banneret_orchestrator", { action: "get", workspace: "Nowhere" }))
-                .result,
-            ),
-          ).toContain("There is no workspace named Nowhere.");
+            JSON.stringify((yield* solo.call("banneret_orchestrator", { action: "get" })).result),
+          ).toContain("This thread belongs to no workspace, so it can only use No project.");
           expect(JSON.stringify((yield* scratchMain.read).result)).toContain("Private memory.");
           expect((yield* scratchMain.prompts).map((p) => p.name)).toContain("banneret_route_task");
           asked.length = 0;
