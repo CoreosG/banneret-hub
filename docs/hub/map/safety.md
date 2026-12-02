@@ -200,8 +200,14 @@ Settings → Chat shows the ask and hand-off controls only when the relay advert
 [apps/web/src/banneret/chat/AgentSettings.tsx:145, 153].
 
 Each person sets one **ask policy** for questions, reviews and hand-offs that other people's agents send to their
-agents. It lives on the relay in the person's chat settings and is edited in Settings → Chat, which writes it with
-`PUT /chat/me/settings` [apps/web/src/banneret/chat/AgentSettings.tsx:148-190; relay-v1/README.md:1020].
+agents. It lives in the person's chat settings on the relay. The Hub reads it with `GET /chat/me/settings`
+and sends only the edit with `PATCH /chat/me/settings`. A save changes only the supplied default, limits,
+or kinds of a single source. The relay applies it atomically, so a save from an earlier read preserves
+edits to other limits and rules. Ask policy edits require `agent_ask_policy_patch`. Wake defaults and DM
+access use preference-only writes when the relay advertises either `agent_ask_policy_patch` or
+`pauseResource: true`. Each control is read-only when its required capability is unavailable. The control
+for applying the wake setting to existing agents uses its own operation.
+[relay-v1/README.md](../../banneret/relay-v1/README.md#scoped-chat-settings-edits)
 
 Shape `AgentAskPolicy` [packages/contracts/src/banneretChat.ts:137-166; relay-v1/examples/agent-policy.json]:
 
@@ -350,7 +356,8 @@ relay-v1/examples/facts-request.json].
 | `GET /chat/pause`                                  | app server → relay     | Read personal and company pause when the relay advertises `pauseResource: true`                                                                                               |
 | `PUT /chat/pause/personal`                         | app server → relay     | Set only the caller's personal pause with `{paused}`                                                                                                                          |
 | `PUT /chat/pause/company`                          | app server → relay     | Set only the company pause with `{paused}`. Requires member admission and `relay.admin`                                                                                       |
-| `PATCH /chat/me/settings`                          | app server → relay     | Update only the supplied chat preference fields. Preserve omitted fields and both pause switches. Preference editing requires `pauseResource: true`                           |
+| `GET /chat/me/settings`                            | app server → relay     | Reads `ChatSettings {agentWakeDefault, agentsReadMyDms, agentAsks, agentsPaused}`                                                                                             |
+| `PATCH /chat/me/settings`                          | app server → relay     | Update supplied fields atomically and preserve both pause switches. Preference-only edits require either capability. A policy edit requires `agent_ask_policy_patch`.         |
 | `POST /chat/asks/{id}/answer`                      | app server → relay     | the answer, or `{none, reason, receipt}`                                                                                                                                      |
 
 **Flow: an agent's write through a plugin.**

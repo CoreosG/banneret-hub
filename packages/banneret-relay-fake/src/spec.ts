@@ -302,6 +302,8 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "chat-pause.json": "RelayPauseState",
   "chat-pause-write.json": "AgentPause",
   "chat-pause-changed-event.json": "ChatPauseChangedEvent",
+  "chat-settings-patch-limits.json": "ChatSettingsPatch",
+  "chat-settings-patch-rule.json": "ChatSettingsPatch",
   "chat-notifications.json": "ChatNotifications",
   "chat-post.json": "ChatPost",
   "chat-edit.json": "ChatEdit",

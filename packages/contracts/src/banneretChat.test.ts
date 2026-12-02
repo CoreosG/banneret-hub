@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import example from "../../../docs/banneret/relay-v1/examples/chat-system-lines.json" with { type: "json" };
 import {
+  ChatAction,
   ChatMessage,
   ChatMessages,
   chatSearchFits,
@@ -81,4 +82,20 @@ it("round-trips optional named permission flags in role actions and reads", () =
   expect(decodeRoleAction(JSON.parse(JSON.stringify(encodeRoleAction(save))))).toEqual(save);
   const items = [{ ...role, id: save.id, memberCount: 0 }];
   expect(decodeRoles({ items })).toEqual({ items });
+});
+
+it("carries a scoped policy edit across the Hub RPC as JSON", () => {
+  const codec = Schema.toCodecJson(ChatAction);
+  const action = {
+    kind: "setDmSettings",
+    settings: { agentAskPolicyEdit: { kind: "limits", usageWindowBelowPercent: null } },
+  } as const;
+  const wire = JSON.stringify(Schema.encodeSync(codec)(action));
+  expect(Schema.decodeUnknownSync(codec)(JSON.parse(wire))).toEqual(action);
+  expect(() =>
+    Schema.decodeSync(codec)({
+      kind: "setDmSettings",
+      settings: { agentAskPolicyEdit: { kind: "limits" } },
+    }),
+  ).toThrow();
 });

@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/leaseProtocol";
 
 import {
+  AGENT_ASK_POLICY_PATCH_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
   type TeamPresenceEdit,
   type TeamPresenceValues,
@@ -29,6 +30,8 @@ import type {
   ChatAnswer,
   ChatAsk,
   AgentAskPolicy,
+  AgentAskRule,
+  ChatSettingsPatch,
   ChatDecision,
   ChatConfirm,
   Handoff,
@@ -213,9 +216,11 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> 
     locked: boolean;
   }>;
   readonly roles?: { default?: string; outsideDefault?: string };
+  readonly pauseResource?: boolean;
   readonly chat?:
     | boolean
     | {
+        readonly agentAskPolicyPatch?: boolean;
         readonly defaultChannels?: readonly string[];
         readonly agentAsks?: {
           enabled?: boolean;
@@ -935,6 +940,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       { s: 1000, m: 60000, h: 3600000, d: 86400000 }[match[2] as "s" | "m" | "h" | "d"]
     );
   };
+  const agentAskPolicyPatch = chatEnabled && chatConfig?.agentAskPolicyPatch !== false;
+  const pauseResource = options.pauseResource !== false;
   const agentAsksEnabled = chatConfig?.agentAsks?.enabled === true;
   const handoffsEnabled = chatConfig?.handoffs?.enabled === true;
   const reviewsEnabled = agentAsksEnabled && chatConfig?.reviews?.enabled === true;
@@ -3977,7 +3984,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         "Capabilities",
         {
           ...publicCapabilities(),
-          pauseResource: true,
+          ...(pauseResource ? { pauseResource: true as const } : {}),
           owners,
           sources: pluginSources,
           workflow,
@@ -4033,6 +4040,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       "channel_access",
                       "join_requests",
                       ...(pinsEnabled ? ["pins"] : []),
+                      ...(agentAskPolicyPatch ? [AGENT_ASK_POLICY_PATCH_FLAG] : []),
                       ...(agentAsksEnabled ? ["agent_asks"] : []),
                       ...(handoffsEnabled ? ["handoffs"] : []),
                       ...(reviewsEnabled ? ["reviews"] : []),
@@ -4456,7 +4464,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (h.view.owner.id === person.id) h.view = { ...h.view, paused: value };
         pauseChanged(person.id);
       };
-      if (resource === "pause" && !action) {
+      if (pauseResource && resource === "pause" && !action) {
         if (reader)
           throw new RelayError("forbidden", "Only the enrolled person can use pause controls.");
         if (!id && method === "GET")
@@ -4470,7 +4478,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (
         method === "PUT" &&
         !action &&
-        ((resource === "agents" && id === "pause") || (resource === "pause" && id === "company"))
+        ((resource === "agents" && id === "pause") ||
+          (pauseResource && resource === "pause" && id === "company"))
       ) {
         if (reader) throw new RelayError("forbidden", "Only an administrator can pause wakes.");
         if (outside(person.id) || !has(person, "relay.admin"))
@@ -5651,14 +5660,88 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             owner: personRef(person),
           });
         };
-        const currentSettings = () => ({
+        const currentSettings = (): ChatSettings => ({
           agentAsks: policyFor(person.id),
           agentsPaused: paused.has(person.id),
           agentWakeDefault: wakeDefaults.get(person.id) ?? "everyone",
           agentsReadMyDms: ownersAllowingDmReads.has(person.id),
         });
+        const sourceOf = ({ from }: AgentAskRule) =>
+          "person" in from
+            ? "person:" + from.person.id
+            : "agent" in from
+              ? "agent:" + from.agent
+              : "role:" + from.role.id;
+        const checkSource = ({ from }: AgentAskRule) => {
+          const allowed =
+            "person" in from
+              ? people.get(from.person.id)?.removed === false && !outside(from.person.id)
+              : "agent" in from
+                ? handles.has(from.agent) && !outside(handles.get(from.agent)!.view.owner.id)
+                : roles.get(from.role.id)?.forOutside === false;
+          if (!allowed) badSource();
+        };
+        const setDmReads = (allowed: boolean) => {
+          if (allowed === ownersAllowingDmReads.has(person.id)) return;
+          if (allowed) ownersAllowingDmReads.add(person.id);
+          else ownersAllowingDmReads.delete(person.id);
+          for (const c of channels.values())
+            if (c.dmKey && c.members.has(person.id))
+              chatChange(c, {
+                kind: "conversation.updated",
+                seq: ++chatSeq,
+                refId: c.id,
+                conversationId: c.id,
+              });
+        };
         if (method === "GET") return send("ChatSettings", currentSettings());
-        if (method === "PUT" || method === "PATCH") {
+        if (method === "PATCH" && (agentAskPolicyPatch || pauseResource)) {
+          const patch = parseJson(body, "ChatSettingsPatch") as ChatSettingsPatch;
+          const edit = patch.agentAskPolicyEdit;
+          if (edit !== undefined && !agentAskPolicyPatch)
+            throw new RelayError("not_found", "Scoped ask policy editing is unavailable.");
+          const policy = policyFor(person.id);
+          if (edit?.kind === "default") {
+            policies.set(person.id, { ...policy, default: edit.value });
+          } else if (edit?.kind === "limits") {
+            const { kind: _kind, usageWindowBelowPercent, ...limits } = edit;
+            const updated = { ...policy, ...limits };
+            if (usageWindowBelowPercent === null) delete updated.usageWindowBelowPercent;
+            else if (usageWindowBelowPercent !== undefined)
+              updated.usageWindowBelowPercent = usageWindowBelowPercent;
+            policies.set(person.id, updated);
+          } else if (edit?.kind === "rule") {
+            const { rule } = edit;
+            const source = sourceOf(rule);
+            const kinds = new Set<AgentAskRule["kinds"][number]>(rule.kinds);
+            if (edit.add) {
+              checkSource(rule);
+              for (const existing of policy.auto)
+                if (sourceOf(existing) === source)
+                  for (const kind of existing.kinds) kinds.delete(kind);
+              const added: AgentAskRule =
+                "person" in rule.from
+                  ? { from: { person: rule.from.person }, kinds: [...kinds] }
+                  : rule;
+              if (kinds.size) policies.set(person.id, { ...policy, auto: [...policy.auto, added] });
+            } else {
+              const auto = policy.auto.flatMap((existing): AgentAskRule[] => {
+                if (sourceOf(existing) !== source) return [existing];
+                if (!("person" in existing.from)) return [];
+                const remaining = existing.kinds.filter((kind) => !kinds.has(kind));
+                return remaining.length
+                  ? [{ from: { person: existing.from.person }, kinds: remaining }]
+                  : [];
+              });
+              policies.set(person.id, { ...policy, auto });
+            }
+          }
+          if (patch.agentWakeDefault !== undefined)
+            wakeDefaults.set(person.id, patch.agentWakeDefault);
+          if (patch.agentsReadMyDms !== undefined) setDmReads(patch.agentsReadMyDms);
+          return send("ChatSettings", currentSettings());
+        }
+        if (method === "PUT") {
           let raw: Partial<ChatSettings>;
           try {
             raw = JSON.parse(body.toString());
@@ -5677,49 +5760,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             )
           )
             badSource();
-          const patch = parseJson(
-            body,
-            method === "PUT" ? "ChatSettings" : "ChatSettingsPatch",
-          ) as Partial<ChatSettings>;
+          const settings = parseJson(body, "ChatSettings") as ChatSettings;
           // Only a new source is checked: a stored one that has since gone must not block a save.
-          const sourceOf = ({ from }: AgentAskPolicy["auto"][number]) =>
-            "person" in from
-              ? "person:" + from.person.id
-              : "agent" in from
-                ? "agent:" + from.agent
-                : "role:" + from.role.id;
           const stored = new Set(policyFor(person.id).auto.map(sourceOf));
-          for (const rule of patch.agentAsks?.auto ?? [])
-            if (
-              !stored.has(sourceOf(rule)) &&
-              !("person" in rule.from
-                ? people.get(rule.from.person.id)?.removed === false &&
-                  !outside(rule.from.person.id)
-                : "agent" in rule.from
-                  ? handles.has(rule.from.agent) &&
-                    !outside(handles.get(rule.from.agent)!.view.owner.id)
-                  : roles.get(rule.from.role.id)?.forOutside === false)
-            )
-              badSource();
-          if (patch.agentAsks !== undefined) policies.set(person.id, patch.agentAsks);
-          if (patch.agentsPaused !== undefined) setPersonalPause(patch.agentsPaused);
-          if (patch.agentWakeDefault !== undefined)
-            wakeDefaults.set(person.id, patch.agentWakeDefault);
-          if (
-            patch.agentsReadMyDms !== undefined &&
-            patch.agentsReadMyDms !== ownersAllowingDmReads.has(person.id)
-          ) {
-            if (patch.agentsReadMyDms) ownersAllowingDmReads.add(person.id);
-            else ownersAllowingDmReads.delete(person.id);
-            for (const c of channels.values())
-              if (c.dmKey && c.members.has(person.id))
-                chatChange(c, {
-                  kind: "conversation.updated",
-                  seq: ++chatSeq,
-                  refId: c.id,
-                  conversationId: c.id,
-                });
-          }
+          for (const rule of settings.agentAsks.auto)
+            if (!stored.has(sourceOf(rule))) checkSource(rule);
+          policies.set(person.id, settings.agentAsks);
+          setPersonalPause(settings.agentsPaused);
+          wakeDefaults.set(person.id, settings.agentWakeDefault);
+          setDmReads(settings.agentsReadMyDms);
           return send("ChatSettings", currentSettings());
         }
       }

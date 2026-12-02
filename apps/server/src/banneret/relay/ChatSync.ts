@@ -1,6 +1,8 @@
 import {
-  callChannel,
+  AGENT_ASK_POLICY_PATCH_FLAG,
+  AGENT_ASK_POLICY_UNAVAILABLE,
   CHAT_PREFERENCES_UNAVAILABLE,
+  callChannel,
   CHAT_SEARCH_TOO_LONG,
   ChatSettings,
   chatSearchFits,
@@ -30,7 +32,10 @@ const invalidSettings = () =>
 export function channelAction(
   call: RelayEnrolment["signedChat"],
   action: ChannelAction,
-  pauseSupport: Effect.Effect<boolean, RelayCallError> = Effect.succeed(false),
+  {
+    chatFlags = [],
+    pauseSupport = Effect.succeed(false),
+  }: { chatFlags?: readonly string[]; pauseSupport?: Effect.Effect<boolean, RelayCallError> } = {},
 ): Effect.Effect<ChannelResult> {
   // Never sent: the relay refuses it with the same code.
   if (action.kind === "search" && !chatSearchFits(action.query))
@@ -40,18 +45,23 @@ export function channelAction(
       code: "search_query_too_long",
     });
   return Effect.gen(function* () {
-    if (action.kind === "setDmSettings" && !(yield* pauseSupport))
-      return {
-        ok: false as const,
-        message: CHAT_PREFERENCES_UNAVAILABLE,
-        code: "pause_unsupported",
-      };
+    const policyEditable = chatFlags.includes(AGENT_ASK_POLICY_PATCH_FLAG);
+    if (action.kind === "setDmSettings" && !policyEditable) {
+      if (action.settings.agentAskPolicyEdit !== undefined)
+        return { ok: false as const, message: AGENT_ASK_POLICY_UNAVAILABLE };
+      if (!(yield* pauseSupport))
+        return {
+          ok: false as const,
+          message: CHAT_PREFERENCES_UNAVAILABLE,
+          code: "pause_unsupported",
+        };
+    }
     const reply = yield* callChannel(action, call);
     if (action.kind === "dmSettings") {
       const settings = yield* decodeSettings(reply.body).pipe(Effect.mapError(invalidSettings));
       return {
         ok: true as const,
-        value: { ...settings, preferencesEditable: yield* pauseSupport },
+        value: { ...settings, preferencesEditable: policyEditable || (yield* pauseSupport) },
       };
     }
     return { ok: true as const, value: reply.body };

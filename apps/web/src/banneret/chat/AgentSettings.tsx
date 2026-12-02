@@ -11,10 +11,13 @@ import { ThreadToolLevels } from "../ThreadToolLevels";
 import { ThreadSignIns } from "../SourceSignIns";
 import { MemoryStrip } from "../MemoryStrip";
 import {
+  AGENT_ASK_POLICY_PATCH_FLAG,
+  AGENT_ASK_POLICY_UNAVAILABLE,
   CHAT_PREFERENCES_UNAVAILABLE,
   ChatHandle,
   ChatSettings,
   ChatSettingsView,
+  type AgentAskPolicyEdit,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -150,6 +153,10 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
         : "";
   const saveWake = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "wake");
   const save = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "chat");
+  const savePolicy = (agentAskPolicyEdit: AgentAskPolicyEdit) =>
+    void save({ kind: "setDmSettings", settings: { agentAskPolicyEdit } });
+  const canEditPolicy = flags.includes(AGENT_ASK_POLICY_PATCH_FLAG);
+  const policyStatus = canEditPolicy ? "" : AGENT_ASK_POLICY_UNAVAILABLE;
   const name = enterprise.workspace.name;
   const disabled = !settings || pending;
   const preferencesDisabled = disabled || !settings?.preferencesEditable;
@@ -202,17 +209,14 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
           <SettingsRow
             title="Asks and auto-accept rules"
             description="What other people's agents may ask yours, and what is accepted without a click."
+            status={policyStatus || (!flags.includes("agent_owner_dm_read") ? errorIn("chat") : "")}
           >
             <fieldset
               data-agent-ask-settings
               className="pb-3 text-xs"
-              disabled={preferencesDisabled}
+              disabled={pending || !canEditPolicy}
             >
-              <AskSettings
-                enterprise={enterprise}
-                policy={settings.agentAsks}
-                save={(agentAsks) => void save({ kind: "setDmSettings", settings: { agentAsks } })}
-              />
+              <AskSettings enterprise={enterprise} policy={settings.agentAsks} save={savePolicy} />
             </fieldset>
           </SettingsRow>
         )}
@@ -220,12 +224,17 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
           <SettingsRow
             title="Automatically accept hand-offs from"
             description="Their hand-offs to you start without a click."
+            status={
+              flags.includes("agent_asks")
+                ? ""
+                : policyStatus || (!flags.includes("agent_owner_dm_read") ? errorIn("chat") : "")
+            }
           >
             <AutoHandoffs
               enterprise={enterprise}
               settings={settings}
-              disabled={preferencesDisabled}
-              save={save}
+              disabled={pending || !canEditPolicy}
+              save={savePolicy}
             />
           </SettingsRow>
         )}
@@ -243,7 +252,7 @@ function AutoHandoffs({
   enterprise: EnterpriseFeed;
   settings: ChatSettings;
   disabled: boolean;
-  save: (action: Parameters<typeof chatRpc.run>[1]) => Promise<void>;
+  save: (edit: AgentAskPolicyEdit) => void;
 }) {
   const people =
     enterprise.feed.team?.value?.people.filter((p) => p.id !== enterprise.enrolment.me?.id) ?? [];
@@ -266,24 +275,13 @@ function AutoHandoffs({
             <Checkbox
               checked={checked}
               disabled={disabled}
-              onCheckedChange={() => {
-                const auto: typeof rules = checked
-                  ? rules
-                      .map((r) =>
-                        "person" in r.from && r.from.person.id === p.id
-                          ? { from: r.from, kinds: r.kinds.filter((k) => k !== "handoff") }
-                          : r,
-                      )
-                      .filter((r) => r.kinds.length)
-                  : [
-                      ...rules,
-                      { from: { person: { id: p.id, login: p.login } }, kinds: ["handoff"] },
-                    ];
-                void save({
-                  kind: "setDmSettings",
-                  settings: { agentAsks: { ...settings.agentAsks, auto } },
-                });
-              }}
+              onCheckedChange={() =>
+                save({
+                  kind: "rule",
+                  add: !checked,
+                  rule: { from: { person: { id: p.id, login: p.login } }, kinds: ["handoff"] },
+                })
+              }
             />
             {p.login}
           </label>

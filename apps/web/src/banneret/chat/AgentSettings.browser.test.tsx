@@ -2,6 +2,7 @@ import { type ChatSettingsView, EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { forEachViewport } from "../test/viewports";
 import { AgentThreadHeader, AgentWakeSetting } from "./AgentSettings";
 import { AskSettings } from "./AskSettings";
 import { chatRpc } from "./client";
@@ -54,7 +55,7 @@ it("sets the wake default in Settings and links to it from a thread when the rel
     target: { environmentId: env, relayOrigin: "https://relay.test" },
     workspace: { name: "Engineering" },
     // What a relay with an agent inbox but no agent handles advertises.
-    feed: { chatFlags: ["agent_inbox"] },
+    feed: { chatFlags: ["agent_inbox", "agent_ask_policy_patch"] },
   });
   using rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
     const r = await commands.companyChat("wake:leo", action);
@@ -127,18 +128,32 @@ const agentSettings = (): typeof ChatSettingsView.Type => ({
   preferencesEditable: true,
   agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
 });
-const settingsFeed = () => {
+const settingsFeed = (scoped = true) => {
   const env = EnvironmentId.make("desk");
   useEnterpriseFeed.mockReturnValue({
     environmentId: env,
     target: { environmentId: env, relayOrigin: "https://relay.test" },
     workspace: { name: "Engineering" },
     enrolment: {},
-    feed: { chatFlags: ["agents", "agent_inbox", "agent_owner_dm_read"] },
+    feed: {
+      chatFlags: [
+        "agents",
+        "agent_inbox",
+        "agent_owner_dm_read",
+        "agent_asks",
+        "handoffs",
+        ...(scoped ? ["agent_ask_policy_patch"] : []),
+      ],
+      team: {
+        value: {
+          people: [{ id: "p_member", login: "member", role: { id: "staff", name: "Staff" } }],
+        },
+      },
+    },
   });
 };
 
-it("keeps the settings off until the read after a save lands, so a second change keeps the first", async () => {
+it("keeps the settings off until the read after a save lands", async () => {
   settingsFeed();
   let stored = agentSettings();
   const read: { release: (() => void) | undefined; gate: Promise<void> | undefined } = {
@@ -151,11 +166,12 @@ it("keeps the settings off until the read after a save lands, so a second change
       return structuredClone(stored);
     }
     if (action.kind === "setDmSettings") {
-      stored = { ...stored, ...structuredClone(action.settings) };
+      stored = { ...stored, ...action.settings };
       // The next read waits, as one does over a slow link.
       read.gate = new Promise<void>((resolve) => (read.release = resolve));
       return stored;
     }
+    if (action.kind === "handles") return { items: [], nextCursor: null };
     throw new Error("unexpected " + action.kind);
   });
   await using screen = await render(<AgentWakeSetting />);
@@ -191,6 +207,7 @@ it("shows a failed save once, beside the control that failed", async () => {
   settingsFeed();
   using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
     if (action.kind === "dmSettings") return agentSettings();
+    if (action.kind === "handles") return { items: [], nextCursor: null };
     throw new Error("the relay refused");
   });
   await using screen = await render(<AgentWakeSetting />);
@@ -201,21 +218,98 @@ it("shows a failed save once, beside the control that failed", async () => {
   expect(screen.getByText(/the relay refused/).elements()).toHaveLength(1);
 });
 
-it("disables preference edits and explains when the relay cannot save them safely", async () => {
+it("sends only the changed limit and the selected hand-off rule", async () => {
   settingsFeed();
-  using rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
-    if (action.kind === "dmSettings") return { ...agentSettings(), preferencesEditable: false };
-    throw new Error("unexpected " + action.kind);
+  const stored = agentSettings();
+  using rpc = vi
+    .spyOn(chatRpc, "run")
+    .mockImplementation(async (_, action) =>
+      action.kind === "handles" ? { items: [], nextCursor: null } : stored,
+    );
+  await using screen = await render(<AgentWakeSetting />);
+  const tokens = screen.getByRole("spinbutton", { name: "Maximum tokens" });
+  await expect.element(tokens).toBeEnabled();
+  await tokens.fill("1200");
+  await screen.getByRole("button", { name: "Save limits" }).click();
+  expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+    kind: "setDmSettings",
+    settings: { agentAskPolicyEdit: { kind: "limits", maxTokens: 1200 } },
   });
+  const handoff = screen.getByRole("checkbox", { name: "member" });
+  await expect.element(handoff).toBeEnabled();
+  (handoff.element() as HTMLElement).click();
+  expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+    kind: "setDmSettings",
+    settings: {
+      agentAskPolicyEdit: {
+        kind: "rule",
+        add: true,
+        rule: { from: { person: { id: "p_member", login: "member" } }, kinds: ["handoff"] },
+      },
+    },
+  });
+});
+
+it.each([false, true])(
+  "shows ask settings read-only without scoped editing (preferences editable: %s)",
+  async (preferencesEditable) => {
+    settingsFeed(false);
+    using rpc = vi
+      .spyOn(chatRpc, "run")
+      .mockImplementation(async (_, action) =>
+        action.kind === "handles"
+          ? { items: [], nextCursor: null }
+          : { ...agentSettings(), preferencesEditable },
+      );
+    await using screen = await render(<AgentWakeSetting />);
+    await expect
+      .element(screen.getByText("This relay does not support safe changes to ask settings."))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Save limits" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    await expect.element(screen.getByRole("checkbox", { name: "member" })).toBeDisabled();
+    const reads = screen.getByRole("switch", { name: "My agents can read my DMs" });
+    const wake = screen.getByRole("combobox", { name: "Who can wake new agents" });
+    if (preferencesEditable) {
+      await expect.element(reads).toBeEnabled();
+      await expect.element(wake).toBeEnabled();
+    } else {
+      await expect.element(reads).toBeDisabled();
+      await expect.element(wake).toBeDisabled();
+      await expect
+        .element(
+          screen
+            .getByText("This relay does not yet support changing chat preferences safely.")
+            .first(),
+        )
+        .toBeVisible();
+    }
+    await expect
+      .element(screen.getByRole("button", { name: "Apply to all my agents" }))
+      .toBeEnabled();
+    expect(
+      rpc.mock.calls.every(([, action]) => ["dmSettings", "handles"].includes(action.kind)),
+    ).toBe(true);
+  },
+);
+
+forEachViewport("agent settings with preference-only editing", async (at) => {
+  settingsFeed(false);
+  using _rpc = vi
+    .spyOn(chatRpc, "run")
+    .mockImplementation(async (_, action) =>
+      action.kind === "handles" ? { items: [], nextCursor: null } : agentSettings(),
+    );
   await using screen = await render(<AgentWakeSetting />);
   await expect
-    .element(screen.getByText("This relay does not yet support changing chat preferences safely."))
-    .toBeVisible();
-  await expect
     .element(screen.getByRole("combobox", { name: "Who can wake new agents" }))
-    .toBeDisabled();
+    .toBeEnabled();
   await expect
     .element(screen.getByRole("switch", { name: "My agents can read my DMs" }))
-    .toBeDisabled();
-  expect(rpc).toHaveBeenCalledExactlyOnceWith(expect.anything(), { kind: "dmSettings" });
+    .toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Save limits" })).toBeDisabled();
+  await expect
+    .element(screen.getByText("This relay does not support safe changes to ask settings."))
+    .toBeVisible();
+  await at.screenshot();
 });

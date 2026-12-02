@@ -64,6 +64,11 @@ no list is configured. The fake accepts the flag for new-member approval, approv
 usage in roles. Member pairing decisions use the test control surface, and general approval requests and
 shared-usage reads have no fake endpoints.
 
+With chat on, the fake advertises `agent_ask_policy_patch` and supports scoped settings edits at
+`PATCH /relay/v1/chat/me/settings`. Set `chat: { agentAskPolicyPatch: false }` to exercise a relay
+without scoped ask edits. The fake accepts preference-only requests with either capability.
+The scoped settings conformance cases run only against the fake.
+
 ## Run the conformance suite
 
 ```sh
@@ -235,7 +240,8 @@ In a pairing control request, person.admission may be member or outside. Set rol
 ### Pause resource
 
 The fake advertises `pauseResource: true` in signed capabilities, including when chat delivery is off.
+Set `pauseResource: false` to omit the capability and disable the three pause resource routes.
 `GET /relay/v1/chat/pause` reads both switches. The two PUT routes under it change either the caller's
-personal pause or the company pause and emit a live `chat.pause.changed` invalidation. The fake also accepts
-the preferences-only `PATCH /relay/v1/chat/me/settings`. The pause resource conformance cases run only
+personal pause or the company pause and emit a live `chat.pause.changed` invalidation. The pause
+resource conformance cases run only
 against the in-process fake. The published ChatSettings GET/PUT cases also run against external relays.

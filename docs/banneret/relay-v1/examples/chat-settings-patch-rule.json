@@ -1,0 +1,10 @@
+{
+  "agentAskPolicyEdit": {
+    "kind": "rule",
+    "add": false,
+    "rule": {
+      "from": { "person": { "id": "p_member", "login": "member" } },
+      "kinds": ["handoff"]
+    }
+  }
+}

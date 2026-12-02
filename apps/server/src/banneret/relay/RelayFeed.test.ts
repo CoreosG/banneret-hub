@@ -398,14 +398,14 @@ describe("BanneretRelayFeed", () => {
             clock.offsetMs = 25 * 60 * 60 * 1000;
             relay.requests.length = 0;
             yield* Effect.promise(() => relay.reopen());
-            // The reset clears the count the relay can no longer vouch for, and moves the revision.
+            // A snapshot can clear the count while the reset's capability reread is pending.
             yield* client.next(
               (event) =>
-                event.live && event.needsCount === null && event.revision > replayed.revision,
-              "reset",
-            );
-            expect(relay.requests.map((request) => request.url)).toContain(
-              "/relay/v1/capabilities",
+                event.live &&
+                event.needsCount === null &&
+                event.revision > replayed.revision &&
+                relay.requests.some((request) => request.url === "/relay/v1/capabilities"),
+              "state after reset and capability reread",
             );
             // A capabilities change: the feed rereads them and sends the new state.
             relay.requests.length = 0;

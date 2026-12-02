@@ -1,4 +1,4 @@
-import type { AgentAskPolicy } from "@t3tools/contracts";
+import type { AgentAskPolicy, AgentAskPolicyEdit, AgentAskRule } from "@t3tools/contracts";
 import { useState } from "react";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { handles, useChatRead } from "./client";
@@ -10,7 +10,7 @@ export function AskSettings({
 }: {
   enterprise: EnterpriseFeed;
   policy: AgentAskPolicy;
-  save: (policy: AgentAskPolicy) => void;
+  save: (edit: AgentAskPolicyEdit) => void;
 }) {
   const [scope, setScope] = useState("person");
   const people = enterprise.feed.team?.value?.people ?? [];
@@ -34,7 +34,7 @@ export function AskSettings({
         <select
           value={policy.default}
           onChange={(e) =>
-            save({ ...policy, default: e.target.value === "off" ? "off" : "approve" })
+            save({ kind: "default", value: e.target.value === "off" ? "off" : "approve" })
           }
         >
           <option value="approve">Ask me each time</option>
@@ -47,14 +47,18 @@ export function AskSettings({
         onSubmit={(e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
-          const guard = data.get("usage");
-          const { usageWindowBelowPercent: _, ...rest } = policy;
-          save({
-            ...rest,
-            maxTokens: Number(data.get("tokens")),
-            maxSeconds: Number(data.get("seconds")),
-            ...(guard ? { usageWindowBelowPercent: Number(guard) } : {}),
-          });
+          const usage = data.get("usage");
+          const maxTokens = Number(data.get("tokens"));
+          const maxSeconds = Number(data.get("seconds"));
+          const usageWindowBelowPercent = usage ? Number(usage) : null;
+          const limits = {
+            ...(maxTokens !== policy.maxTokens && { maxTokens }),
+            ...(maxSeconds !== policy.maxSeconds && { maxSeconds }),
+            ...(usageWindowBelowPercent !== (policy.usageWindowBelowPercent ?? null) && {
+              usageWindowBelowPercent,
+            }),
+          };
+          if (Object.keys(limits).length) save({ kind: "limits", ...limits });
         }}
       >
         <label>
@@ -79,7 +83,7 @@ export function AskSettings({
       </form>
       <h3>Auto-accept rules</h3>
       <ul>
-        {policy.auto.map((r, i) => (
+        {policy.auto.map((r) => (
           <li key={JSON.stringify(r)}>
             {"person" in r.from
               ? r.from.person.login
@@ -88,13 +92,7 @@ export function AskSettings({
                   r.from.agent)
                 : r.from.role.name}{" "}
             · {r.kinds.join(", ")}{" "}
-            <button
-              onClick={() =>
-                save({ ...policy, auto: policy.auto.filter((_, index) => i !== index) })
-              }
-            >
-              Remove
-            </button>
+            <button onClick={() => save({ kind: "rule", add: false, rule: r })}>Remove</button>
           </li>
         ))}
       </ul>
@@ -107,7 +105,7 @@ export function AskSettings({
           const entry = options.find((o) => o.id === id);
           if (!entry) return;
           const kind = data.get("kind");
-          const rule: AgentAskPolicy["auto"][number] =
+          const rule: AgentAskRule =
             scope === "agent"
               ? { from: { agent: entry.id }, kinds: ["question"] }
               : scope === "role"
@@ -116,8 +114,7 @@ export function AskSettings({
                     from: { person: { id: entry.id, login: entry.label } },
                     kinds: [kind === "review" || kind === "handoff" ? kind : "question"],
                   };
-          if (!policy.auto.some((existing) => JSON.stringify(existing) === JSON.stringify(rule)))
-            save({ ...policy, auto: [...policy.auto, rule] });
+          save({ kind: "rule", add: true, rule });
         }}
       >
         <label>

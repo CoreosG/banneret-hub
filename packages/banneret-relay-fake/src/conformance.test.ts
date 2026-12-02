@@ -350,12 +350,10 @@ it.skipIf(external)(
         agentsPaused: false,
         companyPaused: false,
       });
-      const { agentAsks } = readExample("chat-settings.json") as { agentAsks: unknown };
       const preferences = (device: Enrolled, agentsReadMyDms: boolean) =>
         call(device, "PATCH", path + "me/settings", {
           agentWakeDefault: "owner",
           agentsReadMyDms,
-          agentAsks,
         });
       expect((await preferences(second, true)).status).toBe(200);
       const [paused, revoked] = await Promise.all([
@@ -385,7 +383,10 @@ it.skipIf(external)(
       expectError(await company(teammate, true), 403, "role_permission_missing");
       expect((await company(first, true)).status).toBe(200);
       await Promise.all([invalidation(a), invalidation(b), invalidation(other)]);
-      expect((await read(second)).body).toMatchObject({ agentsPaused: false, companyPaused: true });
+      expect((await personal(first, true)).status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b)]);
+      expect((await preferences(second, true)).status).toBe(200);
+      expect((await read(second)).body).toMatchObject({ agentsPaused: true, companyPaused: true });
       expect((await read(teammate)).body).toMatchObject({
         agentsPaused: false,
         companyPaused: true,
@@ -4236,6 +4237,215 @@ describe("chat access and role administration", () => {
 });
 
 describe("chat contract", () => {
+  const settingsPath = "/relay/v1/chat/me/settings";
+  const policyFlag = "agent_ask_policy_patch";
+
+  it.skipIf(external !== undefined)(
+    "applies stale ask settings edits from two machines to only the fields and rules they touch",
+    async () => {
+      const first = await enrol();
+      const second = await enrol({ login: first.login });
+      const source = await enrol();
+      const identity = async (machine: Enrolled) =>
+        (await call(machine, "GET", "/relay/v1/capabilities")).body as {
+          me: { id: string; login: string };
+          sections: { kind: string; flags: string[] }[];
+        };
+      const firstCaps = await identity(first);
+      expect(firstCaps.sections.find((section) => section.kind === "chat")?.flags).toContain(
+        policyFlag,
+      );
+      expect(second.machineId).not.toBe(first.machineId);
+      expect((await identity(second)).me.id).toBe(firstCaps.me.id);
+      const { id, login } = (await identity(source)).me;
+      const from = { person: { id, login } };
+      const rule = { from, kinds: ["question", "handoff"] };
+      const patch = async (machine: Enrolled, body: unknown) => {
+        const reply = await call(machine, "PATCH", settingsPath, body);
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        expectSchema("ChatSettings", reply.body);
+        return reply.body;
+      };
+      const edit = (machine: Enrolled, agentAskPolicyEdit: object) =>
+        patch(machine, { agentAskPolicyEdit });
+      const read = async (machine: Enrolled) =>
+        (await call(machine, "GET", settingsPath)).body as {
+          agentAsks: { auto: (typeof rule)[]; maxTokens: number; maxSeconds: number };
+        };
+
+      await edit(first, { kind: "rule", add: true, rule });
+      const staleLimits = await read(second);
+      expect(staleLimits.agentAsks.auto).toEqual([rule]);
+      await edit(first, { kind: "rule", add: false, rule });
+      expect(
+        await edit(second, { kind: "limits", maxTokens: staleLimits.agentAsks.maxTokens - 1 }),
+      ).toMatchObject({ agentAsks: { auto: [], maxTokens: staleLimits.agentAsks.maxTokens - 1 } });
+
+      const staleRules = await read(second);
+      await edit(first, { kind: "limits", maxSeconds: staleRules.agentAsks.maxSeconds - 1 });
+      await edit(second, { kind: "rule", add: true, rule });
+      await edit(second, { kind: "rule", add: true, rule });
+      expect(await read(first)).toMatchObject({
+        agentAsks: { auto: [rule], maxSeconds: staleRules.agentAsks.maxSeconds - 1 },
+      });
+
+      await edit(first, {
+        kind: "rule",
+        add: false,
+        rule: { from: { person: { id, login: "old-label" } }, kinds: ["handoff"] },
+      });
+      expect(await read(second)).toMatchObject({
+        agentAsks: { auto: [{ from, kinds: ["question"] }] },
+      });
+      await edit(first, { kind: "rule", add: false, rule });
+      await edit(first, { kind: "limits", usageWindowBelowPercent: 0 });
+      const saved = await patch(second, {
+        agentsReadMyDms: true,
+        agentAskPolicyEdit: { kind: "limits", usageWindowBelowPercent: null },
+      });
+      expect(saved).toMatchObject({ agentsReadMyDms: true, agentAsks: { auto: [] } });
+      expect(saved).not.toHaveProperty("agentAsks.usageWindowBelowPercent");
+      expectError(
+        await call(second, "PATCH", settingsPath, {
+          agentsReadMyDms: false,
+          agentAsks: staleRules.agentAsks,
+        }),
+        400,
+        "malformed",
+      );
+      const outside = await enrol({ admission: "outside" });
+      const { id: outsideId, login: outsideLogin } = (await identity(outside)).me;
+      expectError(
+        await call(second, "PATCH", settingsPath, {
+          agentsReadMyDms: false,
+          agentAskPolicyEdit: {
+            kind: "rule",
+            add: true,
+            rule: { from: { person: { id: outsideId, login: outsideLogin } }, kinds: ["question"] },
+          },
+        }),
+        403,
+        "auto_accept_scope",
+      );
+      expect(await read(first)).toEqual(saved);
+    },
+  );
+
+  it.skipIf(external !== undefined).each([
+    { pause: false, policy: false },
+    { pause: true, policy: false },
+    { pause: false, policy: true },
+    { pause: true, policy: true },
+  ])("gates settings and pause with pause=$pause and policy=$policy", async ({ pause, policy }) => {
+    await onOwnFake({ pauseResource: pause, chat: { agentAskPolicyPatch: policy } }, async () => {
+      const machine = await enrol();
+      const caps = (await call(machine, "GET", "/relay/v1/capabilities")).body as {
+        pauseResource?: true;
+        sections: { kind: string; flags: string[] }[];
+      };
+      expect(caps.pauseResource).toBe(pause ? true : undefined);
+      expect(
+        caps.sections.find((section) => section.kind === "chat")?.flags.includes(policyFlag),
+      ).toBe(policy);
+      const read = () => call(machine, "GET", settingsPath);
+      const patch = (body: object) => call(machine, "PATCH", settingsPath, body);
+      const before = await read();
+      expect(before.status).toBe(200);
+      const preference = await patch({ agentWakeDefault: "owner" });
+      if (pause || policy) {
+        expect(preference.status).toBe(200);
+        expect(preference.body).toMatchObject({ agentWakeDefault: "owner" });
+      } else {
+        expectError(preference, 404, "not_found");
+        expect((await read()).body).toEqual(before.body);
+      }
+
+      const beforePolicy = await read();
+      const agentAskPolicyEdit = { kind: "limits", maxTokens: 25 };
+      const policyOnly = await patch({ agentAskPolicyEdit });
+      const mixed = await patch({
+        agentAskPolicyEdit,
+        agentWakeDefault: "nobody",
+        agentsReadMyDms: true,
+      });
+      if (policy) {
+        expect(policyOnly.status).toBe(200);
+        expect(policyOnly.body).toMatchObject({ agentAsks: { maxTokens: 25 } });
+        expect(mixed.status).toBe(200);
+        expect((await read()).body).toMatchObject({
+          agentWakeDefault: "nobody",
+          agentsReadMyDms: true,
+          agentAsks: { maxTokens: 25 },
+        });
+      } else {
+        expectError(policyOnly, 404, "not_found");
+        expectError(mixed, 404, "not_found");
+        expect((await read()).body).toEqual(beforePolicy.body);
+      }
+
+      const pausePath = "/relay/v1/chat/pause";
+      const pauseRead = await call(machine, "GET", pausePath);
+      const personal = await call(machine, "PUT", pausePath + "/personal", { paused: true });
+      const company = await call(machine, "PUT", pausePath + "/company", { paused: true });
+      if (pause) {
+        expect(pauseRead.status).toBe(200);
+        expect(personal.status).toBe(200);
+        expect(company.status).toBe(200);
+        expect((await call(machine, "GET", pausePath)).body).toMatchObject({
+          agentsPaused: true,
+          companyPaused: true,
+        });
+      } else {
+        expectError(pauseRead, 404, "not_found");
+        expectError(personal, 404, "not_found");
+        expectError(company, 404, "not_found");
+        expect((await read()).body).toMatchObject({ agentsPaused: false });
+      }
+    });
+  });
+
+  it.skipIf(external !== undefined).each([true, false])(
+    "applies opposing same-kind edits in commit order (add first: %s)",
+    async (addFirst) => {
+      const adding = await enrol();
+      const removing = await enrol({ login: adding.login });
+      const source = await enrol();
+      const caps = (await call(source, "GET", "/relay/v1/capabilities")).body as {
+        me: { id: string; login: string };
+      };
+      const from = { person: { id: caps.me.id, login: caps.me.login } };
+      const edit = async (machine: Enrolled, add: boolean, kinds: string[]) => {
+        const reply = await call(machine, "PATCH", settingsPath, {
+          agentAskPolicyEdit: { kind: "rule", add, rule: { from, kinds } },
+        });
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      };
+      const rules = async (machine: Enrolled) => {
+        const reply = await call(machine, "GET", settingsPath);
+        expect(reply.status).toBe(200);
+        return (reply.body as { agentAsks: { auto: { from: typeof from; kinds: string[] }[] } })
+          .agentAsks.auto;
+      };
+      await edit(adding, true, addFirst ? ["review"] : ["question", "review"]);
+      expect(await rules(adding)).toEqual(await rules(removing));
+
+      if (addFirst) {
+        await edit(adding, true, ["question"]);
+        await edit(removing, false, ["question"]);
+      } else {
+        await edit(removing, false, ["question"]);
+        await edit(adding, true, ["question"]);
+      }
+
+      const remaining = await rules(adding);
+      expect(remaining.every((rule) => rule.from.person.id === from.person.id)).toBe(true);
+      expect(remaining.flatMap((rule) => rule.kinds).sort()).toEqual(
+        addFirst ? ["review"] : ["question", "review"],
+      );
+      expect(await rules(removing)).toEqual(remaining);
+    },
+  );
+
   async function sharedAskThread(
     options: { asker?: Parameters<typeof enrol>[0]; answerer?: Parameters<typeof enrol>[0] } = {},
   ) {

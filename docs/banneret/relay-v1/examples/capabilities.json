@@ -107,6 +107,7 @@
         "agent_inbox",
         "channel_access",
         "agent_asks",
+        "agent_ask_policy_patch",
         "reviews",
         "handoffs",
         "agent_pause"
