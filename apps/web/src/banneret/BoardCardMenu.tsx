@@ -31,23 +31,32 @@ function LeaseItems(props: {
     );
   }
   const status = entry?.status ?? null;
-  if (status === null) {
+  if (status?.availability !== "available") {
+    const message = status?.detail ?? entry?.notice?.message;
     return (
-      <MenuItem disabled data-testid="lease-menu-off">
-        {entry?.notice?.message ?? "Checking who holds it…"}
-      </MenuItem>
-    );
-  }
-  if (status.availability !== "available") {
-    return (
-      <MenuItem disabled data-testid="lease-menu-off">
-        {status.detail ?? "Take and release are off for this task."}
-      </MenuItem>
+      <>
+        <MenuItem disabled data-testid="lease-menu-off">
+          {message ??
+            (status ? "Take and release are off for this task." : "Checking who holds it…")}
+        </MenuItem>
+        {message && route.source !== undefined && route.machines.length > 1 && (
+          <MenuItem onClick={() => props.onOpen(card.task)}>Choose machine…</MenuItem>
+        )}
+      </>
     );
   }
   const running = entry?.phase.kind === "running" || status.busy;
   const run = (operation: "take" | "release" | "finish" | "withdraw") =>
-    startLease({ target, taskId: card.task.id, title: card.task.title, route }, operation);
+    startLease(
+      {
+        target,
+        taskId: card.task.id,
+        title: card.task.title,
+        route,
+        openDestination: !!route.source,
+      },
+      operation,
+    );
   const items = [
     status.actions.take
       ? isFreeToContinue(card)

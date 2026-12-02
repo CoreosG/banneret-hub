@@ -6,6 +6,8 @@ import * as NodeHttp from "node:http";
 import { describe, expect, it } from "@effect/vitest";
 import {
   TASK_LEASE_WS_METHODS,
+  ProjectId,
+  ProviderInstanceId,
   threadIssueKeysEqual,
   ThreadId,
   type BanneretFeedState,
@@ -19,16 +21,24 @@ import * as Stream from "effect/Stream";
 import { McpServer } from "effect/ai";
 
 import { ServerConfig } from "../../config.ts";
+import { IssueService } from "../../issue/IssueService.ts";
+import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
+import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { BanneretAgentRelays } from "../agents/AgentRelays.ts";
+import * as AgentHandlers from "../agents/handlers.ts";
+import { AgentToolkit } from "../agents/tools.ts";
 import { rpcHandlers, LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
-import { relayHash } from "../relay/Enrolment.ts";
+import { saveDesignations } from "../OrchestratorState.ts";
+import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
 import { environmentId, external, inThread, makeHub, ORIGIN, shellOf } from "./company.testkit.ts";
@@ -233,18 +243,25 @@ const feed = {
 const neverGitHub = new Proxy({} as LeaseServiceShape, {
   get: () => () => Effect.die("A company's task reached Banneret's GitHub leases."),
 });
-/** Only Banneret's own take hands a task to an orchestrator chat, so a company's must use none. */
-const noHandoff = Layer.mergeAll(
-  Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+const handoffDependencies = Layer.mergeAll(
+  Layer.mock(ManagedProjectFolders)({
+    namedProjectsRoot: "/unused",
+    isScratchProject: () => Effect.succeed(true),
+  }),
   Layer.mock(ServerSettingsService)({}),
   Layer.mock(ThreadLaunchService)({}),
   Layer.mock(ScheduledTaskService)({}),
 );
 
-const setUp = (name: string, links: ThreadIssueLink[] = []) =>
+const setUp = (
+  name: string,
+  links: ThreadIssueLink[] = [],
+  shared?: Effect.Success<typeof tracker>,
+  token = "alice-token",
+) =>
   Effect.gen(function* () {
     const threadId = ThreadId.make(name);
-    const company = yield* tracker;
+    const company = shared ?? (yield* tracker);
     const thread = threadLinks(threadId, links);
     const t = yield* hub({ threadId, url: company.url, auth: "bearer_per_person" }).pipe(
       Effect.provideService(ThreadIssueService, thread.issues),
@@ -258,7 +275,7 @@ const setUp = (name: string, links: ThreadIssueLink[] = []) =>
         type: "signed_in",
         credential: { url: company.url, status: "signed_in", kind: "bearer", token },
       });
-    yield* signIn("alice-token");
+    yield* signIn(token);
     yield* t.publish({ tasks: external("acme-gw") });
     return { threadId, company, t, links, signIn };
   });
@@ -281,11 +298,37 @@ const releaseOf = (taskId: string) => ({
 
 const rpc = {
   check: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.check](input(taskId)),
-  take: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.take](input(taskId)),
+  take: (taskId: string, send = false) =>
+    rpcHandlers[TASK_LEASE_WS_METHODS.take]({
+      ...input(taskId),
+      ...(send && { handoffTaskId: taskId }),
+    }),
   release: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.release](releaseOf(taskId)),
   finish: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.finish](input(taskId)),
   withdraw: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.withdraw](input(taskId)),
 };
+
+const enrolledAs = (
+  login: string,
+  permissions: readonly string[] = [],
+  namedPermissions?: readonly string[],
+) => ({
+  ...BanneretEnrolment.defaultValue(),
+  status: () =>
+    Effect.succeed({
+      state: "configured" as const,
+      workspaceId: "ent-acme",
+      relayOrigin: ORIGIN,
+      me: {
+        id: login,
+        login,
+        admission: "member" as const,
+        role: { id: "staff", name: "Staff" },
+        permissions,
+        ...(namedPermissions && { namedPermissions }),
+      },
+    }),
+});
 
 const run = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
   inThread(
@@ -293,7 +336,8 @@ const run = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
     body.pipe(
       Effect.provideService(BanneretRelayFeed, feed),
       Effect.provideService(LeaseService, neverGitHub),
-      Effect.provide(noHandoff),
+      Effect.provideService(BanneretEnrolment, enrolledAs("alice")),
+      Effect.provide(handoffDependencies),
     ),
   );
 
@@ -344,24 +388,179 @@ describe("take and release against a company's tracker", () => {
     ),
   );
 
-  it.live("leaves the source to say who holds a task, and names it in every refusal", () =>
+  it.live(
+    "routes a successful button Take and its release note to the designated orchestrator",
+    () =>
+      run(
+        "provider-route",
+        Effect.gen(function* () {
+          const { company, threadId } = yield* setUp("provider-route");
+          yield* rpc.take("r1");
+          yield* rpc.release("r1");
+          yield* saveDesignations("ent-acme", { main: threadId, projects: {} });
+          const sent: { threadId: ThreadId; text: string }[] = [];
+          const threads = yield* ThreadManagementService;
+          const projects = yield* ProjectService;
+          const take = (taskId: string, send: boolean) =>
+            rpc.take(taskId, send).pipe(
+              Effect.provideService(ProjectService, {
+                ...projects,
+                listShells: () => Effect.succeed([]),
+              }),
+              Effect.provideService(ThreadManagementService, {
+                ...threads,
+                sendToThread: (input) =>
+                  Effect.sync(() => {
+                    sent.push(input);
+                    return {} as Effect.Success<ReturnType<typeof threads.sendToThread>>;
+                  }),
+              }),
+            );
+          expect(yield* take("r1", true)).toMatchObject({
+            outcome: "taken",
+            orchestratorThreadId: threadId,
+          });
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toMatchObject({ threadId });
+          expect(sent[0]?.text).toContain('"task":"r1"');
+          expect(sent[0]?.text).toContain('"repository":"PLAT"');
+          expect(sent[0]?.text).toContain('"lastReleaseNote":"Next: review."');
+          expect(sent[0]?.text).toContain("banneret_route_task");
+          expect(yield* take("r2", false)).toMatchObject({ outcome: "taken" });
+          expect(yield* take("r1", true)).not.toHaveProperty("orchestratorThreadId");
+          expect(sent).toHaveLength(1);
+          expect(company.state.claimsApplied).toBe(3);
+        }),
+      ),
+  );
+
+  it.live.each(["agent", "orchestrator"])("takes a plugin-owned task from a %s thread", (kind) =>
     run(
-      "provider-holder",
+      "provider-tool-" + kind,
       Effect.gen(function* () {
-        const { company, signIn } = yield* setUp("provider-holder");
-        yield* rpc.take("r1");
-        yield* signIn("bob-token");
-        expect(yield* rpc.take("r1")).toMatchObject({
-          outcome: "lost",
-          detail: "Acme gateway says alice holds this task.",
-        });
-        expect(yield* Effect.flip(rpc.release("r1"))).toMatchObject({
-          reason: "refused",
-          detail: "Acme gateway says you do not hold this task.",
-        });
-        expect(company.holder("T1")).toBe("alice");
+        const { company, threadId } = yield* setUp("provider-tool-" + kind);
+        if (kind === "orchestrator")
+          yield* saveDesignations("ent-acme", { main: threadId, projects: {} });
+        const links: ThreadIssueLink[] = [];
+        const agent = {
+          environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: "test",
+          },
+          capabilities: new Set(["orchestration" as const]),
+          issuedAt: 0,
+          client: undefined,
+        };
+        const feedForSource = {
+          ...feed,
+          elsewhere: () => Effect.succeed({ tasks: external("acme-gw") }),
+        };
+        const result = yield* Effect.gen(function* () {
+          const toolkit = yield* AgentToolkit;
+          const parts = yield* toolkit
+            .handle("banneret_lease_take", { taskId: "r1" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          return parts.at(-1)?.result;
+        }).pipe(
+          Effect.provide(HandlersLayer.layer(AgentHandlers.layer)),
+          Effect.provideService(McpInvocationContext, agent),
+          Effect.provideService(IssueService, IssueService.of({} as IssueService["Service"])),
+          Effect.provideService(ThreadIssueService, threadLinks(threadId, links).issues),
+          Effect.provideService(BanneretRelayFeed, feedForSource),
+          Effect.provide(
+            Layer.mock(BanneretAgentRelays)({
+              forThread: () =>
+                Effect.succeed({
+                  relayOrigin: ORIGIN,
+                  company: "Workspace",
+                  me: { login: "alice", permissions: [] },
+                  projectId: ProjectId.make("project:mcp-test"),
+                }),
+            }),
+          ),
+        );
+        expect(result).toMatchObject({ outcome: "taken", status: { lease: { holder: "alice" } } });
+        expect(result).not.toHaveProperty("orchestratorThreadId");
+        expect(links).toMatchObject([{ key: "PLAT-1", source: "agent" }]);
+        expect(company.writes()).toHaveLength(1);
       }),
     ),
+  );
+
+  it.live("lets the source settle a race between two machines with different sign-ins", () =>
+    run(
+      "provider-race-first",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-race-first");
+        const second = run(
+          "provider-race-second",
+          Effect.gen(function* () {
+            yield* setUp("provider-race-second", [], company, "bob-token");
+            return yield* rpc.take("r1");
+          }).pipe(Effect.provideService(BanneretEnrolment, enrolledAs("bob"))),
+        );
+        const [firstResult, secondResult] = yield* Effect.all([rpc.take("r1"), second], {
+          concurrency: 2,
+        });
+        expect([firstResult.outcome, secondResult.outcome].sort()).toEqual(["lost", "taken"]);
+        expect(company.state.claimsApplied).toBe(1);
+        expect(
+          company
+            .writes()
+            .map((call) => call.authorization)
+            .sort(),
+        ).toEqual(["Bearer alice-token", "Bearer bob-token"]);
+        expect(firstResult.status.lease?.holder).toBe(secondResult.status.lease?.holder);
+      }),
+    ),
+  );
+
+  it.live(
+    "checks advertised release permissions before calling the source for someone else's claim",
+    () =>
+      run(
+        "provider-holder",
+        Effect.gen(function* () {
+          const { company } = yield* setUp("provider-holder");
+          company.state.cards[0]!.lease = {
+            holder: { id: "other", login: "other" },
+            state: "active",
+          };
+          for (const [grants, advertised] of [
+            [["leases.releaseOthers"], undefined],
+            [["relay.admin"], ["leases.releaseOthers"]],
+            [[], ["leases.releaseOthers"]],
+          ] as const) {
+            const enrolment = enrolledAs("alice", grants, advertised);
+            expect(
+              yield* rpc.check("r1").pipe(Effect.provideService(BanneretEnrolment, enrolment)),
+            ).toMatchObject({ actions: { release: false } });
+            expect(
+              yield* Effect.flip(
+                rpc.release("r1").pipe(Effect.provideService(BanneretEnrolment, enrolment)),
+              ),
+            ).toMatchObject({
+              reason: "refused",
+              detail: "You do not have permission to release this claim.",
+            });
+          }
+          expect(company.writes()).toHaveLength(0);
+          const allowed = enrolledAs("alice", ["leases.releaseOthers"], ["leases.releaseOthers"]);
+          expect(
+            yield* Effect.flip(
+              rpc.release("r1").pipe(Effect.provideService(BanneretEnrolment, allowed)),
+            ),
+          ).toMatchObject({
+            reason: "refused",
+            detail: "Acme gateway says you do not hold this task.",
+          });
+          expect(company.writes()).toHaveLength(1);
+          expect(company.holder("T1")).toBe("other");
+        }),
+      ),
   );
 
   it.live("writes nothing for a task the source does not show the person", () =>

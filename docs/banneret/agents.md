@@ -225,23 +225,21 @@ A waiting `oauth` sign-in is kept in memory only.
 
 ### Take and Release against a company's tracker
 
-When a company source owns tasks (`leases: provider`), **Take** and **Release** on the Task tab call that
+When a company source owns tasks (`leases: provider`), **Take** and **Release** in a board card menu and the Task tab call that
 server's `tasks_claim` and `tasks_release`. The source's claim is the record. Banneret writes no claim comment,
 assignee or label, and its lease clocks do not apply.
 
-- **Your own sign-in, from this machine.** The call uses the sign-in of the machine you read the board on. The
-  relay is not in the middle. **Tool access** levels and call approvals are for agents. Your own button press
-  needs neither.
+- **Your own sign-in, on the chosen machine.** Choose any connected machine where the same relay knows you
+  as the same person. Sign in to the source there. Your own button press needs no agent tool approval.
 - **Only a task the source shows you.** Before every write the Hub reads the task with your sign-in and
   compares its reference with the board's. If the source does not show it to you, nothing is written. The Hub
   tries the board's task id first, then looks through your boards at the source.
-- **The source says who holds it.** The tracker contract cannot say which account is yours. So **Release**
-  shows whenever someone holds the task, and the source refuses it if the holder is not you.
-- **Take only claims.** It starts no hand-off to an orchestrator chat. Hand-offs, Finish and Withdraw are for
-  Banneret's leases only.
+- **The source says who holds it.** To release another person's claim, the relay must advertise
+  `leases.releaseOthers` and grant it to you. The source also checks the release.
+- **Take sends work to your orchestrator.** Choose **Just claim it** to keep the claim without sending.
+  Hand-off offers, Finish and Withdraw are for built-in claims.
 - **Other relays.** If a relay names a company source for tasks without `leases: provider`, the Hub offers no
   Take or Release and says why.
-- **For now,** Take and Release are on the Task tab only, not in a Board card's menu.
 
 Each write carries an `idempotencyKey`. The [task contract](plugins.md#repeated-claims-and-releases) makes a
 repeat with the same key the same call. The Hub keeps this state for each task, in memory only.

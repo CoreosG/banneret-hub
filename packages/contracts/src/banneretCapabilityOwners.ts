@@ -70,6 +70,14 @@ export interface RelayOwnershipFields {
   workflow?: RelayWorkflow;
 }
 
+/** Common task tools the relay may advertise when an external source owns claims. */
+export const PROVIDER_TASK_TOOLS: ReadonlySet<string> = new Set([
+  "banneret_task",
+  "banneret_lease_check",
+  "banneret_lease_take",
+  "banneret_lease_release",
+]);
+
 /** The capability a Banneret agent tool or skill resource belongs to. Null: a relay view or the Hub itself. */
 export function toolCapability(name: string): RelayCapability | null {
   if (/^banneret_(board$|task$|lease_)/.test(name)) return "tasks";

@@ -5,6 +5,7 @@ import { Features } from "../Features.ts";
 // Solo thread, or a machine that never joined, makes no relay call.
 import {
   BANNERET_AGENT_TOOLS,
+  PROVIDER_TASK_TOOLS,
   type ElsewhereOwners,
   OrchestratorMcpFailure,
   toolCapability,
@@ -43,7 +44,7 @@ const AGENT_TOOL_NAMES: ReadonlySet<string> = new Set(BANNERET_AGENT_TOOLS);
 
 /**
  * The agent tools the relay enables for this person: named in `mcpTools`, with the required permission.
- * A tool of a capability Banneret does not own is never offered, even if a relay names it.
+ * Task adapters can answer the common task and lease tools when the relay lists them.
  */
 export const offeredTools = (
   mcpTools: ReadonlyArray<RelayMcpTool>,
@@ -54,9 +55,16 @@ export const offeredTools = (
     mcpTools
       .filter((tool) => {
         const capability = toolCapability(tool.name);
+        const owner = capability && elsewhere?.[capability];
+        const providerTaskTool =
+          capability === "tasks" &&
+          owner &&
+          owner.owner === "external" &&
+          owner.leases !== "unsupported" &&
+          PROVIDER_TASK_TOOLS.has(tool.name);
         return (
           AGENT_TOOL_NAMES.has(tool.name) &&
-          !(capability && elsewhere?.[capability]) &&
+          (!owner || providerTaskTool) &&
           // A hand-off passes on a Banneret lease, so it needs tasks as well as chat.
           !(tool.name === "banneret_handoff_offer" && elsewhere?.tasks) &&
           (!tool.requires || permissions.includes(tool.requires))

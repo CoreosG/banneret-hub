@@ -26,7 +26,7 @@ import { approvalStore, type Approval, type Choice } from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import { pluginsForThread } from "./session.ts";
-import { isPersonTool, offeredToThread } from "../sources/filters.ts";
+import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
 import {
@@ -35,6 +35,7 @@ import {
   orchestratorReadTimeout,
   orchestratorReadTimeoutMessage,
 } from "../agents/threadTools.ts";
+import { checkSourceRelease } from "../sources/providerLeases.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
@@ -241,6 +242,13 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             : { state: "ready" as const, token: plugin.token };
           if (access.state !== "ready")
             return yield* error(`You are not signed in to ${plugin.manifest.description}.`);
+          if (
+            plugin.company?.owns.includes("tasks") &&
+            contractName(row.name, plugin.company.prefix) === "tasks_release"
+          )
+            yield* checkSourceRelease(plugin.relayOrigin, plugin.company, args.taskId).pipe(
+              Effect.mapError((failure) => error(failure.detail)),
+            );
           const sent = yield* Effect.tryPromise({
             try: (signal) =>
               forward(

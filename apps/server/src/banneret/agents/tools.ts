@@ -262,7 +262,7 @@ const TeamTool = reads(
 const LeaseCheckTool = reads(
   Tool.make("banneret_lease_check", {
     description:
-      "Who holds a task now, read from the tracker, and what you may do (take, release, finish, withdraw). Each call reads the issue's lease comments from the tracker and spends its rate limit: call it once before you take or release, never in a loop. banneret_board shows leases for free.",
+      "Read who holds a task and what you may do. Check once before you take or release. Each check reads the work tracker.",
     parameters: TaskInput,
     success: TaskLeaseStatus,
     failure,
@@ -274,7 +274,7 @@ const LeaseCheckTool = reads(
 const LeaseTakeTool = writes(
   Tool.make("banneret_lease_take", {
     description:
-      "Take a task before you edit for it. First tell your person which task you are about to take, unless they already told you to work on it. Writes a claim comment, assigns your person and adds the claimed label, then reads again after about 10 seconds: the earliest claim wins. Edit only when the outcome is taken. Call again to finish your take if it stopped half way.",
+      "Take a task before you edit for it. First tell your person which task you are about to take, unless they already told you to work on it. The work tracker decides who holds the task. Edit only when the outcome is taken.",
     parameters: Schema.Struct({
       ...TaskInput.fields,
       sandboxId: Schema.optional(

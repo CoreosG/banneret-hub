@@ -55,6 +55,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderLeases from "../sources/providerLeases.ts";
+import type { TaskHandoff } from "../Orchestrator.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
@@ -72,7 +73,7 @@ export interface LeaseServiceShape {
   ) => Effect.Effect<TaskLeaseStatus & { readonly sandboxAgent?: string }, TaskLeaseError>;
   readonly take: (
     input: TaskLeaseTakeInput,
-  ) => Effect.Effect<TaskLeaseResult & { handoff?: Orchestrator.TaskHandoff }, TaskLeaseError>;
+  ) => Effect.Effect<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError>;
   readonly release: (
     input: TaskLeaseReleaseInput,
     expectedAgent?: string,
@@ -770,6 +771,58 @@ export const layer = layerWith({}).pipe(
   Layer.provide(Layer.mergeAll(CommentEdits.layer, LeaseTracker.layer)),
 );
 
+export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: TaskLeaseRef) {
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  return owner
+    ? yield* ProviderLeases.check(input, owner)
+    : yield* (yield* LeaseService).check(input);
+});
+
+export const takeTask = Effect.fn("LeaseService.takeTask")(function* (input: TaskLeaseTakeInput) {
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  const result = owner
+    ? yield* ProviderLeases.take(input, owner)
+    : yield* (yield* LeaseService).take(input);
+  const { handoff, ...answer } = result;
+  if (!handoff) return answer;
+  return yield* Orchestrator.sendTask({ ...input, ...handoff.ref }, handoff).pipe(
+    Effect.match({
+      onSuccess: (thread) => ({
+        ...answer,
+        orchestratorThreadId: thread.id,
+        detail: [answer.detail, `Taken. Sent to ${thread.title}.`].filter(Boolean).join(" "),
+      }),
+      onFailure: (error) =>
+        Orchestrator.isNoOrchestrator(error)
+          ? {
+              ...answer,
+              handoffFailure: "no_orchestrator" as const,
+              detail: `Taken. ${error.message}`,
+            }
+          : {
+              ...answer,
+              ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
+              detail: `Taken. Could not send to your orchestrator. ${error.message}`,
+            },
+    }),
+  );
+});
+
+export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
+  input: TaskLeaseReleaseInput,
+  expectedAgent?: string,
+) {
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner && expectedAgent)
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "Sandbox claims are unavailable for this task.",
+    });
+  return owner
+    ? yield* ProviderLeases.release(input, owner)
+    : yield* (yield* LeaseService).release(input, expectedAgent);
+});
+
 /** Handlers for the lease RPCs, spread into the WebSocket handler group. */
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
@@ -1050,52 +1103,9 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
-  [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
-    input: TaskLeaseRef,
-  ) {
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    return owner
-      ? yield* ProviderLeases.check(input, owner)
-      : yield* (yield* LeaseService).check(input);
-  }),
-  [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.rpc.take")(function* (
-    input: TaskLeaseTakeInput,
-  ) {
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    // A company's claim only claims: no hand-off to an orchestrator chat follows it.
-    if (owner) return yield* ProviderLeases.take(input, owner);
-    const { handoff, ...result } = yield* (yield* LeaseService).take(input);
-    if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return result;
-    return yield* Orchestrator.sendTask(input, handoff).pipe(
-      Effect.match({
-        onSuccess: (thread) => ({
-          ...result,
-          orchestratorThreadId: thread.id,
-          detail: [result.detail, `Taken. Sent to ${thread.title}.`].filter(Boolean).join(" "),
-        }),
-        onFailure: (error) =>
-          Orchestrator.isNoOrchestrator(error)
-            ? {
-                ...result,
-                handoffFailure: "no_orchestrator" as const,
-                detail: `Taken. ${error.message}`,
-              }
-            : {
-                ...result,
-                ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
-                detail: `Taken. Could not send to your orchestrator. ${error.message}`,
-              },
-      }),
-    );
-  }),
-  [TASK_LEASE_WS_METHODS.release]: Effect.fn("LeaseService.rpc.release")(function* (
-    input: TaskLeaseReleaseInput,
-  ) {
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    return owner
-      ? yield* ProviderLeases.release(input, owner)
-      : yield* (yield* LeaseService).release(input);
-  }),
+  [TASK_LEASE_WS_METHODS.check]: checkTask,
+  [TASK_LEASE_WS_METHODS.take]: takeTask,
+  [TASK_LEASE_WS_METHODS.release]: (input: TaskLeaseReleaseInput) => releaseTask(input),
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,
   ) {

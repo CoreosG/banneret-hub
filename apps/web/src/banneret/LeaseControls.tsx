@@ -3,7 +3,7 @@ import { useFeature } from "./featuresStore";
 // and the line that says how the last change went. Every button follows the server's `leases.check`
 // answer from the machine the route picked; nothing here decides who may do what.
 import type { EnvironmentId, TaskLeaseStatus } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
@@ -133,6 +133,7 @@ export function startLease(
     readonly taskId: string;
     readonly title: string;
     readonly route: Extract<LeaseRoute, { kind: "ready" }>;
+    readonly openDestination?: boolean;
   },
   operation: LeaseOperation,
 ): void {
@@ -148,16 +149,15 @@ export function startLease(
     });
     return;
   }
-  // A company's claim has nothing to ask: one machine, and no hand-off follows it.
-  const ask =
-    route.source === undefined &&
-    (operation === "take" || (route.machines.length > 1 && !route.held));
+  const ask = operation === "take" || (route.machines.length > 1 && !route.held);
   if (ask) {
     openLeaseConfirm({
       relay: target,
       taskId,
       title,
       operation,
+      source: route.source,
+      openDestination: props.openDestination,
       machines: route.machines,
       chosen: route.chosen,
     });
@@ -182,7 +182,7 @@ function ClaimAccount({
   entry?: LeaseEntry | undefined;
 }) {
   const { environmentId, ref } = machine;
-  const { tracker, host, scope, key } = ref;
+  const { tracker, host, scope, key, taskId } = ref;
   const known = entry?.statusOn === environmentId ? entry.status : null;
   const [answer, setAnswer] = useState<TaskLeaseStatus | null>(null);
   const status = known ?? answer;
@@ -191,24 +191,29 @@ function ClaimAccount({
     if (known) return;
     let current = true;
     void leaseRpc
-      .check({ environmentId, relayOrigin }, { tracker, host, scope, key })
+      .check(
+        { environmentId, relayOrigin },
+        { tracker, host, scope, key, ...(taskId && { taskId }) },
+      )
       .then((result) => {
         if (current) setAnswer(result.ok ? result.value : null);
       });
     return () => {
       current = false;
     };
-  }, [environmentId, relayOrigin, tracker, host, scope, key, known]);
+  }, [environmentId, relayOrigin, tracker, host, scope, key, taskId, known]);
   return (
     <span className="block text-muted-foreground text-xs">
       {status?.viewer ? (
         <>
           Claims as <strong>{status.viewer}</strong> on {machine.label}
         </>
+      ) : taskId ? (
+        (status?.detail ?? `Uses your sign-in on ${machine.label}`)
       ) : (
         `Tracker login on ${machine.label}: Not available`
       )}
-      {status?.availability === "wrong-account" && (
+      {!taskId && status?.availability === "wrong-account" && (
         <span className="block text-warning">{status.detail}</span>
       )}
     </span>
@@ -244,7 +249,9 @@ function MachineSwitcher(props: {
         {route.machines.map((machine) => (
           <MenuItem
             key={machine.environmentId}
-            onClick={() => chooseLeaseMachine(machine.ref, machine.environmentId)}
+            onClick={() =>
+              chooseLeaseMachine(props.relayOrigin, machine.ref, machine.environmentId)
+            }
           >
             <span>
               {machine.label}
@@ -332,6 +339,7 @@ export function LeaseConfirmHost() {
 
 function LeaseConfirmDialog() {
   const target = useLeaseConfirmStore((state) => state.target)!;
+  const navigate = useNavigate();
   const entry = useLeaseEntry(target.relay, target.taskId);
   const [machine, setMachine] = useState<LeaseMachine>(target.chosen);
   const [newThread, setNewThread] = useState(false);
@@ -355,7 +363,7 @@ function LeaseConfirmDialog() {
           { ...target.relay, environmentId: machine.environmentId },
           { kind: "acceptHandoff", id: target.handoffId, ...(newThread && { newThread: true }) },
         );
-        chooseLeaseMachine(machine.ref, machine.environmentId);
+        chooseLeaseMachine(target.relay.relayOrigin, machine.ref, machine.environmentId);
         openLeaseConfirm(null);
       } catch (e) {
         setProblem(handoffProblem(e));
@@ -364,8 +372,9 @@ function LeaseConfirmDialog() {
       return;
     }
     openLeaseConfirm(null);
-    if (target.operation === "take") chooseLeaseMachine(machine.ref, machine.environmentId);
-    void runLease(
+    if (target.operation === "take")
+      chooseLeaseMachine(target.relay.relayOrigin, machine.ref, machine.environmentId);
+    const answer = await runLease(
       target.relay,
       target.taskId,
       machine,
@@ -373,6 +382,14 @@ function LeaseConfirmDialog() {
       undefined,
       orchestrators && target.operation === "take" && !justClaim ? target.taskId : undefined,
     );
+    if (target.openDestination && answer.ok && answer.value.orchestratorThreadId)
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: {
+          environmentId: machine.environmentId,
+          threadId: answer.value.orchestratorThreadId,
+        },
+      });
   };
   return (
     <Dialog
@@ -426,6 +443,7 @@ function LeaseConfirmDialog() {
           {orchestrators &&
             target.operation === "take" &&
             !target.handoffId &&
+            target.source === undefined &&
             feed.sections.includes("pool") &&
             !justClaim &&
             (destination ? (

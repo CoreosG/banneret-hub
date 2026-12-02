@@ -648,7 +648,7 @@ function TaskPanelBody(props: {
   // With tasks owned by a company source, its claims decide, whatever the board's `leases` flag says.
   const tasksOwner = feed.elsewhere?.tasks?.owner === "external" ? feed.elsewhere.tasks : undefined;
   const source = tasksOwner && !tasksOwner.leases ? tasksOwner.title : undefined;
-  const claims = tasksOwner ? source !== undefined : leases;
+  const claims = feed.elsewhere?.tasks ? source !== undefined : leases;
   const route = useLeaseRoute(target, surface.task);
   const lease = useLeaseCheck(target, taskId, routeMachine(route), claims);
 

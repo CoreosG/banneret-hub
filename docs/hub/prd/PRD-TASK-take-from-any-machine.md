@@ -2,7 +2,10 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Implementation is in review.
+
+The [task and lease map](../map/tasks-and-leases.md#take-and-release-at-a-company-tracker) describes the
+implementation in this change.
 
 ## Current behaviour
 
@@ -13,15 +16,6 @@ Shipped (see [map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routin
 - Agents take through the lease tools; a successful Take sends the task to the person's orchestrator; an agent
   can move a task to another machine with `banneret_move_task` [docs/banneret/agents.md:294-349],
   [docs/banneret/enterprise.md:152-169].
-
-Not shipped:
-
-- When a company plugin owns tasks, Take only claims: no hand-off to an orchestrator follows
-  [apps/server/src/banneret/lease/LeaseService.ts:986-988], [docs/banneret/agents.md:240-241].
-- That Take runs on the page's own machine only and is on the Task tab only, not in the board card menu
-  [apps/web/src/banneret/leaseRoute.logic.ts:143-177], [docs/banneret/agents.md:244].
-- The machine picker lists machines only for `github` task refs [apps/web/src/banneret/leaseRoute.logic.ts:97];
-  that gap is owned by PRD-PLUG-neutral-1-provider-seams.
 
 ## Requirements
 

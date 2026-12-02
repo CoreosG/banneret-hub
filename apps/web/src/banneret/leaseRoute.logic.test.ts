@@ -1,13 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  leaseRoute,
-  machineAgent,
-  routeProblem,
-  sourceRoute,
-  type LeaseRouteInput,
-} from "./leaseRoute.logic";
+import { leaseRoute, machineAgent, routeProblem, type LeaseRouteInput } from "./leaseRoute.logic";
 
 const DESK = EnvironmentId.make("desk");
 const SERVER = EnvironmentId.make("server");
@@ -96,11 +90,12 @@ describe("leaseRoute", () => {
   });
 });
 
-describe("sourceRoute", () => {
+describe("plugin claims", () => {
   const environmentId = EnvironmentId.make("desk");
   const input = {
     page: { environmentId, relayOrigin: "https://relay.example.com" },
-    taskId: "t_9",
+    heldOn: null,
+    preferred: [SERVER],
     taskRef: {
       tracker: "acme_jira",
       host: "jira.example.test",
@@ -108,22 +103,40 @@ describe("sourceRoute", () => {
       key: "PLAT-9",
       url: "https://jira.example.test/9",
     },
-    source: "Acme Jira",
+    source: { title: "Work tracker", taskId: "t_9" },
   };
 
-  it("runs on the page's own machine and names the task by the relay's id", () => {
-    const route = sourceRoute({
+  it("uses a joined machine without an issue driver and sends the relay task ID", () => {
+    const route = leaseRoute({
       ...input,
-      environments: [{ environmentId, label: "Desktop", issues: false, enrolments: [] }],
+      environments: [
+        {
+          environmentId,
+          label: "Desktop",
+          issues: false,
+          enrolments: [joined(RELAY, "me", "desk")],
+        },
+        {
+          environmentId: SERVER,
+          label: "Server",
+          issues: false,
+          enrolments: [joined(RELAY, "me", "server")],
+        },
+        {
+          environmentId: EnvironmentId.make("other"),
+          label: "Another",
+          issues: false,
+          enrolments: [joined(RELAY, "other", "other")],
+        },
+      ],
     });
     expect(route).toMatchObject({
       kind: "ready",
-      source: "Acme Jira",
+      source: "Work tracker",
       held: false,
       chosen: {
-        environmentId,
-        label: "Desktop",
-        // Well formed for the call, though the tracker's name and the empty scope are not.
+        environmentId: SERVER,
+        label: "server",
         ref: {
           tracker: "external",
           host: "jira.example.test",
@@ -133,10 +146,12 @@ describe("sourceRoute", () => {
         },
       },
     });
-    expect(route.kind === "ready" && route.machines).toHaveLength(1);
+    expect(
+      route.kind === "ready" && route.machines.map((machine) => machine.environmentId),
+    ).toEqual([DESK, SERVER]);
   });
 
   it("waits for the page's machine to answer", () => {
-    expect(sourceRoute({ ...input, environments: [] })).toEqual({ kind: "loading" });
+    expect(leaseRoute({ ...input, environments: [] })).toEqual({ kind: "loading" });
   });
 });

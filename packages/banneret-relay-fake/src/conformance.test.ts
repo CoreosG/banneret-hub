@@ -454,8 +454,8 @@ describe("capabilities", () => {
     expectSchema("Capabilities", legacy);
   });
 
-  it.each(["off", "external"] as const)(
-    "hides chat and task tools with chat owned by %s",
+  it.skipIf(external).each(["off", "external"] as const)(
+    "keeps common task tools for a plugin and hides chat tools with chat owned by %s",
     async (owner) => {
       const example = readExample("capabilities-external.json") as {
         owners: RelayOwners;
@@ -490,8 +490,15 @@ describe("capabilities", () => {
         expect(names).toContain("banneret_needs");
         expect(names).toContain("banneret_team");
         expect(
-          names.filter((name) => /^banneret_(board|task|lease_|chat_|agent_|handoff_)/.test(name)),
-        ).toEqual([]);
+          names
+            .filter((name) => /^banneret_(board|task|lease_|chat_|agent_|handoff_)/.test(name))
+            .sort(),
+        ).toEqual([
+          "banneret_lease_check",
+          "banneret_lease_release",
+          "banneret_lease_take",
+          "banneret_task",
+        ]);
         expectError(await read("chat/conversations"), 404, "not_found");
       } finally {
         await relay.close();

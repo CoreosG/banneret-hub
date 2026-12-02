@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeURL from "node:url";
 
-import { toolCapability } from "@t3tools/contracts";
+import { PROVIDER_TASK_TOOLS, toolCapability } from "@t3tools/contracts";
 import type { RelayOwners, RelayOwnershipFields, RelayCapability } from "@t3tools/contracts";
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -210,7 +210,11 @@ function sourceUrlAllowed(value: string): boolean {
 
 export function offersOwnedTool(owners: RelayOwners, name: string): boolean {
   const capability = toolCapability(name);
-  return capability === null || owners[capability].owner === "banneret";
+  return (
+    capability === null ||
+    owners[capability].owner === "banneret" ||
+    (capability === "tasks" && owners.tasks.owner === "external" && PROVIDER_TASK_TOOLS.has(name))
+  );
 }
 
 export function ownershipError({

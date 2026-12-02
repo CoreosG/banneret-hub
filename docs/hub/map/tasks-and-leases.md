@@ -330,7 +330,14 @@ When the relay's capabilities give `owners.tasks` to an external source with `le
 its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/src/banneret/sources/providerLeases.ts:33-52].
 
 - Before each write the Hub reads the task with the person's sign-in and matches its `ref` to the board.
-- The plugin decides who holds the task; the Hub shows Release whenever someone holds it.
+- Take and Release appear in the board card menu and on the Task tab. They use the sign-in on the chosen
+  connected machine, where the relay knows the same person. A successful claim follows the Take routing table.
+  The card menu opens the receiving orchestrator. **Just claim it** skips sending.
+- The plugin decides who holds the task and settles concurrent claims. The Hub checks a fresh task read before
+  Release. A release of another person's claim needs the relay to advertise and grant
+  `leases.releaseOthers`; the plugin also checks the release.
+- When the relay offers the common task and lease tools, agents and orchestrators can check, take and release
+  by relay task ID. A Take from an agent or orchestrator links the calling thread.
 - `owners.tasks` set to `off`, or an external source without `leases: provider`, turns Take and Release off
   with a reason.
 - Each write carries an `idempotencyKey` [docs/banneret/plugins.md:105-129].
@@ -410,8 +417,6 @@ Take flow (built-in):
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).
 - The relay's shipped workflow document sets no `leases` key, so a release on a company that uses the shipped
   relay labels no pull request until the relay serves `leases.labels.paused` → PRD-PLUG-neutral-1-provider-seams R7.
-- Take at a company tracker claims only (no orchestrator hand-off) and is on the Task tab only →
-  [PRD-TASK-take-from-any-machine](../prd/PRD-TASK-take-from-any-machine.md).
 - The relay's own lease fold reads only GitHub comments, so a claim on a GitLab issue shows on the Hub but not on
   the relay's board until a tasks adapter for GitLab exists → PRD-PLUG-neutral-1-provider-seams R3, R4.
 - The shipped relay sends no `host` on a task ref, so a board, map or task read from it holds no card this Hub can

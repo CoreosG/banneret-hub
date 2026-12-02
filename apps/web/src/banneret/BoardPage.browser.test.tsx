@@ -4,6 +4,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
+  ThreadId,
   type BanneretBoard,
   type BanneretBoardCard,
   type BanneretEnrolmentView,
@@ -34,7 +35,13 @@ import { BoardPage } from "./BoardPage";
 import { CompanySearchHost } from "./CompanySearch";
 import { enrolmentRpc, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
-import { leaseRpc, useLeaseStore, type LeaseCall } from "./leaseStore";
+import {
+  leaseRpc,
+  openLeaseConfirm,
+  openReleaseDialog,
+  useLeaseStore,
+  type LeaseCall,
+} from "./leaseStore";
 import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
 import { TaskDialogHost } from "./TaskDialog";
 import { openTaskDialog } from "./taskStore";
@@ -265,6 +272,11 @@ function createBoardRouter(path = "/board") {
         component: () => <p>Channel</p>,
       }),
       createRoute({ getParentRoute: () => root, path: "/board", component: BoardPage }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/$environmentId/$threadId",
+        component: () => <p>Orchestrator thread</p>,
+      }),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
     disableGlobalCatchBoundary: true,
@@ -1058,6 +1070,91 @@ describe("Enterprise board", () => {
   });
 });
 
+const sourceCard = card("1", "Plan the release", "free");
+const sourceBoard = () =>
+  ({
+    ...state(["board"], boardRead(boardOf([sourceCard]), { leases: false })),
+    elsewhere: {
+      tasks: { owner: "external", source: "work-tracker", title: "Work tracker", prefix: "" },
+    },
+  }) satisfies BanneretFeedState;
+const sourceActions = () => page.getByRole("button", { name: "Actions for Plan the release" });
+const sourceStatus: TaskLeaseStatus = {
+  availability: "available",
+  viewer: null,
+  lease: null,
+  lastRelease: null,
+  actions: { take: true, release: false, finish: false, withdraw: false },
+  busy: false,
+};
+function sourceChecks(stack: DisposableStack) {
+  useLeaseStore.setState({ entries: {} });
+  openLeaseConfirm(null);
+  openReleaseDialog(null);
+  stack.use(vi.spyOn(leaseRpc, "check")).mockResolvedValue({ ok: true, value: sourceStatus });
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [LOCAL, { environment: { capabilities: { issues: false } } }],
+    ]) as unknown as ReturnType<typeof useServerConfigs>,
+  );
+}
+
+describe("Plugin-owned task on the Board", () => {
+  it.each([false, true])("takes from the card with Just claim it set to %s", async (justClaim) => {
+    using stack = new DisposableStack();
+    const { emit, router, screen } = await openBoard(stack);
+    await using _screen = screen;
+    sourceChecks(stack);
+    const take = stack.use(vi.spyOn(leaseRpc, "take")).mockResolvedValue({
+      ok: true,
+      value: {
+        outcome: "taken",
+        status: sourceStatus,
+        ...(!justClaim && { orchestratorThreadId: ThreadId.make("routing") }),
+      },
+    });
+    await emit(sourceBoard());
+    await sourceActions().click();
+    await page.getByRole("menuitem", { name: "Take on Ada laptop" }).click();
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    if (justClaim) await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
+    await dialog.getByRole("button", { name: "Take on Ada laptop" }).click();
+    expect(take).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ taskId: "1" }),
+      "Ada-laptop",
+      justClaim ? undefined : "1",
+    );
+    if (!justClaim) await expect.element(page.getByText("Orchestrator thread")).toBeVisible();
+    expect(router.state.location.pathname).toBe(justClaim ? "/board" : "/local/routing");
+  });
+
+  it("releases from the same menu when the server allows it", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    sourceChecks(stack);
+    vi.mocked(leaseRpc.check).mockResolvedValue({
+      ok: true,
+      value: { ...sourceStatus, actions: { ...sourceStatus.actions, take: false, release: true } },
+    });
+    const release = stack.use(vi.spyOn(leaseRpc, "release")).mockResolvedValue({
+      ok: true,
+      value: { outcome: "released", status: sourceStatus },
+    });
+    await emit(sourceBoard());
+    await sourceActions().click();
+    await page.getByRole("menuitem", { name: "Release…" }).click();
+    const dialog = page.getByTestId("release-dialog");
+    await dialog.getByRole("radio", { name: "Done" }).click();
+    await dialog.getByRole("button", { name: "Release" }).click();
+    expect(release).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ taskId: "1", reason: "done" }),
+    );
+  });
+});
+
 forEachViewport("a card whose board posts to a private channel says so", async (at) => {
   using stack = new DisposableStack();
   const { emit, screen } = await openBoard(stack, "/board", null);
@@ -1314,4 +1411,21 @@ describe("Several boards, filters and search", () => {
       .element(page.getByRole("button", { name: "Mine" }))
       .toHaveAttribute("aria-pressed", "true");
   });
+});
+
+forEachViewport("Take a plugin-owned task from a board card", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openBoard(stack, "/board", null);
+  await using _screen = screen;
+  sourceChecks(stack);
+  await emit(sourceBoard());
+  await sourceActions().click();
+  await page.getByRole("menuitem", { name: "Take on Ada laptop" }).click();
+  const dialog = page.getByTestId("lease-confirm-dialog");
+  expectClickable(dialog.getByRole("button", { name: "Take on Ada laptop" }).element(), "Take");
+  expectUnclipped(
+    dialog.getByRole("checkbox", { name: "Just claim it" }).element(),
+    "Just claim it",
+  );
+  await at.screenshot();
 });

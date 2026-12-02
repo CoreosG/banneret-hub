@@ -67,8 +67,7 @@ const httpUrl = (value: string) => {
 };
 
 /** The thread link for a task as its source read it; undefined when a thread cannot keep it. */
-export function linkFor(card: ProviderCard) {
-  const { ref, title } = card.task;
+export function linkFor({ task: { ref, title } }: Pick<ProviderCard, "task">) {
   const url = httpUrl(ref.url);
   const tracker = linkTracker(ref.tracker);
   const host = ref.host.trim();
@@ -90,6 +89,35 @@ const locked = (threadId: ThreadId) => {
   if (!lock) locks.set(threadId, (lock = Semaphore.makeUnsafe(1)));
   return lock.withPermits(1);
 };
+
+export const updateTaskLink = Effect.fn("BanneretTaskLink.update")(function* (
+  threadId: ThreadId,
+  card: Pick<ProviderCard, "task">,
+  status: "claimed" | "released",
+  issues: ThreadIssueService["Service"],
+  threads: Pick<ThreadManagementService["Service"], "getThreadShell">,
+) {
+  const task = linkFor(card);
+  if (!task) return "a chat cannot keep the task's reference.";
+  return yield* locked(threadId)(
+    Effect.gen(function* () {
+      const thread = yield* threads.getThreadShell(threadId);
+      if (!thread) return "the chat is gone.";
+      const change = transition(thread.issues ?? [], { status, task: task.key });
+      for (const link of change.unlink) yield* issues.unlink({ threadId, key: link });
+      if (change.link)
+        yield* issues.link({
+          threadId,
+          ref: { ...task.key, projectId: thread.projectId },
+          url: task.url,
+          displayKey: task.displayKey,
+          title: task.title,
+          source: "agent",
+        });
+      return undefined;
+    }),
+  );
+});
 
 /**
  * Applies a finished claim or release call to the thread. Returns the sentence to add to the tool's
@@ -127,26 +155,8 @@ export const followClaim = Effect.fn("BanneretTaskLink.follow")(function* (input
     const session = yield* openSource(input.relayOrigin, source);
     const card = yield* readTask(session, taskId);
     if (!card) return missed(`${source.title} did not show the task.`);
-    const task = linkFor(card);
-    if (!task) return missed(`a chat cannot keep ${source.title}'s reference for it.`);
-    return yield* locked(threadId)(
-      Effect.gen(function* () {
-        const thread = yield* input.threads.getThreadShell(threadId);
-        if (!thread) return missed("the chat is gone.");
-        const change = transition(thread.issues ?? [], { status, task: task.key });
-        for (const link of change.unlink) yield* issues.unlink({ threadId, key: link });
-        if (change.link)
-          yield* issues.link({
-            threadId,
-            ref: { ...task.key, projectId: thread.projectId },
-            url: task.url,
-            displayKey: task.displayKey,
-            title: task.title,
-            source: "agent",
-          });
-        return undefined;
-      }),
-    );
+    const reason = yield* updateTaskLink(threadId, card, status, issues, input.threads);
+    return reason ? missed(reason) : undefined;
   }).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not follow a task claim", error).pipe(

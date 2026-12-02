@@ -6378,8 +6378,9 @@ components:
       description: |
         Source ids must be unique. Every external owner references a source providing that capability.
         An enrolled caller always gets `workflow` (the company's workflow document, possibly `{}`); an anonymous caller never does.
-        mcpTools omits tools for capabilities owned elsewhere (see README.md). When chat is external or off,
-        omit chat and its section. Pause resource routes remain available when advertised.
+        mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
+        mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
+        When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
       dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me]}
       allOf:
         - if: {required: [owners], properties: {owners: {properties: {chat: {properties: {owner: {enum: ['off', external]}}}}}}}

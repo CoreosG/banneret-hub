@@ -412,6 +412,7 @@ export const subscribeDesignations = (relayOrigin: string | undefined) =>
   );
 
 export interface TaskHandoff {
+  readonly ref?: Pick<TaskLeaseTakeInput, "host" | "scope" | "key">;
   readonly newThread?: true;
   readonly url: string;
   readonly title: string;

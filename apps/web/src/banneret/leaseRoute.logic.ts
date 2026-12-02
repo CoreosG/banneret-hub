@@ -5,6 +5,7 @@ import {
   type TaskLeaseRef,
   type BanneretBoardTask,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 /** One environment that may carry the lease call for a task, with its own reference to the issue. */
 export interface LeaseMachine {
@@ -48,6 +49,7 @@ export interface LeaseEnvironment {
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const isTracker = Schema.is(IssueTrackerKind);
 
 /** The person each joined relay knows this environment as, by relay origin. */
 const personByRelay = (enrolments: ReadonlyArray<BanneretEnrolmentView>) =>
@@ -73,6 +75,7 @@ export interface LeaseRouteInput {
   /** The environment and relay the page reads the task through. */
   readonly page: { readonly environmentId: EnvironmentId; readonly relayOrigin: string };
   readonly taskRef: BanneretBoardTask["ref"];
+  readonly source?: { readonly title: string; readonly taskId: string };
   readonly environments: ReadonlyArray<LeaseEnvironment>;
   readonly heldOn: EnvironmentId | null;
   /** The person's explicit choice for this task in this window. */
@@ -81,6 +84,8 @@ export interface LeaseRouteInput {
 
 export function leaseRoute(input: LeaseRouteInput): LeaseRoute {
   const { page } = input;
+  const { tracker, host, scope, key } = input.taskRef;
+  if (!input.source && !isTracker(tracker)) return { kind: "none", repo: scope };
   const pageEnvironment = input.environments.find(
     (environment) => environment.environmentId === page.environmentId,
   );
@@ -93,13 +98,13 @@ export function leaseRoute(input: LeaseRouteInput): LeaseRoute {
   const machines: LeaseMachine[] = [];
   const unjoined: string[] = [];
   for (const environment of input.environments) {
-    if (!environment.issues) continue;
-    const { tracker, host, scope, key } = input.taskRef;
+    if (!input.source && !environment.issues) continue;
     const ref = {
-      tracker: IssueTrackerKind.make(tracker),
+      tracker: IssueTrackerKind.make(input.source ? "external" : tracker),
       host,
-      scope,
-      key,
+      scope: input.source ? scope.trim() || "-" : scope,
+      key: input.source ? key.trim() || "-" : key,
+      ...(input.source && { taskId: input.source.taskId }),
     };
     const people = personByRelay(environment.enrolments);
     const label =
@@ -136,43 +141,12 @@ export function leaseRoute(input: LeaseRouteInput): LeaseRoute {
     input.preferred.map(byId).find((machine) => machine !== undefined) ??
     byId(page.environmentId) ??
     first[0]!;
-  return { kind: "ready", machines: first, chosen, held: held !== undefined };
-}
-
-/**
- * When a company source owns tasks, take and release run on the page's own machine, with its sign-in to
- * that source. The server finds the task by the relay's id alone, so the rest of the reference only has
- * to be well formed.
- */
-export function sourceRoute(input: {
-  readonly page: LeaseRouteInput["page"];
-  readonly taskId: string;
-  readonly taskRef: BanneretBoardTask["ref"];
-  readonly environments: ReadonlyArray<LeaseEnvironment>;
-  readonly source: string;
-}): LeaseRoute {
-  const environment = input.environments.find(
-    (one) => one.environmentId === input.page.environmentId,
-  );
-  if (environment === undefined) return { kind: "loading" };
-  const view = environment.enrolments.find((one) => one.relayOrigin === input.page.relayOrigin);
-  const machine: LeaseMachine = {
-    environmentId: environment.environmentId,
-    label: view?.label ?? environment.label ?? environment.environmentId,
-    ref: {
-      tracker: IssueTrackerKind.make("external"),
-      host: input.taskRef.host,
-      scope: input.taskRef.scope.trim() || "-",
-      key: input.taskRef.key.trim() || "-",
-      taskId: input.taskId,
-    },
-  };
   return {
     kind: "ready",
-    machines: [machine],
-    chosen: machine,
-    held: false,
-    source: input.source,
+    machines: first,
+    chosen,
+    held: held !== undefined,
+    ...(input.source && { source: input.source.title }),
   };
 }
 

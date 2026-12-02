@@ -48,8 +48,9 @@ import * as IssueService from "../../issue/IssueService.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadIssueService from "../../orchestration-v2/ThreadIssueService.ts";
+import { updateTaskLink } from "../sources/taskLink.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { LeaseService } from "../lease/LeaseService.ts";
+import { checkTask, LeaseService, releaseTask, takeTask } from "../lease/LeaseService.ts";
 import { follow, hasHandoff } from "./SandboxHandoff.ts";
 import { poolResources, sandboxBooking, BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
@@ -173,6 +174,7 @@ const make = Effect.gen(function* () {
   const leases = yield* LeaseService;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const threads = yield* ThreadManagementService;
   const providers = yield* Effect.serviceOption(ProviderRegistry);
 
   const callerThread = Effect.map(
@@ -182,7 +184,13 @@ const make = Effect.gen(function* () {
 
   const threadContext =
     yield* Effect.context<
-      Effect.Services<ReturnType<typeof moveHandler> | ReturnType<typeof orchestratorHandler>>
+      Effect.Services<
+        | ReturnType<typeof moveHandler>
+        | ReturnType<typeof orchestratorHandler>
+        | ReturnType<typeof checkTask>
+        | ReturnType<typeof takeTask>
+        | ReturnType<typeof releaseTask>
+      >
     >();
   const callerThreadId = Effect.flatMap(callerThread, (thread) =>
     thread === undefined
@@ -230,20 +238,23 @@ const make = Effect.gen(function* () {
     relay: AgentRelay,
     taskId: string,
   ) {
-    const board = (yield* feedState(relay))?.board ?? null;
-    if (board === null) {
+    const state = yield* feedState(relay);
+    const board = state?.board ?? null;
+    const owner = state?.elsewhere?.tasks ?? (yield* feed.elsewhere(relay.relayOrigin))?.tasks;
+    const provider = owner?.owner === "external" && owner.leases !== "unsupported";
+    if (board === null && !provider) {
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
         message: `${relay.company}'s relay does not offer a board, so tasks cannot be taken here.`,
       });
     }
-    if (!board.leases) {
+    if (!provider && !board?.leases) {
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
         message: `${relay.company}'s relay does not read leases, so take and release are off.`,
       });
     }
-    const card = allBoardCards(board.value).find((candidate) => candidate.task.id === taskId);
+    const card = allBoardCards(board?.value).find((candidate) => candidate.task.id === taskId);
     const task = card?.task ?? (yield* feed.task(relay.relayOrigin, taskId)).value?.task;
     if (task === undefined) {
       return yield* new OrchestratorMcpFailure({
@@ -252,11 +263,13 @@ const make = Effect.gen(function* () {
       });
     }
     return {
-      tracker: IssueTrackerKind.make(task.ref.tracker),
+      tracker: IssueTrackerKind.make(provider ? "external" : task.ref.tracker),
       host: task.ref.host,
       scope: task.ref.scope,
       key: task.ref.key,
       relayOrigin: relay.relayOrigin,
+      taskId,
+      ...(provider && { sourceTask: task }),
     };
   });
 
@@ -980,13 +993,22 @@ const make = Effect.gen(function* () {
     banneret_lease_check: McpToolAccess.readsAsCaller(({ taskId }) =>
       Effect.gen(function* () {
         const { relay } = yield* requireRelay;
-        return yield* leases.check(yield* leaseRef(relay, taskId));
+        return yield* checkTask(yield* leaseRef(relay, taskId)).pipe(
+          Effect.provideContext(threadContext),
+        );
       }),
     ),
     banneret_lease_take: McpToolAccess.actsAsCaller(({ taskId, sandboxId }) =>
       Effect.gen(function* () {
         const { thread, relay } = yield* requireRelay;
+        const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
+        if (sourceTask && sandboxId !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Sandbox claims are unavailable for this task.",
+          });
         if (
+          !sourceTask &&
           !sandboxId &&
           (yield* hasHandoff(relay.relayOrigin, relay.me.login, taskId).pipe(
             Effect.provideContext(watchContext),
@@ -1012,36 +1034,42 @@ const make = Effect.gen(function* () {
               message: "Claim from the running sandbox Hub for this task.",
             });
         }
-        const { relayOrigin, ...ref } = yield* leaseRef(relay, taskId);
-        const result = yield* leases.take({
+        const result = yield* takeTask({
           ...ref,
           relayOrigin,
           agent: sandboxId ? "sandbox-" + relayHash(sandboxId) : yield* agentFor(thread),
-        });
-        if (result.outcome === "taken")
-          yield* linkThread(thread.threadId, { ...ref, projectId: relay.projectId });
+        }).pipe(Effect.provideContext(threadContext));
+        if (result.outcome === "taken") {
+          if (sourceTask)
+            yield* updateTaskLink(
+              thread.threadId,
+              { task: sourceTask },
+              "claimed",
+              threadIssues,
+              threads,
+            ).pipe(Effect.ignoreCause);
+          else yield* linkThread(thread.threadId, { ...ref, projectId: relay.projectId });
+        }
         return result;
       }),
     ),
     banneret_lease_release: McpToolAccess.actsAsCaller(
       ({ taskId, sandboxId, reason, reasonText, note, freeToContinue, followUps }) =>
         Effect.gen(function* () {
-          const { relay } = yield* requireRelay;
-          const ref = yield* leaseRef(relay, taskId);
+          const { thread, relay } = yield* requireRelay;
+          const { sourceTask, ...ref } = yield* leaseRef(relay, taskId);
           // The company's list says which reasons start free to continue, as in the release dialog.
           const listed = offeredReleaseReasons((yield* feedState(relay))?.releaseReasons);
           const effectiveFreeToContinue =
             freeToContinue ??
             listed.find((entry) => entry.id === reason)?.freeToContinueDefault ??
             false;
-          // LeaseService releases only a lease the tracker login holds, and that login must be the relay's
-          // person: an agent never releases someone else's lease.
           if (sandboxId !== undefined && (!note?.trim() || !effectiveFreeToContinue))
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message: "Save the hand-off note and leave the task free to continue.",
             });
-          const released = yield* leases.release(
+          const released = yield* releaseTask(
             {
               ...ref,
               reason,
@@ -1051,9 +1079,18 @@ const make = Effect.gen(function* () {
               followUps,
             },
             sandboxId ? "sandbox-" + relayHash(sandboxId) : undefined,
-          );
-          if (released.outcome === "released")
+          ).pipe(Effect.provideContext(threadContext));
+          if (released.outcome === "released") {
+            if (sourceTask)
+              yield* updateTaskLink(
+                thread.threadId,
+                { task: sourceTask },
+                "released",
+                threadIssues,
+                threads,
+              ).pipe(Effect.ignoreCause);
             yield* memory((store, thread) => store.nudge(thread)).pipe(Effect.ignoreCause);
+          }
           return released;
         }),
     ),

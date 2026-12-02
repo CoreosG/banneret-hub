@@ -1080,7 +1080,7 @@ describe("A company's own tracker", () => {
       actions: { ...NO_ACTIONS, release: true },
     });
 
-  it("takes and releases at the source, with no hand-off and no GitHub wording", async () => {
+  it("takes and releases at the source, and can just claim it", async () => {
     const { emit, rpc } = setup({ issues: false });
     rpc.check.mockResolvedValue(ok(sourceStatus()));
     const take = deferred<TaskLeaseResult>();
@@ -1096,8 +1096,9 @@ describe("A company's own tracker", () => {
       .element(page.getByTestId("owner-from-source"))
       .toHaveTextContent("Nobody holds it, says Acme Jira");
     await userEvent.click(button("Take on desk"));
-    // The press is the whole question: no machine or hand-off dialog.
-    expect(document.querySelector('[data-testid="lease-confirm-dialog"]')).toBeNull();
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
+    await dialog.getByRole("button", { name: "Take on desk" }).click();
     expect(rpc.take).toHaveBeenCalledWith(
       RELAY,
       expect.objectContaining({ taskId: "t_2" }),
@@ -1126,6 +1127,28 @@ describe("A company's own tracker", () => {
     await expect.element(page.getByText("Released.")).toBeVisible();
   });
 
+  it("takes on a second joined machine without a checkout", async () => {
+    const { emit, rpc } = setup({ issues: false, server: { me: ME, hasRepo: false } });
+    rpc.check.mockResolvedValue(ok(sourceStatus()));
+    rpc.take.mockResolvedValue(result("taken", held(ME)));
+    await using _task = await openTask(external);
+    await emit(companyFeed());
+    await userEvent.click(button("Take…"));
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    await dialog.getByRole("radio", { name: "dev-server" }).click();
+    await dialog.getByRole("button", { name: "Take on dev-server" }).click();
+    expect(rpc.check).toHaveBeenCalledWith(
+      { ...RELAY, environmentId: SERVER },
+      expect.objectContaining({ taskId: "t_2" }),
+    );
+    expect(rpc.take).toHaveBeenCalledWith(
+      { ...RELAY, environmentId: SERVER },
+      expect.objectContaining({ taskId: "t_2" }),
+      "dev-server",
+      "t_2",
+    );
+  });
+
   it("shows the source's refusal and a silent source by name", async () => {
     const { emit, rpc } = setup({ issues: false });
     rpc.check.mockResolvedValue(ok(sourceStatus()));
@@ -1136,6 +1159,10 @@ describe("A company's own tracker", () => {
     await using _task = await openTask(external);
     await emit(companyFeed());
     await userEvent.click(button("Take on desk"));
+    await page
+      .getByTestId("lease-confirm-dialog")
+      .getByRole("button", { name: "Take on desk" })
+      .click();
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("Acme Jira did not answer. Your claim may have gone through. Try again.");
