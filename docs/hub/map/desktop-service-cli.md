@@ -18,19 +18,20 @@ clients only.
 
 ## Parts
 
-| Part               | Where it lives                                                                                                                                                    | Notes                                                                                                                                          |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Desktop app        | `apps/desktop/**`; fork files in `apps/desktop/src/banneret/` (`dataDir.ts`, `downloadSaveDialog.ts`)                                                             | Builds for Windows x64 (NSIS), Linux x64 (AppImage), macOS arm64 (dmg), all unsigned [.github/workflows/banneret-release.yml:172-243, 307-309] |
-| Saved connections  | `apps/desktop/src/banneret/connectionCatalogFile.ts`                                                                                                              | On macOS, a mode 0600 file instead of Electron safeStorage; other platforms keep upstream's store                                              |
-| Desktop home check | `apps/desktop/src/backend/DesktopHomeOwner.ts`                                                                                                                    | Reads the ownership lock before starting the bundled server                                                                                    |
-| Service attach     | `apps/desktop/src/banneret/` (`serviceAttach.ts`, `serviceWatch.ts`, `serviceAuth.ts`); web `apps/web/src/banneret/attachedServer.ts`, `BackgroundServiceRow.tsx` | Lets the desktop app use a server it did not start                                                                                             |
-| Service control    | `apps/server/src/banneret/service/` (`serviceControl.ts`, `pathOffer.ts`, `startAtSignIn.ts`)                                                                     | `service stop`, `start` and the stopped report; the PATH offer                                                                                 |
-| Background service | `apps/server/src/cloud/bootService.ts`, `apps/server/src/serviceLauncher.ts`                                                                                      | systemd user unit, launchd agent or Windows scheduled task                                                                                     |
-| Service launcher   | `apps/server/src/serviceLauncher.ts`                                                                                                                              | A stable launcher that owns the runtime and applies updates [docs/internals/07_server-updates.md:3-15]                                         |
-| CLI                | `apps/server/src/binCli.ts`, `apps/server/src/cli/*.ts`                                                                                                           | Renamed from `t3` to `banneret` at build time [docs/banneret/maintaining.md:106-108]                                                           |
-| Installers         | generated `install.sh`, `install.ps1`                                                                                                                             | Made from upstream's by `scripts/banneret/make-install-scripts.mjs`                                                                            |
-| Identity rewrite   | `scripts/banneret/brand.mjs`, `serverPack.ts`, `desktopIdentity.ts`                                                                                               | Build-time rename of name, variables, scheme and command                                                                                       |
-| Phone access       | stock T3 phone app                                                                                                                                                | Pairs directly; Banneret ships no phone app [docs/banneret/maintaining.md:64-66]                                                               |
+| Part                  | Where it lives                                                                                                                                                    | Notes                                                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop app           | `apps/desktop/**`; fork files in `apps/desktop/src/banneret/` (`dataDir.ts`, `downloadSaveDialog.ts`)                                                             | Builds for Windows x64 (NSIS), Linux x64 (AppImage), macOS arm64 (dmg), all unsigned [.github/workflows/banneret-release.yml:172-243, 307-309] |
+| Saved connections     | `apps/desktop/src/banneret/connectionCatalogFile.ts`                                                                                                              | On macOS, a mode 0600 file instead of Electron safeStorage; other platforms keep upstream's store                                              |
+| Chromium keychain key | `apps/desktop/src/banneret/macMockKeychain.ts`                                                                                                                    | On macOS, starts Chromium with its mock keychain so no keychain item is read; one line in `main.ts`                                            |
+| Desktop home check    | `apps/desktop/src/backend/DesktopHomeOwner.ts`                                                                                                                    | Reads the ownership lock before starting the bundled server                                                                                    |
+| Service attach        | `apps/desktop/src/banneret/` (`serviceAttach.ts`, `serviceWatch.ts`, `serviceAuth.ts`); web `apps/web/src/banneret/attachedServer.ts`, `BackgroundServiceRow.tsx` | Lets the desktop app use a server it did not start                                                                                             |
+| Service control       | `apps/server/src/banneret/service/` (`serviceControl.ts`, `pathOffer.ts`, `startAtSignIn.ts`)                                                                     | `service stop`, `start` and the stopped report; the PATH offer                                                                                 |
+| Background service    | `apps/server/src/cloud/bootService.ts`, `apps/server/src/serviceLauncher.ts`                                                                                      | systemd user unit, launchd agent or Windows scheduled task                                                                                     |
+| Service launcher      | `apps/server/src/serviceLauncher.ts`                                                                                                                              | A stable launcher that owns the runtime and applies updates [docs/internals/07_server-updates.md:3-15]                                         |
+| CLI                   | `apps/server/src/binCli.ts`, `apps/server/src/cli/*.ts`                                                                                                           | Renamed from `t3` to `banneret` at build time [docs/banneret/maintaining.md:106-108]                                                           |
+| Installers            | generated `install.sh`, `install.ps1`                                                                                                                             | Made from upstream's by `scripts/banneret/make-install-scripts.mjs`                                                                            |
+| Identity rewrite      | `scripts/banneret/brand.mjs`, `serverPack.ts`, `desktopIdentity.ts`                                                                                               | Build-time rename of name, variables, scheme and command                                                                                       |
+| Phone access          | stock T3 phone app                                                                                                                                                | Pairs directly; Banneret ships no phone app [docs/banneret/maintaining.md:64-66]                                                               |
 
 ## Behaviour
 
@@ -118,11 +119,11 @@ service and has no setting [serviceAttach.ts:416-452].
 The desktop app keeps the environments a person added, with their sign-in tokens, in
 `userdata/connection-catalog.json` [apps/desktop/src/app/DesktopConnectionCatalogStore.ts].
 
-| Platform | Where the catalog is protected                                                                                                        |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| macOS    | not encrypted: a file with mode 0600, replaced atomically; the app never calls Electron safeStorage and never reads its keychain item |
-| Windows  | safeStorage (data protection, tied to the user's sign-in, not to the app's signature)                                                 |
-| Linux    | safeStorage (the desktop's secret service, tied to the application name, not to a signature)                                          |
+| Platform | Where the catalog is protected                                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------- |
+| macOS    | not encrypted: a file with mode 0600, replaced atomically; the app does not store it through safeStorage |
+| Windows  | safeStorage (data protection, tied to the user's sign-in, not to the app's signature)                    |
+| Linux    | safeStorage (the desktop's secret service, tied to the application name, not to a signature)             |
 
 Why macOS differs: macOS builds are ad hoc signed, with no team id, and a keychain item's access list is tied to
 the code signature, so each build counted as a new app. After an update, the app opened behind a keychain dialog
@@ -130,15 +131,40 @@ and waited for the login password. A file does what the background service alrea
 [apps/desktop/src/banneret/connectionCatalogFile.ts] [apps/desktop/src/main.ts, `layerDesktopFoundation`].
 
 - A file from an earlier build, with `encryptedCatalog` in place of `catalog`, does not decode: the app reads it as
-  "no catalog", and the next save replaces it. No code reads the old keychain item, and the legacy saved-environment
-  registry is not read either, because its tokens are safeStorage-encrypted. A person adds other environments again
-  once; the local environment signs in by itself [serviceAttach.ts, `withServiceSignIn`].
-- A save narrows an older, more open catalog file to 0600 before replacing it, and creates new files as 0600.
+  "no catalog", and the next save replaces it. A person adds other environments again once; the local
+  environment signs in by itself [serviceAttach.ts, `withServiceSignIn`].
+- A save narrows an older, more open catalog file to 0600 before replacing it, and creates new files as 0600
+  [packages/shared/src/atomicWrite.ts, `replacedMode`].
 - A missing or damaged file reads as "no catalog", so startup never stops on it.
+- The file is written only by a catalog update from the web client [apps/web/src/connection/storage.ts,
+  `makeCatalogStore`]: adding, changing, removing or disabling a remote or SSH environment, storing a bearer
+  credential or a relay sign-in token, and replacing a corrupt catalog. The local (primary) environment is a platform
+  entry held in memory [packages/client-runtime/src/connection/registry.ts, `platformEnvironmentIds`], so a Mac that has
+  only the local environment has no file. Nothing about it needs saving: each start mints a fresh credential
+  [apps/desktop/src/banneret/serviceAttach.ts, `mintCredential`] or derives the bootstrap token
+  [packages/shared/src/desktopBootstrapToken.ts] and signs in again [apps/web/src/environments/primary/auth.ts,
+  `bootstrapServerAuth`].
 
-Nothing else in the app reads a keychain at start-up or on update: the browser import reads another browser's item
-only when a person runs it, the passkey group is set only in a signed build with a provisioning profile, and Electron's
-cookie encryption fuse is left at Electron's default, off.
+#### Chromium's key
+
+On macOS Chromium keeps a key in the keychain item "<app name> Safe Storage" and reads it the first time anything is
+encrypted. The same ad hoc signing problem applies, and the catalog file does not cover it: the T3 Connect token
+store [apps/desktop/src/app/DesktopClerk.ts] encrypts with Electron safeStorage
+[@clerk/electron/storage, `resolveCipher`], which reads that item. The app adds the `use-mock-keychain` switch on
+macOS before Electron is ready [apps/desktop/src/banneret/macMockKeychain.ts], hooked in by one line in
+[apps/desktop/src/main.ts]. Chromium then uses an in-memory fake keychain whose password is a constant
+("mock_password"), so nothing reads the real keychain, and the key is the same on every start.
+
+- **At-rest protection on macOS is file permissions only.** Anything encrypted through Chromium or safeStorage on a
+  Mac, including the T3 Connect token file (mode 0600), is readable by anyone who can read the file.
+- **Lost once:** values encrypted with the real key by an earlier build no longer decrypt. The T3 Connect store
+  returns "no value" for them, so that sign-in is asked for again. Cookies and local storage are not encrypted
+  at rest (Electron's cookie encryption fuse is off by default and this repository does not set it), so they are
+  not affected.
+- **Real keychain reads that remain, on purpose:** the browser import reads another browser's item only when a
+  person runs it [apps/desktop/src/preview/BrowserImport/ChromiumKeys.ts, `readKeychainSecret`], and the passkey
+  group is set only in a signed build with a provisioning profile.
+- **Turning the fuse on later** means choosing the key again: with the mock switch it would protect nothing.
 
 While attached, the app checks the home every second [apps/desktop/src/banneret/serviceAttach.ts, `poll`]
 [apps/desktop/src/banneret/serviceWatch.ts, `WATCH_POLL_MS`]. The state is held in memory only: connected, or
