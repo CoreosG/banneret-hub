@@ -1,4 +1,4 @@
-import { banneretThreadMenu, refreshDesignations } from "../banneret/sidebarSeams";
+import { refreshDesignations, withBanneretItems } from "../banneret/sidebarSeams";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
@@ -369,13 +369,7 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    const banneret = banneretThreadMenu(threadRef);
-    if (!banneret) return { items, run };
-    return {
-      items: [...banneret.decorate(items), ...banneret.items],
-      run: (action: ThreadActionMenuId) =>
-        banneret.handles(action) ? banneret.run(action) : run(action),
-    };
+    return withBanneretItems(threadRef, items, run);
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

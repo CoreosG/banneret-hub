@@ -383,3 +383,17 @@ export const threadMenuFor =
     }
     return choice;
   };
+
+/** A thread menu's items and runner with the Banneret items added; unchanged where there are none. */
+export function withBanneretItems(
+  ref: ScopedThreadRef,
+  items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
+  run: (action: ThreadActionMenuId) => Promise<void>,
+) {
+  const extra = banneretThreadMenu(ref);
+  if (!extra) return { items, run };
+  return {
+    items: [...extra.decorate(items), ...extra.items],
+    run: (action: ThreadActionMenuId) => (extra.handles(action) ? extra.run(action) : run(action)),
+  };
+}
