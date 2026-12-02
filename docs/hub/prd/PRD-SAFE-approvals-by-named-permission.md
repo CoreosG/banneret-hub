@@ -13,16 +13,10 @@ evidence. It is different from an exact-call approval, which holds one tool call
 
 ## Current behaviour
 
-The relay has one implementation, built for one company:
-
 - **Storage on GitHub only.** A request is a JSON document in a GitHub issue body. A decision is a bot comment
   carrying a receipt [relay internal/hub/requests/github.go:20-60; requests/requests.go:137-160].
 - **One role id only.** Deciding and a valid approval both require the role id `founder` (a code literal)
   [relay requests/requests.go:107, 188; web/phase3_personas.go:94, 111; cmd/hub/phase3_needs.go:104-105].
-- **Company literals.** Evidence and asker links must point at one hard-coded organisation on github.com
-  [relay requests/requests.go:79; requests/github.go:37; cmd/hub/phase3_requests.go:23-30]. Requests are allowed
-  only in three hard-coded repository names [relay policy/policy.go:53-55]. The card's command names one
-  hard-coded persona [relay requests/requests.go:253].
 - **Latest decision wins.** A later decision comment replaces an earlier approval
   [relay requests/requests.go:182-190]. Exact-call approvals use first decision wins
   [apps/server/src/banneret/plugins/approvalStore.ts:117-148].
@@ -48,9 +42,10 @@ The relay has one implementation, built for one company:
    type's permission and may see the task. Its title is neutral and holds no request text.
 6. **R6. First approval wins.** The first decision by an eligible person closes the request. A later decision gets
    409 with the first decider's name. Every decision is logged with who, when and the fingerprint.
-7. **R7. Provider-neutral links.** Task, evidence and asker links come from the work tracker adapter. No
-   organisation, repository or host name is in code.
-8. **R8. No hard-coded persona.** The card's next step comes from the request type's settings, or is absent.
+7. **R7. Configured repository access.** Task, evidence and asker links come from the configured work tracker.
+   The relay applies configured repository access when it accepts a request and when it checks who may decide it.
+8. **R8. Persona selection.** The request type's settings select the persona and the approval card's next step
+   when a persona is configured. Without a persona selection, the card omits that step.
 9. **R9. Contract.** relay-v1 gains list, read and decide calls for requests, and the Hub shows the card in Needs
    you and the task panel.
 
@@ -65,8 +60,10 @@ The relay has one implementation, built for one company:
 5. A relay configured with a non-GitHub work tracker accepts and decides a request with evidence links on that
    tracker.
 6. An agent reading `banneret_needs` sees the request item only with the fixed hidden title.
-7. Searching the relay and fork code finds no organisation or repository name literal and no `RoleFounder` check in
-   the request path.
+7. A request outside the configured repository scope is refused. A person with the approving permission can
+   decide a request only if they also have access to its repository.
+8. Changing a request type's configured persona changes the persona shown on its approval card. A request type
+   with no persona selected shows no persona step.
 
 ## Mechanism vs default
 
@@ -96,4 +93,4 @@ None.
 
 ## Sources
 
-Relay `requests/`, `web/phase3_personas.go`, `cmd/hub/phase3_needs.go`, `cmd/hub/phase3_requests.go`, `policy/policy.go`; fork `plugins/approvalStore.ts`.
+Relay `requests/`, `web/phase3_personas.go`, `cmd/hub/phase3_needs.go`, `cmd/hub/phase3_requests.go`; fork `plugins/approvalStore.ts`.

@@ -4,10 +4,8 @@
 
 ## Context
 
-An earlier persona design ran a persona on whoever tagged it, kept its memory in a Git repository,
-fixed five persona names and had one fixed role approve requests. The relay still holds code for it
-(`internal/hub/personas`), wired with an empty catalogue. This decision treats personas as company-wide agents
-with company instructions, with no policy built in.
+An earlier persona design ran a persona on whoever tagged it and kept its memory in a Git repository.
+The relay catalogue is empty. The design below uses company-configured personas and approval permissions.
 
 ## Decision
 

@@ -411,13 +411,9 @@ the thread [docs/banneret/agents.md:264-286].
 | Built-in memory switch (Solo)                                  | default    | off (per machine)                    | Settings → Chat    | [agents.md:288-292; docs/banneret/enterprise.md:464-466] |
 | Built-in skills switch (Solo)                                  | default    | on                                   | Settings → Chat    | [agents.md:290-291]                                      |
 
-## Company literal check
+## Product neutrality
 
-The [company literal scanner](../../../scripts/banneret/company-literals.mjs) checks product sources
-under `apps/`, `packages/` and `docs/banneret/`. Its caller supplies the list and any counted
-allowances from private configuration. The scan fails when an occurrence exceeds its allowance or
-an allowance is unused. When no list is supplied, the scanner reports a skip and exits successfully.
-See the [scanner interface](../../banneret/company-literal-scan.md).
+Product code and documentation use no company-specific names. Providers and hosts come from configuration.
 
 ## Known gaps
 
@@ -426,11 +422,10 @@ See the [scanner interface](../../banneret/company-literal-scan.md).
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
-- The contract text names one company's own configuration. → same PRD R9.
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
 - Plugin and source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
-- The relay `/mcp` gateway is dead code with one company's repository names. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8.
+- The relay `/mcp` gateway is unserved. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8.
 
 ## Decisions
 

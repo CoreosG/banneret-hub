@@ -13,8 +13,6 @@ Approved PRD · 2026-12-01. Partly built. R5 and criterion 7 are built and folde
 The Hub also reads `release.reasons` and `leases.labels.paused` for R6 and R7.
 The plugin kit carries the release reason as an open token. The relay still serves only the shipped reasons and no `leases` key.
 
-The Hub guard for criterion 4 is described in the [plugins and capabilities map](../map/plugins-and-capabilities.md#company-literal-check).
-Criterion 5 covers the separate relay guard.
 The relay contract and fake relay define the nine R8 flags in the [roles map](../map/roles-and-permissions.md#named-permissions).
 Moving the external relay's guards to the named flags remains part of R8 and criterion 6.
 
@@ -27,27 +25,21 @@ What is a seam already:
 - Task refs, people and projects are opaque on the wire [docs/banneret/relay-v1/README.md:915-920].
 - Upstream T3 has neutral `IssueTrackerApi` and `PullRequestProviderApi` interfaces with eight host drivers and Linear [packages/source-control-core/src/server/IssueTracker.ts; apps/server/src/sourceControl/sourceControlDefinitions.ts:15-24].
 
-What is GitHub-literal or company-literal (plugins and providers area):
+Provider gaps in the plugins and providers area
 
-| Where                                                             | What                                                                                                                |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| relay `internal/hub/config/config.go:88-196`                      | No `owners` or `sources` key; unknown keys are refused, so the shipped relay cannot name an external owner          |
-| relay `cmd/hub/main.go:543-547`                                   | Adapters are a fixed list: `work_tracker: github`, `staff_directory: github`, `knowledge: markdown`                 |
-| relay `internal/hub/source/github/poll_work.go:249, 574`          | The work reader works only for one hard-coded organisation name                                                     |
-| relay `internal/hub/source/github/work_batch.go:22, 74`           | The same organisation name is written into GraphQL and REST paths                                                   |
-| relay `internal/hub/source/github/collector.go:29`                | Default config hard-codes one organisation, three repository names, a delivery repository and 3000 included minutes |
-| relay `internal/hub/github/purpose.go:41, 62, 66`                 | Purpose client refuses any organisation but the hard-coded one; one more repository name is special-cased           |
-| relay `internal/hub/policy/policy.go:53-54`, `reads.go:30-32`     | `WorkRepo` is a fixed list of three repository names; knowledge reads are fixed to one of them                      |
-| relay `cmd/hub/phase3_gateway.go:24-29`; `internal/hub/gateway/*` | Unserved `/mcp` gateway, wired to `policy.WorkRepo`                                                                 |
-| relay `internal/hub/relayviews/board.go:192, 198`                 | Board cards always `Tracker: "github"`, `https://github.com/` links                                                 |
-| relay `internal/hub/relayviews/stageplan.go:56`                   | Stage-plan tasks on another tracker are dropped                                                                     |
-| relay `internal/hub/store/durable.go:212`                         | Staff keyed by `github_id`; the role column accepts only two fixed role names                                       |
-| relay `cmd/hub/repoaccess.go:13-40`                               | Repository access is GitHub's permission per person                                                                 |
-| relay `internal/hub/contract/relay-v1/sources.go:89-104`          | Tools mapped to capabilities by name prefix                                                                         |
-| relay contract `README.md:823-858`                                | Approval facts defined as GitHub branch protection, rulesets, CODEOWNERS                                            |
-| relay contract `README.md:1926`                                   | A sentence about one company's configuration inside the product contract                                            |
-| fork `packages/banneret-plugin-kit/src/index.ts:43-52`            | Release reasons are a closed list in the plugin contract                                                            |
-| fork `docs/banneret/enterprise.md:388-406`                        | Says adapters are chosen in config and messages are not an adapter                                                  |
+| Where                                                             | What                                                                                                       |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| relay `internal/hub/config/config.go:88-196`                      | No `owners` or `sources` key; unknown keys are refused, so the shipped relay cannot name an external owner |
+| relay `cmd/hub/main.go:543-547`                                   | Adapters are a fixed list: `work_tracker: github`, `staff_directory: github`, `knowledge: markdown`        |
+| relay `cmd/hub/phase3_gateway.go:24-29`; `internal/hub/gateway/*` | Unserved `/mcp` gateway, wired to `policy.WorkRepo`                                                        |
+| relay `internal/hub/relayviews/board.go:192, 198`                 | Board cards always `Tracker: "github"`, `https://github.com/` links                                        |
+| relay `internal/hub/relayviews/stageplan.go:56`                   | Stage-plan tasks on another tracker are dropped                                                            |
+| relay `internal/hub/store/durable.go:212`                         | Staff keyed by `github_id`; the role column accepts only two fixed role names                              |
+| relay `cmd/hub/repoaccess.go:13-40`                               | Repository access is GitHub's permission per person                                                        |
+| relay `internal/hub/contract/relay-v1/sources.go:89-104`          | Tools mapped to capabilities by name prefix                                                                |
+| relay contract `README.md:823-858`                                | Approval facts defined as GitHub branch protection, rulesets, CODEOWNERS                                   |
+| fork `packages/banneret-plugin-kit/src/index.ts:43-52`            | Release reasons are a closed list in the plugin contract                                                   |
+| fork `docs/banneret/enterprise.md:388-406`                        | Says adapters are chosen in config and messages are not an adapter                                         |
 
 Join approval checks the `relay.admin` permission, with a fresh sign-in, through `RequireFounderFresh`
 [relay internal/hub/enrolment/server.go:232-233; internal/hub/auth/member.go:17-28; internal/hub/auth/boundary.go:69-70;
@@ -79,9 +71,9 @@ contract (`unchecked`, `checking`, `ok`, `shape_missing`, `degraded` after 5 s, 
 `tasks` keeps its operations: list boards, list tasks, read task, claim, release, current holder.
 
 **R3. One interface per capability on the relay.** Each capability is an interface that takes and returns plain
-data and opaque ids. No GitHub type or numeric GitHub id crosses it. GitHub is one adapter per interface. Every
-hard-coded organisation check, repository list and `github.com` URL in relay code moves inside the GitHub adapter and
-reads its values from config.
+data and opaque ids. No GitHub type or numeric GitHub id crosses it. GitHub is one adapter per interface.
+Adapters read the organisation, host, repository scope and usage allowances from configuration. The relay uses
+the configured repository scope for work collection, repository access and knowledge reads.
 
 **R4. Driver selection on the relay.** Config names the adapter per capability: `banneret` (the built-in
 adapter, GitHub for `tasks`, `changes`, `identity` and `repoAccess`), `external:<source>` (a plugin, through the
@@ -143,8 +135,7 @@ It holds no organisation, repository, host, person, board, domain, label, link k
 company created for its own use. A company's own values live only in that company's own configuration. In the
 pack, the six original capabilities are owned by the built-in provider and the three new ones by the GitHub
 adapter; owning a capability does not turn an opt-in feature on. The
-contract's "new relay" defaults (chat and health off) stay. Its sentence about one company's configuration is
-removed.
+contract's "new relay" defaults (chat and health off) stay.
 
 **R10. Documentation matches the seam.** `enterprise.md` "Adapters" and `plugins.md` "This slice specifies…"
 describe what exists: built-in adapters per capability, external sources per capability, and which capabilities
@@ -160,16 +151,9 @@ an external source can own today.
    `repoAccess`, one Go case set runs against the GitHub adapter (with the recorded GitHub fakes) and against a
    file-backed test adapter; both pass every case. For `tasks` through a plugin, the released
    `banneret-plugin-check.mjs` passes against the template's `examples/linear-tasks`.
-4. **No company literal in product code.** The Hub scanner covers `apps/`, `packages/` and
-   `docs/banneret/`. The relay extraction guard covers `internal/hub/` and `cmd/hub/`. Both skip tests
-   and fixtures. The relay guard also skips Go import paths (open point 1). The private literal list
-   determines which company values are checked. The public Hub checkout contains the scanner and its
-   interface, and private CI supplies the list when it checks the Hub. See open point 17.
-   Product identity names are allowed: `CoreosG/banneret-hub`, `CoreosG/banneret-plugin-template`,
-   `banneret_*` tool names, `banneret://join`, the reserved `banneret*` source-id prefix and the config value
-   `banneret`.
-5. The relay's `TestExtractionGuards` [docs/banneret/relay-v1/README.md:922-925] is extended to the whole of
-   `internal/hub` and `cmd/hub` with the list in criterion 4, and fails on a planted literal.
+4. Product code and documentation use no company-specific names.
+5. Providers, hosts, repository scope and usage allowances come from configuration. Changing repository scope
+   changes which repositories the adapter serves. Changing a usage allowance changes the allowance the adapter uses.
 6. With the Founder role template renamed and given the same permissions, every power it held still
    works. A role without `enrolment.approve` cannot approve a new person.
 7. Built: Take, Release and Post review through the GitLab driver with the person's own `glab` login
@@ -204,7 +188,6 @@ an external source can own today.
 
 ## Open points
 
-1. The relay's Go module path names a company repository, so criterion 4 excludes import paths.
 2. The exact named permission list belongs to CHAT's roles PRD.
 3. Agent decision (pending approval): the workflow document is one inline `workflow` section of the joined
    capabilities response, so it always has the version `capabilitiesVersion` names. Basis: R7 says the document is
@@ -282,14 +265,6 @@ an external source can own today.
     viewer lookup and Git fetch both wait. Task leases and reviews refuse IP literals, single-label hosts,
     `localhost` names and ports outside 1–65535. Basis: another agent can nominate a host, while the person
     controls which host their machine contacts.
-
-17. Agent decision (pending approval). The public Hub scanner reads a plain-text literal list from a
-    path supplied by its caller. The company keeps that list in its private repository, and its CI
-    checks out the Hub and runs the scanner with the private list. A second private input may allow a
-    fixed number of matches per path and literal. The scanner fails on both excess matches and unused
-    allowances. An invocation without a list reports that it skipped the scan. Basis: criterion 4
-    requires a check for company-specific values, and publicly stored digests let readers verify
-    guesses about those values.
 
 ## Folds into
 

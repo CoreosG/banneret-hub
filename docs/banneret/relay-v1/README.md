@@ -942,10 +942,10 @@ client accepts new values. Request bodies are closed.
 - No GitHub numeric id leaves the relay's GitHub adapter; people are `id` plus a display `login`.
 - Timestamps are RFC 3339 in UTC, ending in `Z`.
 
-## Extraction guards
+## Contract boundaries
 
-This folder names no organisation; examples use `example-org`. In the platform mirror, the folder also imports
-nothing from outside `internal/hub`, and `TestExtractionGuards` checks both.
+The contract uses generic organisation names in examples. The relay mirror imports only from within
+`internal/hub`.
 
 ### Optional health sources, dashboards and alarms
 

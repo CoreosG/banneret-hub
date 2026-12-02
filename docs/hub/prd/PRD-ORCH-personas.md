@@ -9,20 +9,8 @@ Approved PRD · 2026-12-01. Not built.
 - **Fork:** no persona code. The contract still names persona items: Needs kinds `persona_ask`, `suggestion` (described as a
   dispatcher suggestion), `founder_question` (named after a role), and `ActivityFact.persona`
   [docs/banneret/relay-v1/openapi.yaml:2528-2536, 6272, 6435-6437].
-- **Relay:** `internal/hub/personas` implements the older design and is not used. The catalogue is wired empty,
-  so every persona is "not configured" [relay cmd/hub/phase3.go:189-190]. It does not fit the design in this PRD:
-  - five persona names are compiled in: `dispatcher`, `kb-steward`, `code-reviewer`, `release-steward`,
-    `ops-steward` [relay internal/hub/personas/memory.go:23-26];
-  - the bundle is read from a hard-coded organisation and repository on GitHub, under `agents/personas/<name>`
-    [relay internal/hub/personas/catalog.go:41-46];
-  - memory is a reviewed Git pull request per note, on branch `work/persona-memory-…`
-    [relay internal/hub/personas/learning.go:30-62];
-  - fixed timers: an unanswered ask is "keeper due" after 4 hours [relay internal/hub/personas/asks.go:77];
-    trust decays at 45 and 90 days [relay internal/hub/personas/memory.go:178, 203]; a dispatcher is flagged for
-    archive after 14 days if under half its suggestions are kept [relay internal/hub/personas/dispatcher.go:29-37];
-  - digest labels accept only Claude or Codex [relay internal/hub/personas/digest.go:11];
-  - persona tool calls are limited to three named repositories, and approval is limited to one fixed role name in a browser action
-    [relay internal/hub/policy/policy.go:53-55, 103-106] [relay internal/hub/requests/requests.go:107, 188].
+- **Relay:** the shipped persona catalogue is empty, so the relay reports personas as unconfigured
+  [relay cmd/hub/phase3.go:189-190].
 
 ## Requirements
 
@@ -34,7 +22,8 @@ Approved PRD · 2026-12-01. Not built.
   relay records the approved hash.
 - **R3.** A session may act as the persona only while it reports the approved hash and a model on the persona's
   allowed list. The relay checks both on every persona-acting call and refuses the call otherwise, with the
-  reason ("persona bundle is out of date", "model not allowed for this persona").
+  reason ("persona bundle is out of date", "model not allowed for this persona"). Persona tools that access
+  repositories use the configured repository scope and access rules.
 - **R4.** Each persona has a company-defined **model list** and an optional minimum tier. Empty means any model.
 
 ### State and identity
@@ -144,8 +133,8 @@ Approved PRD · 2026-12-01. Not built.
 
 - **R29.** Persona templates ship as optional examples people can just pick. They are part of the shipped
   default template pack and listed out of the box in the template picker, presented as replaceable examples, not
-  rules; no persona exists until someone picks one. They include the five names the relay
-  had (dispatcher, knowledge steward, code reviewer, release steward, operations steward) and a Reviewer template
+  rules; no persona exists until someone picks one. They include examples for dispatch, knowledge stewardship,
+  code review, releases and operations, and a Reviewer template
   whose settings block only on blocking findings, allow at most 2 review rounds, then route to a human approver. A
   company adopts, edits or ignores them, and may replace them or switch them off. Company personas, their names
   and their policies are company configuration.
