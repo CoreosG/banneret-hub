@@ -9,7 +9,7 @@ retiring, archiving and the settlement skip are built and described in
 ## Current behaviour
 
 - A move lands in the target project's root, or in a new folder in No project. It never creates a worktree, even
-  when the project's settings ask for one for new threads [apps/server/src/banneret/ThreadMove.ts:168-228].
+  when the project's settings ask for one for new threads [apps/server/src/banneret/ThreadMove.ts:175-235].
 - Designation is stored per machine, per workspace, in `orchestrators.json`
   [apps/server/src/banneret/OrchestratorState.ts:11-40]. A person with three machines can have three main
   orchestrators in one company workspace. Personal has no relay, so it is per machine by nature.

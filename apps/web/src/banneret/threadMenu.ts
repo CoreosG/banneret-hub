@@ -70,7 +70,7 @@ export async function refreshDesignations(environmentId: EnvironmentId) {
 }
 
 export interface BanneretThreadMenu {
-  readonly items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>;
+  readonly items: ReadonlyArray<ContextMenuItem<MenuId>>;
   /** T3's items, with the ones a designated orchestrator names differently. */
   readonly decorate: (
     items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
