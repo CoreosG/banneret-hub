@@ -70,18 +70,20 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 
 ### Secret scans
 
-| Where                                                                                                        | What happens on a match                                                            | Patterns        | Source                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
-| Relay: task-thread text posted to the tracker, work actions, persona memory, approval requests and decisions | refused                                                                            | relay list      | [relay taskthreads/text.go:52; work/actions.go:199-205; personas/memory.go:32; requests/requests.go:84, 196] |
-| Hub: an agent's answer to an ask                                                                             | token shapes replaced with `[redacted]`                                            | Hub answer list | [agents/handlers.ts:60-64, 587-588]                                                                          |
-| Hub: a memory note                                                                                           | refused: `Refused: this note appears to contain a token, password or private key.` | Hub memory list | [memory/files.ts:11-24]                                                                                      |
-| Hub: an agent asks the person for a secret                                                                   | T3's private `request_secret` card; the value never enters the conversation        | none            | [docs/user/secrets.md:22-27]                                                                                 |
-| Relay chat messages                                                                                          | **no scan**                                                                        | none            | see Known gaps                                                                                               |
+| Where                                                                                                        | What happens on a match                                                                                   | Patterns        | Source                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
+| Relay: task-thread text posted to the tracker, work actions, persona memory, approval requests and decisions | refused                                                                                                   | relay list      | [relay taskthreads/text.go:52; work/actions.go:199-205; personas/memory.go:32; requests/requests.go:84, 196] |
+| Hub: an agent's answer to an ask                                                                             | token shapes replaced with `[redacted]`                                                                   | Hub answer list | [agents/handlers.ts:60-64, 587-588]                                                                          |
+| Hub: a memory note                                                                                           | refused: `Refused: this note appears to contain a token, password or private key.`                        | Hub memory list | [memory/files.ts:11-24]                                                                                      |
+| Hub: an agent asks the person for a secret                                                                   | T3's private `request_secret` card; the value never enters the conversation                               | none            | [docs/user/secrets.md:22-27]                                                                                 |
+| Relay chat writes                                                                                            | Refused before storage or chat events with 400 `secret_detected`, a generic message, and no match details | relay list      | [Chat secret scan](../../banneret/relay-v1/README.md#chat-secret-scan)                                       |
 
-The three pattern lists differ. The relay list covers GitHub tokens, AWS keys, private-key headers, `Bearer`
-tokens, `sk-` keys and `password|secret|token|api key = value` forms [relay secretscan/patterns.json]. The Hub
-lists add Slack (`xox`), GitLab (`glpat-`), Google (`AIza`) and JWT shapes [agents/handlers.ts:62;
-memory/files.ts:12-16].
+The relay contract covers text and structured content in posts, edits, replies, DMs, progress updates,
+asks and answers, including draft edits and decline reasons. A signed chat section with `secret_scan` carries
+`chat.secretPatternVersion` and enables `GET /chat/secret-patterns`. The route serves the effective RE2 list
+only to joined clients. A company can extend the built-in list or disable individual entries through
+`chat.secretScan.patternsFile` and publishes the effective list when it does. Discovery is optional for the
+built-in list. Relay chat scanning runs independently of discovery.
 
 ## Interactions
 
@@ -91,22 +93,22 @@ memory/files.ts:12-16].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                               | Kind       | Shipped value               | Where it is set             | Source                                                  |
-| ------------------------------------------------------------- | ---------- | --------------------------- | --------------------------- | ------------------------------------------------------- |
-| Posting rate, hop cap, pair budget, open asks                 | safety     | 10/min, 120/h, 4, 20/min, 5 | relay code                  | [relay chat/store.go:291-307]                           |
-| Pair limits, chain depth, ask deadlines                       | safety     | 3, 20/day, 2, 4 h (max 7 d) | `hub.json` `chat.agentAsks` | [relay config/config.go:105-113]                        |
-| Same-question and decline cool-off                            | safety     | 3; 1 hour                   | relay code                  | [relay chat/asks.go:77-78]                              |
-| Message and field sizes                                       | safety     | table above                 | relay code                  | as above                                                |
-| Channel and member caps                                       | safety     | 500 / 199 / 200             | relay code                  | [relay chat/conversations.go:167; chat/requests.go:136] |
-| Group DM size                                                 | safety     | 8                           | `chat.dms.groupMax`         | [relay chat/dms.go:16-21]                               |
-| Secret patterns                                               | safety     | built-in lists above        | code                        | as above                                                |
-| Cross-owner agent messages inbox-only; rights checked per hop | fixed rule | always                      | relay code                  | [relay-v1/README.md:1112, 1508]                         |
+| Setting or rule                                               | Kind       | Shipped value                                        | Where it is set                | Source                                                                 |
+| ------------------------------------------------------------- | ---------- | ---------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------- |
+| Posting rate, hop cap, pair budget, open asks                 | safety     | 10/min, 120/h, 4, 20/min, 5                          | relay code                     | [relay chat/store.go:291-307]                                          |
+| Pair limits, chain depth, ask deadlines                       | safety     | 3, 20/day, 2, 4 h (max 7 d)                          | `hub.json` `chat.agentAsks`    | [relay config/config.go:105-113]                                       |
+| Same-question and decline cool-off                            | safety     | 3; 1 hour                                            | relay code                     | [relay chat/asks.go:77-78]                                             |
+| Message and field sizes                                       | safety     | table above                                          | relay code                     | as above                                                               |
+| Channel and member caps                                       | safety     | 500 / 199 / 200                                      | relay code                     | [relay chat/conversations.go:167; chat/requests.go:136]                |
+| Group DM size                                                 | safety     | 8                                                    | `chat.dms.groupMax`            | [relay chat/dms.go:16-21]                                              |
+| Secret patterns                                               | safety     | built-in list, extended or reduced by company config | `chat.secretScan.patternsFile` | [Chat secret scan](../../banneret/relay-v1/README.md#chat-secret-scan) |
+| Cross-owner agent messages inbox-only; rights checked per hop | fixed rule | always                                               | relay code                     | [relay-v1/README.md:1112, 1508]                                        |
 
 ## Known gaps
 
 - A company cannot loosen the fixed limits:
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
-- No secret scan on chat and no composer warning; three lists drift:
+- The Hub composer warning and shared pattern integration for Hub answers and memory are pending:
   [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md).
 - The relay-v1 contract says hop and pair counts are read from stored rows [relay-v1/README.md:1574]; the relay
   resets the posting, hop and pair windows on restart. No PRD covers this.

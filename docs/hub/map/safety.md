@@ -392,15 +392,36 @@ relay-v1/examples/facts-request.json].
 | Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
 | Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
 
+## Approval requests
+
+A relay with `approvalRequests.enabled` advertises `approval_requests` in the signed Needs section. The
+request-type list defaults to empty. Each configured type supplies a named deciding permission and human,
+persona or auto handling. Persona handling may supply a persona and its next step. Auto handling records a
+decision when the ingesting account holds the permission and its role is in the type's `autoRoles`.
+
+Signed `/approval-requests` supports ingest and list. Signed `/approval-requests/{id}` reads the full record
+and `/approval-requests/{id}/decide` records an outcome. The relay scope-checks the task and repository,
+resolves links through configured providers and binds the request to its exact head, steps hash and
+fingerprint. The first eligible decision is immutable and records who decided, when and the fingerprint.
+A second decision on the same binding returns 409 `approval_already_decided` with the first decider.
+A moved head makes the binding stale. A decision attempt on a stale undecided request returns 409
+`approval_head_changed`. A reader without the type's deciding permission receives 403
+`role_permission_missing` when deciding. Scope refusals return 404.
+
+Waiting and stale requests produce one class 2 Needs item for each eligible person. Its kind is
+`approval_request` and its title is `An approval request needs your attention`. Request and evidence text
+stay in the signed detail route, which is unavailable to agents acting via `asHandle`. See the
+[relay contract](../../banneret/relay-v1/README.md#approval-requests).
+
 ## Known gaps
 
 - Safety limits a company cannot loosen (post rates, hop cap, sizes, channel caps, read-only answer turns):
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- Approval requests are limited to one role id, stored only on GitHub and absent from relay-v1 Needs:
+- Approval cards in Hub Needs and the task panel are pending:
   [PRD-SAFE-approvals-by-named-permission](../prd/PRD-SAFE-approvals-by-named-permission.md).
-- No secret scan on chat; three drifting pattern lists:
+- The chat composer warning and shared pattern integration in Hub are pending:
   [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md).
 - The signed machine policy with sandbox image pins is not built:
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).

@@ -34,6 +34,11 @@ All under `/relay/v1`.
 | `GET /events` | Server-sent events: `needs.changed`, `mention`, `chat.changed`, `chat.delivery`, `chat.pause.changed`, `bundle.changed`, `staff.removed`, `capabilities.changed`, `roles.changed`, `reset`. |
 | `GET /snapshot/head` | The caller's current snapshot head: the SHA-256 of each snapshot file. |
 | `GET /snapshot/files/{sha256}` | One immutable snapshot file, by hash. |
+| `GET /chat/secret-patterns` | Signed effective pattern list when chat advertises `secret_scan`. |
+| `GET /approval-requests` | Page of visible approval requests when Needs advertises `approval_requests`. |
+| `POST /approval-requests` | Ingest an approval request for the current head of a linked change. |
+| `GET /approval-requests/{id}` | Read one visible approval request and its decision, if any. |
+| `POST /approval-requests/{id}/decide` | Record the first eligible decision on the bound head. |
 
 ## Enrolment
 
@@ -258,7 +263,7 @@ Every failure has one shape:
 { "error": { "code": "…", "message": "…", "retryable": false, "details": { } } }
 ```
 
-The codes are fixed: `malformed`, `search_query_too_long` (400); `unauthenticated`, `token_revoked`,
+The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (400); `unauthenticated`, `token_revoked`,
 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only.
@@ -297,7 +302,7 @@ class. [Orchestrator]
 | Class | Means | Kinds |
 |---|---|---|
 | 1 | An agent is blocked on a question or approval from you | `thread_question`, `thread_approval`, `chat_ask` |
-| 2 | Something waits on your review or decision | `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `founder_question`, `health`, `chat_join_requests` |
+| 2 | Something waits on your review or decision | `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `founder_question`, `health`, `chat_join_requests`, `approval_request` |
 | 3 | You were mentioned, or an agent or persona wrote to you | `mention`, `agent_message`, `persona_ask`, `agent_inbox` |
 | 4 | A dispatcher suggestion | `suggestion` |
 | 5 | Any kind not listed above | `other` (the explicit catch-all), and any unknown kind |
@@ -876,6 +881,67 @@ report null approvals. GitHub remains authoritative for mergeability.
 The relay recomputes this view from repository state, including after a push, review, rule or
 membership change, or restart. The Hub only caches the viewer's snapshot.
 
+## Approval requests
+
+A relay advertises `approval_requests` in the signed `needs` section when `approvalRequests.enabled` is true.
+The request types in `approvalRequests.types` default to an empty list. The four signed approval request routes
+return 404 when the feature is off. When enabled, stored requests are the only approval request source for Needs.
+A tracker comment may record a copy of the decision. Pull-request review, CODEOWNERS and mergeability continue
+to come from the changes provider.
+
+### Ingest, list and read
+
+`POST /approval-requests` accepts a configured type, repository `projectKey`, in-scope `taskId`, URL of an open
+change linked to the task, exact 40-character lowercase head SHA, ordered steps, evidence links and risks.
+The relay checks the current task and change against the configured providers. It identifies the asker from
+the signed account and resolves `taskUrl` and any `askerUrl` through the configured work tracker. Evidence
+uses HTTPS without a query string and lies under the repository URL or the task URL. Steps and evidence are
+limited to 50 entries each. A step is at most 2,000 UTF-8 bytes. The compact request and its recorded binding
+are each limited to 20,000 UTF-8 bytes and checked for secrets. Writes take one closed JSON object. Unknown,
+duplicated, null and missing required members are refused.
+
+The relay hashes the ordered steps and computes an opaque binding fingerprint, also used as the request id.
+The binding covers the type, repository, task, task URL, change identity and URL, head, steps, evidence, risks
+and the asker's stable identity. Resubmitting the same binding returns the same request and preserves its
+decision. Changes to the binding require a fresh approval. A missing or no-longer-configured request type
+cannot be ingested or read.
+
+`GET /approval-requests` lists visible requests in ascending id order. It accepts optional `taskId`, `limit`
+(1–100, default 50) and `cursor`. Pass `nextCursor` as `cursor`. The last page omits it.
+`GET /approval-requests/{id}` reads one request. Both require current task and repository scope. Calls acting
+as an agent via `asHandle` cannot read full requests or decide them.
+
+### Decide and route
+
+Each type supplies an id, title, named permission and handling. Human handling waits for an eligible person.
+Persona handling shows the configured persona and any next step. It omits the next step when the type has no
+selected persona. The persona's judgment happens outside these relay calls. Auto handling records an approval
+in the ingestion write when the caller's role is listed in `autoRoles` and holds the type's permission.
+
+`POST /approval-requests/{id}/decide` takes `{outcome, fingerprint}`. The relay checks current scope, the type's
+named permission and the current linked change before recording the first eligible decision atomically.
+A visible request with a missing deciding permission returns 403 `role_permission_missing` with account and
+rule details. Out-of-scope requests return 404. An unavailable source returns 503. A fingerprint mismatch
+returns 409 `approval_binding_changed`.
+
+| State | Event | Result |
+| --- | --- | --- |
+| Waiting | First eligible decision with matching fingerprint and current head | Immutable outcome, decider, timestamp and fingerprint |
+| Waiting or approved | The relay observes a moved, closed or unlinked change, or the approver loses eligibility | Record `staleAt` and retain any original decision |
+| Decided | Later eligible decision on the same binding | 409 `approval_already_decided` with `error.details.decider` and `error.details.outcome` from the first decision |
+| Stale without a decision | Decision attempt | 409 `approval_head_changed` |
+| Any | Restart | The stored binding, decision and stale timestamp persist |
+
+A head that returns to the old revision leaves any recorded staleness intact. Ingest a request bound to the
+current head to ask for a decision on it. The relay emits a class 2 Needs item for eligible people on a waiting
+or stale request. The item has the request id, kind `approval_request` and the fixed title
+`An approval request needs your attention`. It carries no request or evidence text, including in agent-facing
+Needs. A decision removes a current request from Needs. A stale approval returns to Needs.
+
+See [request](examples/approval-request.json), [Needs item](examples/approval-request-needs.json),
+[first-decision conflict](examples/approval-already-decided.json) and
+[head-change conflict](examples/approval-head-changed.json).
+
 ## Checked
 
 Checked is a separate company flag after merge. The latest checked label event must add the label,
@@ -1111,6 +1177,31 @@ preferences PATCH. Anonymous capabilities omit the flag. Pause routes use the ma
 remain available when chat delivery is off. Writes to either pause switch leave the other switch and chat
 preferences intact. Company writes return 403 `role_permission_missing` without `relay.admin`. The Hub sends
 pause changes only to relays that advertise the resource. The published GET and PUT ChatSettings schemas remain fixed.
+
+### Chat secret scan
+
+The relay validates one strict JSON document and scans the decoded content of posts, edits, replies, DMs,
+progress updates, asks, answers and edits to draft answers or decline reasons before storing chat data or
+publishing chat events. It checks text, card titles, fields and links, progress text and steps, ask questions,
+context and completion conditions, choices and answer text or reasons. A match returns HTTP 400 with
+`error.code` equal to `secret_detected`, a generic message, `retryable: false` and no details. The relay keeps
+the matched content out of storage, logs and events. Send edited content as a fresh signed request.
+
+When signed chat capabilities advertise `secret_scan`, `chat.secretPatternVersion` identifies the effective
+list. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{version, patterns}` with the same
+version. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
+empty. Clients treat the version as opaque and fetch the list again when it changes. Public capabilities omit
+the version. An enrolled caller gets HTTP 404 when discovery is off.
+
+Scanning is on whenever relay chat is enabled. Discovery is optional for the built-in list. A relay that
+configures company additions or disables built-ins publishes the effective list to joined Hubs by enabling
+`chat.secretScan.publishPatterns`. The relay reads `chat.secretScan.patternsFile` at startup.
+This optional absolute path points to a JSON file of at most 64 KiB, readable by the relay. The file may contain
+`add` (entries with a distinct `id`, RE2 `pattern` and optional `ignoreCase`, default false) and `disable`
+(built-in pattern ids to turn off). Restart the relay after changing the file.
+
+See [discovery without patterns](examples/chat-secret-patterns.json) and
+[secret refusal](examples/chat-secret-detected.json).
 
 ### Channel access and joining
 

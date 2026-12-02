@@ -20,12 +20,7 @@ const { values } = NodeUtil.parseArgs({
 });
 
 const settings: {
-  chat?: {
-    enabled?: boolean;
-    defaultChannels?: readonly string[];
-    boards?: readonly { board: string; channel: string }[];
-    taskLinks?: { enabled?: boolean };
-  };
+  chat?: { enabled?: boolean } & Extract<FakeRelayOptions["chat"], object>;
 } & Pick<
   FakeRelayOptions,
   | "owners"
@@ -40,6 +35,7 @@ const settings: {
   | "stuckFoldSeconds"
   | "criticalRecipients"
   | "alarmDatabase"
+  | "approvalRequests"
 > = values.config === undefined ? {} : JSON.parse(NodeFS.readFileSync(values.config, "utf8"));
 const relay = await startFakeRelay({
   ...(settings.owners !== undefined && { owners: settings.owners }),
@@ -54,6 +50,7 @@ const relay = await startFakeRelay({
   ...(settings.stuckFoldSeconds !== undefined && { stuckFoldSeconds: settings.stuckFoldSeconds }),
   ...(settings.criticalRecipients && { criticalRecipients: settings.criticalRecipients }),
   ...(settings.alarmDatabase && { alarmDatabase: settings.alarmDatabase }),
+  ...(settings.approvalRequests && { approvalRequests: settings.approvalRequests }),
   chat: (values.chat || settings.chat?.enabled === true) && {
     ...settings.chat,
     ...(settings.chat?.boards && { boards: settings.chat.boards }),

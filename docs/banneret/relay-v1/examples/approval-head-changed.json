@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "approval_head_changed",
+    "message": "The change no longer matches this request.",
+    "retryable": false
+  }
+}

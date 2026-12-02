@@ -84,6 +84,12 @@ export type SchemaName =
   | "ChatPromotion"
   | "ChatDefaultChannels"
   | "ChatLimits"
+  | "ChatSecretPatterns"
+  | "ApprovalFingerprint"
+  | "ApprovalRequestInput"
+  | "ApprovalDecisionInput"
+  | "ApprovalRequest"
+  | "ApprovalRequestPage"
   | "CapabilityOwners"
   | "CapabilitySource"
   | "Capabilities"
@@ -95,6 +101,7 @@ export type SchemaName =
   | "FactsRequest"
   | "FactsResponse"
   | "MachinesPage"
+  | "NeedsItem"
   | "NeedsPage"
   | "RepositoriesPage"
   | "Alarm"
@@ -326,6 +333,15 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "chat-refuse.json": "ChatRefuse",
   "chat-promotion.json": "ChatPromotion",
   "chat-limits.json": "ChatLimits",
+  "chat-secret-patterns.json": "ChatSecretPatterns",
+  "chat-secret-detected.json": "Error",
+  "approval-request-input.json": "ApprovalRequestInput",
+  "approval-decision-input.json": "ApprovalDecisionInput",
+  "approval-request.json": "ApprovalRequest",
+  "approval-request-page.json": "ApprovalRequestPage",
+  "approval-request-needs.json": "NeedsPage",
+  "approval-already-decided.json": "Error",
+  "approval-head-changed.json": "Error",
   "capabilities-public.json": "Capabilities",
   "source-missing-tools.json": "CapabilitySource",
   "capabilities-external.json": "Capabilities",

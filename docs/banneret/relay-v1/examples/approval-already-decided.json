@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "approval_already_decided",
+    "message": "This request already has a decision.",
+    "retryable": false,
+    "details": {
+      "decider": {
+        "id": "p_ada",
+        "login": "ada-example"
+      },
+      "outcome": "approved"
+    }
+  }
+}

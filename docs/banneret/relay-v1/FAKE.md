@@ -248,3 +248,20 @@ Set `pauseResource: false` to omit the capability and disable the three pause re
 personal pause or the company pause and emit a live `chat.pause.changed` invalidation. The pause
 resource conformance cases run only
 against the in-process fake. The published ChatSettings GET/PUT cases also run against external relays.
+
+### Chat secret scan and approval requests
+
+With chat enabled, pass `chat.secretScan.patterns` to `startFakeRelay` or in the fake's JSON config. Use
+synthetic test data. The fake applies these patterns before chat storage and events, and before approval
+request storage. It uses JavaScript regular expressions for fixtures. With
+`chat.secretScan.publishPatterns: true`, signed chat capabilities advertise `secret_scan` and the pattern
+version. Discovery stays off by default. The matcher applies even when discovery is off.
+
+Enable the approval request routes with `approvalRequests.enabled` and supply the request types in
+`approvalRequests.types`. The types default to empty. Seed a task with its `projectKey` and a linked open change
+with `headSha` using `/conformance/v1/board/seed`. Reseed the same task and change with a different head to
+simulate a push. The fake keeps approval records in memory for its lifetime and uses the seeded board as its
+provider. The first decision and stale timestamp are retained for subsequent calls on that fake.
+
+These conformance cases run against the in-process fake. They skip when `BANNERET_RELAY_URL` is set until the
+external relay ships the capabilities and its test target supplies a matching scan and approval fixture.

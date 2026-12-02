@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Relay-v1 contract adopted. Hub UI pending.
 
 ## What an approval request is
 
@@ -13,19 +13,9 @@ evidence. It is different from an exact-call approval, which holds one tool call
 
 ## Current behaviour
 
-- **Storage on GitHub only.** A request is a JSON document in a GitHub issue body. A decision is a bot comment
-  carrying a receipt [relay internal/hub/requests/github.go:20-60; requests/requests.go:137-160].
-- **One role id only.** Deciding and a valid approval both require the role id `founder` (a code literal)
-  [relay requests/requests.go:107, 188; web/phase3_personas.go:94, 111; cmd/hub/phase3_needs.go:104-105].
-- **Latest decision wins.** A later decision comment replaces an earlier approval
-  [relay requests/requests.go:182-190]. Exact-call approvals use first decision wins
-  [apps/server/src/banneret/plugins/approvalStore.ts:117-148].
-- **Not in relay-v1.** Requests appear only on the relay's own browser pages and their Needs list
-  [relay cmd/hub/phase3.go:235; web/needs.go:189-210]. The relay-v1 `/needs` has no request kind
-  [relay enrolment/needs.go], so no Hub shows them.
-- **Kept and worth keeping:** the request type pattern `[a-z][a-z0-9-]{0,39}`, binding to an exact 40-hex commit,
-  a steps digest and a request fingerprint, re-checking the approver's current rights, size caps (50 steps, 50
-  evidence links, 20,000 bytes) and the secret scan [relay requests/requests.go:64-88, 95-111, 188-190].
+- Relay-v1 defines [approval requests](../../banneret/relay-v1/README.md#approval-requests) and neutral Needs
+  items for relays that advertise the capability.
+- Approval request cards in Hub Needs and the task panel are pending.
 
 ## Requirements
 

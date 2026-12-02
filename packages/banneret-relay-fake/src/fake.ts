@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeZlib from "node:zlib";
 import type * as NodeNet from "node:net";
+import { parseDocument } from "yaml";
 
 import {
   BANNERET_AGENT_TOOLS,
@@ -19,10 +20,19 @@ import {
 import {
   AGENT_ASK_POLICY_PATCH_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
+  CHAT_SECRET_SCAN_FLAG,
+  APPROVAL_REQUESTS_FLAG,
+  APPROVAL_REQUEST_NEEDS_KIND,
+  APPROVAL_REQUEST_NEEDS_TITLE,
   type TeamPresenceEdit,
   type TeamPresenceValues,
 } from "@t3tools/contracts";
 import type {
+  ApprovalDecisionInput,
+  ApprovalRequest,
+  ApprovalRequestInput,
+  ChatSecretPattern,
+  ChatSecretPatterns,
   RelayOwners,
   RelayOwnershipFields,
   RelaySource,
@@ -98,6 +108,10 @@ type ErrorCode =
   | "level_not_offered"
   | "capacity"
   | "malformed"
+  | "secret_detected"
+  | "approval_already_decided"
+  | "approval_binding_changed"
+  | "approval_head_changed"
   | "search_query_too_long"
   | "rate_limited"
   | "too_large"
@@ -217,10 +231,25 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> 
   }>;
   readonly roles?: { default?: string; outsideDefault?: string };
   readonly pauseResource?: boolean;
+  readonly approvalRequests?: {
+    enabled?: boolean;
+    types?: ReadonlyArray<
+      {
+        id: string;
+        title: string;
+        permission: string;
+      } & (
+        | { handling: "human" }
+        | { handling: "persona"; persona?: string; nextStep?: string }
+        | { handling: "auto"; autoRoles?: readonly string[] }
+      )
+    >;
+  };
   readonly chat?:
     | boolean
     | {
         readonly agentAskPolicyPatch?: boolean;
+        readonly secretScan?: { publishPatterns?: boolean; patterns: readonly ChatSecretPattern[] };
         readonly defaultChannels?: readonly string[];
         readonly agentAsks?: {
           enabled?: boolean;
@@ -610,6 +639,10 @@ class RelayError extends Error {
 const STATUS: Record<ErrorCode, number> = {
   capacity: 409,
   malformed: 400,
+  secret_detected: 400,
+  approval_already_decided: 409,
+  approval_binding_changed: 409,
+  approval_head_changed: 409,
   search_query_too_long: 400,
   stale_offer: 409,
   pool_limit_reached: 409,
@@ -800,6 +833,7 @@ const NEEDS_CLASS: Readonly<Record<string, number>> = {
   agent_inbox: 3,
   pull_request: 2,
   pr_approval: 2,
+  [APPROVAL_REQUEST_NEEDS_KIND]: 2,
   waiting_for_approver: 2,
   promotion: 2,
   founder_question: 2,
@@ -849,13 +883,19 @@ const readBody = (request: NodeHttp.IncomingMessage): Promise<Buffer> =>
     request.on("error", reject);
   });
 
-const parseJson = (body: Buffer, schema: SchemaName): unknown => {
+const parseJson = (body: Buffer, schema: SchemaName, strict = false): unknown => {
+  const text = body.toString("utf8");
   let value: unknown;
   try {
-    value = JSON.parse(body.toString("utf8"));
+    value = JSON.parse(text);
   } catch {
     throw new RelayError("malformed", "The body is not JSON.");
   }
+  if (
+    strict &&
+    parseDocument(text, { schema: "json" }).errors.some(({ code }) => code === "DUPLICATE_KEY")
+  )
+    throw new RelayError("malformed", "The body has a duplicate member.");
   const problem = spec.check(schema, value);
   if (problem !== null) {
     throw new RelayError("malformed", "The body does not match the relay v1 schema.", {
@@ -929,6 +969,38 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   if (invalid) throw new Error(invalid);
   const chatEnabled = owners.chat.owner === "banneret";
   const chatConfig = chatEnabled && typeof options.chat === "object" ? options.chat : undefined;
+  const secretScan = chatConfig?.secretScan;
+  const patterns = secretScan?.patterns ?? [];
+  const secretPatterns: ChatSecretPatterns = {
+    version: "sha256:" + sha256Hex(Buffer.from(JSON.stringify(patterns))),
+    patterns,
+  };
+  if (
+    spec.check("ChatSecretPatterns", secretPatterns) ||
+    new Set(patterns.map(({ id }) => id)).size !== patterns.length
+  )
+    throw new Error("Invalid fake secret scan fixture.");
+  const secretMatchers = patterns.map(
+    ({ pattern, ignoreCase }) => new RegExp(pattern, ignoreCase ? "i" : ""),
+  );
+  const scanSecrets = (...fields: readonly unknown[]) => {
+    const visit = (value: unknown): boolean => {
+      if (typeof value === "string") return secretMatchers.some((pattern) => pattern.test(value));
+      if (Array.isArray(value)) return value.some(visit);
+      return value !== null && typeof value === "object" && Object.values(value).some(visit);
+    };
+    if (secretMatchers.length && fields.some(visit))
+      throw new RelayError("secret_detected", "The content appears to contain a secret.");
+  };
+  const approvalRequestsEnabled = options.approvalRequests?.enabled === true;
+  const approvalTypes = new Map(
+    (options.approvalRequests?.types ?? []).map((type) => [type.id, type]),
+  );
+  type StoredApproval = Omit<
+    ApprovalRequest,
+    "typeTitle" | "handling" | "persona" | "nextStep" | "canDecide"
+  >;
+  const approvalRecords = new Map<string, StoredApproval>();
   // Task threads are on only where a board names its channel.
   const taskLinksEnabled = !!chatConfig?.boards?.length && chatConfig.taskLinks?.enabled !== false;
   const defaultNames = chatConfig?.defaultChannels ?? (chatEnabled ? ["general"] : []);
@@ -1661,6 +1733,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...chatNeeds(person),
       ...requestNeeds(person),
       ...approvalNeeds(person),
+      ...approvalRequestNeeds(person),
       ...(has(person, "pool.manage") ? pool.needs().map((need, seq) => ({ ...need, seq })) : []),
       ...critical.map((a, seq) => ({
         seq,
@@ -1677,11 +1750,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     new Map(
       [...people.values()]
         .filter((person) => !person.removed)
-        .map((person) => [person, JSON.stringify(approvalNeeds(person))] as const),
+        .map(
+          (person) =>
+            [
+              person,
+              JSON.stringify([...approvalNeeds(person), ...approvalRequestNeeds(person)]),
+            ] as const,
+        ),
     );
   const notifyApprovalChanges = (before: Map<Person, string>) => {
     for (const [person, previous] of before) {
-      if (previous !== JSON.stringify(approvalNeeds(person))) {
+      if (
+        previous !== JSON.stringify([...approvalNeeds(person), ...approvalRequestNeeds(person)])
+      ) {
         emit(
           "needs.changed",
           "NeedsChangedEvent",
@@ -1832,6 +1913,63 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     closedAt: task.closedAt === null ? null : iso(task.closedAt),
   });
   const prUrl = (number: number) => `https://github.com/example-org/example-app/pull/${number}`;
+
+  const approvalTask = ({ taskId, projectKey }: ApprovalRequestInput) =>
+    boardTasks.find((task) => task.id === taskId && task.projectKey === projectKey);
+  const approvalChange = (task: BoardTask, url: string) =>
+    task.prs.find((change) => change.state === "open" && prUrl(change.number) === url);
+  const canSeeApproval = (viewer: Person, record: StoredApproval) => {
+    const task = approvalTask(record);
+    return !viewer.removed && approvalTypes.has(record.type) && !!task && taskAllowed(viewer, task);
+  };
+  const canApproveRequest = (viewer: Person, record: StoredApproval) =>
+    canSeeApproval(viewer, record) && has(viewer, approvalTypes.get(record.type)!.permission);
+
+  const settleApprovals = () => {
+    for (const [id, record] of approvalRecords) {
+      if (record.staleAt || record.decision?.outcome === "declined" || boardPartial) continue;
+      const task = approvalTask(record);
+      const change = task && approvalChange(task, record.changeUrl);
+      const decider = record.decision && people.get(record.decision.decider.id);
+      if (
+        change?.headSha !== record.head ||
+        (task && taskRefView(task, boardTasks.indexOf(task)).ref.url !== record.taskUrl) ||
+        (record.decision && (!decider || !canApproveRequest(decider, record)))
+      )
+        approvalRecords.set(id, { ...record, staleAt: iso(Date.now()) });
+    }
+  };
+
+  function approvalRequestNeeds(person: Person): NeedsItem[] {
+    return [...approvalRecords.values()].flatMap((record, seq) =>
+      (!record.decision || record.staleAt) && canApproveRequest(person, record)
+        ? [
+            {
+              seq,
+              id: record.id,
+              kind: APPROVAL_REQUEST_NEEDS_KIND,
+              title: APPROVAL_REQUEST_NEEDS_TITLE,
+              createdAt: record.createdAt,
+            },
+          ]
+        : [],
+    );
+  }
+
+  const approvalView = (person: Person, record: StoredApproval): ApprovalRequest => {
+    const type = approvalTypes.get(record.type)!;
+    return {
+      ...record,
+      typeTitle: type.title,
+      handling: type.handling,
+      ...(type.handling === "persona" &&
+        type.persona && {
+          persona: type.persona,
+          ...(type.nextStep && { nextStep: type.nextStep }),
+        }),
+      canDecide: !record.decision && !record.staleAt && canApproveRequest(person, record),
+    };
+  };
 
   // No board card: the task comes from the plan ref. The id is derived from the ref, so it is stable and opaque.
   // The fake cannot read an issue, so the title is the plan item's title, the issue counts as opened when the fake
@@ -3794,7 +3932,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const person = peopleByLogin.get(login);
     if (!person || person.removed) throw new RelayError("not_found", "No such person.");
     presence.delete(person.id);
+    const before = approvalRecords.size ? approvalViews() : new Map<Person, string>();
+    before.delete(person);
     person.removed = true;
+    settleApprovals();
+    notifyApprovalChanges(before);
     for (const c of channels.values()) {
       c.managers.delete(person.id);
       if (!c.dmKey && c.members.delete(person.id) && person.admission === "outside")
@@ -4007,6 +4149,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   ...(chatConfig?.pinSuggestions && {
                     pinSuggestions: chatConfig.pinSuggestions,
                   }),
+                  ...(secretScan?.publishPatterns && {
+                    secretPatternVersion: secretPatterns.version,
+                  }),
                   maxTextBytes: 16384,
                   editWindowSeconds: 0,
                   rate: {
@@ -4034,6 +4179,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                     kind: "chat",
                     version: 1,
                     flags: [
+                      ...(secretScan?.publishPatterns ? [CHAT_SECRET_SCAN_FLAG] : []),
                       ...(options.search === false ? [] : ["search"]),
                       ...(options.promote === false ? [] : ["promote"]),
                       ...(taskLinksEnabled ? ["task_links"] : []),
@@ -4071,7 +4217,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ? [{ id: "health", kind: "health", version: 1, flags: [] }]
               : []),
             { id: "today", kind: "today", version: 1, flags: [] },
-            { id: "needs", kind: "needs", version: 1, flags: ["mentions"] },
+            {
+              id: "needs",
+              kind: "needs",
+              version: 1,
+              flags: ["mentions", ...(approvalRequestsEnabled ? [APPROVAL_REQUESTS_FLAG] : [])],
+            },
             { id: "machines", kind: "machines", version: 1, flags: ["revoke"] },
             {
               id: "board",
@@ -4220,6 +4371,156 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       body,
       isPool && (route.startsWith("/pool/hosts/") || !!statePath),
     );
+    if (route === "/approval-requests" || route.startsWith("/approval-requests/")) {
+      if (!approvalRequestsEnabled)
+        throw new RelayError("not_found", "Approval requests are disabled.");
+      if (query.has("asHandle"))
+        throw new RelayError("forbidden", "Approval requests are unavailable to agents.");
+      const { person } = caller;
+      const [, , id, action] = route.split("/");
+      const send = (record: StoredApproval) =>
+        sendJson(response, 200, "ApprovalRequest", approvalView(person, record));
+      const save = (record: StoredApproval) => {
+        const before = approvalViews();
+        approvalRecords.set(record.id, record);
+        refreshAllHeads();
+        notifyApprovalChanges(before);
+        return send(record);
+      };
+      if (route === "/approval-requests" && method === "GET") {
+        const taskId = query.get("taskId");
+        const cursor = query.get("cursor");
+        const limit = Number(query.get("limit") ?? 50);
+        if (
+          !Number.isInteger(limit) ||
+          limit < 1 ||
+          limit > 100 ||
+          (taskId !== null && !ID_PATTERN.test(taskId)) ||
+          (cursor !== null && spec.check("ApprovalFingerprint", cursor))
+        )
+          throw new RelayError("malformed", "Invalid approval request page.");
+        const rows = [...approvalRecords.values()]
+          .filter(
+            (record) =>
+              canSeeApproval(person, record) &&
+              (taskId === null || record.taskId === taskId) &&
+              (cursor === null || record.id > cursor),
+          )
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const items = rows.slice(0, limit).map((record) => approvalView(person, record));
+        return sendJson(response, 200, "ApprovalRequestPage", {
+          items,
+          ...(rows.length > limit && { nextCursor: items.at(-1)!.id }),
+        });
+      }
+      if (route === "/approval-requests" && method === "POST") {
+        const input = parseJson(body, "ApprovalRequestInput", true) as ApprovalRequestInput;
+        const type = approvalTypes.get(input.type);
+        const task = approvalTask(input);
+        if (!type || !task || !taskAllowed(person, task))
+          throw new RelayError("not_found", "Unknown approval type or task.");
+        if (boardPartial) throw new RelayError("unavailable", "The change source is unavailable.");
+        const change = approvalChange(task, input.changeUrl);
+        if (!change || change.headSha !== input.head)
+          throw new RelayError(
+            "approval_head_changed",
+            "The change no longer matches this request.",
+          );
+        const taskUrl = taskRefView(task, boardTasks.indexOf(task)).ref.url;
+        const repoUrl = new URL(input.changeUrl);
+        const repoPath = repoUrl.pathname.split("/pull/")[0]!;
+        if (
+          !input.evidence.every((value) => {
+            const link = new URL(value);
+            return (
+              link.origin === repoUrl.origin &&
+              !link.username &&
+              !link.password &&
+              (link.pathname === repoPath || link.pathname.startsWith(repoPath + "/"))
+            );
+          })
+        )
+          throw new RelayError("malformed", "Evidence must be within the repository or task.");
+        const { type: typeId, projectKey, taskId, changeUrl, head, steps, evidence, risks } = input;
+        const stepsDigest = sha256Hex(Buffer.from(JSON.stringify(steps)));
+        const asker = personRef(person);
+        const binding = {
+          type: typeId,
+          projectKey,
+          taskId,
+          taskUrl,
+          changeUrl,
+          head,
+          steps,
+          stepsDigest,
+          evidence,
+          risks,
+          asker: asker.id,
+        };
+        const encoded = Buffer.from(JSON.stringify(binding));
+        if (encoded.length > 20000)
+          throw new RelayError("malformed", "The approval binding is too large.");
+        scanSecrets(binding, asker.login);
+        const fingerprint = sha256Hex(encoded);
+        const existing = approvalRecords.get(fingerprint);
+        if (existing) return send(existing);
+        const at = iso(Date.now());
+        const auto =
+          type.handling === "auto" &&
+          type.autoRoles?.includes(person.role) &&
+          has(person, type.permission);
+        return save({
+          ...input,
+          id: fingerprint,
+          fingerprint,
+          taskUrl,
+          stepsDigest,
+          asker,
+          askerUrl: new URL("/" + asker.login, repoUrl).href,
+          createdAt: at,
+          ...(auto && { decision: { outcome: "approved", decider: asker, fingerprint, at } }),
+        });
+      }
+      const record = approvalRecords.get(id ?? "");
+      if (!record || !canSeeApproval(person, record))
+        throw new RelayError("not_found", "Unknown approval request.");
+      if (method === "GET" && route === "/approval-requests/" + id) return send(record);
+      if (
+        method === "POST" &&
+        action === "decide" &&
+        route === "/approval-requests/" + id + "/decide"
+      ) {
+        const { outcome, fingerprint } = parseJson(
+          body,
+          "ApprovalDecisionInput",
+          true,
+        ) as ApprovalDecisionInput;
+        const type = approvalTypes.get(record.type)!;
+        if (!has(person, type.permission))
+          throw new RelayError("role_permission_missing", "This role cannot decide the request.", {
+            account: account(person),
+            rule: type.permission,
+          });
+        if (fingerprint !== record.fingerprint)
+          throw new RelayError("approval_binding_changed", "The request binding changed.");
+        if (record.decision)
+          throw new RelayError("approval_already_decided", "This request already has a decision.", {
+            decider: record.decision.decider,
+            outcome: record.decision.outcome,
+          });
+        if (record.staleAt)
+          throw new RelayError(
+            "approval_head_changed",
+            "The change no longer matches this request.",
+          );
+        if (boardPartial) throw new RelayError("unavailable", "The change source is unavailable.");
+        return save({
+          ...record,
+          decision: { outcome, fingerprint, decider: personRef(person), at: iso(Date.now()) },
+        });
+      }
+      throw new RelayError("not_found", "Unknown approval request operation.");
+    }
     if (route === "/roles" || route.startsWith("/roles/") || /^\/staff\/[^/]+\/role$/.test(route)) {
       const p = caller.person;
       if (!has(p, "relay.admin"))
@@ -4229,6 +4530,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           { account: account(p), rule: "relay.admin" },
         );
       const [, resource, id, action] = route.split("/");
+      const before = approvalRecords.size ? approvalViews() : new Map<Person, string>();
       const holders = (id: string) =>
         [...people.values()].filter((person) => !person.removed && person.role === id);
       const detail = (id: string) => ({
@@ -4297,6 +4599,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       snapshotHeads.clear();
       capabilitiesRevision++;
       emit("roles.changed", "RolesChangedEvent", {}, null);
+      settleApprovals();
+      notifyApprovalChanges(before);
       if (resource === "roles" && method !== "DELETE")
         return sendJson(response, 200, "RoleDetail", detail(id));
       response.writeHead(204).end();
@@ -4404,6 +4708,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const { person } = caller;
       const [, , resource, id = "", action, memberId] = route.split("/");
       const send = (schema: SchemaName, value: unknown) => sendJson(response, 200, schema, value);
+      if (route === "/chat/secret-patterns" && method === "GET") {
+        if (!secretScan?.publishPatterns)
+          throw new RelayError("not_found", "Chat pattern discovery is disabled.");
+        if (body.length) throw new RelayError("malformed", "This request takes no body.");
+        return send("ChatSecretPatterns", secretPatterns);
+      }
       const owned = (id: string) => {
         const h = handles.get(id);
         if (!h || h.view.machine.id !== caller.machine.id || h.view.owner.id !== person.id)
@@ -4593,7 +4903,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }
           if (target && action === "decision") {
             if (a.state !== "waiting_owner") throw closed();
-            const decision = parseJson(body, "ChatDecision") as ChatDecision;
+            const decision = parseJson(body, "ChatDecision", true) as ChatDecision;
+            if ("decline" in decision) scanSecrets(decision.reason);
             if ("decline" in decision)
               return send(
                 "ChatAsk",
@@ -4638,8 +4949,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }
           if (target && action === "confirm") {
             if (a.state !== "draft") throw closed();
-            const confirm = parseJson(body, "ChatConfirm") as ChatConfirm;
-            if (confirm.post) mayAnswer();
+            const confirm = parseJson(body, "ChatConfirm", true) as ChatConfirm;
+            if (confirm.post) {
+              mayAnswer();
+              scanSecrets(confirm.text);
+            }
             const answer = drafts.get(id)!;
             drafts.delete(id);
             return send(
@@ -4657,7 +4971,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             );
           }
           if (target && action === "answer") {
-            const input = parseJson(body, "ChatAnswer") as ChatAnswer;
+            const input = parseJson(body, "ChatAnswer", true) as ChatAnswer;
             if (input.asHandle) {
               if (owned(input.asHandle).view.id !== target.handle)
                 throw new RelayError("forbidden", "Only the target handle may answer.");
@@ -4668,6 +4982,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               changeAsk(m, { ...patch, ...(!agent && { decidedBy }) }, agent);
             if (input.receipt && input.receipt.handle !== target.handle)
               throw new RelayError("malformed", "Receipt belongs to another handle.");
+            scanSecrets(
+              "none" in input ? input.reason : input.text,
+              "choice" in input ? input.choice : undefined,
+            );
             if ("none" in input)
               return send("ChatAsk", move({ state: "unanswered", reason: input.reason }));
             // Not for `none`, which gives no answer: the Hub must always be able to end an open ask.
@@ -5125,10 +5443,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ) {
         const progress =
           resource === "messages"
-            ? (parseJson(body, "ChatWriteProgress") as ChatWriteProgress)
+            ? (parseJson(body, "ChatWriteProgress", true) as ChatWriteProgress)
             : undefined;
-        const ask = progress ? undefined : (parseJson(body, "ChatNewAsk") as ChatNewAsk);
+        const ask = progress ? undefined : (parseJson(body, "ChatNewAsk", true) as ChatNewAsk);
         const h = owned((progress ?? ask)!.asHandle).view;
+        scanSecrets(
+          progress?.text,
+          progress?.steps,
+          ask?.question,
+          ask?.context,
+          ask?.doneWhen,
+          ask?.choices,
+        );
         if (progress && Buffer.byteLength(JSON.stringify(progress.steps ?? [])) > 4096)
           throw new RelayError("too_large", "The progress steps are too large.");
         const found = messages.get(ask?.threadRootId ?? id);
@@ -6349,7 +6675,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           channelFor(question.conversationId);
           if (question.ask.to.kind !== "person" || question.ask.to.person.id !== person.id)
             throw new RelayError("forbidden", "This question is addressed to someone else.");
-          const answer = parseJson(body, "ChatAnswer") as ChatAnswer;
+          const answer = parseJson(body, "ChatAnswer", true) as ChatAnswer;
           if ("none" in answer || answer.asHandle)
             throw new RelayError("malformed", "A person answers this question.");
           const text = answer.text ?? answer.choice ?? "";
@@ -6366,7 +6692,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             text,
             key: randomId("k"),
           };
-        } else post = parseJson(body, "ChatPost") as ChatPost;
+        } else post = parseJson(body, "ChatPost", true) as ChatPost;
+        scanSecrets(post.text, post.card);
         const h = post.asHandle ? owned(post.asHandle) : undefined;
         const c = channelFor(post.conversationId);
         const can = rights(c, person);
@@ -6599,8 +6926,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         )
           throw new RelayError("forbidden", "Cannot change this message.");
         if (m.deleted) throw new RelayError("malformed", "This message has been deleted.");
-        const input = method === "PATCH" ? (parseJson(body, "ChatEdit") as ChatEdit) : undefined;
+        const input =
+          method === "PATCH" ? (parseJson(body, "ChatEdit", true) as ChatEdit) : undefined;
         if (input?.asHandle) throw new RelayError("forbidden", "Unknown agent handle.");
+        scanSecrets(input?.text, input?.card);
         const { card: _card, taskRef: _chip, detail: _detail, ...base } = m;
         const edited = input
           ? {
@@ -7275,6 +7604,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       boardPartial = input.partial === true;
       for (const task of boardTasks) feedReleases(task);
       boardSeeded = true;
+      settleApprovals();
       refreshAllHeads();
       notifyApprovalChanges(before);
       reply({ tasks: boardTasks.length });
@@ -7442,6 +7772,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         valid,
         ...(ignoredReason === undefined ? {} : { ignoredReason }),
       };
+      settleApprovals();
       refreshAllHeads();
       notifyApprovalChanges(before);
       reply({ valid });

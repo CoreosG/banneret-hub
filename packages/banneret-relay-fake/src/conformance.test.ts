@@ -9594,3 +9594,323 @@ describe("shared machines", () => {
     expect((await report("ended")).body).toMatchObject({ state: "ended" });
   });
 });
+
+describe.skipIf(external)("chat secret scan and approval requests", () => {
+  const base = "/relay/v1";
+  const chat = base + "/chat";
+  const approvals = base + "/approval-requests";
+  const capabilities = async (machine: Enrolled) => {
+    const reply = await call(machine, "GET", base + "/capabilities");
+    expect(reply.status).toBe(200);
+    expectSchema("Capabilities", reply.body);
+    return reply.body as {
+      me: { id: string; login: string };
+      chat?: { secretPatternVersion?: string };
+      sections: { kind: string; flags: string[] }[];
+    };
+  };
+
+  it("keeps scanning when discovery is off and hides disabled approval routes", async () => {
+    const text = randomText(24);
+    const secretScan = { patterns: [{ id: "fixture", pattern: text, ignoreCase: false }] };
+    await onOwnFake({ chat: { secretScan } }, async () => {
+      const sender = await enrol();
+      const signed = await capabilities(sender);
+      expect(signed.chat).not.toHaveProperty("secretPatternVersion");
+      expect(signed.sections.find(({ kind }) => kind === "chat")?.flags).not.toContain(
+        "secret_scan",
+      );
+      expect(signed.sections.find(({ kind }) => kind === "needs")?.flags).not.toContain(
+        "approval_requests",
+      );
+      expectError(await call(sender, "GET", chat + "/secret-patterns"), 404, "not_found");
+      expectError(await call(sender, "GET", approvals), 404, "not_found");
+      const channel = (await allConversations(sender)).find(({ name }) => name === "general")!;
+      const post = { conversationId: channel.id, key: randomText(8), text: "Summary" };
+      const rawBody = Buffer.from(JSON.stringify(post).slice(0, -1) + ',"text":"Another summary"}');
+      expectError(
+        await client.send(sender.key, "POST", chat + "/messages", {
+          token: sender.token,
+          device: sender.machineId,
+          rawBody,
+        }),
+        400,
+        "malformed",
+      );
+      expectError(
+        await call(sender, "POST", chat + "/messages", { ...post, text }),
+        400,
+        "secret_detected",
+      );
+      expect((await call(sender, "POST", chat + "/messages", post)).status).toBe(200);
+    });
+  });
+
+  it("refuses chat secrets before storage and publishes only the signed pattern version", async () => {
+    const text = randomText(24);
+    const secretScan = {
+      publishPatterns: true,
+      patterns: [{ id: "fixture", pattern: text, ignoreCase: false }],
+    };
+    await onOwnFake({ chat: { secretScan, agentAsks: { enabled: true } } }, async () => {
+      const sender = await enrol();
+      const receiver = await enrol();
+      const signed = await capabilities(sender);
+      const receiverId = (await capabilities(receiver)).me.id;
+      expect(signed.sections.find(({ kind }) => kind === "chat")?.flags).toContain("secret_scan");
+      const publicCaps = await client.send(sender.key, "GET", base + "/capabilities", {
+        unsigned: true,
+      });
+      expect(publicCaps.status).toBe(200);
+      expect(publicCaps.body).not.toHaveProperty("chat");
+      expectError(
+        await client.send(sender.key, "GET", chat + "/secret-patterns", { unsigned: true }),
+        401,
+        "unauthenticated",
+      );
+      const discovery = await call(sender, "GET", chat + "/secret-patterns");
+      expect(discovery.status).toBe(200);
+      expectSchema("ChatSecretPatterns", discovery.body);
+      expect(discovery.body).toEqual({
+        version: signed.chat?.secretPatternVersion,
+        patterns: secretScan.patterns,
+      });
+
+      const channel = (await allConversations(sender)).find(({ name }) => name === "general")!;
+      const dm = await call(sender, "POST", chat + "/conversations", {
+        kind: "dm",
+        members: [receiverId],
+      });
+      expectSchema("ChatConversation", dm.body);
+      const dmId = (dm.body as { id: string }).id;
+      const asHandle = "h_" + randomText(8);
+      const handle = await call(sender, "PUT", chat + "/handles/" + asHandle, {
+        name: "writer",
+        threadRef: asHandle,
+        provider: "codex",
+        machineId: sender.machineId,
+      });
+      expectSchema("ChatHandle", handle.body);
+      const ask = {
+        asHandle,
+        to: { kind: "person", person: receiverId },
+        question: "Can you check this?",
+      };
+      const makePost = (conversationId: string, value: string) => ({
+        conversationId,
+        text: value,
+        key: randomText(8),
+      });
+      const root = await call(
+        sender,
+        "POST",
+        chat + "/messages",
+        makePost(channel.id, "Review notes"),
+      );
+      expectSchema("ChatMessage", root.body);
+      const threadRootId = (root.body as { id: string }).id;
+      const question = await call(sender, "POST", chat + "/asks", { ...ask, key: randomText(8) });
+      expectSchema("ChatAsk", question.body);
+      const answerPath = chat + "/asks/" + (question.body as { id: string }).id + "/answer";
+      const readChanges = async (machine: Enrolled) => {
+        const reply = await call(machine, "GET", chat + "/changes?after=0&limit=100");
+        expect(reply.status).toBe(200);
+        expectSchema("ChatChanges", reply.body);
+        return reply.body;
+      };
+      const before = await Promise.all([readChanges(sender), readChanges(receiver)]);
+      const refuse = async (machine: Enrolled, method: string, path: string, payload: object) => {
+        const reply = await call(machine, method, path, payload);
+        expect(reply.status).toBe(400);
+        expect(reply.body).toEqual({
+          error: { code: "secret_detected", message: expect.any(String), retryable: false },
+        });
+        expect(JSON.stringify(reply.body).includes(text)).toBe(false);
+      };
+      await refuse(sender, "POST", chat + "/messages", makePost(channel.id, text));
+      await refuse(sender, "PATCH", chat + "/messages/" + threadRootId, {
+        text: "Updated notes",
+        card: {
+          title: "Check",
+          tone: "info",
+          fields: [{ label: "Notes", value: text }],
+          links: [],
+        },
+      });
+      await refuse(sender, "POST", chat + "/messages", {
+        ...makePost(channel.id, text),
+        threadRootId,
+      });
+      await refuse(sender, "POST", chat + "/messages", makePost(dmId, text));
+      await refuse(sender, "PUT", chat + "/messages/" + threadRootId + "/progress", {
+        asHandle,
+        text: "Checking",
+        state: "working",
+        steps: [{ title: text, state: "working" }],
+      });
+      await refuse(sender, "POST", chat + "/asks", {
+        ...ask,
+        choices: [text, "Later"],
+        key: randomText(8),
+      });
+      await refuse(receiver, "POST", answerPath, { text });
+      expect(await Promise.all([readChanges(sender), readChanges(receiver)])).toEqual(before);
+
+      const thread = await call(sender, "GET", chat + "/threads/" + threadRootId);
+      expect(thread.body).toMatchObject({ root: { text: "Review notes" }, items: [] });
+      const dmMessages = await call(receiver, "GET", chat + "/conversations/" + dmId + "/messages");
+      expect(dmMessages.body).toMatchObject({ items: [] });
+      expect((await call(receiver, "POST", answerPath, { text: "Checked." })).status).toBe(200);
+    });
+  });
+
+  it("lists visible requests, allows one eligible decision, and refuses a changed head", async () => {
+    const approvalRequests = {
+      enabled: true,
+      types: [
+        {
+          id: "release",
+          title: "Release",
+          permission: "requests.approve",
+          handling: "human" as const,
+        },
+      ],
+    };
+    await onOwnFake({ approvalRequests }, async () => {
+      const admin = await enrol();
+      expect(
+        (await capabilities(admin)).sections.find(({ kind }) => kind === "needs")?.flags,
+      ).toContain("approval_requests");
+      const customRole = "release_reviewer";
+      expect(
+        (
+          await call(admin, "PUT", base + "/roles/" + customRole, {
+            name: "Release reviewer",
+            forOutside: false,
+            permissions: { "requests.approve": true, "scope.boards": "all" },
+          })
+        ).status,
+      ).toBe(200);
+      const first = await enrol({ role: customRole });
+      const second = await enrol({ role: customRole });
+      const staff = await enrol({ role: "staff" });
+      const outsiders = await enrol({ role: customRole, repoKeys: ["sha256:" + randomText(32)] });
+      const projectKey = "sha256:" + randomText(32);
+      const taskId = "release-task";
+      const oldHead = randomText(20);
+      const newHead = randomText(20);
+      const changeUrl = "https://github.com/example-org/example-app/pull/42";
+      const seed = (headSha: string) =>
+        client.control("/board/seed", {
+          tasks: [{ id: taskId, projectKey, prs: [{ number: 42, headSha }] }],
+        });
+      await seed(oldHead);
+      const input = {
+        type: "release",
+        projectKey,
+        taskId,
+        changeUrl,
+        head: oldHead,
+        steps: ["Publish the release"],
+        evidence: [changeUrl + "/files"],
+        risks: "Rollout may need a pause.",
+      };
+      const submit = async (risks = input.risks) => {
+        const reply = await call(staff, "POST", approvals, { ...input, risks });
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        expectSchema("ApprovalRequest", reply.body);
+        return reply.body as { id: string; fingerprint: string };
+      };
+      const request = await submit();
+      const waiting = await submit("Follow-up release may need a pause.");
+      const path = approvals + "/" + request.id;
+      const list = await call(first, "GET", approvals + "?taskId=" + taskId + "&limit=1");
+      expectSchema("ApprovalRequestPage", list.body);
+      const cursor = [request.id, waiting.id].sort()[0];
+      expect(list.body).toMatchObject({ items: [{ id: cursor }], nextCursor: cursor });
+      const next = await call(first, "GET", approvals + "?limit=1&cursor=" + cursor);
+      expect(next.body).toMatchObject({ items: [{ id: [request.id, waiting.id].sort()[1] }] });
+      expect(next.body).not.toHaveProperty("nextCursor");
+      expect((await call(staff, "GET", path)).body).toMatchObject({
+        id: request.id,
+        canDecide: false,
+      });
+      expectError(await call(outsiders, "GET", path), 404, "not_found");
+      expect((await call(first, "GET", path)).body).toMatchObject({
+        id: request.id,
+        canDecide: true,
+      });
+      const needs = async (machine: Enrolled, id: string) =>
+        (await allRows<{ id: string }>(machine, base + "/needs", "NeedsPage")).find(
+          (item) => item.id === id,
+        );
+      for (const person of [first, second]) {
+        expect(await needs(person, request.id)).toEqual({
+          id: request.id,
+          kind: "approval_request",
+          title: "An approval request needs your attention",
+          createdAt: expect.any(String),
+        });
+      }
+      const decide = { outcome: "approved", fingerprint: request.fingerprint };
+      const denied = await call(staff, "POST", path + "/decide", decide);
+      expectError(denied, 403, "role_permission_missing");
+      expect(denied.body).toMatchObject({ error: { details: { rule: "requests.approve" } } });
+      expectError(
+        await call(first, "POST", path + "/decide", { ...decide, fingerprint: randomText(32) }),
+        409,
+        "approval_binding_changed",
+      );
+      const results = await Promise.all([
+        call(first, "POST", path + "/decide", decide),
+        call(second, "POST", path + "/decide", decide),
+      ]);
+      const winner = results[0]!.status === 200 ? first : second;
+      const receipt = results.find(({ status }) => status === 200)!;
+      const loser = results.find(({ status }) => status !== 200)!;
+      const outcome = "approved";
+      expectSchema("ApprovalRequest", receipt.body);
+      expect(receipt.body).toMatchObject({
+        decision: { decider: { login: winner.login }, outcome, fingerprint: request.fingerprint },
+      });
+      expectError(loser, 409, "approval_already_decided");
+      expect(loser.body).toMatchObject({
+        error: { details: { decider: { login: winner.login }, outcome } },
+      });
+      expect(await needs(first, request.id)).toBeUndefined();
+      expect((await call(staff, "POST", approvals, input)).body).toMatchObject({
+        id: request.id,
+        decision: { outcome },
+      });
+
+      await seed(newHead);
+      expect(await needs(first, request.id)).toMatchObject({ kind: "approval_request" });
+      expect((await call(second, "GET", path)).body).toMatchObject({
+        decision: { decider: { login: winner.login } },
+        staleAt: expect.any(String),
+      });
+      const waitingPath = approvals + "/" + waiting.id;
+      expectError(
+        await call(first, "POST", waitingPath + "/decide", {
+          ...decide,
+          fingerprint: waiting.fingerprint,
+        }),
+        409,
+        "approval_head_changed",
+      );
+      expect((await call(first, "GET", waitingPath)).body).toMatchObject({
+        staleAt: expect.any(String),
+        canDecide: false,
+      });
+      await seed(oldHead);
+      expectError(
+        await call(first, "POST", waitingPath + "/decide", {
+          ...decide,
+          fingerprint: waiting.fingerprint,
+        }),
+        409,
+        "approval_head_changed",
+      );
+    });
+  });
+});

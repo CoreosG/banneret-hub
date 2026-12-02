@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "type": "release",
+      "projectKey": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "taskId": "t_release",
+      "changeUrl": "https://forge.example.org/example/app/pull/42",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "steps": [
+        "Publish the release notes."
+      ],
+      "evidence": [
+        "https://forge.example.org/example/app/pull/42/files"
+      ],
+      "risks": "The release notes may need a follow-up.",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "taskUrl": "https://tracker.example.org/team/issues/25",
+      "stepsDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "asker": {
+        "id": "p_jo",
+        "login": "jo-example"
+      },
+      "askerUrl": "https://tracker.example.org/people/jo-example",
+      "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "createdAt": "2026-12-01T10:00:00Z",
+      "typeTitle": "Release",
+      "handling": "human",
+      "canDecide": false,
+      "decision": {
+        "outcome": "approved",
+        "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decider": {
+          "id": "p_ada",
+          "login": "ada-example"
+        },
+        "at": "2026-12-01T10:00:00Z"
+      }
+    }
+  ]
+}
