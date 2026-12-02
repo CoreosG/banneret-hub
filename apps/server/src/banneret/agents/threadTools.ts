@@ -52,4 +52,4 @@ export const OrchestratorTool = Tool.make("banneret_orchestrator", {
   dependencies,
 });
 
-export const threadToolNames = [ThreadMoveTool.name, OrchestratorTool.name];
+export const threadToolNames: ReadonlyArray<string> = [ThreadMoveTool.name, OrchestratorTool.name];
