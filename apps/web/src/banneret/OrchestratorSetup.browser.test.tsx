@@ -38,6 +38,7 @@ import { memorySetting } from "./MemorySettings";
 import { OrchestratorSetupHost } from "./OrchestratorSetup";
 import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { chatRpc } from "./chat/client";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -314,6 +315,7 @@ it("a machine that has not joined the company is told so, with one way forward",
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   const server = machine();
+  useEnrolmentStore.setState({ views: { [env]: [] } });
   await using _screen = await render(app().view);
 
   openSetupCard({ kind: "setup", scope: company("Guild") });
@@ -326,6 +328,112 @@ it("a machine that has not joined the company is told so, with one way forward",
     .element(page.getByRole("button", { name: "Create my main orchestrator" }))
     .not.toBeInTheDocument();
   expect(changes(server.calls)).toEqual([]);
+});
+
+it("the card does not say the machine has not joined while the enrolments are still loading", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: company("Guild") });
+
+  await expect.element(page.getByRole("button", { name: "Not now" })).toBeVisible();
+  expect(card().element().textContent).not.toContain("Join this company on this machine first.");
+});
+
+it("a Create that finds a main already set says so and does nothing else", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.fail = new TaskLeaseError({
+    reason: "unavailable",
+    detail: "You already have a main orchestrator for Personal.",
+  });
+  const { router, view } = app();
+  await using _screen = await render(view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("switch", { name: "Use Banneret memory on this machine" }).click();
+  await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toContain(
+      "Could not create the main orchestrator. You already have a main orchestrator for Personal.",
+    ),
+  );
+  await expect.element(card()).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  expect(server.memory.writes).toEqual([]);
+  await expect.element(page.getByText("Main orchestrator ready")).not.toBeInTheDocument();
+});
+
+it("a failed answer or save leads with what failed, not with making an orchestrator", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.fail = new TaskLeaseError({ reason: "unavailable", detail: "No luck." });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "Not now" }).click();
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toBe(
+      "Could not save your answer. No luck.",
+    ),
+  );
+  await page.getByRole("button", { name: "Close" }).first().click();
+
+  server.state.slot = { main: ThreadId.make("held"), projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(personal.target)]: server.state.slot } });
+  openSetupCard({ kind: "edit", scope: personal });
+  await page.getByLabelText("Tool access").selectOptions("none");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toBe(
+      "Could not save the changes. No luck.",
+    ),
+  );
+});
+
+it("saving who can wake it sends the chat name back as it is", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const scope = joinedCompany();
+  const held = ThreadId.make("held");
+  server.state.slot = { main: held, projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(scope.target)]: server.state.slot } });
+  using rpc = vi
+    .spyOn(chatRpc, "run")
+    .mockImplementation(async (_, action) =>
+      "settings" in action ? {} : { wake: "owner", shortName: "chief" },
+    );
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "edit", scope });
+  await page.getByLabelText("Who can wake it").selectOptions("everyone");
+  await page.getByRole("button", { name: "Save changes" }).click();
+
+  await expect.element(card()).not.toBeInTheDocument();
+  expect(rpc.mock.calls.map(([, action]) => action).filter((a) => "settings" in a)).toEqual([
+    { kind: "threadChat", thread: held, settings: { name: "chief", wake: "everyone" } },
+  ]);
+});
+
+it("the project section explains project orchestrators even with no project open", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+
+  await expect.element(page.getByText("Also check: Project orchestrator")).toBeVisible();
+  await expect.element(page.getByText("Each project can have its own orchestrator.")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /Designate one for/ }))
+    .not.toBeInTheDocument();
 });
 
 it("Use an existing thread offers one Back, and an empty list one action", async () => {
@@ -561,6 +669,7 @@ forEachViewport("the setup card on a machine that has not joined the company", a
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   machine();
+  useEnrolmentStore.setState({ views: { [env]: [] } });
   await using _screen = await render(app().view);
 
   openSetupCard({ kind: "setup", scope: company(LONG) });

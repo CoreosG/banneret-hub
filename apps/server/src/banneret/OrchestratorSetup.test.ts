@@ -36,6 +36,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { clearThreadDesignations, selection } from "./Orchestrator.ts";
+import { orchestratorHandler } from "./agents/threadHandlers.ts";
 import { levelFor, toolkitSource } from "./plugins/levels.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
@@ -68,8 +69,12 @@ const provider = (instanceId: string, status: "ready" | "error" = "ready") =>
 
 /** A machine with one folder of state, a company, and whatever threads and providers the case sets. */
 function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } = {}) {
-  const launched: Array<{ projectId: ProjectId; title: string; modelSelection: ModelSelection }> =
-    [];
+  const launched: Array<{
+    projectId: ProjectId;
+    title: string;
+    modelSelection: ModelSelection;
+    createdBy: string;
+  }> = [];
   const commands: OrchestrationV2ServerCommand[] = [];
   const gone = new Set<ThreadId>();
   const providers = options.providers ?? [provider("claudeAgent")];
@@ -98,11 +103,13 @@ function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } =
               projectId: input.projectId,
               title: input.title ?? "",
               modelSelection: input.modelSelection,
+              createdBy: input.createdBy ?? "user",
             });
             return { threadId: created } as ThreadLaunchResult;
           }),
       }),
       Layer.mock(ThreadManagementService)({
+        getThreadRecords: () => Effect.succeed({ thread: {} } as never),
         getThreadShell: (id) =>
           Effect.succeed(
             gone.has(id)
@@ -178,7 +185,12 @@ it.effect("Unasked: Create makes one thread with the chosen model and level, and
         });
         expect(made).toEqual({ main: created, projects: {} });
         expect(w.launched).toEqual([
-          { projectId: scratch, title: "Company orchestrator", modelSelection: codex },
+          {
+            projectId: scratch,
+            title: "Company orchestrator",
+            modelSelection: codex,
+            createdBy: "user",
+          },
         ]);
         expect(yield* levelFor(created, toolkitSource)).toBe("read");
       }),
@@ -187,22 +199,97 @@ it.effect("Unasked: Create makes one thread with the chosen model and level, and
   });
 });
 
-it.effect("Create runs once: a second Create from another window returns the first thread", () => {
+it.effect("Create runs once: a second Create from another window is refused", () => {
   const w = world();
   return Effect.gen(function* () {
     const dir = yield* w.folder;
     yield* w.run(
       Effect.gen(function* () {
-        const [a, b] = yield* Effect.all(
+        const results = yield* Effect.all(
           [
-            selection({ ...company, action: "create" }),
-            selection({ ...company, action: "create" }),
+            Effect.result(selection({ ...company, action: "create" })),
+            Effect.result(selection({ ...company, action: "create" })),
           ],
           { concurrency: 2 },
         );
-        expect(a.main).toBe(created);
-        expect(b.main).toBe(created);
+        const made = results.filter((result) => result._tag === "Success");
+        const refused = results.filter((result) => result._tag === "Failure");
+        expect(made).toHaveLength(1);
+        expect(refused).toHaveLength(1);
+        expect(refused[0]).toMatchObject({
+          failure: { detail: "You already have a main orchestrator for Guild." },
+        });
         expect(w.launched).toHaveLength(1);
+        expect((yield* get(company)).main).toBe(created);
+      }),
+      dir,
+    );
+  });
+});
+
+it.effect("Create is refused while the slot holds a thread someone else designated", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.gen(function* () {
+        yield* selection({ ...company, action: "set", threadId: mine });
+        const error = yield* Effect.flip(selection({ ...company, action: "create" }));
+        expect(error).toMatchObject({ reason: "unavailable" });
+        expect(w.launched).toEqual([]);
+        expect((yield* get(company)).main).toBe(mine);
+      }),
+      dir,
+    );
+  });
+});
+
+it.effect("An agent that creates the main orchestrator is recorded as its maker", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.gen(function* () {
+        yield* orchestratorHandler(mine, { action: "create" });
+        expect(w.launched.map((l) => l.createdBy)).toEqual(["agent"]);
+      }),
+      dir,
+    );
+  });
+});
+
+it.effect("An agent cannot create or set a main orchestrator after the person declined", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.gen(function* () {
+        yield* choose({}, "declined");
+        const create = yield* Effect.flip(orchestratorHandler(mine, { action: "create" }));
+        const set = yield* Effect.flip(orchestratorHandler(mine, { action: "set" }));
+        for (const error of [create, set])
+          expect(error.message).toBe(
+            "They said they don't want one; they can set one up from the Set up orchestrator row.",
+          );
+        expect(w.launched).toEqual([]);
+        expect(yield* get({})).toEqual({ ...empty, choice: "declined" });
+        // Their own row still sets one up, and a deferred answer does not stop an agent.
+        yield* selection({ action: "create" });
+        expect((yield* get({})).choice).toBeUndefined();
+      }),
+      dir,
+    );
+  });
+});
+
+it.effect("A deferred answer does not stop an agent that its person asked to set one up", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.gen(function* () {
+        yield* choose({}, "deferred");
+        expect((yield* orchestratorHandler(mine, { action: "set" })).main).toBe(mine);
       }),
       dir,
     );

@@ -36,7 +36,7 @@ import { EMPTY_SERVER_PROVIDERS } from "../state/server";
 import { getCustomModelOptionsByInstance } from "../modelSelection";
 import { useChatRead, chatRpc } from "./chat/client";
 import { WakeOptions, wakeValue } from "./chat/AgentSettings";
-import { relayKey, useEnrolmentView } from "./enrolmentStore";
+import { relayKey, useEnrolmentsRead, useEnrolmentView } from "./enrolmentStore";
 import { memorySetting } from "./MemorySettings";
 import { resolveNewThreadModel } from "./newThreadModel";
 import { showModelSettings } from "./noModel";
@@ -137,12 +137,14 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
   const [level, setLevel] = useState<ToolLevel | null>(null);
   const [memory, setMemory] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // What failed (a lead-in for the action) and why.
+  const [error, setError] = useState<{ readonly lead: string; readonly text: string } | null>(null);
 
   const designations = useOrchestrators((state) => state.byRelay[relayKey(target)]);
   const main = designations?.main ?? null;
   const enrolment = useEnrolmentView(environmentId, company ? target.relayOrigin : null);
-  const unjoined = company && enrolment?.state !== "configured";
+  const enrolmentRead = useEnrolmentsRead(environmentId);
+  const unjoined = company && enrolmentRead && enrolment?.state !== "configured";
   const feed = useEnvironmentFeed(company ? target : null);
   const wakeOffered = company && feed.chatFlags?.includes("agents") === true;
 
@@ -172,13 +174,20 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
     if (result._tag !== "Success") return "read_write" as ToolLevel;
     return result.value.find((row) => row.source === "banneret")?.level ?? "read_write";
   }, `level:${main}`);
-  const wakeNow = useChatRead(async () => {
+  // The chat handle's wake setting and its name: saving the wake sends the name back as it is.
+  const handleNow = useChatRead(async () => {
     if (!wakeOffered || !editing || !main) return null;
-    const handle = await chatRpc.run(target, { kind: "threadChat", thread: main });
-    const value = (handle as { wake?: unknown } | null)?.wake;
-    const parsed = decodeWake(value);
-    return parsed._tag === "Some" ? parsed.value : null;
+    const handle = (await chatRpc.run(target, { kind: "threadChat", thread: main })) as {
+      wake?: unknown;
+      shortName?: unknown;
+    } | null;
+    const parsed = decodeWake(handle?.wake);
+    return {
+      wake: parsed._tag === "Some" ? parsed.value : null,
+      name: typeof handle?.shortName === "string" ? handle.shortName : "",
+    };
   }, `wake:${main}`);
+  const wakeNow = { value: handleNow.value?.wake ?? null };
   const memoryNow = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, memorySetting.read, {
       environmentId,
@@ -200,8 +209,8 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
   const leave = () => {
     if (busy === null) closeSetupCard();
   };
-  const fail = (cause: Cause.Cause<unknown>) => {
-    setError(failureText(cause));
+  const fail = (lead: string, cause: Cause.Cause<unknown>) => {
+    setError({ lead, text: failureText(cause) });
     setBusy(null);
   };
 
@@ -214,7 +223,11 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
       ...(model ? { model } : {}),
       toolLevel: levelShown,
     });
-    if (!made.ok) return fail(made.cause);
+    if (!made.ok) {
+      // Another window may have set one up meanwhile: bring the sidebar up to date.
+      void callOrchestrator(target, { ...base, action: "get" });
+      return fail("Could not create the main orchestrator.", made.cause);
+    }
     const thread = made.value.main;
     // The thread stands whatever the rest does: each of these is its own setting, kept elsewhere.
     const missed: string[] = [];
@@ -248,7 +261,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
     setBusy(choice);
     setError(null);
     const saved = await callOrchestrator(target, { ...base, action: "choose", choice });
-    if (!saved.ok) return fail(saved.cause);
+    if (!saved.ok) return fail("Could not save your answer.", saved.cause);
     closeSetupCard();
     if (choice === "declined")
       toastManager.add({
@@ -268,17 +281,20 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
         ...(model ? { model } : {}),
         ...(level !== null && level !== levelNow.value ? { toolLevel: level } : {}),
       });
-      if (!changed.ok) return fail(changed.cause);
+      if (!changed.ok) return fail("Could not save the changes.", changed.cause);
     }
     if (wake !== null && wake !== wakeNow.value && main) {
       try {
         await chatRpc.run(target, {
           kind: "threadChat",
           thread: main,
-          settings: { name: "", wake },
+          settings: { name: handleNow.value?.name ?? "", wake },
         });
       } catch {
-        return fail(Cause.fail(new Error("Could not save who can wake it.")));
+        return fail(
+          "Could not save the changes.",
+          Cause.fail(new Error("Who can wake it was not saved.")),
+        );
       }
     }
     closeSetupCard();
@@ -342,8 +358,8 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
               <div className="grid gap-3">
                 {error ? (
                   <p role="alert" className="text-destructive-foreground text-sm">
-                    <span className="font-medium">Could not make this an orchestrator. </span>
-                    {error}
+                    <span className="font-medium">{error.lead} </span>
+                    {error.text}
                   </p>
                 ) : null}
 
@@ -486,13 +502,13 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                         </span>
                       </Button>
                     )}
-                    {here ? (
-                      <div className="grid gap-1 rounded-lg border px-3 py-2 text-xs">
-                        <p className="font-medium text-sm">Also check: Project orchestrator</p>
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <p className="min-w-0 text-muted-foreground">
-                            Each project can have its own orchestrator.
-                          </p>
+                    <div className="grid gap-1 rounded-lg border px-3 py-2 text-xs">
+                      <p className="font-medium text-sm">Also check: Project orchestrator</p>
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <p className="min-w-0 text-muted-foreground">
+                          Each project can have its own orchestrator.
+                        </p>
+                        {here ? (
                           <Button
                             size="xs"
                             variant="link"
@@ -504,9 +520,9 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                           >
                             <span className="truncate">Designate one for {here.title}</span>
                           </Button>
-                        </div>
+                        ) : null}
                       </div>
-                    ) : null}
+                    </div>
                     {noModel ? (
                       <QuietLine
                         fact="No model is available on this machine."

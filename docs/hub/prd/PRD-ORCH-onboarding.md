@@ -99,14 +99,22 @@ orchestrators: [PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md).
 - **Who can wake it is applied through the thread's own wake setting, after the thread is made, where the relay
   offers agent chat.** It gives the thread a chat handle with the default name. Basis: R3 names the existing wake
   setting; there is no other.
-- **Memory is the machine's switch, set on the card at creation and shown as a fact in the edit card.** Basis: the
-  switch is machine-wide, so Save must not flip it unseen.
+- **Memory is the machine's switch, set on the card at creation and shown as a fact in the edit card. The card
+  preselects the switch as the machine has it, not "on" as R3 reads.** Basis: the switch is machine-wide, so Save
+  must not flip it unseen, and a Personal card must not turn memory on for company threads. A person who wants it on
+  flips the switch on the card.
+- **The card always explains project orchestrators in one line, and offers "Designate one for <project>" only while
+  a project of the workspace is open.** Basis: R6 asks for the explanation and a link to the current project; with no
+  project open there is nothing to link, and the explanation still tells the person the choice exists.
 - **A person who declined sees the same Take notice and action as one who deferred.** Basis: R8 says the Take
   reports and offers; "nothing else ever prompts" is about unasked prompts.
 - **A palette item "Set up orchestrator…" is listed only while the active workspace has no main.** Basis: the same
   reverse-state rule as the row.
-- **Agents may create, defer and decline through `banneret_orchestrator`, only when their person asks.** Basis: a
-  capability a person triggers is reachable by tools; ORCH-01 keeps the choice with the person.
+- **Agents may create and set the main orchestrator through `banneret_orchestrator`, only when their person asks,
+  and never record the person's answer.** Basis: a capability a person triggers is reachable by tools; ORCH-01 keeps
+  the choice with the person, so `defer` and `decline` are not agent actions. After "I don't want one", `create` and
+  `set` of the main are refused with a pointer to the Set up orchestrator row. `create` is refused when a main is
+  already set, so a stale card cannot report a thread it did not make.
 - **Mobile has no setup card.** Basis: mobile has no orchestrator items.
 
 ## Folds into

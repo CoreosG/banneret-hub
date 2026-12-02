@@ -308,10 +308,6 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
   };
 }
 
-/**
- * Makes a thread an orchestrator. A slot that already has one asks first (settle it or keep both),
- * and a thread from outside the workspace is moved into No project; the question says so.
- */
 /** Makes a thread of the workspace its main orchestrator, asking first when the slot is held. */
 export const designateMain = (scope: Scope, candidate: ScopedThreadRef, projectId?: ProjectId) =>
   designate({
@@ -324,6 +320,10 @@ export const designateMain = (scope: Scope, candidate: ScopedThreadRef, projectI
     workspaces: currentWorkspaces(),
   });
 
+/**
+ * Makes a thread an orchestrator. A slot that already has one asks first (settle it or keep both),
+ * and a thread from outside the workspace is moved into No project; the question says so.
+ */
 async function designate(input: {
   readonly scope: Scope;
   readonly candidate: ScopedThreadRef;

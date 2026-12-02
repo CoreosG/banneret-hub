@@ -90,6 +90,8 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   title: string,
   commandId: CommandId,
   chosen?: ModelSelection,
+  /** Who asked: the person in the app, or an agent through its tool. */
+  asker: "person" | "agent" = "person",
 ) {
   const settings = yield* (yield* ServerSettingsService).getSettings;
   const modelSelection =
@@ -114,10 +116,24 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
     runtimeMode: settings.defaultRuntimeMode,
     interactionMode: "default",
     workspaceStrategy: { type: "root" },
-    createdBy: "user",
-    creationSource: "web",
+    createdBy: asker === "agent" ? "agent" : "user",
+    creationSource: asker === "agent" ? "mcp" : "web",
   });
   return thread;
+});
+/** Removes a thread made a moment ago whose setup failed; a failure here is only logged. */
+const discardThread = Effect.fn("BanneretOrchestrator.discardThread")(function* (
+  threadId: ThreadId,
+) {
+  yield* (yield* ThreadManagementService)
+    .dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make(
+        `orchestrator-setup-undo:${yield* (yield* SecureRandom.SecureRandom).uuidV4()}`,
+      ),
+      threadId,
+    })
+    .pipe(Effect.catch((error) => Effect.logWarning("Could not remove the thread", error)));
 });
 /** Applies a model and a Banneret tool level to a thread that already exists. */
 const configureThread = Effect.fn("BanneretOrchestrator.configureThread")(function* (
@@ -144,7 +160,10 @@ const configureThread = Effect.fn("BanneretOrchestrator.configureThread")(functi
         ),
       );
 });
-const select = Effect.fn("BanneretOrchestrator.select")(function* (input: OrchestratorSelection) {
+const select = Effect.fn("BanneretOrchestrator.select")(function* (
+  input: OrchestratorSelection,
+  asker: "person" | "agent" = "person",
+) {
   const { relayOrigin } = input;
   const scopes = yield* loadScopes();
   const company = relayOrigin !== undefined;
@@ -239,7 +258,11 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
       else delete currentProjects[input.projectId];
     } else main = input.threadId;
   }
-  if (input.action === "create" && !main) {
+  // Create makes the one main orchestrator. A slot that holds one is refused, so a card open in
+  // another window cannot report a thread it did not make.
+  if (input.action === "create" && main)
+    return yield* unavailable(`You already have a main orchestrator for ${scope.name}.`);
+  if (input.action === "create") {
     const { projectId } = yield* folders.ensureScratchProject;
     const commandId = CommandId.make(yield* (yield* SecureRandom.SecureRandom).uuidV4());
     const thread = yield* launchThread(
@@ -247,8 +270,14 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
       `${displayName ?? (company ? "Company" : "Personal")} orchestrator`,
       commandId,
       input.model,
+      asker,
     );
-    if (input.toolLevel) yield* setLevel(thread.threadId, toolkitSource, input.toolLevel);
+    // The level is part of the setup: when it cannot be applied, the thread is removed rather
+    // than left behind undesignated.
+    if (input.toolLevel)
+      yield* setLevel(thread.threadId, toolkitSource, input.toolLevel).pipe(
+        Effect.tapError(() => discardThread(thread.threadId)),
+      );
     main = thread.threadId;
   }
   if (input.action === "configure") {
@@ -293,9 +322,9 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
   return saved;
 });
 
-export const selection = (input: OrchestratorSelection) =>
+export const selection = (input: OrchestratorSelection, asker: "person" | "agent" = "person") =>
   designationLock
-    .withPermits(1)(select(input))
+    .withPermits(1)(select(input, asker))
     .pipe(Effect.mapError((error) => (isNoModel(error) ? error : unavailable(error.message))));
 
 export interface TaskHandoff {

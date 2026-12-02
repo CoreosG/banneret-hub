@@ -207,7 +207,7 @@ export const OrchestratorSelection = Schema.Union([
   }),
   Schema.Struct({
     relayOrigin: Schema.optional(Schema.NonEmptyString),
-    /** Starts the main orchestrator thread, once: a slot that holds one is returned as it is. */
+    /** Starts the main orchestrator thread, once: a slot that holds one is refused. */
     action: Schema.Literal("create"),
     /** Absent: the model a new thread starts with. */
     model: Schema.optional(ModelSelection),
