@@ -14,10 +14,10 @@ import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
 import { isNamedHost } from "../trackers.ts";
 
 interface CliConfig {
-  readonly hostEnv: string;
   readonly configEnv: string;
   readonly directory: string;
   readonly filename: string;
+  readonly tokenKey: string;
   readonly hostsKey?: string;
   readonly windowsConfigEnv?: string;
   readonly windowsDirectory?: string;
@@ -40,7 +40,6 @@ const cliHasHost = (
 ) =>
   Effect.tryPromise({
     try: async () => {
-      if (exactHost(host, env[cli.hostEnv] ?? "")) return true;
       const home = NodeOS.homedir();
       const legacy = NodePath.join(home, ".config", cli.directory);
       const windows = cli.windowsConfigEnv && env[cli.windowsConfigEnv];
@@ -70,7 +69,13 @@ const cliHasHost = (
         if (contents === undefined) continue;
         const config = record(parse(contents));
         const hosts = cli.hostsKey === undefined ? config : record(config?.[cli.hostsKey]);
-        return Object.keys(hosts ?? {}).some((key) => exactHost(host, key));
+        return Object.entries(hosts ?? {}).some(([key, value]) => {
+          if (!exactHost(host, key)) return false;
+          const login = record(value);
+          return [login?.user, login?.[cli.tokenKey]].some(
+            (field) => typeof field === "string" && field.trim() !== "",
+          );
+        });
       }
       return false;
     },
@@ -99,15 +104,6 @@ export const layer = Layer.effect(
           Object.entries(choices ?? {}).find(([key]) => exactHost(host, key))?.[1],
         );
         if (choice?.enabled === false) return false;
-        if (
-          choice?.enabled === true ||
-          ["tokens", "signIns"].some((key) =>
-            Object.entries(record(settings?.[key]) ?? {}).some(
-              ([name, value]) => typeof value === "string" && value !== "" && exactHost(host, name),
-            ),
-          )
-        )
-          return true;
         const cli = (driver.instance as { readonly banneretLocalHosts?: CliConfig })
           .banneretLocalHosts;
         return cli !== undefined && (yield* cliHasHost(cli, host, env, platform));

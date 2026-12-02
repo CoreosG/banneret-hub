@@ -3126,16 +3126,21 @@ describe("agent lease tools against the fake relay", () => {
             expect((yield* device.signedChat("GET", "deliveries")).body).toMatchObject({
               items: [{ wakes: true, message: { ask: { id: askId } } }],
             });
-            yield* deliveries.reconcile(device).pipe(
-              Effect.provideService(Trackers, find),
-              Effect.provide(reviewHostsWithCliConfig(cliDirectory, env)),
-            );
+            yield* deliveries
+              .reconcile(device)
+              .pipe(
+                Effect.provideService(Trackers, find),
+                Effect.provide(reviewHostsWithCliConfig(cliDirectory, env)),
+              );
             if (!starts) {
               expect(viewer).not.toHaveBeenCalled();
               expect(checkout).not.toHaveBeenCalled();
               expect(sent).toEqual([]);
               const state = yield* device.status;
-              const listed = yield* device.signedChat("GET", "asks?limit=100&role=owner&state=open");
+              const listed = yield* device.signedChat(
+                "GET",
+                "asks?limit=100&role=owner&state=open",
+              );
               expect(listed.body, JSON.stringify(state.me)).toMatchObject({
                 items: [{ id: askId, state: "open", to: { owner: { id: state.me?.id } }, pr }],
               });

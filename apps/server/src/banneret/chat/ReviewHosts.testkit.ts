@@ -35,7 +35,10 @@ export const reviewHostsWithCliConfig = (directory: string, env: NodeJS.ProcessE
         SourceControlRateLimit.layer,
         FeatureFlags.layerTest(),
         Digest.layerWebCrypto,
-        Layer.mock(HttpClient.HttpClient)({}),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("Unexpected tracker HTTP request")),
+        ),
         Layer.succeed(HostProcess.Environment, {
           ...env,
           GH_CONFIG_DIR: directory,

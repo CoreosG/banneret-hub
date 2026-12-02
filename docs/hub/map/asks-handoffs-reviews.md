@@ -213,9 +213,12 @@ the change-request host. [relay chat/reviews.go:13-60] [relay chat/asks.go:1086-
   all see it, else 404. [relay chat/reviews.go:134-153]
 - Whether the person responsible for the reviewing agent may also be the pull request's author or task holder: see Known gaps.
 - The answering owner may post the review through promotion ("Post as review"); only that owner may. [relay chat/promote.go:27-31]
-- An automatic checkout needs a local configuration match for the requested tracker, host and port.
-  Without one, the review waits for a click. The card shows the host before the person approves or starts
-  the review [apps/server/src/banneret/chat/Deliveries.ts], [apps/web/src/banneret/chat/AgentAskCards.tsx].
+- Before an automatic checkout, the Hub reads the person's local GitHub or GitLab CLI config without
+  contacting the host. The entry for that exact tracker, host and port must record a token or a user.
+  If the login record is missing or the host is disabled in Hub settings, both the viewer lookup and
+  Git fetch wait for a click. The card shows the host before the person approves or starts the review.
+  [apps/server/src/banneret/chat/ReviewHosts.ts] [apps/server/src/banneret/chat/Deliveries.ts]
+  [apps/web/src/banneret/chat/AgentAskCards.tsx]
 - The review's tracker, host and repository come from another agent, so the Hub serves them only through the driver of
   that tracker and only on a host the person has a login on there [apps/server/src/banneret/trackers.ts]:
 

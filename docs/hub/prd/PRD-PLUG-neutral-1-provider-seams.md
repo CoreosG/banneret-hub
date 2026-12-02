@@ -271,11 +271,12 @@ an external source can own today.
     an edit. Basis: an edited `claim:` or `release:` counts for nothing; reading a comment without an edit time as
     unedited would let an edited claim count. Rejected: REST `updated_at`, which also moves for changes that are not
     edits; a second, fork-owned `glab api` reader.
-16. Agent decision (pending approval): before automatic review checkout, match the ask's tracker and host
-    (including port) to local settings or the driver's local CLI configuration. With no match, show the host
-    and leave the ask open for an explicit click. The viewer lookup and Git fetch both wait. Task leases and
-    reviews refuse IP literals, single-label hosts, `localhost` names and ports outside 1–65535. Basis: another
-    agent can nominate a host, while the person controls which host their machine contacts.
+16. Agent decision (pending approval): before automatic review checkout, read the driver's local CLI configuration
+    and require the exact tracker, host and port to have a recorded token or user. If the login record is missing
+    or the host is disabled in Hub settings, show the host and leave the ask open for an explicit click. The
+    viewer lookup and Git fetch both wait. Task leases and reviews refuse IP literals, single-label hosts,
+    `localhost` names and ports outside 1–65535. Basis: another agent can nominate a host, while the person
+    controls which host their machine contacts.
 
 ## Folds into
 
