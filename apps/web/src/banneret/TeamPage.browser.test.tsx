@@ -450,6 +450,13 @@ function crowd(n: number) {
 }
 const deskLabels = (root: ParentNode) =>
   Array.from(root.querySelectorAll<HTMLElement>('[data-office-target*="/desk/"]'));
+/** A person's keyboard target on the map: their desk label, or their sprite below the label zoom. */
+const personTargets = (root: ParentNode) =>
+  Array.from(
+    root.querySelectorAll<HTMLElement>(
+      '[data-office-target*="/desk/"], [data-office-target*="/person/"]',
+    ),
+  );
 const chipsOf = (root: ParentNode) =>
   Array.from(root.querySelectorAll<HTMLElement>("[data-office-room]"));
 const spritesOf = (root: ParentNode) =>
@@ -1795,12 +1802,34 @@ it("lays out the office in a phone-width window", async () => {
     ...numbered("a room name", chipsOf(map.element())),
     "the zoom group": page.getByRole("group", { name: "Zoom" }).element(),
   });
-  await vi.waitFor(() => expect(deskLabels(map.element()).length).toBeGreaterThan(0));
-  await userEvent.click(deskLabels(map.element())[0]!);
+  // A small window may fit the office below the label zoom: people are then named sprites, not labels.
+  await vi.waitFor(() => expect(personTargets(map.element()).length).toBeGreaterThanOrEqual(5));
+  for (const target of personTargets(map.element()))
+    expect(target.getAttribute("aria-label"), "a person identifiable by name").toMatch(/\S/);
+  await userEvent.click(personTargets(map.element())[0]!);
   const panel = page.getByTestId("person-panel");
   await expect.element(panel).toBeVisible();
   expectUnclipped(panel.element(), "the person sheet", "x");
   expectNoPageScroll();
+});
+
+it("names each person on the office map in a window too small for labels", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => void page.viewport(1280, 800));
+  await page.viewport(320, 600);
+  const { screen } = await openCrowd(stack, "/team", 6);
+  await using _screen = screen;
+  await page.getByRole("button", { name: "Office", exact: true }).click();
+  const map = page.getByRole("group", { name: /Office map/ });
+  // The fourth of six is away: an empty chair has no sprite, so the map names the five who sit.
+  await vi.waitFor(() => expect(personTargets(map.element()).length).toBe(5), { timeout: 5000 });
+  expect(deskLabels(map.element())).toHaveLength(0);
+  for (const target of personTargets(map.element())) {
+    expect(target.getAttribute("aria-label"), "a person identifiable by name").toMatch(/\S/);
+  }
+  // The sprites are a pixel or two across at this fit, too small for a pointer: click through the DOM.
+  personTargets(map.element())[0]!.click();
+  await expect.element(page.getByTestId("person-panel")).toBeVisible();
 });
 
 forEachViewport("a team room whose board posts to a private channel says so", async (at) => {

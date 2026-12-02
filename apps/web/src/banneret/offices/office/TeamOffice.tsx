@@ -68,6 +68,9 @@ type Props = {
   openList: (board: string | undefined) => void;
 };
 
+/** Up to this many people, a map below the label zoom still gives each person a named, focusable sprite. */
+const NAMED_SPRITES_MAX = 60;
+
 /** Text widths from a canvas, so a label's width is known before it is drawn. */
 function textMeasure(): Measure {
   const context = document.createElement("canvas").getContext("2d")!;
@@ -587,7 +590,31 @@ export default function TeamOffice(props: Props) {
                   width: s.box.w,
                   height: s.box.h,
                 };
-                // A person's own keyboard path is their label; the sprite is only a pointer target.
+                // Below the label zoom a person has no label, so in a small office (a small window) the sprite
+                // carries the name and the keyboard path. A large company keeps cheap spans: hundreds of buttons
+                // would break the DOM budget, and the List names its people.
+                if (
+                  tile.sprite.kind === "person" &&
+                  stage.zoom < LABEL_MIN_ZOOM &&
+                  props.people.length <= NAMED_SPRITES_MAX
+                )
+                  return (
+                    <button
+                      key={`person/${tile.owner}`}
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={label}
+                      aria-pressed={props.selected === owner.id}
+                      data-office-sprite="person"
+                      data-office-owner={tile.owner}
+                      data-office-target={model.key + "/person/" + owner.id}
+                      data-person-target={owner.id}
+                      onClick={() => props.select(owner)}
+                      className="absolute z-[1] rounded-sm outline-none hover:ring-2 hover:ring-ring/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      style={hit}
+                    />
+                  );
+                // With labels, a person's own keyboard path is their label; the sprite is only a pointer target.
                 if (tile.sprite.kind === "person")
                   return (
                     <span

@@ -148,8 +148,9 @@ are on, in **My presence…**; other people's machines are listed in the person 
   room's labels clear of every other room's sprites, chips and labels. A label hangs 4 px above the top of its own
   desk's sprites, and a label that would touch another label or any sprite goes up above it, so in a crowded room
   labels stack above the people; hover or focus shows the full name. Below a fit of 22 % (a very large company)
-  rooms draw without labels, and each person's sprite stays clickable; zoom in to read the names
-  [apps/web/src/banneret/offices/office/stage.ts:160-230, 497-531].
+  rooms draw without labels, and each person's sprite stays clickable; zoom in to read the names. In a small office
+  (60 people or fewer, as in a phone-width window) those sprites are named buttons that arrow keys reach and that
+  return focus after the panel closes [apps/web/src/banneret/offices/office/stage.ts:160-230, 497-531].
 - Clicking a person, or pressing Enter on their label, opens the person panel and selects the label; Escape, the
   panel's **Close panel** button or the tab's × closes it and returns focus to the person's label (or List row).
   Arrow keys move among labels, robots and room menus. A link to `/team?person=<login>`, which a search result
