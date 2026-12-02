@@ -393,7 +393,10 @@ export function withBanneretItems(
   const extra = banneretThreadMenu(ref);
   if (!extra) return { items, run };
   return {
-    items: [...extra.decorate(items), ...extra.items],
+    // The menu's ids are T3's; the Banneret ids pass through the same runner and are told apart by `handles`.
+    items: [...extra.decorate(items), ...extra.items] as ReadonlyArray<
+      ContextMenuItem<ThreadActionMenuId>
+    >,
     run: (action: ThreadActionMenuId) => (extra.handles(action) ? extra.run(action) : run(action)),
   };
 }

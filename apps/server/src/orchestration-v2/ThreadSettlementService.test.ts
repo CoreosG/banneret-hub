@@ -901,22 +901,19 @@ describe("ThreadSettlementServiceV2 worker", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
       const idle = { latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - 30 * DAY_MS) };
-      const orchestrator = makeThread("orchestrator", idle);
-      const ordinary = makeThread("ordinary", idle);
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([orchestrator, ordinary]),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 7 },
-      });
-      const designated = Layer.succeed(
-        DesignationsSource,
-        Effect.succeed(new Set([orchestrator.id])),
-      );
+      const [held, other] = [makeThread("held", idle), makeThread("other", idle)];
+      const settings = { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 7 };
+      const fixture = yield* makeHarness({ snapshot: makeSnapshot([held, other]), settings });
+      const source = Layer.succeed(DesignationsSource, Effect.succeed(new Set([held.id])));
       yield* Effect.gen(function* () {
         const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        const settled = (yield* Ref.get(fixture.commands)).map((command) => command.threadId);
-        assert.deepEqual(settled, [ordinary.id]);
-      }).pipe(Effect.provide(fixture.layer.pipe(Layer.provide(designated))));
+        const commands = yield* Ref.get(fixture.commands);
+        assert.deepEqual(
+          commands.map((command) => command.threadId),
+          [other.id],
+        );
+      }).pipe(Effect.provide(fixture.layer.pipe(Layer.provide(source))));
     }),
   );
   it.effect("settles a merged pull request stored only in the thread links", () =>

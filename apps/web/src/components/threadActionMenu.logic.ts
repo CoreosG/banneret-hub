@@ -30,8 +30,7 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
-  | "delete"
-  | `banneret-${string}`;
+  | "delete";
 
 export type DraftActionMenuId =
   | "copy"
