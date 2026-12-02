@@ -58,14 +58,22 @@ A WSL-only desktop app does not use this home, so it does not connect to a servi
 ## Saved connections on a Mac
 
 Banneret Hub builds for macOS are not signed with an Apple developer account, so the macOS keychain
-treats every new build as a different app. The desktop app therefore keeps its saved connections
-(the other environments you added, with their sign-in tokens) in a file, not in the keychain:
-`connection-catalog.json` in your home's `userdata` folder, readable by your user only. The app never
-asks for your keychain password, after an update or at any other time.
+treats every new build as a different app. Two things would ask for your keychain password after an
+update, and the app avoids both:
 
-A catalog written by an earlier build, which used the keychain, is not read, because reading it is what
-asks for the password. After the first update to this version, add your other environments again. The
-local environment needs nothing: the app signs in to it by itself.
+- **Saved connections.** The other environments you added, with their sign-in tokens, are kept in
+  `connection-catalog.json` in your home's `userdata` folder, readable by your user only. The file
+  appears when you first add one; with only this computer's own environment it does not exist.
+- **Chromium's own key.** On macOS the app starts Chromium with its mock keychain. Anything the app
+  encrypts through Chromium or Electron (today the T3 Connect sign-in) uses a fixed key built into
+  Chromium, not a secret in your keychain, so it protects nothing beyond the file's `0600` mode.
+
+The app never asks for your keychain password, after an update or at any other time.
+
+What is lost once, on the first start of the version that has the switch: a T3 Connect sign-in saved
+by an earlier build cannot be read any more, so sign in to T3 Connect again. A catalog written by an
+earlier build, which used the keychain, is not read either: add your other environments again. The
+local environment needs nothing: the app signs in to it by itself on every start.
 
 Windows and Linux keep the system's own protection (Windows data protection, or the desktop's secret
 service). Neither depends on how the app is signed, so an update does not ask for anything.
