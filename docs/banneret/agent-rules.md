@@ -47,6 +47,12 @@ Skills for contributors are in `.agents/skills/`.
 
 `.agents/skills.lock.json` lists the shared skills. A check fails when one of them changes without its lock entry.
 
+## Long jobs
+
+A job that must survive a service restart runs as its own user unit (Linux: `systemd-run --user --unit=<name> …`;
+macOS: a launchd job), or as a tracked background task that can be resumed. tmux, nohup and background shells
+started from a Hub thread run inside the service and die with it.
+
 ## Product principles
 
 - **Mechanisms, not policy.** Product code holds no policy value. Rules, numbers and role names live in

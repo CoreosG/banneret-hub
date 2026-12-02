@@ -208,6 +208,7 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-CHAT-pinned-sidebar-and-chats-screen](prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)       | Pinned chats in the sidebar, everything else on a Chats screen                          |
 | [PRD-MACH-desktop-attaches-to-service](prd/PRD-MACH-desktop-attaches-to-service.md)               | the desktop app uses a running background service                                       |
 | [PRD-MACH-prerelease-then-latest](prd/PRD-MACH-prerelease-then-latest.md)                         | new releases start as prereleases; only Latest reaches people                           |
+| [PRD-MACH-restart-keeps-background-jobs](prd/PRD-MACH-restart-keeps-background-jobs.md)           | a service restart keeps, or warns about, agents' background jobs                        |
 | [PRD-MACH-service-stop-start-and-path](prd/PRD-MACH-service-stop-start-and-path.md)               | stop and start the service; put `banneret` on PATH                                      |
 | [PRD-MACH-update-mirror](prd/PRD-MACH-update-mirror.md)                                           | a company may serve updates and the version list from its own mirror                    |
 | [PRD-MACH-worktree-janitor](prd/PRD-MACH-worktree-janitor.md)                                     | worktrees never fill a machine's disk                                                   |

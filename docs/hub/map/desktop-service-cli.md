@@ -343,6 +343,10 @@ pairs, opens a company project thread, sends a message and answers a provider re
   test shows macOS's Login Items list, and no test runs the packaged desktop app.
   → [PRD-MACH-service-stop-start-and-path](../prd/PRD-MACH-service-stop-start-and-path.md),
   [PRD-MACH-desktop-attaches-to-service](../prd/PRD-MACH-desktop-attaches-to-service.md)
+- A service restart ends the background processes that agents start from a thread (`tmux`, `nohup`, shells left
+  running), on every system, and the warning before an update or restart names no count. Terminal-pane jobs started
+  with `tmux` or `nohup` survive on Linux. `banneret service restart` asks nothing.
+  → [PRD-MACH-restart-keeps-background-jobs](../prd/PRD-MACH-restart-keeps-background-jobs.md)
 - The public user docs (`docs/user/*.md`) are upstream text: they say `t3`, `~/.t3`, `t3code-<domain>-<user>`,
   telemetry on and T3 Connect recommended.
 

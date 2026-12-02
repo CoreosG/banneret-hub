@@ -53,6 +53,12 @@ checkout, say so; do not reconstruct it from memory.
 - These documents are public. No private host names, private paths, people's names or internal ticket codes.
 - Plain words, short sentences. No dates, commit hashes or pull-request numbers in a map page.
 
+## Long jobs
+
+A job that must survive a service restart runs as its own user unit (Linux: `systemd-run --user --unit=<name> …`;
+macOS: a launchd job), or as a tracked background task that can be resumed. tmux, nohup and background shells
+started from a Hub thread run inside the service and die with it.
+
 ## Check
 
 - [ ] The map describes the system after this change, or the pull request says no behaviour changed.
