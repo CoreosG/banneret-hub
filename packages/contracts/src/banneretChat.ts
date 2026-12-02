@@ -140,30 +140,31 @@ export const AskReceipt = Schema.Struct({
 });
 export type AskReceipt = typeof AskReceipt.Type;
 
+const AgentAskRule = Schema.Union([
+  Schema.Struct({
+    from: Schema.Struct({
+      person: ChatPerson,
+    }),
+    kinds: Schema.Array(Schema.Literals(["question", "review", "handoff"])),
+  }),
+  Schema.Struct({
+    from: Schema.Struct({
+      agent: Schema.String,
+    }),
+    kinds: Schema.Array(Schema.Literals(["question"])),
+  }),
+  Schema.Struct({
+    from: Schema.Struct({
+      role: RoleRef,
+    }),
+    kinds: Schema.Array(Schema.Literals(["question"])),
+  }),
+]);
+export type AgentAskRule = typeof AgentAskRule.Type;
+
 export const AgentAskPolicy = Schema.Struct({
   default: Schema.Literals(["off", "approve"]),
-  auto: Schema.Array(
-    Schema.Union([
-      Schema.Struct({
-        from: Schema.Struct({
-          person: ChatPerson,
-        }),
-        kinds: Schema.Array(Schema.Literals(["question", "review", "handoff"])),
-      }),
-      Schema.Struct({
-        from: Schema.Struct({
-          agent: Schema.String,
-        }),
-        kinds: Schema.Array(Schema.Literals(["question"])),
-      }),
-      Schema.Struct({
-        from: Schema.Struct({
-          role: RoleRef,
-        }),
-        kinds: Schema.Array(Schema.Literals(["question"])),
-      }),
-    ]),
-  ),
+  auto: Schema.Array(AgentAskRule),
   maxTokens: PositiveInt,
   maxSeconds: PositiveInt,
   usageWindowBelowPercent: Schema.optionalKey(
@@ -171,6 +172,40 @@ export const AgentAskPolicy = Schema.Struct({
   ),
 });
 export type AgentAskPolicy = typeof AgentAskPolicy.Type;
+
+export const AGENT_ASK_POLICY_PATCH_FLAG = "agent_ask_policy_patch";
+export const AGENT_ASK_POLICY_UNAVAILABLE =
+  "This relay does not support safe changes to ask settings.";
+
+const AgentAskPolicyEdit = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("default"),
+    value: AgentAskPolicy.fields.default,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("limits"),
+    maxTokens: Schema.optionalKey(PositiveInt),
+    maxSeconds: Schema.optionalKey(PositiveInt),
+    usageWindowBelowPercent: Schema.optionalKey(
+      Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+    ),
+  }).check(
+    Schema.makeFilter(
+      ({ maxTokens, maxSeconds, usageWindowBelowPercent }) =>
+        maxTokens !== undefined ||
+        maxSeconds !== undefined ||
+        usageWindowBelowPercent !== undefined,
+    ),
+  ),
+  Schema.Struct({
+    kind: Schema.Literal("rule"),
+    add: Schema.Boolean,
+    rule: AgentAskRule.check(
+      Schema.makeFilter(({ kinds }) => kinds.length > 0 && new Set(kinds).size === kinds.length),
+    ),
+  }),
+]);
+export type AgentAskPolicyEdit = typeof AgentAskPolicyEdit.Type;
 
 export const ChatAsk = Schema.Struct({
   id: Schema.String,
@@ -674,7 +709,7 @@ export type ChatSettings = typeof ChatSettings.Type;
 export const ChatSettingsPatch = Schema.Struct({
   agentWakeDefault: Schema.optionalKey(ChatWake),
   agentsReadMyDms: Schema.optionalKey(Schema.Boolean),
-  agentAsks: Schema.optionalKey(AgentAskPolicy),
+  agentAskPolicyEdit: Schema.optionalKey(AgentAskPolicyEdit),
 }).check(Schema.makeFilter((patch) => Object.keys(patch).length > 0));
 export type ChatSettingsPatch = typeof ChatSettingsPatch.Type;
 

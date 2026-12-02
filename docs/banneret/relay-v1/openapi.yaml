@@ -984,7 +984,10 @@ paths:
       tags:
       - chat
       operationId: patchChatSettings
-      description: Optional. Advertised by pauseResource in signed capabilities. Updates only the supplied chat preference fields atomically. Omitted preferences and both pause switches are preserved.
+      description: >-
+        Atomically applies the supplied edits to the caller's current settings and preserves both
+        pause switches. Preference-only edits require pauseResource or agent_ask_policy_patch.
+        Every request containing agentAskPolicyEdit requires agent_ask_policy_patch.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -4418,6 +4421,76 @@ components:
           type: array
           items:
             type: string
+    AgentAskRule:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - from
+        - kinds
+        properties:
+          from:
+            type: object
+            additionalProperties: false
+            required:
+            - person
+            properties:
+              person:
+                $ref: '#/components/schemas/PersonRef'
+          kinds:
+            type: array
+            items:
+              type: string
+              enum:
+              - question
+              - review
+              - handoff
+            minItems: 1
+            uniqueItems: true
+      - type: object
+        additionalProperties: false
+        required:
+        - from
+        - kinds
+        properties:
+          from:
+            type: object
+            additionalProperties: false
+            required:
+            - agent
+            properties:
+              agent:
+                $ref: '#/components/schemas/Id'
+          kinds:
+            type: array
+            items:
+              type: string
+              enum:
+              - question
+            minItems: 1
+            uniqueItems: true
+      - type: object
+        additionalProperties: false
+        required:
+        - from
+        - kinds
+        properties:
+          from:
+            type: object
+            additionalProperties: false
+            required:
+            - role
+            properties:
+              role:
+                $ref: '#/components/schemas/RoleRef'
+          kinds:
+            type: array
+            items:
+              type: string
+              enum:
+              - question
+            minItems: 1
+            uniqueItems: true
     AgentAskPolicy:
       type: object
       additionalProperties: false
@@ -4435,75 +4508,7 @@ components:
         auto:
           type: array
           items:
-            oneOf:
-            - type: object
-              additionalProperties: false
-              required:
-              - from
-              - kinds
-              properties:
-                from:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - person
-                  properties:
-                    person:
-                      $ref: '#/components/schemas/PersonRef'
-                kinds:
-                  type: array
-                  items:
-                    type: string
-                    enum:
-                    - question
-                    - review
-                    - handoff
-                  minItems: 1
-                  uniqueItems: true
-            - type: object
-              additionalProperties: false
-              required:
-              - from
-              - kinds
-              properties:
-                from:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - agent
-                  properties:
-                    agent:
-                      $ref: '#/components/schemas/Id'
-                kinds:
-                  type: array
-                  items:
-                    type: string
-                    enum:
-                    - question
-                  minItems: 1
-                  uniqueItems: true
-            - type: object
-              additionalProperties: false
-              required:
-              - from
-              - kinds
-              properties:
-                from:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - role
-                  properties:
-                    role:
-                      $ref: '#/components/schemas/RoleRef'
-                kinds:
-                  type: array
-                  items:
-                    type: string
-                    enum:
-                    - question
-                  minItems: 1
-                  uniqueItems: true
+            $ref: '#/components/schemas/AgentAskRule'
         maxTokens:
           type: integer
           minimum: 1
@@ -5566,6 +5571,38 @@ components:
       properties:
         agentsPaused: {type: boolean}
         companyPaused: {type: boolean}
+
+    AgentAskPolicyEdit:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, value]
+        properties:
+          kind: { const: default }
+          value: { enum: ['off', approve] }
+      - type: object
+        additionalProperties: false
+        required: [kind]
+        minProperties: 2
+        properties:
+          kind: { const: limits }
+          maxTokens: { type: integer, minimum: 1 }
+          maxSeconds: { type: integer, minimum: 1 }
+          usageWindowBelowPercent:
+            type: [integer, 'null']
+            minimum: 0
+            maximum: 100
+            description: Null clears the threshold. Omission preserves it.
+      - type: object
+        additionalProperties: false
+        required: [kind, add, rule]
+        properties:
+          kind: { const: rule }
+          add:
+            type: boolean
+            description: Add or remove the listed kinds for this source, matched by source type and ID.
+          rule:
+            $ref: '#/components/schemas/AgentAskRule'
     ChatSettingsPatch:
       type: object
       additionalProperties: false
@@ -5575,8 +5612,8 @@ components:
           $ref: '#/components/schemas/ChatWake'
         agentsReadMyDms:
           type: boolean
-        agentAsks:
-          $ref: '#/components/schemas/AgentAskPolicy'
+        agentAskPolicyEdit:
+          $ref: '#/components/schemas/AgentAskPolicyEdit'
     ChatNotifications:
       type: object
       additionalProperties: false
@@ -6327,7 +6364,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:

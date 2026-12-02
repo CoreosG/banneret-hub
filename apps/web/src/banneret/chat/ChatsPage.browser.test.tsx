@@ -940,7 +940,13 @@ forEachViewport("agents in company chat in Settings", async (at) => {
     agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
   };
   await mountHub(resources, {
-    flags: [...CHAT_FLAGS, "agent_owner_dm_read", "agent_asks", "handoffs"],
+    flags: [
+      ...CHAT_FLAGS,
+      "agent_owner_dm_read",
+      "agent_asks",
+      "handoffs",
+      "agent_ask_policy_patch",
+    ],
     call: async (action) => (action.kind === "dmSettings" ? settings : answer(world(), action)),
     home: () => (
       <SidebarInset className="h-dvh min-h-0 overflow-hidden">

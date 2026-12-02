@@ -1076,7 +1076,7 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute. Mute silences the live alert only: a mention in a muted channel still raises its `mention` Needs item and still counts in `me.mentions` |
 | `PUT /chat/conversations/{id}/pin` / `DELETE` | Pin or unpin for the caller, with the chat flag `pins` (see Pinned conversations) |
 | `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants. |
-| `PATCH /chat/me/settings` | Optional with `pauseResource: true`. Atomically updates the supplied fields from `agentWakeDefault`, `agentsReadMyDms` and `agentAsks`. At least one field is required. Omitted fields and both pause switches are preserved. Returns the published ChatSettings shape. |
+| `PATCH /chat/me/settings` | Atomically apply scoped edits and return the full `ChatSettings` body. Preference-only edits require `pauseResource: true` or `agent_ask_policy_patch`. Any request containing `agentAskPolicyEdit` requires `agent_ask_policy_patch`. Omitted fields and both pause switches are preserved. |
 | `GET /chat/pause` | Optional. Returns `{agentsPaused, companyPaused}` for the signed-in person and company. |
 | `PUT /chat/pause/personal` | Optional. Accepts and returns `{paused}`. Atomically sets the signed-in person's pause across their enrolled machines. |
 | `PUT /chat/pause/company` | Optional. Accepts and returns `{paused}`. Atomically sets the company pause. Requires a member with `relay.admin`. |
@@ -1597,6 +1597,39 @@ and the hour's wait after a decline (`agent_ask_declined_recently`). All the own
 counts with their asks to that person's agents, in both directions. An agent that asks its own owner is not
 limited this way. A member's questions to a person count toward none of these. The limit of five open asks per
 agent applies to every agent.
+
+### Scoped chat settings edits
+
+Advertise `agent_ask_policy_patch` in the chat section's flags in the signed capabilities response
+when `PATCH /relay/v1/chat/me/settings` supports all the edits below. Update the capabilities ETag
+and heartbeat version when the advertisement changes.
+
+The PATCH body is a nonempty object with any of `agentWakeDefault`, `agentsReadMyDms` and
+`agentAskPolicyEdit`. A policy edit is one of these objects.
+
+| Edit | Effect |
+| --- | --- |
+| `{kind: "default", value: "off" \| "approve"}` | Set only the default ask decision |
+| `{kind: "limits", maxTokens?, maxSeconds?, usageWindowBelowPercent?}` | Change the supplied limits. At least one is required. `null` clears the usage threshold |
+| `{kind: "rule", add: boolean, rule: {from, kinds}}` | Add or remove the listed kinds for this source |
+
+Match a rule source by its type and ID, independent of its display name. Validate each addition
+against the existing source restrictions (`auto_accept_scope`), then add only the kinds that are
+absent. Remove the listed kinds from every matching entry and drop empty entries. Keep the other
+kinds and sources. Removal is allowed even if the source is no longer eligible.
+
+Validate before applying any changes. Apply the edit atomically to the caller's current settings.
+Omission preserves the corresponding preference, limit or rule. PATCH preserves both pause switches
+and emits the usual `conversation.updated` events when DM access changes. Reject empty objects,
+unknown fields and invalid values with 400 `malformed`.
+
+A relay with either capability accepts preference-only requests. Any request containing
+`agentAskPolicyEdit` requires `agent_ask_policy_patch`, including a request that also edits
+preferences. A relay refuses an unsupported request in full. The existing GET and whole-settings PUT
+keep their published schemas. The Hub enables each set of controls according to its capability.
+
+See the [limit edit](examples/chat-settings-patch-limits.json) and
+[rule removal](examples/chat-settings-patch-rule.json) examples.
 
 ### Requests between agents
 

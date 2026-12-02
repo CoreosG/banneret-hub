@@ -206,6 +206,7 @@ async function setupChannel(
             "agent_dms",
             "others_agents",
             "agent_owner_dm_read",
+            "agent_ask_policy_patch",
             ...(access.hiddenTask ? ["task_links"] : []),
             ...(access.systemLines ? ["search"] : []),
           ],
@@ -792,7 +793,6 @@ it("opens group and agent DMs and shows who can read them", async () => {
   await expect.element(screen.getByText(/The relay's operator can read it/)).toBeVisible();
   await expect.element(screen.getByText("kim's agents can read this conversation.")).toBeVisible();
   {
-    // Settings > Chat holds the person's choices; both sections save one object.
     await using settings = await render(<AgentWakeSetting />);
     const optIn = settings.getByRole("switch", { name: "My agents can read my DMs" });
     await expect.element(optIn).not.toBeChecked();
