@@ -2,47 +2,30 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built: Working now, `since` and source names are in the map; the stuck cutoff's
+shipped default is not.
 
 ## Current behaviour (the known gap)
 
-The Hub and the contract are built ([map/today-and-needs-you.md](../map/today-and-needs-you.md); contract in
-`docs/banneret/relay-v1/`). The relay does not send what they accept:
-
-1. **Working now.** The relay adds every live session to Working now and maps every state other than working,
-   waiting, idle, uncertain and not heard from to `stopped`
-   [relay internal/hub/relayviews/relayviews.go:259-271, 316-327]. Idle sessions are also listed. A row carries no
-   `since`. The Hub drops the states itself and shows no duration.
-2. **Health names.** The relay sends no source `label`, `sourceLabel` or not-measured `label`. The Hub names a source
-   by its id spoken aloud.
-3. **Stuck.** The relay sends no cutoff, so Stuck lists every item up to 20, whatever its age
-   [relay internal/hub/enrolment/needs.go:435-441].
+The relay sends the stuck cutoff `foldAfterSeconds` when its configuration sets `stuckFoldSeconds`
+([map/today-and-needs-you.md](../map/today-and-needs-you.md)). No relay configuration ships with it set, so Stuck lists
+every item up to 20, whatever its age.
 
 ## Requirements
 
-- **R1.** The relay leaves out idle, stopped and not-heard-from sessions from Working now. (Team still shows them.)
-- **R3.** The working item carries `since` (UTC), the time the agent entered its state. It is an agent fact, allowed
-  under [UI-01](../decisions/UI-01-no-human-activity-tracking.md).
-- **R5.** A health source in `hub.json` gains an optional `label` (plain words, at most 80 characters). The relay
-  puts it in the source's tile `label`, in `sourceLabel` on its alarms and in `label` on its not-measured lines.
-- **R6.** The stuck cutoff is a relay setting (`stuckFoldSeconds`). The mechanism holds no value. The relay's shipped
-  default template sets 7 days; it is enabled out of the box and a company may replace it or switch it off. The relay
-  sends `foldAfterSeconds` in the stuck block when a cutoff is set, and omits it otherwise.
+- **R6.** The relay's shipped default configuration sets `stuckFoldSeconds` to 7 days (604800). It is enabled out of
+  the box and a company may replace it or switch it off. The mechanism holds no value.
 
 ## Acceptance criteria
 
-1. With one working, one waiting, one idle and one stopped session, on four machines, the relay's Working now lists
-   two rows.
-2. Each Working now row carries `since`, and it changes when the agent changes state.
-3. A health source with `label: "CI queue"` has "CI queue" on its tile and on its alarms and not-measured lines.
-4. With the shipped default template, the stuck block carries `foldAfterSeconds` of 604800; with the cutoff switched
-   off, it carries none.
+1. With the shipped default configuration, the stuck block carries `foldAfterSeconds` of 604800; with the cutoff
+   switched off, it carries none.
 
 ## Mechanism vs default
 
-- Mechanism: the working-state filter, `since`, the source `label`, the stuck cutoff and board filter.
-- Default: the mechanism holds no stuck cutoff value. The shipped default template sets 7 days; it is enabled out
-  of the box and a company may replace it or switch it off.
+- Mechanism (built): the working-state filter, `since`, the source `label`, the stuck cutoff and board filter.
+- Default: the mechanism holds no stuck cutoff value. The shipped default configuration sets 7 days; it is enabled
+  out of the box and a company may replace it or switch it off.
 
 ## Out of scope
 
