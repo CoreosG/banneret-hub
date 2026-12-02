@@ -16,6 +16,7 @@ import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 
+import { ControlledOpenContext } from "./dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger, useTooltipScrollTracker } from "./tooltip";
 
 // Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
@@ -250,8 +251,9 @@ export interface SharedTooltipTriggerProps {
  */
 export function useSharedTooltip(
   content: SharedTooltipContent,
-  enabled = true,
+  requested = true,
 ): SharedTooltipTriggerProps | null {
+  const enabled = requested && use(ControlledOpenContext) !== false;
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
   const anchorRef = useRef<HTMLElement | null>(null);

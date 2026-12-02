@@ -1,4 +1,5 @@
 import "../index.css";
+import "./tabs/tabsFrame.css";
 
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -22,9 +23,9 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { readProject, readThreadShells } from "../state/entities";
+import { readProject, readThreadShells, useQuietThreadShell } from "../state/entities";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import {
   Sidebar as SidebarFrame,
   SidebarGroup,
@@ -37,7 +38,7 @@ import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { memorySetting } from "./MemorySettings";
 import { OrchestratorSetupHost } from "./OrchestratorSetup";
 import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
-import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { callOrchestrator, PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { chatRpc } from "./chat/client";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
@@ -112,6 +113,8 @@ function machine() {
     if (input.action === "get") return ok(state.slot);
     calls.push(input);
     if (state.fail) return AsyncResult.failure(Cause.fail(state.fail));
+    if (input.action === "set" && input.threadId === null)
+      state.slot = { ...empty, choice: "deferred" };
     if (input.action === "create") state.slot = { main: ThreadId.make("made"), projects: {} };
     if (input.action === "choose")
       state.slot = { main: null, projects: {}, choice: input.choice as "deferred" | "declined" };
@@ -255,6 +258,34 @@ it("Escape and the close button record nothing", async () => {
 
   expect(changes(server.calls)).toEqual([]);
   expect(server.memory.writes).toEqual([]);
+});
+
+it("opens the setup model picker with a pointer and keeps the setup card open", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await using _screen = await render(
+    <>
+      <div className="drag-region fixed inset-x-0 top-0 h-12" data-testid="desktop-titlebar" />
+      {app().view}
+    </>,
+  );
+  const region = () =>
+    getComputedStyle(page.getByTestId("desktop-titlebar").element()).getPropertyValue(
+      "-webkit-app-region",
+    );
+  expect(region()).toBe("drag");
+  openSetupCard({ kind: "setup", scope: personal });
+
+  const model = card().getByRole("button", { name: "Model", exact: true });
+  await expect.element(model).toBeVisible();
+  expect(region()).not.toBe("drag");
+  expectClickable(model.element(), "the setup model control");
+  await model.click();
+  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
+  await page.getByRole("option", { name: /Codex default/i }).click();
+  await expect.element(page.getByPlaceholder("Search models...")).not.toBeInTheDocument();
+  await expect.element(model).toBeVisible();
 });
 
 it("Create makes one thread with the values on the card and opens it", async () => {
@@ -553,6 +584,49 @@ forEachViewport("the setup card with a long workspace name and a two-line error"
   expectNoPageScroll();
   await at.screenshot();
 });
+
+it.each(["archive", "retire", "delete", "restart"] as const)(
+  "offers to set up Personal after %s",
+  async (event) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    const server = machine();
+    const target = personal.target;
+    const main = ThreadId.make("my-main");
+    const shell = { title: "My main" } as NonNullable<ReturnType<typeof useQuietThreadShell>>;
+    const key = relayKey(target);
+    server.state.slot = event === "restart" ? { ...empty, choice: "deferred" } : { ...empty, main };
+    if (event !== "restart") useOrchestrators.setState({ byRelay: { [key]: server.state.slot } });
+    vi.mocked(useQuietThreadShell).mockReturnValue(shell);
+    try {
+      const row = () => (
+        <SidebarProvider>
+          <SidebarMenu>
+            <MainOrchestratorRow target={{ ...target }} />
+          </SidebarMenu>
+        </SidebarProvider>
+      );
+      await using screen = await render(row());
+      if (event !== "restart")
+        await expect.element(page.getByRole("button", { name: "My main" })).toBeVisible();
+      if (event === "retire")
+        await act(async () => {
+          await callOrchestrator(target, { action: "set", relayOrigin: "", threadId: null });
+        });
+      if (event === "archive" || event === "delete") {
+        server.state.slot = { ...empty, choice: "deferred" };
+        vi.mocked(useQuietThreadShell).mockReturnValue(
+          event === "archive" ? { ...shell, archivedAt: "2026-12-01" as never } : null,
+        );
+        await screen.rerender(row());
+      }
+      await expect.element(page.getByRole("button", { name: "Set up orchestrator" })).toBeVisible();
+      await vi.waitFor(() => expect(useOrchestrators.getState().byRelay[key]?.main).toBeNull());
+    } finally {
+      vi.mocked(useQuietThreadShell).mockRestore();
+    }
+  },
+);
 
 forEachViewport("the main orchestrator row says what a click does", async (at) => {
   using _storage = keepBrowserStorage();

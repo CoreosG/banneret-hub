@@ -61,6 +61,7 @@ import {
 import type * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -110,7 +111,7 @@ import { type Forwarder, withFake } from "../relay/relayHarness.testkit.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { answerInboxAsks, makeDeliveries } from "../chat/Deliveries.ts";
 import { readDeliveries } from "../chat/lenient.ts";
-import { saveDesignations } from "../OrchestratorState.ts";
+import { designationLock, saveDesignations } from "../OrchestratorState.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
@@ -147,6 +148,7 @@ const THREAD_PROJECTS = new Map([
   ["thread-solo", "project-solo"],
   ["scratch-main", "scratch"],
   ["scratch-solo", "scratch"],
+  ["archived-main", "scratch"],
   ["thread-unjoined", "project-unjoined"],
 ]);
 const COMPANY_THREAD = ThreadId.make("thread-company1a2b3c4d");
@@ -195,6 +197,7 @@ const threadsLayer = Layer.mock(ThreadManagementService.ThreadManagementService)
       : Effect.succeed({
           ...liveThreadShell(threadId),
           activeRunId: RunId.make("active"),
+          ...(threadId === "archived-main" ? { archivedAt: DateTime.makeUnsafe(UPDATED_AT) } : {}),
           projectId: ProjectId.make(projectId),
         });
   },
@@ -587,6 +590,8 @@ describe("agent toolkit listing", () => {
         },
       ).pipe(Layer.build);
       return {
+        setPersonalMain: (main: ThreadId) =>
+          saveDesignations("personal", { main, projects: {} }).pipe(Effect.provide(local)),
         setSoloSkills: (enabled: boolean) =>
           memorySettingsHandlers["skills.setSetting"]({ enabled }).pipe(Effect.provide(local)),
         companySkills: skillCatalog(COMPANY_THREAD, EnvironmentId.make(ENVIRONMENT)).pipe(
@@ -706,6 +711,44 @@ describe("agent toolkit listing", () => {
       relayPermissions = [];
       relayDevice = undefined;
     }),
+  );
+
+  it.live("reads an empty Personal slot before and after archive without an approval", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { setPersonalMain } = yield* serveAgents({});
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const read = personal
+          .call("banneret_orchestrator", { action: "get" })
+          .pipe(Effect.timeout("2 seconds"));
+        expect((yield* read).result?.structuredContent).toEqual({ main: null, projects: {} });
+
+        yield* setPersonalMain(ThreadId.make("archived-main"));
+        expect((yield* read).result?.structuredContent).toEqual({
+          main: null,
+          projects: {},
+          choice: "deferred",
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("returns a plain error when the designation lock is busy", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveAgents({});
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const reply = yield* designationLock.withPermits(1)(
+          personal
+            .call("banneret_orchestrator", { action: "get" })
+            .pipe(Effect.timeout("4 seconds")),
+        );
+        expect(reply.result).toMatchObject({
+          isError: true,
+          content: [{ type: "text", text: "Could not read the orchestrator in time." }],
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.live("picture a: Banneret owns everything, so tools and join file are as without owners", () =>

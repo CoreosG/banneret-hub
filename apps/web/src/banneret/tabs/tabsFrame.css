@@ -138,3 +138,47 @@ body:has([data-slot="sheet-viewport"][data-open]) [data-banneret-narrow-switcher
   opacity: 0.5;
   transition: opacity 0.15s ease 0.3s;
 }
+
+/* The sheet portal loses the sidebar's inset. The wrapper only sets this override
+ * on macOS while the native buttons are visible. */
+body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"])
+  [data-preview-panel-mode="sheet"]
+  [data-right-panel-tabbar] {
+  padding-left: max(0.5rem, calc(var(--desktop-window-controls-inset, 90px) - (100vw - 100%)));
+}
+
+/* Reset inherited drag rectangles at every depth, including decorative
+ * descendants of buttons. Explicit no-drag utilities still win. */
+@layer base {
+  .drag-region * {
+    -webkit-app-region: initial;
+  }
+}
+
+.drag-region
+  :is(
+    summary,
+    [contenteditable="true"],
+    [tabindex]:not([tabindex="-1"]),
+    [role="tab"],
+    [role="button"],
+    [role="separator"]
+  ) {
+  -webkit-app-region: no-drag;
+}
+
+/* A modal's portalled controls can overlap a native drag rectangle. */
+body:has([data-slot="dialog-viewport"][data-open]) .drag-region {
+  -webkit-app-region: initial;
+}
+
+/* Leave space above the terminal when its actions float over the content. */
+[data-thread-terminal-drawer] {
+  container: terminal / inline-size;
+}
+
+@container terminal (width < 36rem) {
+  [data-thread-terminal-drawer] > div.flex-1:not(:has(> div > aside)) {
+    padding-top: 2rem;
+  }
+}

@@ -148,8 +148,12 @@ async function capture(path: string, viewport: LayoutViewport) {
  * Runs `body` once at every layout viewport, as its own test. The window is resized before the body
  * runs, so the body mounts at that size. The body must call `at.screenshot()` while its UI is up.
  */
-export function forEachViewport(name: string, body: (at: AtViewport) => Promise<void>) {
-  it.each(LAYOUT_VIEWPORTS)(`[layout] ${name} at $id`, async (viewport) => {
+export function forEachViewport(
+  name: string,
+  body: (at: AtViewport) => Promise<void>,
+  viewports: readonly LayoutViewport[] = LAYOUT_VIEWPORTS,
+) {
+  it.each(viewports)(`[layout] ${name} at $id`, async (viewport) => {
     await using _viewport = await showViewport(viewport);
     const captured: string[] = [];
     await body({

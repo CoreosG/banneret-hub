@@ -52,4 +52,14 @@ export const OrchestratorTool = Tool.make("banneret_orchestrator", {
   dependencies,
 });
 
+export const isOrchestratorRead = (name: string, args: unknown) =>
+  name === OrchestratorTool.name &&
+  typeof args === "object" &&
+  args !== null &&
+  "action" in args &&
+  args.action === "get";
+
+export const orchestratorReadTimeout = "3 seconds";
+export const orchestratorReadTimeoutMessage = "Could not read the orchestrator in time.";
+
 export const threadToolNames: ReadonlyArray<string> = [ThreadMoveTool.name, OrchestratorTool.name];

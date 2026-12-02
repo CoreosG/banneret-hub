@@ -31,7 +31,12 @@ import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
-import { threadToolNames } from "./threadTools.ts";
+import {
+  OrchestratorTool,
+  orchestratorReadTimeout,
+  orchestratorReadTimeoutMessage,
+  threadToolNames,
+} from "./threadTools.ts";
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 /** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
@@ -49,8 +54,8 @@ const toolkitLevels = McpServer.visibility(
     const activity = yield* PreviewAgentActivity;
     const services = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
     const tools = new Map(Object.entries(AgentToolkit.tools));
-    return ({ method, target }: McpServer.MiddlewareOptions) =>
-      Effect.gen(function* () {
+    return ({ method, target }: McpServer.MiddlewareOptions) => {
+      const check = Effect.gen(function* () {
         const tool = tools.get(target);
         if (!tool) return true;
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -86,6 +91,18 @@ const toolkitLevels = McpServer.visibility(
             }),
         ),
       );
+      return method === "tools/call" && target === OrchestratorTool.name
+        ? check.pipe(
+            Effect.timeoutOrElse({
+              duration: orchestratorReadTimeout,
+              orElse: () =>
+                Effect.fail(
+                  new McpSchema.InvalidParams({ message: orchestratorReadTimeoutMessage }),
+                ),
+            }),
+          )
+        : check;
+    };
   }),
 );
 /**
