@@ -1,4 +1,4 @@
-import { RelayMe } from "@t3tools/contracts";
+import { RelayMe, RelayPauseCapability } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
 // Banneret Hub: this environment's enrolments in company relays. One enrolment per relay origin, so
 // a machine can join several companies; each relay is its own instance of the machine below, with
@@ -203,6 +203,7 @@ const PublicCapabilities = Schema.Struct({
   enrolment: Schema.Struct({ start: Schema.String, browser: Schema.String }),
 });
 const EnrolledCapabilities = Schema.Struct({
+  ...RelayPauseCapability.fields,
   me: RelayMe,
   team: Schema.optional(Schema.Struct({ preset: Schema.Literals(["company", "community"]) })),
 });
@@ -355,6 +356,7 @@ export interface RelayEnrolment {
   /** An effect that completes at the next change of this relay's view or files, or driver step. */
   readonly nextChange: Effect.Effect<Effect.Effect<void>>;
   /** RelayFeed seam: a signed GET, only while configured. */
+  readonly pauseSupport: Effect.Effect<boolean, RelayCallError>;
   readonly signedChat: (
     method: "GET" | "PUT" | "POST" | "PATCH" | "DELETE",
     path: string,
@@ -572,6 +574,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
   let capabilitiesVersion: string | undefined;
+  let pauseAdvertisement: { machineId: string; supported: boolean } | undefined;
   let boardTasks: ReadonlyArray<BoardTaskEntry> = [];
   let backoffMs = 0;
   let lastMarkSaveMs = 0;
@@ -1070,9 +1073,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     const outcome = yield* Effect.gen(function* () {
       const capabilities = yield* signedCall(from, "GET", "/relay/v1/capabilities");
       etag = capabilities.etag;
-      const { me, team } = yield* decodeReply(EnrolledCapabilities, capabilities);
+      const { me, team, pauseResource } = yield* decodeReply(EnrolledCapabilities, capabilities);
       const replacedLabel = yield* findReplaced(from, me.id);
-      return { me, replacedLabel, community: team?.preset === "community" };
+      return { me, replacedLabel, pauseResource, community: team?.preset === "community" };
     }).pipe(Effect.result);
     if (Result.isFailure(outcome)) {
       if (outcome.failure.code === "token_revoked") return 0;
@@ -1084,7 +1087,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       return nextBackoff();
     }
     backoffMs = 0;
-    const { me, replacedLabel, community } = outcome.success;
+    const { me, replacedLabel, community, pauseResource } = outcome.success;
     const lastOkAt = yield* nowIso;
     yield* whileStill(
       from,
@@ -1106,6 +1109,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             ? { counterMark: current.counterMark }
             : {}),
         });
+        pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
         unreachableSince = undefined;
       }),
@@ -1131,6 +1135,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     const decoded = reply.status === 304 ? Option.none() : decodeEnrolledCapabilities(reply.body);
     if (Option.isNone(decoded)) return yield* touchLastOk(from);
     if (reply.etag !== undefined) etag = reply.etag;
+    if (current.state === "configured" && current.machineId === from.machineId)
+      pauseAdvertisement = {
+        machineId: from.machineId,
+        supported: decoded.value.pauseResource === true,
+      };
     const me = decoded.value.me;
     const community = decoded.value.team?.preset === "community";
     if (
@@ -1204,6 +1213,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     const version = Option.map(reply, (decoded) => decoded.capabilitiesVersion);
     capabilitiesVersion = Option.getOrUndefined(version);
     if (!("role" in from.me) || (Option.isSome(version) && `"${version.value}"` !== etag)) {
+      pauseAdvertisement = undefined;
       yield* refreshCapabilities(from).pipe(Effect.ignore);
     } else {
       yield* touchLastOk(from);
@@ -1598,6 +1608,17 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     revokeMachine,
     matchProjects: matchRepositories,
     nextChange: Effect.sync(() => Deferred.await(changeSignal)),
+    pauseSupport: configuredNow.pipe(
+      Effect.flatMap((from) => {
+        if (pauseAdvertisement?.machineId === from.machineId)
+          return Effect.succeed(pauseAdvertisement.supported);
+        return signedCall(from, "GET", "/relay/v1/capabilities").pipe(
+          Effect.tap((reply) => applyCapabilities(from, reply)),
+          Effect.flatMap((reply) => decodeReply(EnrolledCapabilities, reply)),
+          Effect.map((capabilities) => capabilities.pauseResource === true),
+        );
+      }),
+    ),
     signedChat: (method, path, body, namespace) =>
       Effect.flatMap(configuredNow, (from) => {
         let target = path;

@@ -320,11 +320,11 @@ it.skipIf(external)(
     const second = await enrol({ login: first.login });
     const teammate = await enrol({ role: "staff" });
     const path = "/relay/v1/chat/";
-    const read = (device: Enrolled) => call(device, "GET", path + "me/settings");
-    const personal = (device: Enrolled, agentsPaused: boolean) =>
-      call(device, "PATCH", path + "me/settings", { agentsPaused });
+    const read = (device: Enrolled) => call(device, "GET", path + "pause");
+    const personal = (device: Enrolled, paused: boolean) =>
+      call(device, "PUT", path + "pause/personal", { paused });
     const company = (device: Enrolled, paused: boolean) =>
-      call(device, "PUT", path + "agents/pause", { paused });
+      call(device, "PUT", path + "pause/company", { paused });
     const a = await openEvents(first);
     const b = await openEvents(second);
     const other = await openEvents(teammate);
@@ -339,31 +339,46 @@ it.skipIf(external)(
     };
 
     try {
+      expect((await call(second, "GET", "/relay/v1/capabilities")).body).toHaveProperty(
+        "pauseResource",
+        true,
+      );
+      const originalSettings = await call(second, "GET", path + "me/settings");
+      expectSchema("ChatSettings", originalSettings.body);
+      expect(originalSettings.body).toEqual(readExample("chat-settings.json"));
       expect((await read(second)).body).toMatchObject({
         agentsPaused: false,
         companyPaused: false,
       });
-      expect((await personal(first, true)).status).toBe(200);
+      const { agentAsks } = readExample("chat-settings.json") as { agentAsks: unknown };
+      const preferences = (device: Enrolled, agentsReadMyDms: boolean) =>
+        call(device, "PATCH", path + "me/settings", {
+          agentWakeDefault: "owner",
+          agentsReadMyDms,
+          agentAsks,
+        });
+      expect((await preferences(second, true)).status).toBe(200);
+      const [paused, revoked] = await Promise.all([
+        personal(first, true),
+        preferences(second, false),
+      ]);
+      expect(paused.status).toBe(200);
+      expect(revoked.status).toBe(200);
       await Promise.all([invalidation(a), invalidation(b)]);
       expect((await read(second)).body).toMatchObject({ agentsPaused: true, companyPaused: false });
       expect((await read(teammate)).body).toMatchObject({
         agentsPaused: false,
         companyPaused: false,
       });
-      const settings = readExample("chat-settings.json") as {
-        agentAsks: unknown;
-      };
-      expect(
-        (
-          await call(second, "PATCH", path + "me/settings", {
-            agentWakeDefault: "owner",
-            agentsReadMyDms: false,
-            agentAsks: settings.agentAsks,
-          })
-        ).body,
-      ).toMatchObject({ agentWakeDefault: "owner", agentsPaused: true, companyPaused: false });
-      expect((await personal(second, false)).body).toMatchObject({
+      expect((await call(second, "GET", path + "me/settings")).body).toMatchObject({
         agentWakeDefault: "owner",
+        agentsReadMyDms: false,
+        agentsPaused: true,
+      });
+      expect((await personal(second, false)).body).toEqual({ paused: false });
+      expect((await call(second, "GET", path + "me/settings")).body).toMatchObject({
+        agentWakeDefault: "owner",
+        agentsReadMyDms: false,
         agentsPaused: false,
       });
       await Promise.all([invalidation(a), invalidation(b)]);
@@ -386,6 +401,24 @@ it.skipIf(external)(
       await Promise.all([a.cancel(), b.cancel(), other.cancel()]);
     }
   },
+);
+
+it.skipIf(external)("advertises and serves pause while chat delivery is off", () =>
+  onOwnFake({ chat: false }, async () => {
+    const device = await enrol();
+    const routes = "/relay/v1/chat/";
+    const signed = await call(device, "GET", "/relay/v1/capabilities");
+    expect(signed.body).toHaveProperty("pauseResource", true);
+    expect(signed.body).not.toHaveProperty("chat");
+    expect((await call(device, "PUT", routes + "pause/personal", { paused: true })).body).toEqual({
+      paused: true,
+    });
+    expect((await call(device, "GET", routes + "pause")).body).toEqual({
+      agentsPaused: true,
+      companyPaused: false,
+    });
+    expectError(await call(device, "GET", routes + "deliveries"), 404, "not_found");
+  }),
 );
 
 describe("capabilities", () => {

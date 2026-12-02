@@ -230,37 +230,42 @@ Pause holds new automatic work. Turns that are already running can finish. A man
 during any pause. A work item already dispatched to the thread queue keeps its place.
 
 - **Solo:** the machine saves the switch in SQLite and reads it after restart.
-- **Personal in a company:** the relay saves `agentsPaused` for the person. The Hub reads it on startup,
+- **Personal in a company:** the relay saves `agentsPaused` in the pause resource for the person. The Hub reads it on startup,
   after reconnect and when `chat.pause.changed` arrives. A personal pause from any joined relay holds automatic
   starts on the machine. To change it from a machine joined to several companies, the caller names the relay.
   The relay shows the pause on the person's agent handles.
-- **Company:** the relay saves its own switch and returns `companyPaused` with the person's settings. It applies
+- **Company:** the relay saves its own switch and returns `companyPaused` in `GET /chat/pause`. It applies
   to deliveries and automatic hand-offs from that relay. Only a member with `relay.admin` can set or clear it.
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
-- A failed settings read holds automatic starts until the Hub can verify the switch. Pause events carry an empty
-  invalidation and no person activity or presence data.
+- Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
+  and company pause through separate atomic PUTs. A relay without this capability shows an unsupported message.
+- A failed pause read holds automatic starts and shows the relay the machine is waiting for. An unreadable saved
+  join also holds automatic starts and prompts join recovery. Local interruption remains available. Pause events
+  carry an empty invalidation and no person activity or presence data.
 
-| Work                                               | While paused                                                                                                                           |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| New relay chat wake                                | The relay keeps it inbox-only. A wake the Hub has already claimed can enter the local held queue                                       |
-| Waking ask                                         | The Hub starts no answer and leaves a claimed delivery for the relay to retry                                                          |
-| Ask read from an inbox                             | Ends as unanswered with reason `paused`                                                                                                |
-| Scheduled task, workflow trigger, or weekly review | Personal or local pause holds the start. A scheduled webhook returns a skip and a workflow webhook returns `Automatic work is paused.` |
-| Automatic hand-off                                 | Personal, local or originating company pause holds auto-acceptance and advancement                                                     |
+| Work                                               | While paused                                                                                                                                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New relay chat wake                                | The relay keeps it inbox-only. A wake the Hub has already claimed can enter the local held queue                                                                                      |
+| Waking ask                                         | The Hub starts no answer and leaves a claimed delivery for the relay to retry                                                                                                         |
+| Ask read from an inbox                             | A confirmed pause ends it as unanswered with reason `paused`. A failed read leaves the inbox unconsumed for retry                                                                     |
+| Scheduled task, workflow trigger, or weekly review | Personal or local pause holds each start, including each due start in a workflow sweep. A scheduled webhook returns a skip and a workflow webhook returns `Automatic work is paused.` |
+| Automatic hand-off                                 | Personal, local or originating company pause holds auto-acceptance and advancement                                                                                                    |
 
-| State or event                                    | Result                                                                                                                                 |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Solo running → Pause                              | Save the local switch                                                                                                                  |
-| Enterprise running → Pause                        | Set `agentsPaused` on the selected relay                                                                                               |
-| Either → Stop / Stop all                          | Set the applicable personal or local pause. Interrupt the selected run or all active runs on this machine                              |
-| Personal or local paused → Resume                 | Clear the applicable switch. A resume also clears any prior local pause on that machine. Drain eligible held messages in arrival order |
-| Company running / paused → Company pause / resume | Change the switch at the relay. The relay invalidates all enrolled machines. Personal switches still apply                             |
-| Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                       |
-| Held dispatch fails                               | Keep that message for retry. A failed Solo resume restores the local pause. A relay resume leaves the relay switch cleared             |
+| State or event                                    | Result                                                                                                                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Solo running → Pause                              | Save the local switch                                                                                                                                    |
+| Enterprise running → Pause                        | Set `agentsPaused` on the selected relay                                                                                                                 |
+| Either → Stop / Stop all                          | Interrupt the selected local run or all local runs. Save personal pause when possible and fall back to local pause on a write failure. Show each outcome |
+| Personal or local paused → Resume                 | Clear the applicable switch. A resume also clears any prior local pause on that machine. Drain eligible held messages in arrival order                   |
+| Company running / paused → Company pause / resume | Change the switch at the relay. The relay invalidates all enrolled machines. Personal switches still apply                                               |
+| Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                                         |
+| Held dispatch fails                               | Keep that message for retry. A failed Solo resume restores the local pause. A relay resume leaves the relay switch cleared                               |
 
-The existing SQLite held queue uses stable command ids and removes a row only after a dispatch or receipt.
-Rows for deleted, archived or moved threads are discarded. A blocked company queue retains its order while
-eligible deliveries from other companies drain. The Hub retries a nonempty held queue every 30 seconds.
+The SQLite held queue saves the origin relay at claim time and uses stable command ids. An unresolved
+destination or missing origin keeps the row held. A known move to a different project or workspace relay
+discards the message, scrubs its text and shows the reason. A row is removed after dispatch or receipt, or when
+its thread is deleted or archived. A blocked company queue retains its order while eligible deliveries from
+other companies drain. The Hub retries a nonempty held queue every 30 seconds.
 
 The thread header, Automatic work settings and command palette use the machine's pause RPCs. The
 `banneret_pause` tool uses the same service for a local company orchestrator and goes through exact-call
@@ -272,9 +277,9 @@ check. Stop and Stop all affect only that machine's running turns.
 **What an agent can read of its owner's chat.** Every chat read or write an agent tool makes carries
 `asHandle`, so the relay applies agent rules, not the person's full rights [relay-v1/README.md:1700-1730;
 apps/server/src/banneret/chat/AgentChat.ts:32-43]. An agent reads its owner's DMs with people only while the person
-has turned that on and the relay offers it [relay-v1/README.md:1688-1698]. Five owner lookups are the only calls
-without `asHandle`; the Hub uses their answers itself and passes no text to the agent
-[relay-v1/README.md:1708-1721; chat/AgentChat.ts:32-37].
+has turned that on and the relay offers it [relay-v1/README.md:1688-1698]. The relay contract lists the owner
+calls the Hub makes without `asHandle`. They include reading pause state. The Hub uses their answers internally
+[relay-v1/README.md#agent-calls-and-ashandle; chat/AgentChat.ts:32-37].
 
 **Needs you is never a side door.** The relay reads Needs as the person, so no agent rule applies there. Two
 guards keep chat text out of an agent's hands:

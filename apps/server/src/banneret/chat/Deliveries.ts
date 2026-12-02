@@ -23,9 +23,8 @@ import {
   type ThreadManagementServiceShape,
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { makeThreadRelay } from "../agents/AgentRelays.ts";
+import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { makePauseStore, admission } from "../PauseStore.ts";
-import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { makeAnswerRuns } from "./AnswerRuns.ts";
 import { fitProgressSteps } from "./ProgressWriter.ts";
@@ -203,8 +202,8 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
   relay: RelayEnrolment,
   t: OrchestrationV2ThreadShell,
   items: ReadonlyArray<ChatDelivery>,
+  paused: boolean,
 ) {
-  const pause = yield* makePauseStore;
   let started = 0;
   for (const d of items) {
     const ask = d.message.ask;
@@ -216,24 +215,20 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
     )
       continue;
     if (!(yield* mayStartReview(ask))) continue;
-    const paused = noAnswer(relay, ask, d.handleId, "paused");
-    // A relay pause turns queued wakes inbox-only, so an inbox read must not start one either.
-    const turn = yield* pause
-      .whenRunning(
-        startAnswerTurn(services, relay, t, ask, { id: d.id, text: deliveryText(d) }),
-        paused,
-        relay,
-      )
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not start an answer turn for an inbox question", cause).pipe(
-            Effect.andThen(noAnswer(relay, ask, d.handleId, "start_failed")),
-          ),
+    const turn = yield* (
+      paused
+        ? noAnswer(relay, ask, d.handleId, "paused")
+        : startAnswerTurn(services, relay, t, ask, { id: d.id, text: deliveryText(d) })
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not start an answer turn for an inbox question", cause).pipe(
+          Effect.andThen(noAnswer(relay, ask, d.handleId, "start_failed")),
         ),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not close an inbox question", cause).pipe(Effect.as(false)),
-        ),
-      );
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not close an inbox question", cause).pipe(Effect.as(false)),
+      ),
+    );
     if (turn) started++;
   }
   return started;
@@ -261,19 +256,10 @@ const pages = Effect.fn("Chat.pages")(function* <A, E>(
 // Working/stale progress | no live session at start or during reconciliation | stopped.
 export const makeDeliveries = Effect.gen(function* () {
   const threads = yield* ThreadManagementService,
-    resolve = yield* makeThreadRelay,
+    { forThread: resolve, workspaceRelay } = yield* makeThreadRelayResolvers,
     providers = yield* ProviderRegistry;
   const pause = yield* makePauseStore;
-  const enrolment = yield* BanneretEnrolment;
-  const drainHeld = admission(
-    pause.drain(threads, (threadId) =>
-      resolve(threadId).pipe(
-        Effect.flatMap((company) =>
-          company === null ? Effect.undefined : enrolment.relay(company.relayOrigin),
-        ),
-      ),
-    ),
-  ).pipe(
+  const drainHeld = admission(pause.drain(threads, workspaceRelay)).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Could not resume held chat deliveries", cause)),
   );
   yield* forkParked(drainHeld);
@@ -475,8 +461,13 @@ export const makeDeliveries = Effect.gen(function* () {
       }
       const key = (d.reason === "dm" ? "chat-dm:" : "chat-") + row.handleId + "-" + row.id;
       const commandId = CommandId.make(key);
+      const hold = pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner, relay.origin);
       yield* pause.whenRunning(
         Effect.gen(function* () {
+          const destination = yield* workspaceRelay(t.id).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (destination !== relay.origin) return yield* hold;
           if (!(yield* threads.hasReceipt(commandId)))
             yield* threads.sendToThread({
               threadId: t.id,
@@ -490,7 +481,7 @@ export const makeDeliveries = Effect.gen(function* () {
               creationSource: "server",
             });
         }),
-        pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner),
+        hold,
         relay,
       );
       yield* call(

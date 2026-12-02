@@ -1,44 +1,50 @@
-import { ChatSettings, ChatSettingsView, type ChatSettingsPatch } from "@t3tools/contracts";
+import { ChatSettings, RelayPauseState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { RelayEnrolment } from "./relay/Enrolment.ts";
 import { RelayCallError } from "./relay/RelayClient.ts";
 
-const decode = Schema.decodeUnknownEffect(ChatSettingsView);
-const encode = Schema.encodeSync(ChatSettings);
+export type PauseRelay = Pick<RelayEnrolment, "origin" | "status" | "pauseSupport" | "signedChat">;
 
-export const readRelayPause = Effect.fn("BanneretPause.readRelay")(function* (
-  relay: Pick<RelayEnrolment, "signedChat">,
-) {
-  const reply = yield* relay.signedChat("GET", "me/settings");
-  return yield* decode(reply.body).pipe(
-    Effect.mapError(
-      () =>
-        new RelayCallError({
-          status: 0,
-          code: "bad_response",
-          message: "The relay returned invalid pause settings.",
-          retryable: true,
-        }),
+const badResponse = () =>
+  new RelayCallError({
+    status: 0,
+    code: "bad_response",
+    message: "The relay returned invalid pause settings.",
+    retryable: true,
+  });
+
+const decodePause = Schema.decodeUnknownEffect(RelayPauseState);
+const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
+
+export const readRelayPause = Effect.fn("BanneretPause.readRelay")(function* (relay: PauseRelay) {
+  if (yield* relay.pauseSupport) {
+    const reply = yield* relay.signedChat("GET", "pause");
+    const state = yield* decodePause(reply.body).pipe(Effect.mapError(badResponse));
+    return { ...state, supported: true as const };
+  }
+  const agentsPaused = yield* relay.signedChat("GET", "me/settings").pipe(
+    Effect.flatMap((reply) => decodeSettings(reply.body).pipe(Effect.mapError(badResponse))),
+    Effect.map((settings) => settings.agentsPaused),
+    Effect.catchIf(
+      (error) => error.status === 404 && error.code === "not_found",
+      () => Effect.succeed(false),
     ),
   );
+  return { agentsPaused, companyPaused: false, supported: false as const };
 });
 
-export const patchRelaySettings = Effect.fn("BanneretPause.patchRelaySettings")(function* (
-  relay: Pick<RelayEnrolment, "signedChat">,
-  patch: ChatSettingsPatch,
-) {
-  const settings = yield* readRelayPause(relay);
-  if (settings.companyPaused !== undefined)
-    return yield* relay.signedChat("PATCH", "me/settings", patch);
-
-  return yield* relay.signedChat("PUT", "me/settings", encode({ ...settings, ...patch }));
-});
-
-export const changeCompanyPause = Effect.fn("BanneretPause.changeCompany")(function* (
-  relay: RelayEnrolment,
+export const changeRelayPause = Effect.fn("BanneretPause.changeRelay")(function* (
+  relay: PauseRelay,
+  scope: "personal" | "company",
   paused: boolean,
 ) {
-  // The relay checks the current role on every write.
-  yield* relay.signedChat("PUT", "agents/pause", { paused });
+  if (!(yield* relay.pauseSupport))
+    return yield* new RelayCallError({
+      status: 0,
+      code: "pause_unsupported",
+      message: "This company's relay doesn't support pause yet",
+      retryable: false,
+    });
+  yield* relay.signedChat("PUT", "pause/" + scope, { paused });
 });

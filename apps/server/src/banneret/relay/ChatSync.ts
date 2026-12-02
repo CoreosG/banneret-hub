@@ -1,14 +1,15 @@
 import {
   callChannel,
   CHAT_SEARCH_TOO_LONG,
+  ChatSettings,
   chatSearchFits,
   type ChannelAction,
   type ChannelResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { RelayCallError } from "./RelayClient.ts";
 import type { RelayEnrolment } from "./Enrolment.ts";
-import { patchRelaySettings } from "../RelayPause.ts";
 import { readChanges } from "../chat/lenient.ts";
 
 export const chatUnavailable: ChannelResult = {
@@ -16,9 +17,19 @@ export const chatUnavailable: ChannelResult = {
   message: "Company chat is unavailable.",
 };
 
+const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
+const invalidSettings = () =>
+  new RelayCallError({
+    status: 0,
+    code: "bad_response",
+    message: "The relay returned invalid chat settings.",
+    retryable: true,
+  });
+
 export function channelAction(
   call: RelayEnrolment["signedChat"],
   action: ChannelAction,
+  pauseSupport: Effect.Effect<boolean, RelayCallError> = Effect.succeed(false),
 ): Effect.Effect<ChannelResult> {
   // Never sent: the relay refuses it with the same code.
   if (action.kind === "search" && !chatSearchFits(action.query))
@@ -29,14 +40,22 @@ export function channelAction(
     });
   const request =
     action.kind === "setDmSettings"
-      ? patchRelaySettings(
-          { signedChat: call },
-          {
-            agentWakeDefault: action.settings.agentWakeDefault,
-            agentsReadMyDms: action.settings.agentsReadMyDms,
-            agentAsks: action.settings.agentAsks,
-          },
-        )
+      ? Effect.flatMap(pauseSupport, (supported) => {
+          const { agentsPaused: _agentsPaused, ...preferences } = action.settings;
+          return supported
+            ? call("PATCH", "me/settings", preferences)
+            : call("GET", "me/settings").pipe(
+                Effect.flatMap(({ body }) =>
+                  decodeSettings(body).pipe(Effect.mapError(invalidSettings)),
+                ),
+                Effect.flatMap((current) =>
+                  call("PUT", "me/settings", {
+                    ...preferences,
+                    agentsPaused: current.agentsPaused,
+                  }),
+                ),
+              );
+        })
       : callChannel(action, call);
   return request.pipe(
     Effect.match({

@@ -1717,7 +1717,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
                       : Effect.succeed(chatUnavailable)
                     : action.kind === "search" && !chatFlags.includes("search")
                       ? Effect.succeed(chatUnavailable)
-                      : channelAction(enrolment.signedChat, action)
+                      : channelAction(enrolment.signedChat, action, enrolment.pauseSupport)
         : Effect.succeed(chatUnavailable),
     today: readToday,
     needs: readNeeds,

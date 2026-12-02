@@ -671,21 +671,21 @@ export const ChatSettings = Schema.Struct({
 });
 export type ChatSettings = typeof ChatSettings.Type;
 
-export const ChatSettingsView = Schema.Struct({
-  ...ChatSettings.fields,
-  companyPaused: Schema.optionalKey(Schema.Boolean),
+export const ChatSettingsPatch = Schema.Struct({
+  agentWakeDefault: ChatWake,
+  agentsReadMyDms: Schema.Boolean,
+  agentAsks: AgentAskPolicy,
 });
-export type ChatSettingsView = typeof ChatSettingsView.Type;
-
-export const ChatSettingsPatch = Schema.Union([
-  Schema.Struct({ agentsPaused: Schema.Boolean }),
-  Schema.Struct({
-    agentWakeDefault: ChatWake,
-    agentsReadMyDms: Schema.Boolean,
-    agentAsks: AgentAskPolicy,
-  }),
-]);
 export type ChatSettingsPatch = typeof ChatSettingsPatch.Type;
+
+export const RelayPauseState = Schema.Struct({
+  agentsPaused: Schema.Boolean,
+  companyPaused: Schema.Boolean,
+});
+
+export const RelayPauseCapability = Schema.Struct({
+  pauseResource: Schema.optionalKey(Schema.Literal(true)),
+});
 
 export const ChatNotifications = Schema.Struct({
   notify: Schema.Literals(["all", "mentions", "nothing"]),

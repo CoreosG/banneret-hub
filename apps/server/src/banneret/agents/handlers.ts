@@ -1,6 +1,7 @@
 import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
 import { answerInboxAsks } from "../chat/Deliveries.ts";
+import { makePauseStore } from "../PauseStore.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
 import {
   reviewThreadId,
@@ -396,7 +397,7 @@ const make = Effect.gen(function* () {
             code: "capability_denied",
             message: "Only a local company orchestrator can change pause.",
           });
-        const service = yield* makePause(relays.forThread).pipe(
+        const service = yield* makePause(relays.workspaceRelay).pipe(
           Effect.provideContext(memoryContext),
           Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
           Effect.provideService(BanneretEnrolment, enrolment),
@@ -702,18 +703,30 @@ const make = Effect.gen(function* () {
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
           ),
         };
-        // Uninterruptible: the relay consumes on the read, so a stopped turn must not lose a question.
-        return yield* Effect.gen(function* () {
-          const inbox = yield* client.consumeInbox;
-          const answerTurns = yield* answerInboxAsks(services, device, shell, inbox.items).pipe(
-            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
-          );
-          return {
-            ...inbox,
-            items: inbox.items.filter((d) => d.reason !== "ask"),
-            answerTurns,
-          };
-        }).pipe(Effect.uninterruptible);
+        const pause = yield* makePauseStore.pipe(
+          Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+          Effect.provideService(BanneretEnrolment, enrolment),
+        );
+        return yield* pause.withInboxAdmission(
+          device,
+          (paused) =>
+            Effect.gen(function* () {
+              const inbox = yield* client.consumeInbox;
+              const answerTurns = yield* answerInboxAsks(
+                services,
+                device,
+                shell,
+                inbox.items,
+                paused,
+              );
+              return {
+                ...inbox,
+                items: inbox.items.filter((d) => d.reason !== "ask"),
+                answerTurns,
+              };
+            }).pipe(Effect.uninterruptible),
+          () => invalid("Could not verify pause state. Try the agent inbox again."),
+        );
       }),
     ),
     banneret_pool_status: McpToolAccess.readsAsCaller(() =>

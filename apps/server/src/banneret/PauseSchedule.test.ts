@@ -55,7 +55,12 @@ it.effect.each(["Solo", "Enterprise"] as const)(
                 }),
               ),
         );
-      const relay = { origin, signedChat } as RelayEnrolment;
+      const relay = {
+        origin,
+        signedChat,
+        status: Effect.succeed(view),
+        pauseSupport: Effect.succeed(true),
+      } as unknown as RelayEnrolment;
       const layerDependencies = Layer.mergeAll(
         Layer.succeed(BanneretEnrolment, {
           ...BanneretEnrolment.defaultValue(),

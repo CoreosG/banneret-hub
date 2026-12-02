@@ -13,16 +13,16 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
 
 1. **R1. One personal pause.** Pausing from any of a person's machines sets the person's pause. Every machine
    that person has joined to the same relay applies it to automatic work, as the machine pause does today.
-2. **R2. Relay is the record in a company workspace.** In an Enterprise workspace, the personal pause is
-   `agentsPaused` on the relay. Each Hub reads it at start-up and on the settings change event, and applies it.
+2. **R2. Relay is the record in a company workspace.** In an Enterprise workspace, the relay stores the
+   personal pause. Each Hub reads it before admitting automatic work and on pause invalidation.
 3. **R3. Solo keeps the local switch.** A machine with no relay keeps today's per-machine switch.
 4. **R4. Visible to colleagues.** While a person is paused, their handles show `paused` to everyone who can see
    them. This needs no new relay field.
 5. **R5. Company pause control.** A person whose role has `relay.admin` sees **Pause agents for the company** in
-   the company's settings. It calls `PUT /chat/agents/pause`.
-6. **R6. The Hub honours the company pause.** The relay exposes the company pause to every member's Hub (for
-   example in `GET /chat/me/settings` as `companyPaused`). The Hub treats it like a personal pause for
-   relay-delivered work. It never blocks a turn the person starts by hand.
+   the company's settings and can change the company pause.
+6. **R6. The Hub honours the company pause.** The relay exposes the company pause to every member's Hub.
+   The Hub treats it like a personal pause for relay-delivered work. It never blocks a turn the person
+   starts by hand.
 7. **R7. Stop all stays local.** **Stop all** and **Stop** still interrupt turns on the machine where they are
    pressed. They also set the personal pause (R1).
 8. **R8. Resume.** Resume clears the personal pause on the relay. Each machine then sends its held messages in
@@ -56,9 +56,19 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
 - A paused machine that is offline when the person resumes drains on reconnect without asking, as today's start-up
   drain does.
 
-## Open points
+## Agent decision
 
-None.
+Signed capabilities advertise the optional pause resource with `pauseResource: true`. The Hub uses
+`GET /chat/pause` and separate atomic writes at `PUT /chat/pause/personal` and
+`PUT /chat/pause/company`. The published ChatSettings GET/PUT shape remains fixed. Pause actions
+require advertised support, and controls explain when it is absent. This prevents a pause action
+from overwriting a concurrent change to chat permissions.
+
+An unreadable saved join or a failed pause read holds automatic work until recovery. The Hub
+shows where it is waiting and offers local interruption. An inbox read leaves asks on the relay
+until admission is known. Each held delivery records its originating relay. It can dispatch only
+to that relay, waits when the destination is unresolved and is discarded with a visible reason
+when the destination changes.
 
 ## Folds into
 

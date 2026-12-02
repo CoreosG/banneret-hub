@@ -231,3 +231,11 @@ Task threads are off until `chat.boards`, a list of `{board, channel}`, maps a b
 `chat.taskLinks.enabled: false` turns them off again.
 
 In a pairing control request, person.admission may be member or outside. Set role to a template or custom role id and repoKeys to the granted project keys. POST /conformance/v1/outside/check takes {login, reason}. A null reason resumes a paused check. A confirmed revocation requires a new enrolment. Role, chat and request fixtures live in memory for the lifetime of the fake.
+
+### Pause resource
+
+The fake advertises `pauseResource: true` in signed capabilities, including when chat delivery is off.
+`GET /relay/v1/chat/pause` reads both switches. The two PUT routes under it change either the caller's
+personal pause or the company pause and emit a live `chat.pause.changed` invalidation. The fake also accepts
+the preferences-only `PATCH /relay/v1/chat/me/settings`. The pause resource conformance cases run only
+against the in-process fake. The published ChatSettings GET/PUT cases also run against external relays.

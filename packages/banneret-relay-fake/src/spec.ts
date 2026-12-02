@@ -67,7 +67,7 @@ export type SchemaName =
   | "ChatCreate"
   | "ChatPatch"
   | "ChatSettings"
-  | "ChatSettingsView"
+  | "RelayPauseState"
   | "ChatSettingsPatch"
   | "ChatPauseChangedEvent"
   | "ChatNotifications"
@@ -299,6 +299,9 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "chat-create.json": "ChatCreate",
   "chat-patch.json": "ChatPatch",
   "chat-settings.json": "ChatSettings",
+  "chat-pause.json": "RelayPauseState",
+  "chat-pause-write.json": "AgentPause",
+  "chat-pause-changed-event.json": "ChatPauseChangedEvent",
   "chat-notifications.json": "ChatNotifications",
   "chat-post.json": "ChatPost",
   "chat-edit.json": "ChatEdit",

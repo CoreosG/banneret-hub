@@ -26,7 +26,7 @@ import { invalid } from "./AgentChat.ts";
 import { verifyPushedWork } from "./pushedWork.ts";
 import { handoffNote } from "./handoffNote.ts";
 
-type RelayEnrolment = Pick<FullEnrolment, "origin" | "status" | "signedChat">;
+type RelayEnrolment = Pick<FullEnrolment, "origin" | "status" | "pauseSupport" | "signedChat">;
 const isRelayRefusal = Schema.is(RelayCallError);
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
 const decode = Schema.decodeUnknownEffect(ChatHandoffs);

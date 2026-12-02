@@ -39,3 +39,32 @@ it("pauses new work in one click and asks before Stop all", async () => {
   await screen.getByRole("button", { name: "Resume" }).click();
   expect(actions().at(-1)).toEqual({ kind: "resume" });
 });
+
+it("targets the selected relay and explains when its pause resource is unavailable", async () => {
+  respond.mockClear();
+  const id = EnvironmentId.make("multi");
+  const a = "https://first.example.test";
+  const b = "https://second.example.test";
+  const status = {
+    paused: false,
+    held: 0,
+    running: [],
+    targets: [
+      { relayOrigin: a, name: "First relay", paused: false, supported: true },
+      { relayOrigin: b, name: "Second relay", paused: false, supported: false },
+    ],
+  };
+  usePause.setState({ [id]: { status } });
+  respond.mockResolvedValue({ _tag: "Success", value: status });
+  await using screen = await render(<PauseControls id={id} />);
+  const picker = screen.getByRole("combobox", { name: "Company for personal pause" });
+  await picker.selectOptions(b);
+  await expect
+    .element(screen.getByText("This company's relay doesn't support pause yet"))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Pause new work" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Stop all" })).toBeEnabled();
+  await picker.selectOptions(a);
+  await screen.getByRole("button", { name: "Pause new work" }).click();
+  expect(respond.mock.calls.at(-1)?.[2].input).toEqual({ kind: "pause", relayOrigin: a });
+});

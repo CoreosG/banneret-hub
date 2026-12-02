@@ -2460,6 +2460,7 @@ describe("agent lease tools against the fake relay", () => {
     new RegExp(`^PUT handles/${handleId(COMPANY_THREAD)}$`),
     /^GET handles$/,
     /^GET me\/settings$/,
+    /^GET pause$/,
     /^GET asks$/,
     /^PUT tasks\/[A-Za-z0-9_-]+\/thread$/,
   ];
@@ -2825,8 +2826,8 @@ describe("agent lease tools against the fake relay", () => {
             expect(inbox.result).toMatchObject({ answerTurns: 1 });
             expect(inbox.calls).toEqual([
               REGISTERS,
+              "GET pause as owner",
               "POST inbox as agent",
-              "GET me/settings as owner",
               "GET me/settings as owner",
             ]);
             const answering = Effect.provideService(
@@ -3460,6 +3461,39 @@ describe("agent lease tools against the fake relay", () => {
             expect(inbox).toMatchObject({ items: [], answerTurns: 0 });
             expect(sent).toEqual([]);
             expect(yield* askStates(device)).toMatchObject({ [ask]: "unanswered:paused" });
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
+  );
+
+  it.live("leaves an inbox ask open and available when pause admission cannot be read", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            const { device, ask } = yield* askIntoInbox(fake, relay);
+            const { threads, sent } = yield* answerThreads;
+            let reads = 0;
+            relay.rewrite = (request, body) => {
+              if (request.url === "/relay/v1/chat/inbox") reads++;
+              return request.url === "/relay/v1/chat/pause" ? "{}" : body;
+            };
+            const inbox = () =>
+              call("banneret_chat_inbox", {}).pipe(
+                Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              );
+            expect(yield* inbox()).toMatchObject({
+              code: "invalid_request",
+              message: "Could not verify pause state. Try the agent inbox again.",
+            });
+            expect(yield* askStates(device)).toMatchObject({ [ask]: "open" });
+            expect(reads).toBe(0);
+            expect(sent).toEqual([]);
+            relay.rewrite = (_request, body) => body;
+            expect(yield* inbox()).toMatchObject({ answerTurns: 1 });
+            expect(sent).toHaveLength(1);
           }),
         ),
       { chat: { agentAsks: { enabled: true } } },
