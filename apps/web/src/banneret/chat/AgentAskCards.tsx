@@ -1,6 +1,6 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { Button } from "../../components/ui/button";
-import { matchesReview, postsToGitHub } from "./reviewPr";
+import { matchesReview, postsReview } from "./reviewPr";
 import { askHome } from "./askHome";
 import { askEnding, stateLabels } from "./askEnding";
 import type { ReactNode } from "react";
@@ -49,6 +49,7 @@ export function AskCard({
   currentHead,
   viewer,
   postReview,
+  startReview,
   taskTitle,
 }: {
   ask: ChatAsk;
@@ -59,8 +60,11 @@ export function AskCard({
   currentHead?: string | undefined;
   viewer?: string | undefined;
   postReview?: (() => Promise<unknown>) | undefined;
+  startReview?: (() => Promise<unknown>) | undefined;
 }) {
   const [post, setPost] = useState("");
+  const [start, setStart] = useState<"idle" | "running" | "started">("idle");
+  const [startError, setStartError] = useState("");
   const reviewed = ask.answer?.headSha;
   const stale = reviewed && currentHead && currentHead !== reviewed;
   if (ask.to.kind !== "agent") return null;
@@ -81,7 +85,7 @@ export function AskCard({
           <>
             <dt>Pull request</dt>
             <dd>
-              {ask.pr.repo}#{ask.pr.number} at <CommitSha sha={ask.pr.headSha} />
+              {ask.pr.host}/{ask.pr.repo}#{ask.pr.number} at <CommitSha sha={ask.pr.headSha} />
             </dd>
           </>
         )}
@@ -114,6 +118,34 @@ export function AskCard({
       </small>
       {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
       {ending && <Ending {...ending} />}
+      {ask.kind === "review" &&
+        ask.state === "open" &&
+        ask.pr &&
+        viewer === ask.to.owner.login &&
+        startReview && (
+          <div className="grid justify-items-start gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={start !== "idle"}
+              onClick={async () => {
+                setStart("running");
+                setStartError("");
+                try {
+                  await startReview();
+                  setStart("started");
+                } catch (e) {
+                  setStartError(String(e));
+                  setStart("idle");
+                }
+              }}
+            >
+              {start === "started" ? "Review started" : "Review in a new thread"}
+            </Button>
+            {startError && <p role="alert">{startError}</p>}
+          </div>
+        )}
       {ask.state === "answered" && answer && (
         <section className="grid justify-items-start gap-1.5 border-t pt-2 text-sm">
           <strong>
@@ -136,7 +168,7 @@ export function AskCard({
             </small>
           ))}
           {ask.kind === "review" &&
-            postsToGitHub(ask.pr) &&
+            postsReview(ask.pr) &&
             viewer === ask.to.owner.login &&
             postReview &&
             !stale && (
@@ -144,12 +176,12 @@ export function AskCard({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={post === "Posting..." || post === "Posted to GitHub"}
+                disabled={post === "Posting..." || post?.startsWith("Posted to") === true}
                 onClick={async () => {
                   setPost("Posting...");
                   try {
-                    await postReview();
-                    setPost("Posted to GitHub");
+                    const posted = await postReview();
+                    setPost(typeof posted === "string" ? posted : "Posted to the tracker");
                   } catch (e) {
                     setPost(String(e));
                   }
@@ -198,6 +230,7 @@ export function TaskReviews({
       currentHead={card.prs.find((p) => matchesReview(p, ask.pr))?.headSha}
       taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
       viewer={owner}
+      startReview={() => chatRpc.run(target, { kind: "startReview", id: ask.id })}
       postReview={() => chatRpc.run(target, { kind: "postReview", id: ask.id })}
     />
   ));

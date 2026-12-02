@@ -11,6 +11,7 @@ import { HttpClient } from "effect/http";
 import { definition } from "../shared/definition.ts";
 
 import * as BanneretCommentEdits from "./banneretCommentEdits.ts";
+import { banneretLocalHosts } from "./banneretLocalHosts.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
@@ -114,6 +115,7 @@ const makeInstance = Effect.gen(function* () {
       isRepositoryStarred: makeIsRepositoryStarred,
       starRepository: makeStarRepository,
       banneretCommentEdits: BanneretCommentEdits.make,
+      banneretLocalHosts: Effect.succeed(banneretLocalHosts),
     }),
     services,
   );

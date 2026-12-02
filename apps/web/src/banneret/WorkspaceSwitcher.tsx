@@ -36,7 +36,7 @@ import {
   pendingJoins,
 } from "./enterprise.logic";
 import { useEnrolmentStore, useEnrolmentViews } from "./enrolmentStore";
-import { useGitHubLogin, accountMatch } from "./accountIdentity";
+import { useTrackerLogins, accountMatch } from "./accountIdentity";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import {
   openWorkspaceDialog,
@@ -293,8 +293,8 @@ function WorkspaceRadioItem(props: {
       ? enrolmentLine(props.workspace, props.enrolment ?? null)
       : null;
   const primary = usePrimaryEnvironmentId();
-  const login = useGitHubLogin(props.enrolment?.me ? primary : null);
-  const mismatch = accountMatch(login, props.enrolment?.me?.login) === false;
+  const logins = useTrackerLogins(props.enrolment?.me ? primary : null);
+  const mismatch = accountMatch(logins, props.enrolment?.me?.login) === false;
   return (
     <MenuRadioItem value={props.value} closeOnClick>
       <span className="flex min-w-0 items-center gap-2">
@@ -315,7 +315,11 @@ function WorkspaceRadioItem(props: {
                   line.text
                 )}
               </span>
-              {mismatch && <span className="text-warning"> · GitHub: {login}</span>}
+              {mismatch && (
+                <span className="text-warning">
+                  {logins.map((entry) => ` · ${entry.label}: ${entry.login}`).join("")}
+                </span>
+              )}
             </span>
           ) : null}
         </span>

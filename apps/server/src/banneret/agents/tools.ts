@@ -41,13 +41,15 @@ const AskPrParameter = Schema.optionalKey(
   Schema.Struct({
     ...AskPr.fields,
     tracker: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/)).annotate({
-      description: "The code host's tracker kind: github for GitHub.",
+      description:
+        "The code host's tracker kind, as its driver names it: for example github or gitlab.",
     }),
     host: Schema.String.check(
       Schema.isMaxLength(255),
       Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/),
     ).annotate({
-      description: "The host of the code host, e.g. github.com. No scheme, path, user or space.",
+      description:
+        "The host of the code host, for example github.com or gitlab.com. No scheme, path, user or space.",
     }),
     repo: Schema.String.check(
       Schema.isMaxLength(200),
@@ -260,7 +262,7 @@ const TeamTool = reads(
 const LeaseCheckTool = reads(
   Tool.make("banneret_lease_check", {
     description:
-      "Who holds a task now, read from the tracker, and what you may do (take, release, finish, withdraw). Costs one GitHub REST call per lease comment on the issue: call it once before you take or release, never in a loop. banneret_board shows leases for free.",
+      "Who holds a task now, read from the tracker, and what you may do (take, release, finish, withdraw). Each call reads the issue's lease comments from the tracker and spends its rate limit: call it once before you take or release, never in a loop. banneret_board shows leases for free.",
     parameters: TaskInput,
     success: TaskLeaseStatus,
     failure,
@@ -606,7 +608,7 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_agent_ask", {
       ...poolOptions,
       description:
-        "Ask one agent a question in a shared chat thread. For a review, supply pr with the tracker (github for GitHub), the host (for example github.com, no scheme), the repository path (for example example-org/example-app), the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
+        "Ask one agent a question in a shared chat thread. For a review, supply pr with the tracker (for example github or gitlab), the host (for example github.com or gitlab.com, no scheme), the repository path (for example example-org/example-app; nested groups allowed), the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
       parameters: Schema.Struct({
         to: Schema.NonEmptyString,
         thread: ChatId,

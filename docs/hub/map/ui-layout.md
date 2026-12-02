@@ -195,7 +195,7 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
 | Entry                                                                                                                                                                                                                                 | Opens      |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | Tabs show                                                                                                                                                                                                                             | Appearance |
-| Accounts, GitHub login, Tailscale login, Relay identity and sign-in, Workspace roles                                                                                                                                                  | Accounts   |
+| Accounts, Tracker logins, Tailscale login, Relay identity and sign-in, Workspace roles                                                                                                                                                | Accounts   |
 | Pause new work, Stop all, Wake agents, Agents in company chat, My agents can read my DMs, Asks and auto-accept rules, Automatically accept hand-offs, Memory and skills from Banneret Hub, Use Banneret memory, Import or sync memory | Chat       |
 
 ### Status marks and legend

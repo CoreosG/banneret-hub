@@ -5,6 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import type { AskPr } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { type FindTracker, isNamedHost, isRepositoryPath } from "../trackers.ts";
 
 // Git may inherit repository-local paths from the process that started the Hub.
 function gitEnvironment() {
@@ -21,29 +25,68 @@ function gitEnvironment() {
   return env;
 }
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-function reviewRemote(pr: AskPr) {
+
+export class ReviewSourceError extends Schema.TaggedError<ReviewSourceError>()(
+  "ReviewSourceError",
+  { message: Schema.String },
+) {}
+
+/** Where a review ask's pull request head is fetched from. */
+export interface ReviewSource {
+  readonly remote: string;
+  readonly ref: string;
+}
+
+/**
+ * The ask's tracker, host and repository come from another agent. Its head is fetched only from a host
+ * the person has a login on with that tracker's driver, and only under the ref that driver publishes.
+ */
+export const reviewSource = Effect.fn("ReviewCheckout.reviewSource")(function* (
+  find: FindTracker,
+  pr: AskPr,
+) {
+  const driver = find(pr.tracker);
+  const name = driver?.name ?? pr.tracker;
+  const headRef = driver?.headRef;
+  if (driver === undefined || headRef === undefined)
+    return yield* new ReviewSourceError({
+      message: `Reviews of ${name} pull requests are not supported here.`,
+    });
   if (
-    pr.tracker !== "github" ||
-    pr.host.toLowerCase() !== "github.com" ||
-    !/^[\w-]+\/[\w.-]+$/.test(pr.repo) ||
-    /\/\.{1,2}$/.test(pr.repo) ||
+    !isNamedHost(pr.host) ||
+    !isRepositoryPath(pr.repo) ||
     !Number.isSafeInteger(pr.number) ||
     pr.number < 1 ||
     !/^[0-9a-f]{40}$/.test(pr.headSha)
   )
-    throw new Error("Choose a GitHub pull request and its full head SHA.");
-  return "https://github.com/" + pr.repo + ".git";
-}
-export async function currentReviewHead(pr: AskPr) {
-  const { stdout } = await exec(
-    "git",
-    ["ls-remote", "--exit-code", reviewRemote(pr), "refs/pull/" + pr.number + "/head"],
-    { timeout: 30000, env: gitEnvironment() },
-  );
+    return yield* new ReviewSourceError({
+      message: `Choose a ${name} pull request and its full head SHA.`,
+    });
+  if (driver.issues === undefined)
+    return yield* new ReviewSourceError({ message: `${name} cannot say who is signed in.` });
+  yield* driver.issues
+    .getViewer({ cwd: "/", host: pr.host })
+    .pipe(
+      Effect.mapError(
+        () =>
+          new ReviewSourceError({ message: `Sign in to ${name} on ${pr.host} to review there.` }),
+      ),
+    );
+  return {
+    remote: "https://" + pr.host + "/" + pr.repo + ".git",
+    ref: headRef(pr.number),
+  } satisfies ReviewSource;
+});
+
+export async function currentReviewHead(source: ReviewSource) {
+  const { stdout } = await exec("git", ["ls-remote", "--exit-code", source.remote, source.ref], {
+    timeout: 30000,
+    env: gitEnvironment(),
+  });
   return stdout.split(/\s/)[0];
 }
 
-export async function reviewCheckout(pr: AskPr, remote = reviewRemote(pr)) {
+export async function reviewCheckout(source: ReviewSource, headSha: string) {
   const cwd = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "banneret-review-"));
   const git = async (...args: string[]) =>
     (
@@ -55,10 +98,10 @@ export async function reviewCheckout(pr: AskPr, remote = reviewRemote(pr)) {
     ).stdout.trim();
   try {
     await git("init", "--quiet", "--template=");
-    await git("remote", "add", "origin", remote);
-    await git("fetch", "--no-tags", "origin", "refs/pull/" + pr.number + "/head");
-    if ((await git("rev-parse", "FETCH_HEAD")) !== pr.headSha) throw new Error("head_moved");
-    await git("checkout", "--quiet", "--detach", pr.headSha);
+    await git("remote", "add", "origin", source.remote);
+    await git("fetch", "--no-tags", "origin", source.ref);
+    if ((await git("rev-parse", "FETCH_HEAD")) !== headSha) throw new Error("head_moved");
+    await git("checkout", "--quiet", "--detach", headSha);
     return cwd;
   } catch (error) {
     await NodeFSP.rm(cwd, { recursive: true, force: true });

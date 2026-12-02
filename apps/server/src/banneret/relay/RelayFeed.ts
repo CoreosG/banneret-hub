@@ -67,7 +67,7 @@ import { makeDeliveries } from "../chat/Deliveries.ts";
 import { postReview } from "../chat/PostReview.ts";
 import { promote } from "../chat/Promote.ts";
 import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
-import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
+import { type FindTracker, trackerDrivers } from "../trackers.ts";
 import { catchUpChat, channelAction, chatUnavailable } from "./ChatSync.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./Enrolment.ts";
@@ -635,7 +635,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   /** The layer's scope: a feed added while a request runs must outlive that request. */
   layerScope: Scope.Scope,
   agents?: Effect.Success<typeof makeDeliveries>,
-  github?: SourceControlDriverInstance,
+  trackers?: FindTracker,
   handoffs?: Effect.Success<typeof makeHandoffs>,
   workflowDocuments: WorkflowDocumentsShape = NO_WORKFLOW_DOCUMENTS,
 ) {
@@ -1692,21 +1692,25 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ? agents && chatFlags.includes("agents")
               ? agents.settings(enrolment, action)
               : Effect.succeed(chatUnavailable)
-            : action.kind === "selfCheck"
+            : action.kind === "startReview"
               ? agents && chatFlags.includes("reviews")
-                ? agents.selfCheck(enrolment, action)
+                ? agents.startReview(enrolment, action.id)
                 : Effect.succeed(chatUnavailable)
-              : action.kind === "postReview"
-                ? chatFlags.includes("promote")
-                  ? postReview(enrolment, github?.pullRequests, action.id)
+              : action.kind === "selfCheck"
+                ? agents && chatFlags.includes("reviews")
+                  ? agents.selfCheck(enrolment, action)
                   : Effect.succeed(chatUnavailable)
-                : action.kind === "promote"
+                : action.kind === "postReview"
                   ? chatFlags.includes("promote")
-                    ? promote(enrolment, github, action)
+                    ? postReview(enrolment, trackers, action.id)
                     : Effect.succeed(chatUnavailable)
-                  : action.kind === "search" && !chatFlags.includes("search")
-                    ? Effect.succeed(chatUnavailable)
-                    : channelAction(enrolment.signedChat, action)
+                  : action.kind === "promote"
+                    ? chatFlags.includes("promote")
+                      ? promote(enrolment, trackers, action)
+                      : Effect.succeed(chatUnavailable)
+                    : action.kind === "search" && !chatFlags.includes("search")
+                      ? Effect.succeed(chatUnavailable)
+                      : channelAction(enrolment.signedChat, action)
         : Effect.succeed(chatUnavailable),
     today: readToday,
     needs: readNeeds,
@@ -1745,7 +1749,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
 const make = Effect.fn("BanneretRelayFeed.make")(function* (
   overrides: Partial<RelayFeedOptions> = {},
   agents?: Effect.Success<typeof makeDeliveries>,
-  github?: SourceControlDriverInstance,
+  trackers?: FindTracker,
   handoffs?: Effect.Success<typeof makeHandoffs>,
 ) {
   const options = { ...DEFAULT_OPTIONS, ...overrides };
@@ -1775,7 +1779,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
           options,
           layerScope,
           agents,
-          github,
+          trackers,
           handoffs,
           workflowDocuments,
         ).pipe(Effect.provideContext(files));
@@ -1866,12 +1870,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const agents = yield* makeDeliveries;
     const drivers = yield* SourceControlDrivers;
-    return yield* make(
-      {},
-      agents,
-      drivers.find((d) => d.driver.kind === "github")?.instance,
-      yield* makeHandoffs,
-    );
+    return yield* make({}, agents, trackerDrivers(drivers), yield* makeHandoffs);
   }),
 );
 

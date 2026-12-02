@@ -937,6 +937,7 @@ export const ChatAction = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("reviewAsks"), ...Page }),
   Schema.Struct({ kind: Schema.Literal("postReview"), id: Id }),
+  Schema.Struct({ kind: Schema.Literal("startReview"), id: Id }),
   Schema.Struct({ kind: Schema.Literal("askDecision"), id: Id, decision: ChatDecision }),
   Schema.Struct({ kind: Schema.Literal("askConfirm"), id: Id, confirm: ChatConfirm }),
   Schema.Struct({ kind: Schema.Literal("dmSettings") }),
@@ -955,6 +956,8 @@ export const ChatAction = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("promote"),
     id: Id,
+    /** The task ref's tracker; the Hub posts through that tracker's driver. */
+    tracker: Schema.String,
     scope: Schema.String,
     key: Schema.String,
     host: Schema.String,
@@ -1050,6 +1053,7 @@ export function callChannel<A>(
     case "search":
       return call("GET", "search" + page + "&q=" + encodeURIComponent(action.query));
     case "selfCheck":
+    case "startReview":
     case "postReview":
     case "promote":
       throw new Error("Posting requires the owning Hub.");

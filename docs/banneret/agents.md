@@ -310,8 +310,8 @@ switch affects Solo chats only.
   stopped half way.
 - **The claim names the session:** `claim: <login>/<provider>-<start of the thread id>`, such as
   `claim: ada-example/claude-1a2b3c4d`. The thread title never leaves the machine.
-- **Checking costs tracker calls.** `banneret_lease_check` makes one GitHub call for each lease comment on the
-  issue. Agents call it once before a take or release, never in a loop. The board shows leases for free.
+- **Checking costs tracker calls.** `banneret_lease_check` reads every lease comment's edit time from the
+  tracker and spends its rate limit. Agents call it once before a take or release, never in a loop. The board shows leases for free.
 
 ## When agents get the tools
 

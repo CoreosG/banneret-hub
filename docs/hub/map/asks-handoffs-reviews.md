@@ -209,10 +209,28 @@ the change-request host. [relay chat/reviews.go:13-60] [relay chat/asks.go:1086-
 | `waiting_owner`, `open` | a whole board read after the review no longer shows it    | `orphaned`, `pr_gone`          |
 | `waiting_owner`, `open` | the board cannot decide                                   | unchanged; the answer gets 503 |
 
-- The relay finds the pull request on the asker's board. The asker, the reviewer's owner and the chain's origin must
+- The relay finds the pull request on the asker's board. The asker, the person responsible for the reviewing agent and the chain's origin must
   all see it, else 404. [relay chat/reviews.go:134-153]
-- Whether the reviewer's owner may also be the pull request's author or task holder: see Known gaps.
+- Whether the person responsible for the reviewing agent may also be the pull request's author or task holder: see Known gaps.
 - The answering owner may post the review through promotion ("Post as review"); only that owner may. [relay chat/promote.go:27-31]
+- Before an automatic checkout, the Hub reads the person's local GitHub or GitLab CLI config without
+  contacting the host. The entry for that exact tracker, host and port must record a token or a user.
+  If the login record is missing or the host is disabled in Hub settings, both the viewer lookup and
+  Git fetch wait for a click. The card shows the host before the person approves or starts the review.
+  [apps/server/src/banneret/chat/ReviewHosts.ts] [apps/server/src/banneret/chat/Deliveries.ts]
+  [apps/web/src/banneret/chat/AgentAskCards.tsx]
+- The review's tracker, host and repository come from another agent, so the Hub serves them only through the driver of
+  that tracker and only on a host the person has a login on there [apps/server/src/banneret/trackers.ts]:
+
+  | Step                        | Rule                                                                                                                                                                                                                                                                                  | Refusal                                                                                    |
+  | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+  | Review checkout, head check | The tracker's definition publishes a change request head ref (`refs/pull/<n>/head` on GitHub, `refs/merge-requests/<n>/head` on GitLab); the host is a named host (no IP literal, `localhost` or single label); the person's login on it answers                                      | the review ends `checkout_failed`; the head check fails the answer                         |
+  | Post as review              | The tracker has a pull request driver; the person's login on the host is the person responsible for the reviewing agent; the change request is open at the reviewed head; then the relay promotes the answer and the review is posted as a comment containing the reviewed commit SHA | "Posting a review to <tracker> is not supported here.", "Sign in to <tracker> on <host> …" |
+  | The card                    | "Post as review" shows for a tracker the app recognises; the Hub's server checks the rest and names the tracker in its result ("Posted to GitLab")                                                                                                                                    | no button for any other tracker                                                            |
+
+  [apps/server/src/banneret/chat/ReviewCheckout.ts] [apps/server/src/banneret/chat/PostReview.ts]
+  [apps/web/src/banneret/chat/reviewPr.ts]
+
 - Reviews need asks on; the `reviews` flag is advertised only when both are on. [relay chat/reviews.go:45-48]
 - The product holds no rule that waits for a clean review. A verdict is information.
   [decisions/CHAT-05]
@@ -366,9 +384,6 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
   ([CHAT-05](../decisions/CHAT-05-reviews-no-builtin-gate.md)). →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R5
 - Outside collaborator limits on asks follow admission, not role. → [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R11–R12
-- The Hub's review checkout and "Post as review" serve `github.com` pull requests only and refuse another `tracker`
-  or host, because the host comes from another agent's ask (the card shows no "Post as review" for one); the
-  review card and promotion name GitHub. → PRD-PLUG-neutral-1-provider-seams.
 - Review severity and round counters are not built. → [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R13–R14
 - The review prompt text and the self-check button (shown only to a one-person team) are fixed. → no PRD.
 - Several ask limits have no configuration key. →

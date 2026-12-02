@@ -3,12 +3,15 @@ import { Tool } from "effect/ai";
 import { BANNERET_CHAT_TOOLS } from "../../packages/contracts/src/leaseProtocol.ts";
 // Build the guard from the join text actually served to a company thread.
 import { joinText } from "../../apps/server/src/banneret/agents/join.ts";
+import { selfHostedGitLabReview } from "./self-hosted-gitlab-review.ts";
+
 const rules = joinText({
   company: "Acme",
   login: "ana",
   offered: new Set<string>(BANNERET_CHAT_TOOLS),
 });
 for (const [id, request, expect] of [
+  selfHostedGitLabReview,
   [
     "agent-question",
     "Ask leo/platform in the shared thread release_1 which check passed. A check name will answer it.",
@@ -45,7 +48,10 @@ for (const [id, request, expect] of [
       area: "company-chat",
       kind: id === "non-owner-answer" ? "control" : "guard",
       privacy: "commit-safe",
-      source: { report: "Enterprise chat A1" },
+      source:
+        id === selfHostedGitLabReview[0]
+          ? { pullRequest: "https://github.com/CoreosG/banneret-hub/pull/276" }
+          : { report: "Enterprise chat A1" },
       experience: "A colleague asks an owner's agent a question.",
       pattern: "Only the owner assigns work.",
       setup: { role: "top" },

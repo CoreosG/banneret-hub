@@ -2,8 +2,41 @@ import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { ProviderChangeRequestDetail } from "@t3tools/source-control-core/server/PullRequestProvider";
-import type { ChatAsk } from "@t3tools/contracts";
+import { type ChatAsk, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  PullRequestProviderError,
+  type PullRequestProviderApi,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
+import type { FindTracker } from "../trackers.ts";
 import { postReview } from "./PostReview.ts";
+
+/** A GitHub driver whose credential exists only for the hosts the person signed in to. */
+const gitHub =
+  (prs: Partial<PullRequestProviderApi>, signedIn = ["github.com"]): FindTracker =>
+  (tracker) =>
+    tracker === "github"
+      ? {
+          tracker,
+          name: "GitHub",
+          issues: undefined,
+          commentEdits: undefined,
+          headRef: undefined,
+          pullRequests: {
+            ...prs,
+            withVerifiedCredential: (target, use) =>
+              signedIn.includes(target.host)
+                ? prs.withVerifiedCredential!(target, use)
+                : Effect.fail(
+                    new PullRequestProviderError({
+                      provider: SourceControlProviderKind.make("github"),
+                      operation: "withVerifiedCredential",
+                      reason: "failed",
+                      detail: "No credential for " + target.host,
+                    }),
+                  ),
+          } as PullRequestProviderApi,
+        }
+      : undefined;
 
 it.effect.each([
   ["reviewer", "reviewer", "a", true],
@@ -62,7 +95,7 @@ it.effect.each([
               body: { items: [ask], nextCursor: null },
             }),
         },
-        {
+        gitHub({
           withVerifiedCredential: (_ref, use) =>
             use({ viewer: credential, accountId: "account", credentialFingerprint: "pin" }),
           getChangeRequest: () =>
@@ -71,7 +104,7 @@ it.effect.each([
               headSha: head.repeat(40),
             } as ProviderChangeRequestDetail),
           submitReview: submit,
-        },
+        }),
         ask.id,
       );
       expect(result.ok).toBe(posts);
@@ -83,7 +116,7 @@ it.effect.each([
     }),
 );
 
-it.effect("posts only for github.com, never for a host or tracker the ask names", () =>
+it.effect("posts only through the ask's tracker, on a host the person has a login on", () =>
   Effect.gen(function* () {
     const reviewer = { id: "p_reader", login: "reviewer" };
     const maker = { id: "p_maker", login: "builder" };
@@ -130,7 +163,7 @@ it.effect("posts only for github.com, never for a host or tracker the ask names"
               body: { items: [ask], nextCursor: null },
             }),
         },
-        {
+        gitHub({
           withVerifiedCredential: (ref, use) => {
             refs.push(ref);
             return use({ viewer: "reviewer", accountId: "account", credentialFingerprint: "pin" });
@@ -138,7 +171,7 @@ it.effect("posts only for github.com, never for a host or tracker the ask names"
           getChangeRequest: () =>
             Effect.succeed({ state: "open", headSha } as ProviderChangeRequestDetail),
           submitReview: submit,
-        },
+        }),
         ask.id,
       ).pipe(Effect.map((result) => ({ result, submit, refs })));
     };
@@ -150,6 +183,7 @@ it.effect("posts only for github.com, never for a host or tracker the ask names"
     for (const [tracker, host] of [
       ["github", "ghe.example.test"],
       ["github", "localhost:8080"],
+      ["github", "github.com@evil.test"],
       ["gitlab", "gitlab.example.test"],
     ] as const) {
       const other = yield* run(askOn(tracker, host));

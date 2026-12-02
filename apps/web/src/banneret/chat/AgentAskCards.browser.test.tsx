@@ -138,11 +138,20 @@ it("shows the reviewed commit and findings and posts only on a person's click at
   );
   await expect.element(stale.getByText(/Stale: reviewed at/)).toBeVisible();
   expect(stale.getByRole("button", { name: "Post as review" }).elements()).toHaveLength(0);
-  // Only github.com is posted to: another host's pull request has no button.
-  await using elsewhere = await render(
+  // A known tracker gets the button (the server checks the login on its host); an unknown one does not.
+  await using onGitLab = await render(
     <AskCard
       viewer={owner}
       ask={{ ...result, pr: { ...result.pr, tracker: "gitlab", host: "gitlab.example.com" } }}
+      currentHead={headSha}
+      postReview={postReview}
+    />,
+  );
+  await expect.element(onGitLab.getByRole("button", { name: "Post as review" })).toBeVisible();
+  await using elsewhere = await render(
+    <AskCard
+      viewer={owner}
+      ask={{ ...result, pr: { ...result.pr, tracker: "unknown-tracker" } }}
       currentHead={headSha}
       postReview={postReview}
     />,

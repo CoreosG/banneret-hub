@@ -378,11 +378,13 @@ bumps the user version; the relay then refuses to start until `chat.db` is delet
 Progress edit counts are in memory. Rate and hop windows count stored rows since the process started, so they also
 restart empty. [relay chat/store.go:53-62]
 
-### Post to GitHub (promotion)
+### Post to an issue (promotion)
 
 With `chat.promote` on (default off), a person may ask for a message's text and a Hub link, and the Hub posts it
-to the change-request host as the person after an explicit confirmation. The relay writes nothing outside. An
-agent can never promote. GitHub is the shipped host. [relay chat/promote.go:9-37] [relay-v1/README.md:1140]
+as a comment on a board task's issue, through the driver of that task's tracker, as the person after an explicit
+confirmation. The person's login there must match their company login. The relay writes nothing outside. An
+agent can never promote. [relay chat/promote.go:9-37] [relay-v1/README.md:1140]
+[apps/server/src/banneret/chat/Promote.ts] [apps/web/src/banneret/chat/PostToTracker.tsx]
 
 ## Interactions
 

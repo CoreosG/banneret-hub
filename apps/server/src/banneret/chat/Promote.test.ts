@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { promote } from "./Promote.ts";
 describe("human GitHub promotion", () => {
   it.effect.each(["Ada", "someone-else"])("checks the pinned credential %s", (viewer) =>
@@ -9,6 +11,7 @@ describe("human GitHub promotion", () => {
       const action = {
         kind: "promote" as const,
         id: "m1",
+        tracker: "github",
         host: "github.com",
         scope: "example/project",
         key: "3",
@@ -37,17 +40,24 @@ describe("human GitHub promotion", () => {
       };
       const result = yield* promote(
         relay,
-        {
-          issues: { comment },
-          pullRequests: {
-            withVerifiedCredential: (_target, use) =>
-              use({ accountId: viewer, viewer, credentialFingerprint: "test" }),
-          },
-        },
+        (tracker) =>
+          tracker === "github"
+            ? {
+                tracker,
+                name: "GitHub",
+                issues: { comment } as unknown as IssueTrackerApi,
+                pullRequests: {
+                  withVerifiedCredential: (_target, use) =>
+                    use({ accountId: viewer, viewer, credentialFingerprint: "test" }),
+                } as PullRequestProviderApi,
+                commentEdits: undefined,
+                headRef: undefined,
+              }
+            : undefined,
         action,
       );
       if (viewer === "Ada") {
-        expect(result).toEqual({ ok: true, value: "https://github.com/example/project/issues/3" });
+        expect(result).toEqual({ ok: true, value: "Posted to GitHub" });
         expect(comment).toHaveBeenCalledExactlyOnceWith({
           cwd: "/",
           host: "github.com",

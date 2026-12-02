@@ -94,7 +94,7 @@ describe("LeaseService take", () => {
       const status = yield* (yield* leases(noTriage)).check(ref);
       expect(status.availability).toBe("no-permission");
       expect(status.detail).toBe(
-        `Signed in as ${ME}. You need triage access on example-org/example-app to take tasks there. Ask a founder.`,
+        `Signed in as ${ME}. You need triage access on example-org/example-app to take tasks there. Ask someone who can grant it.`,
       );
       expect(status.actions.take).toBe(false);
       expect((yield* failureOf((yield* leases(noTriage)).take({ ...ref }))).reason).toBe(

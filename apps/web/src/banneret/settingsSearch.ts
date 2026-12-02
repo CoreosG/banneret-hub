@@ -26,8 +26,8 @@ export const banneretSettings = [
   },
   { id: "accounts", title: "Accounts", to: "/settings/accounts", scope: "environment-defaults" },
   {
-    id: "account-github",
-    title: "GitHub login",
+    id: "account-tracker",
+    title: "Tracker logins",
     to: "/settings/accounts",
     scope: "environment-defaults",
   },

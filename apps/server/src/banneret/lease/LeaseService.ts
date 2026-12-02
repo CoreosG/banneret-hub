@@ -107,11 +107,11 @@ const taskKey = (ref: TaskLeaseRef) =>
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
- * On GitHub the comment url ends in `#issuecomment-<databaseId>`: the numeric id every reader of the protocol
- * breaks a same-second tie with. Other trackers keep their own id.
+ * The numeric comment id every reader of the protocol breaks a same-second tie with: on GitHub the
+ * `#issuecomment-<databaseId>` of the url, on GitLab the `#note_<id>` (or the note id itself).
  */
 const protocolCommentId = (comment: IssueComment): string =>
-  /#issuecomment-(\d+)$/.exec(comment.url ?? "")?.[1] ?? comment.id;
+  /#(?:issuecomment-|note_)(\d+)$/.exec(comment.url ?? "")?.[1] ?? comment.id;
 
 interface Snapshot {
   readonly detail: Effect.Success<ReturnType<LeaseTracker.LeaseTracker["Service"]["detail"]>>;
@@ -200,7 +200,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     for (const comment of comments) {
       const id = protocolCommentId(comment);
       let updatedAt = comment.createdAt;
-      if (edits !== null && isLeaseLine.has(comment)) {
+      if (isLeaseLine.has(comment)) {
         const times = edits.get(id);
         // Dropping the comment could make a held task read as free, so the read fails instead.
         if (times === undefined) {
@@ -209,6 +209,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             detail: "A lease comment changed while it was read. Try again.",
           });
         }
+        if (times.edited) continue;
         if (Date.parse(times.updatedAt) > Date.parse(times.createdAt)) updatedAt = times.updatedAt;
       }
       foldComments.push({
@@ -258,7 +259,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       return {
         ...base,
         availability: "no-permission",
-        unavailableDetail: `Signed in as ${viewer}. You need triage access on ${detail.scope} to take tasks there. Ask a founder.`,
+        unavailableDetail: `Signed in as ${viewer}. You need triage access on ${detail.scope} to take tasks there. Ask someone who can grant it.`,
       } satisfies Snapshot;
     }
     return { ...base, availability: "available" } satisfies Snapshot;
@@ -509,11 +510,37 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     return yield* result(ref, outcome, detail);
   });
 
+  const needsPauseRetry = Effect.fn("LeaseService.needsPauseRetry")(function* (
+    ref: TaskLeaseRef,
+    snapshot: Snapshot,
+  ) {
+    if (snapshot.availability !== "available" || snapshot.viewer === null) return false;
+    const holder = snapshot.fold.lease?.claimants[0];
+    const released = holder === undefined && ownRelease(snapshot) !== null;
+    if (!released && (holder === undefined || !same(holder, snapshot.viewer))) return false;
+    const label = (yield* workflowOf(ref))?.pauseLabel;
+    if (!label) return false;
+    for (const pr of snapshot.detail.linkedPullRequests) {
+      if (pr.state !== "open" || (released && !pr.isDraft)) continue;
+      if (
+        yield* issues
+          .needsPauseLabel(ref, pr.repository, pr.number, released, label)
+          .pipe(Effect.orElseSucceed(() => true))
+      )
+        return true;
+    }
+    return false;
+  });
+
   const check = Effect.fn("LeaseService.check")(function* (input: TaskLeaseRef) {
     const ref = input;
     const snapshot = yield* read(ref);
+    const status = statusOf(snapshot, ref);
+    const finish =
+      status.actions.finish || (!status.busy && (yield* needsPauseRetry(ref, snapshot)));
     return {
-      ...statusOf(snapshot, ref),
+      ...status,
+      actions: { ...status.actions, finish },
       ...(snapshot.fold.sandboxAgent && { sandboxAgent: snapshot.fold.sandboxAgent }),
     };
   });

@@ -42,7 +42,7 @@ import {
 } from "./client";
 import { ChannelSettings } from "./ChannelSettings";
 import { chatHref } from "./ChannelRows";
-import { PostToGitHub } from "./PostToGitHub";
+import { PostToTracker } from "./PostToTracker";
 import { OwnedElsewhere } from "../OwnedElsewhere";
 import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
@@ -713,6 +713,9 @@ function Timeline({
                               .find((p) => matchesReview(p, m.ask?.pr))?.headSha
                           }
                           viewer={enterprise.enrolment.me?.login}
+                          startReview={() =>
+                            chatRpc.run(enterprise.target, { kind: "startReview", id: m.ask!.id })
+                          }
                           postReview={
                             flags.includes("promote")
                               ? () =>
@@ -858,7 +861,7 @@ function Timeline({
                           </button>
                         )}
                         {!m.deleted && enterprise.feed.chatFlags?.includes("promote") && (
-                          <PostToGitHub
+                          <PostToTracker
                             enterprise={enterprise}
                             id={m.id}
                             linked={

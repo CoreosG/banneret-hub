@@ -17,6 +17,7 @@ import * as IssueService from "../../issue/IssueService.ts";
 import {
   PullRequestProviderError,
   type ProviderChangeRequestDetail,
+  type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import { LeaseTracker, repositoryTracker } from "./LeaseTracker.ts";
@@ -225,41 +226,56 @@ export const leaseTrackerLayer = (tracker: FakeTracker) => {
     comment: fake.comment,
     update: fake.update,
   } as unknown as IssueTrackerApi;
+  const pullRequests: Pick<
+    PullRequestProviderApi,
+    "withVerifiedCredential" | "getChangeRequest" | "setLabels"
+  > = {
+    withVerifiedCredential: (_target, use) =>
+      use({ viewer: tracker.viewer ?? "", accountId: "test", credentialFingerprint: "test" }),
+    getChangeRequest: ({ number }) =>
+      Effect.sync(() => {
+        const pr = tracker.prs.find((p) => p.number === number)!;
+        const detail: Pick<ProviderChangeRequestDetail, "state" | "isDraft" | "labels"> = {
+          state: pr.state,
+          isDraft: pr.isDraft,
+          labels: pr.labels.map((name) => ({ name, color: null })),
+        };
+        return detail as ProviderChangeRequestDetail;
+      }),
+    setLabels: ({ number, labels, applied }) =>
+      Effect.suspend(() => {
+        if (tracker.failPrLabels > 0) {
+          tracker.failPrLabels--;
+          return Effect.fail(
+            new PullRequestProviderError({
+              provider: SourceControlProviderKind.make("github"),
+              operation: "setLabels",
+              reason: "failed",
+              detail: "Label write refused.",
+            }),
+          );
+        }
+        const pr = tracker.prs.find((p) => p.number === number)!;
+        pr.labels = applied
+          ? [...pr.labels, ...labels]
+          : pr.labels.filter((name) => !labels.includes(name));
+        return Effect.void;
+      }),
+  };
   return Layer.succeed(
     LeaseTracker,
-    repositoryTracker(api, {
-      withVerifiedCredential: (_target, use) =>
-        use({ viewer: tracker.viewer ?? "", accountId: "test", credentialFingerprint: "test" }),
-      getChangeRequest: ({ number }) =>
-        Effect.sync(() => {
-          const pr = tracker.prs.find((p) => p.number === number)!;
-          const detail: Pick<ProviderChangeRequestDetail, "state" | "isDraft" | "labels"> = {
-            state: pr.state,
-            isDraft: pr.isDraft,
-            labels: pr.labels.map((name) => ({ name, color: null })),
-          };
-          return detail as ProviderChangeRequestDetail;
-        }),
-      setLabels: ({ number, labels, applied }) =>
-        Effect.suspend(() => {
-          if (tracker.failPrLabels > 0) {
-            tracker.failPrLabels--;
-            return Effect.fail(
-              new PullRequestProviderError({
-                provider: SourceControlProviderKind.make("github"),
-                operation: "setLabels",
-                reason: "failed",
-                detail: "Label write refused.",
-              }),
-            );
+    repositoryTracker((tracker) =>
+      tracker === ref.tracker
+        ? {
+            tracker,
+            name: "GitHub",
+            issues: api,
+            pullRequests: pullRequests as PullRequestProviderApi,
+            commentEdits: undefined,
+            headRef: undefined,
           }
-          const pr = tracker.prs.find((p) => p.number === number)!;
-          pr.labels = applied
-            ? [...pr.labels, ...labels]
-            : pr.labels.filter((name) => !labels.includes(name));
-          return Effect.void;
-        }),
-    }),
+        : undefined,
+    ),
   );
 };
 
