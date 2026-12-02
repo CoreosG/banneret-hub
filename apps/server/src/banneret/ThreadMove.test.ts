@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -83,6 +84,12 @@ function world(options: Options = {}) {
     const thread = threads.get(threadId);
     if (thread) threads.set(threadId, { ...thread, ...change });
   };
+  const getThreadRecords = ((threadId: ThreadId) =>
+    Effect.succeed({
+      thread: threads.get(threadId),
+      runs: options.running?.includes(threadId) ? [{ status: "running" }] : [],
+      runtimeRequests: [],
+    })) as OrchestratorV2["Service"]["getThreadRecords"];
   const infra = Layer.mergeAll(
     enrolledAs(ME),
     Layer.mock(ServerEnvironment)({
@@ -121,14 +128,10 @@ function world(options: Options = {}) {
                   task.projectId = input.projectId;
             }),
     }),
+    Layer.mock(OrchestratorV2)({ getThreadRecords }),
     Layer.mock(ThreadManagementService)({
       getThreadShell: (threadId) => Effect.succeed(threads.get(threadId) ?? null),
-      getThreadRecords: ((threadId: string) =>
-        Effect.succeed({
-          thread: threads.get(threadId),
-          runs: options.running?.includes(threadId) ? [{ status: "running" }] : [],
-          runtimeRequests: [],
-        })) as never,
+      getThreadRecords,
       dispatch: ((command: { type: string; threadId: string; [key: string]: unknown }) =>
         Effect.gen(function* () {
           commands.push(command);

@@ -1,5 +1,5 @@
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
-import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { approvalLifecycle } from "../plugins/approvals.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
@@ -45,7 +45,7 @@ const levelAllows = (level: Parameters<typeof allows>[0], name: string, tool: To
   });
 const toolkitLevels = Layer.unwrap(
   Effect.gen(function* () {
-    const threads = yield* ThreadManagementService;
+    const threads = yield* OrchestratorV2;
     const activity = yield* PreviewAgentActivity;
     const services = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
     const tools = new Map(Object.entries(AgentToolkit.tools));

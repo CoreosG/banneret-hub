@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -14,7 +14,8 @@ import { workspacesFilePath } from "./Workspaces.ts";
 
 /** One lock for every change to the designations file, and for every move that rewrites it. */
 export const designationLock = Semaphore.makeUnsafe(1);
-const changes = Effect.runSync(PubSub.sliding<{ file: string; workspaceId: string }>(64));
+const subscribers = new Map<string, Set<Queue.Queue<void>>>();
+const subscriptionKey = (file: string, workspaceId: string) => file + "\0" + workspaceId;
 let revision = 0;
 
 const fileSchema = Schema.fromJsonString(Schema.Record(Schema.String, OrchestratorDesignations));
@@ -38,10 +39,23 @@ export const designationChanges = (workspaceId: string) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const { file } = yield* location;
-      const subscription = yield* PubSub.subscribe(changes);
-      return Stream.fromSubscription(subscription).pipe(
-        Stream.filter((change) => change.file === file && change.workspaceId === workspaceId),
-        Stream.prepend([null]),
+      const key = subscriptionKey(file, workspaceId);
+      const queue = yield* Queue.sliding<void>(1);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const workspace = subscribers.get(key) ?? new Set<Queue.Queue<void>>();
+          workspace.add(queue);
+          subscribers.set(key, workspace);
+          return workspace;
+        }),
+        (workspace) =>
+          Effect.sync(() => {
+            workspace.delete(queue);
+            if (workspace.size === 0) subscribers.delete(key);
+          }),
+      );
+      return Stream.fromQueue(queue).pipe(
+        Stream.prepend([undefined]),
         Stream.map(() => ++revision),
       );
     }),
@@ -66,9 +80,15 @@ export const saveDesignations = Effect.fn(function* (
   const saved = designationView(all[workspaceId] ?? emptyDesignations, next);
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: saved }));
-  yield* fs
-    .rename(file + ".new", file)
-    .pipe(Effect.andThen(PubSub.publish(changes, { file, workspaceId })), Effect.uninterruptible);
+  yield* fs.rename(file + ".new", file).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        const workspace = subscribers.get(subscriptionKey(file, workspaceId));
+        if (workspace) for (const queue of workspace) Queue.offerUnsafe(queue, undefined);
+      }),
+    ),
+    Effect.uninterruptible,
+  );
   return saved;
 });
 

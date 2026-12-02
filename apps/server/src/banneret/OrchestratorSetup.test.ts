@@ -17,17 +17,19 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import {
   ThreadLaunchService,
   type ThreadLaunchResult,
@@ -39,6 +41,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { clearThreadDesignations, selection, subscribeDesignations } from "./Orchestrator.ts";
+import { saveDesignations } from "./OrchestratorState.ts";
 import { orchestratorHandler } from "./agents/threadHandlers.ts";
 import { levelFor, toolkitSource } from "./plugins/levels.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -111,8 +114,10 @@ function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } =
             return { threadId: created } as ThreadLaunchResult;
           }),
       }),
-      Layer.mock(ThreadManagementService)({
+      Layer.mock(OrchestratorV2)({
         getThreadRecords: () => Effect.succeed({ thread: {} } as never),
+      }),
+      Layer.mock(ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.succeed(
             gone.has(id)
@@ -408,7 +413,7 @@ it.effect("A choice does not touch project orchestrators, and a main is never as
   });
 });
 
-it.effect("pushes a designation refresh after retirement and on a new subscription", () => {
+it.effect("pushes a retirement refresh despite saves to other workspaces and on reconnect", () => {
   const w = world();
   return Effect.gen(function* () {
     const dir = yield* w.folder;
@@ -416,14 +421,18 @@ it.effect("pushes a designation refresh after retirement and on a new subscripti
       Effect.scoped(
         Effect.gen(function* () {
           yield* selection({ ...company, action: "set", threadId: mine });
-          const changes = yield* Queue.unbounded<number>();
-          yield* subscribeDesignations(relayOrigin).pipe(
-            Stream.runForEach((revision) => Queue.offer(changes, revision)),
-            Effect.forkScoped,
-          );
-          const initial = yield* Queue.take(changes);
+          const pull = yield* Stream.toPull(subscribeDesignations(relayOrigin));
+          const [initial] = yield* pull;
           yield* selection({ ...company, action: "set", threadId: null });
-          const retired = yield* Queue.take(changes);
+          for (let index = 0; index < 65; index++) {
+            yield* saveDesignations(`other-${index}`, empty);
+          }
+          const next = yield* pull.pipe(
+            Effect.timeoutOption("1 second"),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* TestClock.adjust("1 second");
+          const [retired] = Option.getOrThrow(yield* Fiber.join(next));
           expect(retired).toBeGreaterThan(initial);
           expect(yield* get(company)).toEqual({ ...empty, choice: "deferred" });
 

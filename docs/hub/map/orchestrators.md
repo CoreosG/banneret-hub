@@ -284,7 +284,8 @@ A company workspace shows one row above Today, and Personal shows one above its 
 shows none [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-110] [apps/web/src/banneret/PersonalRows.tsx]. The row reads the
 saved designation on mount, on reconnect, and when its workspace receives an invalidation on the
 `leases.orchestratorChanges` WebSocket subscription. A server save signals the workspace after the file is
-renamed. It shows the designated thread's title while the main is active.
+renamed. While a window is catching up, saves to its workspace coalesce into one pending invalidation.
+The row shows the designated thread's title while the main is active.
 An empty slot shows **Main orchestrator** before the first answer and **Set up orchestrator** after deferring,
 declining, or clearing a main. If a window sees that the main was settled, archived or deleted, it refreshes
 the designation without waiting for a click. Clicking the row reads the designation and opens the thread or
@@ -326,7 +327,8 @@ one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts
 | `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                           | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get` (with the person's `choice`); `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it; `create` makes the main orchestrator thread with the defaults and is refused when a main is set; the thread is recorded as made by an agent. `create` and `set` of the main are refused after the person's "I don't want one" ("They said they don't want one; they can set one up from the Set up orchestrator row."). An agent never records the person's answer. Both only at the person's request. `replace` can only be keep: an agent never settles a thread, its person does |
 
-The `get` action reads the caller's workspace without an approval. It returns `main: null` for an empty
+The `get` action reads the caller's workspace without an approval. Its access checks read existing thread
+and run records without importing pending transcripts. It returns `main: null` for an empty
 slot, including after archive, and returns a stale main as deferred in memory. A single three-second deadline
 covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
 orchestrator in time." The `set`, `clear` and `create` actions go through exact-call approval.
