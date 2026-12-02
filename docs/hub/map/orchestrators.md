@@ -156,7 +156,7 @@ Settle and Delete are T3's own thread actions. Settle, Archive and Delete end th
 
 The thread menu's **Move to…** lists **No project** (not for a thread already in it), then every project of this
 machine by workspace: Personal first, then the other workspaces by name, with a header per workspace when there is
-more than one. The thread's current project is shown ticked and cannot be picked. Archived projects are left out
+more than one (the command palette lists a header as a disabled row). The thread's current project is shown ticked and cannot be picked. Archived projects are left out
 [apps/web/src/banneret/threadMove.logic.ts:20-48]. The move is also a service method with three WS calls and one
 agent tool (`banneret_thread_move`), so people and agents get the same rules.
 
