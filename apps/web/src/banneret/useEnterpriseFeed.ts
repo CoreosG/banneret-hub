@@ -29,12 +29,10 @@ export function hasRelayPermission(
 
 export function offersPoolManagement({ enrolment: { me }, feed: { sections } }: EnterpriseFeed) {
   if (me === undefined) return false;
-  if (me.permissions.includes("pool.manage")) return sections.includes("pool_manage");
-  return (
-    !me.namedPermissions?.includes("pool.manage") &&
-    me.permissions.includes("relay.admin") &&
-    sections.includes("pool")
-  );
+  if (me.namedPermissions?.includes("pool.manage")) {
+    return me.permissions.includes("pool.manage") && sections.includes("pool_manage");
+  }
+  return me.permissions.includes("relay.admin") && sections.includes("pool");
 }
 
 export function useEnterpriseFeed(): EnterpriseFeed | null {

@@ -464,7 +464,7 @@ const spritesOf = (root: ParentNode) =>
   Array.from(root.querySelectorAll<HTMLElement>("[data-office-sprite]"));
 
 describe("Team page", () => {
-  it("opens founder approvals and prepares the manual seat command", async () => {
+  it("opens founder approvals on an older relay and prepares the manual seat command", async () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const view = founderExample;
@@ -472,6 +472,15 @@ describe("Team page", () => {
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({ ok: true, value: poolExample });
     const { emit, screen } = await openTeam(stack, "/pool");
     await using _screen = screen;
+    await act(() =>
+      storeEnrolmentView(LOCAL, {
+        ...configured,
+        me: {
+          ...configured.me!,
+          permissions: [...configured.me!.permissions, "pool.manage"],
+        },
+      }),
+    );
     await emit(state(["pool"], null));
     await expect.element(page.getByText("Your workspace: Active")).toBeVisible();
     if (import.meta.env.VITE_POOL_SCREENSHOTS)

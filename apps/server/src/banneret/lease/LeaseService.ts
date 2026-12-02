@@ -221,16 +221,15 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       });
     }
     const now = yield* DateTime.now;
-    const canReleaseOthers =
-      me.permissions.includes("leases.releaseOthers") ||
-      (!me.namedPermissions?.includes("leases.releaseOthers") &&
-        me.permissions.includes("relay.admin"));
+    const releaseOthersGrant = me.namedPermissions?.includes("leases.releaseOthers")
+      ? "leases.releaseOthers"
+      : "relay.admin";
     const fold = foldLease({
       comments: foldComments,
       assignees: detail.assignees.map((actor) => actor.login),
       labels: detail.labels.map((label) => label.name),
       // Only the signed-in person's release permission is available to this fold.
-      founders: canReleaseOthers ? [me.login] : [],
+      founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
       now: DateTime.formatIso(now),
     });
     const viewer = detail.viewer;
