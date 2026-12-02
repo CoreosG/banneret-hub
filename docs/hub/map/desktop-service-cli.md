@@ -21,6 +21,7 @@ clients only.
 | Part               | Where it lives                                                                                                                                                    | Notes                                                                                                                                          |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop app        | `apps/desktop/**`; fork files in `apps/desktop/src/banneret/` (`dataDir.ts`, `downloadSaveDialog.ts`)                                                             | Builds for Windows x64 (NSIS), Linux x64 (AppImage), macOS arm64 (dmg), all unsigned [.github/workflows/banneret-release.yml:172-243, 307-309] |
+| Saved connections  | `apps/desktop/src/banneret/connectionCatalogFile.ts`                                                                                                              | On macOS, a mode 0600 file instead of Electron safeStorage; other platforms keep upstream's store                                              |
 | Desktop home check | `apps/desktop/src/backend/DesktopHomeOwner.ts`                                                                                                                    | Reads the ownership lock before starting the bundled server                                                                                    |
 | Service attach     | `apps/desktop/src/banneret/` (`serviceAttach.ts`, `serviceWatch.ts`, `serviceAuth.ts`); web `apps/web/src/banneret/attachedServer.ts`, `BackgroundServiceRow.tsx` | Lets the desktop app use a server it did not start                                                                                             |
 | Service control    | `apps/server/src/banneret/service/` (`serviceControl.ts`, `pathOffer.ts`, `startAtSignIn.ts`)                                                                     | `service stop`, `start` and the stopped report; the PATH offer                                                                                 |
@@ -55,17 +56,18 @@ channel and the two service variables [brand.mjs:22-41]. The full list is `ENV_R
 
 ### Home layout
 
-| Path under the base dir                         | What                                                                                        | Source                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `userdata/` (state dir; `dev/` for dev servers) | database `statev2.sqlite`, settings, logs, attachments, secrets, `environment-id`           | [config.ts:150-180]                                     |
-| `userdata/server-owner.sqlite`                  | ownership lock                                                                              | [serverOwnership.ts:172]                                |
-| `userdata/server-runtime.json`                  | pid, port, `serviceManaged`, `serverVersion` of the server that owns the home               | [config.ts:178; DesktopHomeOwner.ts:16-22]              |
-| `userdata/banneret/relays/<hash>.json`          | one state file per joined relay                                                             | [apps/server/src/banneret/relay/Enrolment.ts:2-6]       |
-| `userdata/banneret/worktree-janitor.json`       | whether the shipped cleanup rules were written, and the worktrees their owner chose to keep | [apps/server/src/banneret/worktrees/state.ts:9-24]      |
-| `worktrees/`                                    | thread worktrees                                                                            | [config.ts:166]                                         |
-| `archive/worktrees/`                            | patches saved before a kept worktree was removed                                            | [apps/server/src/banneret/worktrees/Janitor.ts:487-491] |
-| `runtime/versions/<v>/`                         | installed runtimes                                                                          | [maintaining.md:56]                                     |
-| `service.env`                                   | `KEY=VALUE` for the service; survives installs and updates                                  | [docs/user/background-service.md:27-37]                 |
+| Path under the base dir                         | What                                                                                                      | Source                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `userdata/` (state dir; `dev/` for dev servers) | database `statev2.sqlite`, settings, logs, attachments, secrets, `environment-id`                         | [config.ts:150-180]                                     |
+| `userdata/server-owner.sqlite`                  | ownership lock                                                                                            | [serverOwnership.ts:172]                                |
+| `userdata/server-runtime.json`                  | pid, port, `serviceManaged`, `serverVersion` of the server that owns the home                             | [config.ts:178; DesktopHomeOwner.ts:16-22]              |
+| `userdata/connection-catalog.json`              | the desktop app's saved connections. On macOS plain JSON, mode 0600; elsewhere encrypted with safeStorage | [apps/desktop/src/banneret/connectionCatalogFile.ts]    |
+| `userdata/banneret/relays/<hash>.json`          | one state file per joined relay                                                                           | [apps/server/src/banneret/relay/Enrolment.ts:2-6]       |
+| `userdata/banneret/worktree-janitor.json`       | whether the shipped cleanup rules were written, and the worktrees their owner chose to keep               | [apps/server/src/banneret/worktrees/state.ts:9-24]      |
+| `worktrees/`                                    | thread worktrees                                                                                          | [config.ts:166]                                         |
+| `archive/worktrees/`                            | patches saved before a kept worktree was removed                                                          | [apps/server/src/banneret/worktrees/Janitor.ts:487-491] |
+| `runtime/versions/<v>/`                         | installed runtimes                                                                                        | [maintaining.md:56]                                     |
+| `service.env`                                   | `KEY=VALUE` for the service; survives installs and updates                                                | [docs/user/background-service.md:27-37]                 |
 
 ### Ownership lock
 
@@ -110,6 +112,33 @@ service and has no setting [serviceAttach.ts:416-452].
   rows give way to the disabled network row [ConnectionsSettings.tsx:1392-1401]
   [apps/web/src/banneret/attachedServer.ts:22-24]. An attached server updates like any other machine
   [attachedServer.ts:31-48] [apps/web/src/components/sidebar/useUpdateEverything.ts:48].
+
+### Saved connections and the macOS keychain
+
+The desktop app keeps the environments a person added, with their sign-in tokens, in
+`userdata/connection-catalog.json` [apps/desktop/src/app/DesktopConnectionCatalogStore.ts].
+
+| Platform | Where the catalog is protected                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS    | not encrypted: a file with mode 0600, replaced atomically; the app never calls Electron safeStorage and never reads its keychain item |
+| Windows  | safeStorage (data protection, tied to the user's sign-in, not to the app's signature)                                                 |
+| Linux    | safeStorage (the desktop's secret service, tied to the application name, not to a signature)                                          |
+
+Why macOS differs: macOS builds are ad hoc signed, with no team id, and a keychain item's access list is tied to
+the code signature, so each build counted as a new app. After an update, the app opened behind a keychain dialog
+and waited for the login password. A file does what the background service already does for its secrets
+[apps/desktop/src/banneret/connectionCatalogFile.ts] [apps/desktop/src/main.ts, `layerDesktopFoundation`].
+
+- A file from an earlier build, with `encryptedCatalog` in place of `catalog`, does not decode: the app reads it as
+  "no catalog", and the next save replaces it. No code reads the old keychain item, and the legacy saved-environment
+  registry is not read either, because its tokens are safeStorage-encrypted. A person adds other environments again
+  once; the local environment signs in by itself [serviceAttach.ts, `withServiceSignIn`].
+- A save narrows an older, more open catalog file to 0600 before replacing it, and creates new files as 0600.
+- A missing or damaged file reads as "no catalog", so startup never stops on it.
+
+Nothing else in the app reads a keychain at start-up or on update: the browser import reads another browser's item
+only when a person runs it, the passkey group is set only in a signed build with a provisioning profile, and Electron's
+cookie encryption fuse is left at Electron's default, off.
 
 While attached, the app checks the home every second [apps/desktop/src/banneret/serviceAttach.ts, `poll`]
 [apps/desktop/src/banneret/serviceWatch.ts, `WATCH_POLL_MS`]. The state is held in memory only: connected, or
