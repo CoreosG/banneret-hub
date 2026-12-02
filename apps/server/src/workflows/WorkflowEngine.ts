@@ -118,7 +118,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
-  const { hook: admit, workflowStart } = yield* makePauseStore;
+  const { hook: admit, workflowStart: admitRun } = yield* makePauseStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
@@ -371,7 +371,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     },
   );
 
-  const startAutomatic = workflowStart(start);
   const latestDefinitions = [...new Set(registered.map(([definition]) => definition.name))].map(
     (name) => latest(name)![0],
   );
@@ -414,7 +413,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           if (DateTime.isLessThan(now, dueAt)) continue;
           if (!isMissedFixedTimeRun(trigger.schedule, dueAt, now)) {
             // The key is the time it was due, so a crash before the next line starts no second run.
-            const started = yield* startAutomatic(
+            const started = yield* admitRun(start)(
               definition.name,
               { scheduledAt: due },
               { idempotencyKey: `trigger:${id}:${due}` },
@@ -510,7 +509,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                   !turnedDown.has(key) &&
                   (yield* store.runByKey(definition.name, key)) === undefined
                 ) {
-                  yield* startAutomatic(definition.name, entry, { idempotencyKey: key }).pipe(
+                  yield* admitRun(start)(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
                       noteFor(

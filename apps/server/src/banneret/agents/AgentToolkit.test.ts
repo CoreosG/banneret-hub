@@ -3412,6 +3412,7 @@ describe("agent lease tools against the fake relay", () => {
               device,
               { ...liveThreadShell(threadId), providerInstanceId: instanceId },
               page.items,
+              false,
             );
             expect(started).toBe(0);
             expect(sent).toEqual([]);

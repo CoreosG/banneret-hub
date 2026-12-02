@@ -2802,7 +2802,8 @@ paths:
         over the smaller of the last 1000 events and the last 24 hours. When the relay no longer holds every event
         after that id, or does not know the id, it sends one `reset` event instead of a replay, then continues live; on `reset` the client refetches
         `GET /today`, `GET /needs` and `GET /capabilities`. A comment line (`:`) is sent every 25 seconds. Only `mention`, `team.changed` and `chat.changed` may carry content. Chat events omit the id and bypass replay.
-        On reconnect read /chat/changes, /chat/deliveries and /chat/me/settings. The stream is closed when the machine is
+        On reconnect read /chat/changes, /chat/deliveries and /chat/me/settings. When pauseResource is advertised,
+        also read /chat/pause on reconnect and on chat.pause.changed. The stream is closed when the machine is
         revoked or its person is removed.
       parameters:
         - $ref: "#/components/parameters/Device"
