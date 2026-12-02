@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { PauseBanner } from "./Pause";
+import "~/index.css";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
   readPrimaryEnvironmentTarget: () => null,

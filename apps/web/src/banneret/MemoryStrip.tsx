@@ -71,7 +71,9 @@ export function MemoryStrip({
   working,
 }: ScopedThreadRef & { renderTimeline?: (cards: ReactNode) => ReactNode; working?: boolean }) {
   const allowed = useAtomValue(summary.permissionAtom(environmentId));
-  const expanded = useMemoryPanel((state) => Boolean(state[memoryThreadKey({ environmentId, threadId })]));
+  const expanded = useMemoryPanel((state) =>
+    Boolean(state[memoryThreadKey({ environmentId, threadId })]),
+  );
   const writable = useAtomValue(review.permissionAtom(environmentId));
   const prefix = relayKey({ environmentId, relayOrigin: "" });
   const designated = useOrchestrators((state) =>
@@ -131,8 +133,7 @@ export function MemoryStrip({
       threads: { ...state.threads, [key]: visible },
       mains: { ...state.mains, [key]: main },
     }));
-    return () => {
-      setMemoryPanel({ environmentId, threadId }, false);
+    return () =>
       useMemoryAvailability.setState((state) => {
         const threads = { ...state.threads };
         const mains = { ...state.mains };
@@ -140,8 +141,11 @@ export function MemoryStrip({
         delete mains[key];
         return { threads, mains };
       });
-    };
   }, [allowed, resolved, visible, main, environmentId, threadId]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard the open panel when this timeline loses access or unmounts
+  useEffect(() => {
+    if (visible) return () => setMemoryPanel({ environmentId, threadId }, false);
+  }, [visible, environmentId, threadId]);
   const [reviewing, setReviewing] = useState(false);
   const loadNotes =
     (allowed && counts?.cardsOnly) ||
@@ -254,7 +258,10 @@ export function MemoryStrip({
   return (
     <>
       {visible && expanded && (
-        <section aria-label="Memory" className="max-h-[min(37dvh,24rem)] shrink-0 overflow-auto overscroll-contain border-b">
+        <section
+          aria-label="Memory"
+          className="max-h-[min(37dvh,24rem)] shrink-0 overflow-auto overscroll-contain border-b"
+        >
           <div className="chat-content-lane grid gap-2 px-4 py-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-semibold">Memory</h2>
@@ -274,31 +281,34 @@ export function MemoryStrip({
             {counts.total === 0 ? (
               <p>Notes will appear here when an agent saves something to remember.</p>
             ) : (
-              <p>{countLabel(counts.total, "note")} · {counts.proposed} proposed · {counts.disputed} disputed</p>
+              <p>
+                {countLabel(counts.total, "note")} · {counts.proposed} proposed · {counts.disputed}{" "}
+                disputed
+              </p>
             )}
-              {main && writable && (
-                <div>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={reviewing}
-                    onClick={async () => {
-                      setReviewing(true);
-                      try {
-                        await workflowAction(ref, "run");
-                      } catch {
-                        toastManager.add({
-                          type: "error",
-                          title: "Could not run the workflow review.",
-                        });
-                      }
-                      setReviewing(false);
-                    }}
-                  >
-                    Review my workflow
-                  </Button>
-                </div>
-              )}
+            {main && writable && (
+              <div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={reviewing}
+                  onClick={async () => {
+                    setReviewing(true);
+                    try {
+                      await workflowAction(ref, "run");
+                    } catch {
+                      toastManager.add({
+                        type: "error",
+                        title: "Could not run the workflow review.",
+                      });
+                    }
+                    setReviewing(false);
+                  }}
+                >
+                  Review my workflow
+                </Button>
+              </div>
+            )}
             <MemoryOwnerLine />
             {counts.reminders && (
               <div>

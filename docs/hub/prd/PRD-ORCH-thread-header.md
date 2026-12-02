@@ -15,13 +15,13 @@ Approved PRD · 2026-12-02. Mockup approved by the approver, 2026-12-02.
 
 ## Settled points
 
-| Choice | Reason |
-| --- | --- |
+| Choice                                                                                      | Reason                                                                                                                 |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Agent decision. Show a Memory chip only while its panel is open. The chip closes the panel. | The menu already shows availability. The chip shows the current state and gives a direct way back to the conversation. |
 
 ## Acceptance
 
-- The collapsed header has one thread-title menu and no row of action buttons. The chips, menu and dialogs fit at all six viewport sizes, including 900 × 700 and device scale 2.
+- In a Personal ordinary thread with no project and in a company orchestrator thread, the header has one title menu. Actions stay in that menu and the status chips stay beside the title without large gaps. Verify the header, menu and dialogs at all six viewport sizes, including 900 × 700 and device scale 2.
 - An ordinary thread retains its available actions and has no Memory item. A designated orchestrator can open and close Memory. The empty and populated views are readable.
 - Tool access loads and saves levels. Wake settings follows the relay's capability. Closing a dialog restores focus.
 - Pause and Resume each take one step when the workspace is known. Cancel or Escape from Stop all leaves work running. Confirm sends a stop request for the intended machine. Waiting, unavailable and read-only states follow the underlying permissions and machine state.

@@ -1,4 +1,3 @@
-import { PauseControls } from "../Pause";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Switch } from "../../components/ui/switch";
@@ -343,57 +342,61 @@ export function ThreadWakeSettings({
   if (state.error) return <p role="alert">{state.error}</p>;
   if (!state.value) return <p role="status">Loading wake settings…</p>;
   return (
-      <form
-        key={[h?.shortName, h?.wake, defaults.value].join(":")}
-        className="grid gap-3 text-sm"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const data = new FormData(e.currentTarget);
-          setPending(true);
-          try {
-            await chatRpc.run(enterprise.target, {
-              kind: "threadChat",
-              thread,
-              settings: {
-                name: String(data.get("name") ?? ""),
-                wake: wakeValue(data.get("wake")),
-              },
-            });
-            setError("");
-            onClose();
-          } catch (e) {
-            setError(String(e));
-          }
-          setPending(false);
-        }}
-      >
-        {waiting ? <p>{waiting} waiting</p> : null}
-        <label className="flex flex-wrap items-center justify-between gap-2">
-          Chat name{" "}
-          <input
-            name="name"
-            pattern={"[a-z0-9][a-z0-9\\-]{0,31}"}
-            defaultValue={h?.shortName ?? ""}
-            placeholder={h?.claimName ?? "builder"}
-          />
-        </label>
-        <label className="flex flex-wrap items-center justify-between gap-2">
-          Who can wake this agent{" "}
-          <select
-            aria-label="Who can wake this agent"
-            name="wake"
-            defaultValue={h?.wake ?? defaults.value ?? "everyone"}
-          >
-            <WakeOptions />
-          </select>
-        </label>
-        {defaults.error && <p role="alert">{defaults.error}</p>}
-        {error && <p role="alert">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={pending || (!h && !defaults.value)}>Save</Button>
-        </div>
-      </form>
+    <form
+      key={[h?.shortName, h?.wake, defaults.value].join(":")}
+      className="grid gap-3 text-sm"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        setPending(true);
+        try {
+          await chatRpc.run(enterprise.target, {
+            kind: "threadChat",
+            thread,
+            settings: {
+              name: String(data.get("name") ?? ""),
+              wake: wakeValue(data.get("wake")),
+            },
+          });
+          setError("");
+          onClose();
+        } catch (e) {
+          setError(String(e));
+        }
+        setPending(false);
+      }}
+    >
+      {waiting ? <p>{waiting} waiting</p> : null}
+      <label className="flex flex-wrap items-center justify-between gap-2">
+        Chat name{" "}
+        <input
+          name="name"
+          pattern={"[a-z0-9][a-z0-9\\-]{0,31}"}
+          defaultValue={h?.shortName ?? ""}
+          placeholder={h?.claimName ?? "builder"}
+        />
+      </label>
+      <label className="flex flex-wrap items-center justify-between gap-2">
+        Who can wake this agent{" "}
+        <select
+          aria-label="Who can wake this agent"
+          name="wake"
+          defaultValue={h?.wake ?? defaults.value ?? "everyone"}
+        >
+          <WakeOptions />
+        </select>
+      </label>
+      {defaults.error && <p role="alert">{defaults.error}</p>}
+      {error && <p role="alert">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={pending || (!h && !defaults.value)}>
+          Save
+        </Button>
+      </div>
+    </form>
   );
 }
 

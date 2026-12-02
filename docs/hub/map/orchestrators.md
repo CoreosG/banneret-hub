@@ -341,11 +341,20 @@ through MCP, not by a person in the app. A person's menu has no such limit.
 
 ### Header controls
 
-Every thread with a timeline, designated or not, shows one header row: Tool access levels, the agent header
-(wake settings), and Pause new work / Stop all [apps/web/src/banneret/chat/AgentSettings.tsx:339-356]. The memory
-strip wraps the timeline and shows its counts only for orchestrators; the main orchestrator also gets Review my
-workflow [apps/web/src/banneret/MemoryStrip.tsx:76-92]. The controls themselves belong to [safety](safety.md),
-[chat](chat.md) and [memory](memory.md).
+The thread title opens the existing thread menu in ordinary and orchestrator threads. **Memory** is offered in designated orchestrator threads
+with access to the notes. **Tool access** opens a dialog with one level per tool source. **Wake settings**
+opens the thread's wake dialog when the relay offers agent handles. A relay with only a shared wake preference
+opens Chat settings at that preference. Personal and relays without wake support omit the item.
+
+**Pause new work** holds new automatic work on the thread's machine. **Stop all** also interrupts its running
+turns after confirmation. The menu asks for the workspace when several are available and no workspace is
+selected. A machine banner with the same scope and an available Stop all takes the place of the menu item.
+Waiting, unsupported and read-only states follow what the machine and connection allow.
+
+The title shows **Paused** while its automatic work is paused, **Memory** while its panel is open and
+**Tool access** when a tool source is below Read and write. The chips resume work, close Memory and open Tool
+access respectively. [apps/web/src/banneret/chat/ThreadHeader.tsx] [apps/web/src/banneret/Pause.tsx]
+See [safety](safety.md), [chat](chat.md) and [memory](memory.md).
 
 ### Subagents
 

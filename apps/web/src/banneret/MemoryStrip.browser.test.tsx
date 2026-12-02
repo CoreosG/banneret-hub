@@ -90,23 +90,36 @@ it("opens a scoped inline command card, searches notes and closes it", async () 
 });
 
 it("labels a rule reminder separately from chat messages and shows its source and totals", async () => {
-  respond.mockResolvedValue({
+  respond.mockImplementation(async (_registry, command) => ({
     _tag: "Success",
-    value: {
-      total: 1,
-      proposed: 0,
-      disputed: 0,
-      reminders: {
-        fired: 3,
-        acknowledged: 1,
-        contested: 1,
-        latest: [
-          { key: "format", text: "Use two spaces.", source: "Owner review", trust: "confirmed" },
-        ],
-      },
-    },
-  });
-  const ref = { environmentId: EnvironmentId.make("machine"), threadId: ThreadId.make("reminders") };
+    value:
+      command.tag === "memory.summary"
+        ? {
+            total: 1,
+            proposed: 0,
+            disputed: 0,
+            reminders: {
+              fired: 3,
+              acknowledged: 1,
+              contested: 1,
+              latest: [
+                {
+                  key: "format",
+                  text: "Use two spaces.",
+                  source: "Owner review",
+                  trust: "confirmed",
+                },
+              ],
+            },
+          }
+        : command.tag === "memory.list"
+          ? []
+          : null,
+  }));
+  const ref = {
+    environmentId: EnvironmentId.make("machine"),
+    threadId: ThreadId.make("reminders"),
+  };
   await using screen = await render(<MemoryStrip {...ref} />);
   await openPanel(ref);
   await expect
@@ -126,6 +139,8 @@ it("runs Review my workflow locally from the composer and presents the report in
   respond.mockImplementation(async (_registry, command, { input }) => {
     if (command.tag === "memory.summary")
       return { _tag: "Success", value: { main: true, total: 0, proposed: 0, disputed: 0 } };
+    if (command.tag === "memory.list") return { _tag: "Success", value: [] };
+    if (command.tag === "memory.preferences") return { _tag: "Success", value: null };
     if (input.action === "run") runs++;
     return {
       _tag: "Success",

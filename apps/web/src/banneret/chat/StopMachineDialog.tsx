@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -23,9 +23,10 @@ export function StopMachineDialog({
   stop: (() => void) | undefined;
   finalFocus?: (() => HTMLElement | null) | undefined;
 }) {
+  const cancel = useRef<HTMLButtonElement>(null);
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <AlertDialogPopup finalFocus={finalFocus} bottomStickOnMobile={false}>
+      <AlertDialogPopup initialFocus={cancel} finalFocus={finalFocus} bottomStickOnMobile={false}>
         <AlertDialogHeader>
           <AlertDialogTitle>Stop all?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -34,7 +35,7 @@ export function StopMachineDialog({
           {children}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" data-slot="dialog-action" />}>
+          <AlertDialogClose ref={cancel} render={<Button variant="outline" />}>
             Cancel
           </AlertDialogClose>
           <Button

@@ -11,7 +11,10 @@ export function useBanneretThreadMenu(): typeof withBanneretItems {
     const menu = withBanneretItems(ref, items, run);
     if (!header.length) return menu;
     return {
-      items: [...menu.items, ...header.map(({ activate: _, ...item }) => item)] as typeof menu.items,
+      items: [
+        ...menu.items,
+        ...header.map(({ activate: _, ...item }) => item),
+      ] as typeof menu.items,
       run: async (id) => {
         const action = header.find((item) => item.id === id);
         if (!action) await menu.run(id);

@@ -521,10 +521,10 @@ describe("tab menu actions in a row", () => {
 forEachViewport("Tool access dialog fits the chat window", async (at) => {
   await using _tabs = ownTabs();
   await openTabs(threadPath(THREAD.id));
+  await vi.waitFor(() => expectLayout());
   await openToolAccess();
   await expect.element(toolAccess()).toBeVisible();
   await vi.waitFor(() => {
-    expectLayout();
     expectInside(toolAccess().element(), windowRect(), "Tool access dialog");
   });
   await at.screenshot();

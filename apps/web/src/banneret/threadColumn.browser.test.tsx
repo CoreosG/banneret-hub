@@ -135,6 +135,9 @@ forEachViewport("keeps the chat column and the composer in one centred lane", as
   );
   const titleMenu = page.getByRole("button", { name: /^Thread actions for / }).element();
   expectClickable(titleMenu, "thread actions");
+  expect(
+    page.getByRole("button", { name: /^(Tool access|Pause new work|Stop all)$/ }).elements(),
+  ).toEqual([]);
   expectClickable(
     document.querySelector('[data-chat-composer-stack="true"] [contenteditable="true"]')!,
     "the composer input",

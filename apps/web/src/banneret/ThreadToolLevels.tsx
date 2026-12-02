@@ -20,29 +20,33 @@ type Rows = readonly { source: string; level: ToolLevel }[];
 export function useThreadToolLevels({ environmentId, threadId }: ScopedThreadRef) {
   const readable = useAtomValue(list.permissionAtom(environmentId));
   const writable = useAtomValue(save.permissionAtom(environmentId));
+  const [revision, advance] = useState(0);
   const state = useChatRead(async () => {
-    if (!readable) return [];
+    if (!readable) return undefined;
     const result = await runAtomCommand(appAtomRegistry, list, {
       environmentId,
       input: { threadId },
     });
     if (result._tag !== "Success") throw new Error("Could not read thread tool levels.");
-    return result.value;
-  }, [environmentId, threadId, readable].join(":"));
-  const [saved, setSaved] = useState<Rows>();
+    return { revision, rows: result.value };
+  }, [environmentId, threadId, readable, revision].join(":"));
+  const [saved, setSaved] = useState<{ revision: number; rows: Rows }>();
+  const current = saved && saved.revision >= (state.value?.revision ?? 0) ? saved : state.value;
+  const refresh = () => advance((value) => value + 1);
   const change = async (source: string, level: ToolLevel) => {
     const result = await runAtomCommand(appAtomRegistry, save, {
       environmentId,
       input: { threadId, source, level },
     });
     if (result._tag !== "Success") throw new Error("Could not save the tool level.");
-    setSaved(result.value);
+    setSaved({ revision, rows: result.value });
   };
   return {
-    rows: readable ? saved ?? state.value : undefined,
+    rows: readable ? current?.rows : undefined,
     readError: state.error,
     readable,
     writable,
+    refresh,
     change,
   };
 }
@@ -70,9 +74,8 @@ export function LevelsPanel({
                 await change(source, next);
               } catch {
                 setError("Could not save the tool level.");
-              } finally {
-                setBusy(false);
               }
+              setBusy(false);
             }}
           >
             <option value="none">None</option>
@@ -82,7 +85,9 @@ export function LevelsPanel({
         </label>
       ))}
       {!rows && !readError && <p role="status">Loading tool levels…</p>}
-      <p className="text-muted-foreground">Shell and file access follow this thread's permission mode.</p>
+      <p className="text-muted-foreground">
+        Shell and file access follow this thread's permission mode.
+      </p>
       {(readError || error) && <p role="alert">{error || readError}</p>}
     </fieldset>
   );

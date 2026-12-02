@@ -38,7 +38,7 @@ limits and the secret scans are in [safety-limits.md](safety-limits.md).
 | Answer turn policy                  | app server `chat/turnPolicy.ts`, `chat/AnswerTurn.ts`, `chat/AnswerRuns.ts`, `chat/Deliveries.ts` | Forces a read-only, approval-required mode on answer turns; enforces the token and time caps                   |
 | Pause                               | app server `Pause.ts`, `PauseStore.ts`, `agents/pause.ts`                                         | The per-machine switch, the held-message queue, Stop and Stop all                                              |
 | Needs guard and answer mask         | app server `agents/handlers.ts:60-100, 587-588`                                                   | Filters what `banneret_needs` returns to agents; masks tokens in ask answers                                   |
-| Header controls                     | web `ThreadToolLevels.tsx`, `Pause.tsx`, `CallApprovals.tsx`, `chat/AgentSettings.tsx:349-366`    | **Tool access** popover, **Pause new work** / **Stop all**, approval cards                                     |
+| Header controls                     | web `ThreadToolLevels.tsx`, `Pause.tsx`, `CallApprovals.tsx`, `chat/ThreadHeader.tsx`             | **Tool access** dialog, **Pause new work** / **Stop all**, approval cards                                      |
 | Personal and company wake pause     | Relay-v1 chat settings and pause endpoints                                                        | Personal `agentsPaused`, optional `companyPaused`, and `chat.pause.changed`                                    |
 | Relay limits                        | relay `internal/hub/chat/store.go:291-307`, `chat/handles.go:315-350`, `chat/asks.go:77-103`      | Posting rates, hop cap, pair budget, ask limits                                                                |
 | Permission modes and managed policy | T3 Code (upstream); docs `docs/user/permission-modes.md`, `docs/user/managed-policy.md`           | The CLI's approval mode per thread; machine-wide caps                                                          |
@@ -68,7 +68,7 @@ Sources: [packages/contracts/src/banneretPlugins.ts:7; plugins/levels.ts:74-79; 
 - **Between turns the session is parked.** A plugin call while the thread has no active turn is refused with
   `This thread's tools are parked between turns. Start a turn to call a tool.`
   [plugins/levels.ts:76-77; plugins/proxy.ts:148].
-- **UI:** the **Tool access** button in the thread header opens one row per source, labelled `Banneret tools` or
+- **UI:** **Tool access** in the thread title menu opens one row per source, labelled `Workspace tools` or
   the plugin name, with **None**, **Read** and **Read + write**. The panel says
   `Shell and files follow this thread's CLI permission mode.` [apps/web/src/banneret/ThreadToolLevels.tsx:34, 49-56, 73].
 
@@ -379,7 +379,7 @@ relay-v1/examples/facts-request.json].
 
 | Setting or rule                                          | Kind             | Shipped value                                                                           | Where it is set                                                                      | Source                                                                 |
 | -------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| Tool level per thread and source                         | default          | `read_write`                                                                            | **Tool access** popover; `tool-levels.json`                                          | [plugins/levels.ts:25-26]                                              |
+| Tool level per thread and source                         | default          | `read_write`                                                                            | **Tool access** dialog; `tool-levels.json`                                           | [plugins/levels.ts:25-26]                                              |
 | Read/write/sensitive classification                      | mechanism        | the table above                                                                         | code                                                                                 | [plugins/levels.ts:48-73]                                              |
 | Hub writes wait for an exact-call approval               | safety           | on for every write                                                                      | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
 | Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts:339]                                             |

@@ -238,17 +238,6 @@ function relay() {
           },
         ],
       };
-    if (action.kind === "threadChat")
-      return {
-        id: "h_1",
-        owner: { id: "p_0", login: "CoreosG" },
-        claimName: "codex-1a2b3c4d",
-        provider: "codex",
-        machine: { id: "m_1", label: "Desk" },
-        reachable: true,
-        wake: "owner",
-        paused: false,
-      };
     return { items: [], nextCursor: null };
   });
 }
@@ -316,4 +305,3 @@ forEachViewport("Roles fits the settings page", async (at) => {
   const right = box(scroller).right - box(content).right;
   expect(Math.abs(left - right), "roles is centred").toBeLessThanOrEqual(24);
 });
-

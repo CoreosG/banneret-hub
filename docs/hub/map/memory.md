@@ -9,7 +9,7 @@
 Built-in memory is a private store of notes that a person keeps across every provider the Hub runs.
 It is an added layer. It never replaces or switches off the provider's own memory and instruction files.
 Agents propose notes. Only the person confirms, edits, pins, dismisses or removes them.
-Review happens inside the person's orchestrator thread: a strip above the conversation, cards in it, and the
+Review happens inside the person's orchestrator thread: a panel above the conversation, cards in it, and the
 `/memory` command.
 Three helpers sit on top of the store:
 
@@ -36,7 +36,7 @@ Skills are on [skills and instructions](skills-and-instructions.md).
 | Provider rule reader (read-only)                                         | app server            | [apps/server/src/banneret/memory/providerRules.ts:6-72]                                                                                                                                                    |
 | Workflow review                                                          | app server + web      | [apps/server/src/banneret/memory/WorkflowReview.ts], [apps/server/src/banneret/memory/workflowHandlers.ts], [apps/server/src/banneret/memory/workflowModel.ts], [apps/web/src/banneret/WorkflowReview.tsx] |
 | Provider switch notice                                                   | app server + web      | [apps/server/src/banneret/memory/providerSwitch.ts], [apps/server/src/banneret/memory/switchNote.ts], [apps/web/src/banneret/ProviderSwitchNotice.tsx]                                                     |
-| Memory strip, cards, `/memory`                                           | web                   | [apps/web/src/banneret/MemoryStrip.tsx:66-320], [apps/web/src/banneret/memoryCommand.ts:47-84], [apps/web/src/banneret/chat/AgentSettings.tsx:339-370]                                                     |
+| Memory panel, cards, `/memory`                                           | web                   | [apps/web/src/banneret/MemoryStrip.tsx], [apps/web/src/banneret/memoryCommand.ts:47-84], [apps/web/src/banneret/chat/ThreadHeader.tsx]                                                                     |
 | Import and export                                                        | web + app server      | [apps/web/src/banneret/MemoryTransfer.tsx], [apps/server/src/banneret/memory/files.ts:26-149]                                                                                                              |
 | Memory RPCs `memory.*`                                                   | app server            | [apps/server/src/banneret/lease/LeaseService.ts:720-1000]                                                                                                                                                  |
 
@@ -48,7 +48,7 @@ Skills are on [skills and instructions](skills-and-instructions.md).
   [apps/server/src/banneret/memory/access.ts:23-26].
 - It lives at `<stateDir>/banneret/memory/<hash>.sqlite`; the folder is created with mode 0700
   [apps/server/src/banneret/memory/access.ts:107-111, 141], [apps/server/src/banneret/Workspaces.ts:21-25].
-- Notes are stored unencrypted. The strip says so: "Stored unencrypted on this machine"
+- Notes are stored unencrypted. The panel says so: "Stored unencrypted on this machine"
   [apps/web/src/banneret/MemoryStrip.tsx:269], [docs/banneret/agents.md:504].
 - Every operation runs in one `begin immediate` transaction with a 3,000 ms busy timeout. Watcher reads use a
   0 ms timeout, so a turn never waits on the lock [apps/server/src/banneret/memory/store.ts:50, 75-80],
@@ -280,12 +280,13 @@ Profiles themselves are described on [providers](providers.md).
 ### Where memory appears in the UI
 
 Memory lives inside the orchestrator thread, not in a side panel
-[apps/web/src/banneret/chat/AgentSettings.tsx:339-370]:
+[apps/web/src/banneret/chat/ThreadHeader.tsx]:
 
-- **Memory strip**, a collapsible line above the conversation: note count, proposed, disputed, the storage
-  warning, the reminder counts and **Review my workflow** in the main chat
-  [apps/web/src/banneret/MemoryStrip.tsx:251-316]. Expanded, it lists notes with filters and holds Memory
-  preferences.
+- **Memory** in the thread title menu opens a scrollable panel above the conversation. It shows note counts,
+  the storage warning, reminders, notes with filters and Memory preferences. The main thread with write access
+  also offers **Review my workflow**. The empty panel explains when notes will appear. While open, a **Memory**
+  chip sits next to the title. **Close Memory** and the chip close the panel and return focus to the conversation
+  [apps/web/src/banneret/MemoryStrip.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx].
 - **Cards in the conversation**: proposals, disputes, contradictions, the workflow review and the `/memory`
   card [apps/web/src/banneret/MemoryStrip.tsx:179-249].
 - **`/memory [search]`** opens the card; `/memory skills` lists effective skills
@@ -294,7 +295,7 @@ Memory lives inside the orchestrator thread, not in a side panel
   [apps/server/src/banneret/lease/LeaseService.ts:947-970].
 - Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
   [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
-- When a company's memory is served by another source, the strip says "Memory is managed by <title>." or "Memory is
+- When a company's memory is served by another source, the panel says "Memory is managed by <title>." or "Memory is
   turned off at <workspace>." and that agents there do not get these notes [apps/web/src/banneret/MemoryStrip.tsx:53-64].
 
 ### Import and export
@@ -334,7 +335,7 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
    serves its built-in memory.
 2. In a Solo workspace, an installed plugin that provides `memory` takes it over
    [apps/server/src/banneret/memory/access.ts:33-41]. See [plugins and capabilities](plugins-and-capabilities.md).
-3. The person's own notes stay readable in the strip either way [apps/web/src/banneret/MemoryStrip.tsx:53-64].
+3. The person's own notes stay readable in the panel either way [apps/web/src/banneret/MemoryStrip.tsx:53-64].
 
 ## Mechanism and shipped defaults
 
