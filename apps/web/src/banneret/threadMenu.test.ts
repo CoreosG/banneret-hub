@@ -1,0 +1,175 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ContextMenuItem, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { relayKey } from "./enrolmentStore";
+import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { banneretThreadMenu } from "./threadMenu";
+import { useQuestion } from "./threadMoveStore";
+import { useWorkspacesStore } from "./workspacesStore";
+
+vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
+vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
+
+const env = "local" as EnvironmentId;
+const thread = (id: string, projectId: string, title = id) => ({
+  environmentId: env,
+  id: id as ThreadId,
+  projectId: projectId as ProjectId,
+  title,
+  archivedAt: null,
+  settledAt: null,
+  settledOverride: null,
+});
+const project = (id: string, title: string, root: string, extra = {}) => ({
+  environmentId: env,
+  id: id as ProjectId,
+  title,
+  workspaceRoot: root,
+  ...extra,
+});
+const projects = [
+  project("scratch", "No project", "/scratch", { isScratch: true }),
+  project("mine", "My app", "/me/app"),
+  project("co", "Company app", "/co/app"),
+];
+const threads = [
+  thread("in-mine", "mine", "Notes"),
+  thread("other-mine", "mine", "Other notes"),
+  thread("in-co", "co", "Guild invites"),
+  thread("loose", "scratch", "Scratch pad"),
+];
+
+vi.mock("../state/entities", () => ({
+  readProjects: () => projects,
+  readProject: (ref: { projectId: string }) => projects.find((p) => p.id === ref.projectId) ?? null,
+  readThreadShell: (ref: { threadId: string }) =>
+    threads.find((t) => t.id === ref.threadId) ?? null,
+  readThreadShells: () => threads,
+}));
+
+const ref = (id: string) => ({ environmentId: env, threadId: id as ThreadId });
+const labels = (items: ReadonlyArray<ContextMenuItem<string>>) => items.map((item) => item.label);
+const find = (items: ReadonlyArray<ContextMenuItem<string>>, label: string) =>
+  items.find((item) => item.label === label);
+
+beforeEach(() => {
+  vi.mocked(runAtomCommand).mockReset();
+  useOrchestrators.setState({ byRelay: {} });
+  useQuestion.setState({ question: null, busy: false });
+  useWorkspacesStore.setState({
+    byEnvironment: {},
+    local: [
+      {
+        id: "company",
+        name: "Company",
+        kind: "enterprise",
+        projectKeys: [`path:${env}:/co/app`],
+        updatedAt: "2026-12-01T00:00:00Z",
+        relay: { origin: "https://relay.example.com", displayName: "Company" },
+      },
+    ],
+    activeId: null,
+  });
+});
+
+describe("the thread menu's Banneret items", () => {
+  it("offers Make my main orchestrator for Personal and for each company", () => {
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    expect(labels(menu.items)).toEqual(
+      expect.arrayContaining([
+        "Move to…",
+        "Make my main orchestrator for Personal",
+        "Make my main orchestrator for Company",
+        "Use as this project's orchestrator",
+      ]),
+    );
+  });
+
+  it("lists every workspace's projects under Move to…, and the current one cannot be picked", () => {
+    const moveTo = find(banneretThreadMenu(ref("in-mine"))!.items, "Move to…")!;
+    expect(labels(moveTo.children!)).toEqual([
+      "No project",
+      "Personal",
+      "My app",
+      "Company",
+      "Company app",
+    ]);
+    expect(find(moveTo.children!, "My app")).toMatchObject({ disabled: true, checked: true });
+    expect(find(moveTo.children!, "Personal")).toMatchObject({ header: true, disabled: true });
+  });
+
+  it("leaves No project out of the choices for a thread already in it", () => {
+    const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
+    expect(labels(moveTo.children!)).not.toContain("No project");
+  });
+
+  it("gives the main orchestrator Retire and Replace, and renames Archive", () => {
+    useOrchestrators.setState({
+      byRelay: {
+        [relayKey({ environmentId: env, relayOrigin: PERSONAL_ORIGIN })]: {
+          main: "in-mine" as ThreadId,
+          projects: {},
+        },
+      },
+    });
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    expect(labels(menu.items)).toContain("Retire as main orchestrator for Personal");
+    expect(labels(menu.items)).not.toContain("Make my main orchestrator for Personal");
+    const replace = find(menu.items, "Replace main orchestrator for Personal…")!;
+    expect(labels(replace.children!)).toEqual(["Other notes", "Scratch pad"]);
+    const decorated = menu.decorate([{ id: "archive", label: "Archive" }]);
+    expect(decorated[0]?.label).toBe("Archive orchestrator");
+  });
+
+  it("leaves Archive alone for an ordinary thread", () => {
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    expect(menu.decorate([{ id: "archive", label: "Archive" }])[0]?.label).toBe("Archive");
+  });
+
+  it("asks Settle, Keep both or Cancel before replacing the main orchestrator", async () => {
+    vi.mocked(runAtomCommand).mockResolvedValue(
+      AsyncResult.success({ main: null, projects: {} }) as never,
+    );
+    useOrchestrators.setState({
+      byRelay: {
+        [relayKey({ environmentId: env, relayOrigin: PERSONAL_ORIGIN })]: {
+          main: "other-mine" as ThreadId,
+          projects: {},
+        },
+      },
+    });
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    const make = find(menu.items, "Make my main orchestrator for Personal")!;
+    await menu.run(make.id as `banneret-${string}`);
+    const { question } = useQuestion.getState();
+    expect(question?.title).toBe("Settle the current orchestrator Other notes?");
+    expect(question?.buttons.map((button) => button.label)).toEqual(["Settle", "Keep both"]);
+    expect(vi.mocked(runAtomCommand)).not.toHaveBeenCalled();
+    await question?.buttons[0]?.run();
+    expect(vi.mocked(runAtomCommand).mock.calls[0]?.[2]).toMatchObject({
+      input: { action: "set", threadId: "in-mine", replace: "settle" },
+    });
+  });
+
+  it("designates at once when the slot is empty and the thread is already in the workspace", async () => {
+    vi.mocked(runAtomCommand).mockResolvedValue(
+      AsyncResult.success({ main: null, projects: {} }) as never,
+    );
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    await menu.run(
+      find(menu.items, "Make my main orchestrator for Personal")!.id as `banneret-${string}`,
+    );
+    expect(useQuestion.getState().question).toBeNull();
+    expect(vi.mocked(runAtomCommand).mock.calls[0]?.[2]).toMatchObject({
+      input: { action: "set", threadId: "in-mine" },
+    });
+  });
+
+  it("offers nothing without the operate scope", async () => {
+    const session = await import("../state/session");
+    vi.spyOn(session, "readEnvironmentScope").mockReturnValue(false);
+    expect(banneretThreadMenu(ref("in-mine"))).toBeNull();
+  });
+});
