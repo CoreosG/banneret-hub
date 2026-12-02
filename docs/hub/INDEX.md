@@ -226,7 +226,6 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-PLUG-neutral-1-provider-seams](prd/PRD-PLUG-neutral-1-provider-seams.md)                     | Provider seams, company workflow document and named permissions                         |
 | [PRD-PLUG-plugin-contract-versioning](prd/PRD-PLUG-plugin-contract-versioning.md)                 | Plugin contract version and deprecation policy                                          |
 | [PRD-PLUG-provider-adapters](prd/PRD-PLUG-provider-adapters.md)                                   | Integrations for the most popular agent providers                                       |
-| [PRD-PLUG-unsupported-provider-notice](prd/PRD-PLUG-unsupported-provider-notice.md)               | Notice and integration prompt for an unsupported agent provider                         |
 | [PRD-POOL-configurable-queue-policy](prd/PRD-POOL-configurable-queue-policy.md)                   | Configurable queue policy (wait limit, time limit, extension)                           |
 | [PRD-POOL-host-switches](prd/PRD-POOL-host-switches.md)                                           | Per-host switches instead of the staff/community level                                  |
 | [PRD-POOL-quota-and-pressure-display](prd/PRD-POOL-quota-and-pressure-display.md)                 | Seat warnings visible without a direct link                                             |

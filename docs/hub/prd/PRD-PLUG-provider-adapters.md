@@ -23,7 +23,7 @@ servers, own-copy guard, answer turns, activity facts) only for the most popular
 PLUG-03): Claude Code
 (driver `claudeAgent`), Codex (`codex`), Cursor (`cursor`), OpenCode (`opencode`) and Antigravity
 (`antigravity`) [apps/server/src/provider/Drivers/AntigravityDriver.ts:86; packages/provider-cursor/src/server/driver.ts:47]. Every other
-driver is "not integrated" and gets [the notice](PRD-PLUG-unsupported-provider-notice.md).
+driver is "not integrated" and gets [the notice](../map/providers.md#unsupported-provider-notice).
 
 R2. **Integration registry.** One registry lists the supported providers. Each entry holds the provider's built-in
 profile and its hook translation. Adding a provider is one profile file plus one registry entry, checked by the

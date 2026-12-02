@@ -17,7 +17,7 @@ maintaining hook translation for every provider is not affordable.
   most used coding agents; no usage data is cited.
 - **Not integrated:** any other provider, wherever it is used, gets a notice listing what is missing and a
   suggested prompt the person can give their own agent to build the integration
-  ([PRD-PLUG-unsupported-provider-notice](../prd/PRD-PLUG-unsupported-provider-notice.md)).
+  ([Providers map](../map/providers.md#unsupported-provider-notice)).
 - The Hub reports and guards sessions from any supported provider; refusals stay in force for providers that
   are not integrated.
 

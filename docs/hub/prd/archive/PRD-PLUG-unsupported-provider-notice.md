@@ -2,7 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Implemented.
+
+Folded into: [Providers](../../map/providers.md#unsupported-provider-notice).
 
 ## Current behaviour
 
@@ -16,7 +18,7 @@ Approved PRD · 2026-12-01. Partly built.
 
 ## Requirements
 
-R1. **Who gets it.** Any thread whose driver is not one of the supported providers in [PRD-PLUG-provider-adapters](PRD-PLUG-provider-adapters.md) R1.
+R1. **Who gets it.** Any thread whose driver is not one of the supported providers in [PRD-PLUG-provider-adapters](../PRD-PLUG-provider-adapters.md) R1.
 
 R2. **The notice.** Once per thread, before the first turn, the thread shows a card: the provider is not
 integrated with Banneret Hub, and the list of what does not work for it (company servers, own-copy guard,
@@ -50,10 +52,6 @@ Building the integration for the person; sending anything to the project.
 ## Open points
 
 None.
-
-## Folds into
-
-`map/providers.md`, "What any supported provider means today".
 
 ## Sources
 

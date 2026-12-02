@@ -54,7 +54,12 @@ function composer(threadId: ThreadId, onSend: () => void) {
     providerStatuses: [],
     onSend,
   } as unknown as ChatComposerProps;
-  return <ChatComposer {...props} />;
+  return (
+    <ChatComposer
+      {...props}
+      providerNotice={{ selectedProviderEntry: undefined, providerInstanceEntries: [] }}
+    />
+  );
 }
 
 it("sends the phrase from a new chat as usual and points to the main orchestrator chat", async () => {
