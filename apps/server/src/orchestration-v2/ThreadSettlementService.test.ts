@@ -908,11 +908,8 @@ describe("ThreadSettlementServiceV2 worker", () => {
       yield* Effect.gen(function* () {
         const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        const commands = yield* Ref.get(fixture.commands);
-        assert.deepEqual(
-          commands.map((command) => command.threadId),
-          [other.id],
-        );
+        const settled = (yield* Ref.get(fixture.commands)).map((c) => c.threadId);
+        assert.deepEqual(settled, [other.id]);
       }).pipe(Effect.provide(fixture.layer.pipe(Layer.provide(source))));
     }),
   );
