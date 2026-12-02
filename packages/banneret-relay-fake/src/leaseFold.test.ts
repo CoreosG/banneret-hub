@@ -103,6 +103,24 @@ describe("lease comment lines", () => {
     ).not.toBeNull();
   });
 
+  it("writes any company token, and refuses what is not a token", () => {
+    expect(checkReleaseComment({ reason: "waiting_on_vendor", freeToContinue: true })).toBeNull();
+    expect(parseLeaseLine("release: waiting_on_vendor · until Friday · free to continue")).toEqual({
+      kind: "release",
+      reason: "waiting_on_vendor",
+      freeToContinue: true,
+      reasonText: "until Friday",
+    });
+    expect(
+      checkReleaseComment({ reason: "Waiting on vendor", freeToContinue: false }),
+    ).not.toBeNull();
+    expect(checkReleaseComment({ reason: "take_failed", freeToContinue: false })).not.toBeNull();
+    expect(parseLeaseLine("release: Waiting on vendor")).toMatchObject({
+      reason: "other",
+      reasonText: "Waiting on vendor",
+    });
+  });
+
   it("reads the system reasons as withdrawals and ignores other comments", () => {
     expect(parseLeaseLine("release: lost_claim · @ada-example")).toEqual({
       kind: "withdraw",

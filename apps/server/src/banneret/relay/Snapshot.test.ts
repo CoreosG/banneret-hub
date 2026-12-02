@@ -35,6 +35,7 @@ import * as RelayFeed from "./RelayFeed.ts";
 import { focus, type Forwarder, withFake } from "./relayHarness.testkit.ts";
 import {
   boardHeadKeys,
+  boardTaskRef,
   liveTaskIds,
   reshapeBoard,
   reshapeBoards,
@@ -863,7 +864,13 @@ describe("snapshot reshaping", () => {
           task: {
             id: "t_gh",
             title: "A",
-            ref: { tracker: "github", scope: "example-org/app", key: "7", url: "https://x" },
+            ref: {
+              tracker: "github",
+              host: "github.com",
+              scope: "example-org/app",
+              key: "7",
+              url: "https://x",
+            },
             openedAt: "2026-11-20T09:00:00Z",
             closedAt: null,
           },
@@ -904,7 +911,13 @@ describe("snapshot reshaping", () => {
           task: {
             id: "t_undated",
             title: "C",
-            ref: { tracker: "github", scope: "example-org/app", key: "9", url: "https://z" },
+            ref: {
+              tracker: "github",
+              host: "github.com",
+              scope: "example-org/app",
+              key: "9",
+              url: "https://z",
+            },
           },
           kind: "issue",
           column: "free",
@@ -956,7 +969,13 @@ describe("snapshot reshaping", () => {
           task: {
             id: "t_1",
             title: "A",
-            ref: { tracker: "github", scope: "o/r", key: "1", url: "https://x" },
+            ref: {
+              tracker: "github",
+              host: "github.com",
+              scope: "o/r",
+              key: "1",
+              url: "https://x",
+            },
             openedAt: "2026-11-20T09:00:00Z",
             closedAt: null,
           },
@@ -1037,14 +1056,14 @@ const MAP_PLAN = {
       id: "profile-blocks",
       stageId: "s2",
       title: "Profile blocks",
-      task: { tracker: "github", scope: "example-org/example-app", key: "2" },
+      task: { tracker: "github", host: "github.com", scope: "example-org/example-app", key: "2" },
     },
     { id: "rate-limits", stageId: "s2", title: "Rate limits", restsOn: ["profile-blocks"] },
     {
       id: "sign-in",
       stageId: "s1",
       title: "Sign-in page",
-      task: { tracker: "github", scope: "example-org/example-app", key: "1" },
+      task: { tracker: "github", host: "github.com", scope: "example-org/example-app", key: "1" },
     },
   ],
 };
@@ -1284,7 +1303,13 @@ describe("lastRelease", () => {
   const task = {
     id: "t_1",
     title: "A",
-    ref: { tracker: "github", scope: "example-org/app", key: "7", url: "https://x" },
+    ref: {
+      tracker: "github",
+      host: "github.com",
+      scope: "example-org/app",
+      key: "7",
+      url: "https://x",
+    },
     openedAt: "2026-11-20T09:00:00Z",
     closedAt: null,
   };
@@ -1436,4 +1461,20 @@ it("excludes revoked machines from the Team directory", () => {
     ],
   });
   expect(machines.get("p_ada")?.map((m) => m.label)).toEqual(["Ada server"]);
+});
+
+describe("task refs", () => {
+  const ref = {
+    tracker: "github",
+    host: "github.com",
+    scope: "example-org/example-app",
+    key: "7",
+    url: "https://github.com/example-org/example-app/issues/7",
+  };
+
+  it("reads a ref with its host, and drops one without, never guessing a host", () => {
+    expect(boardTaskRef(ref)).toEqual(ref);
+    const { host: _host, ...withoutHost } = ref;
+    expect(boardTaskRef(withoutHost)).toBeUndefined();
+  });
 });

@@ -298,7 +298,16 @@ export const makeDeliveries = Effect.gen(function* () {
         continue;
       const key =
         "self-" +
-        handleId([action.key, action.pr.repo, action.pr.number, action.pr.headSha].join(":"));
+        handleId(
+          [
+            action.key,
+            action.pr.tracker,
+            action.pr.host,
+            action.pr.repo,
+            action.pr.number,
+            action.pr.headSha,
+          ].join(":"),
+        );
       const threadId = reviewThreadId(relay.origin, key);
       const caps = yield* answers.policy(relay);
       yield* prepareReview(threads, t, threadId, action.pr, "Self-check");

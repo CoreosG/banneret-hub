@@ -11,6 +11,9 @@ const CAPABILITIES: ReadonlyArray<RelayCapability> = [
   "chat",
   "search",
   "health",
+  "changes",
+  "identity",
+  "repoAccess",
 ];
 
 /** `memory_person_*` is the person's own button press. No agent gets it, whatever the prefix or owner. */
@@ -21,7 +24,8 @@ const capabilityOfTool = (name: string, prefix: string) => {
   const bare = (prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name)
     .toLowerCase()
     .replace(/^banneret_/, "");
-  return CAPABILITIES.find((capability) => bare.startsWith(`${capability}_`));
+  // Tool names are lower case, so `repoAccess` tools start with `repoaccess_`.
+  return CAPABILITIES.find((capability) => bare.startsWith(`${capability.toLowerCase()}_`));
 };
 
 /**
@@ -52,6 +56,10 @@ export const REQUIRED: Record<RelayCapability, ReadonlyArray<string>> = {
   chat: [],
   search: ["search_query"],
   health: [],
+  // The source check on the relay is the full one; the Hub fills these in with the tools it calls.
+  changes: [],
+  identity: [],
+  repoAccess: [],
 };
 
 /** The required tools missing from a source's list, for the capabilities it owns here. */

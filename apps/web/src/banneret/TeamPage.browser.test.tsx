@@ -105,6 +105,7 @@ const card = (id: string, key: string, title: string, holder?: string): Banneret
     title,
     ref: {
       tracker: "github",
+      host: "github.com",
       scope: "example-org/example-app",
       key,
       url: `https://github.com/example-org/example-app/issues/${key}`,

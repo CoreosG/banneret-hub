@@ -592,6 +592,7 @@ describe("reshapeToday shipped", () => {
   };
   const ref = {
     tracker: "github",
+    host: "github.com",
     scope: "example-org/example-app",
     key: "37",
     url: "https://github.com/example-org/example-app/issues/37",

@@ -30,7 +30,7 @@ export function repositoryTracker(
     }
     return {
       api,
-      target: { cwd: "/", host: ref.host ?? "github.com", scope: ref.scope, key: ref.key },
+      target: { cwd: "/", host: ref.host, scope: ref.scope, key: ref.key },
     };
   });
   return {
@@ -52,7 +52,7 @@ export function repositoryTracker(
       viewer: string,
       applied: boolean,
     ) {
-      const pr = { cwd: "/", host: ref.host ?? "github.com", repository, number };
+      const pr = { cwd: "/", host: ref.host, repository, number };
       const setLabels = prs?.setLabels;
       if (!prs?.withVerifiedCredential || !setLabels)
         return yield* new IssueOperationError({

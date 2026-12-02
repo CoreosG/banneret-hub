@@ -21,7 +21,13 @@ const card = (
   task: {
     id,
     title,
-    ref: { tracker: "github", scope, key: id, url: `https://github.com/${scope}/issues/${id}` },
+    ref: {
+      tracker: "github",
+      host: "github.com",
+      scope,
+      key: id,
+      url: `https://github.com/${scope}/issues/${id}`,
+    },
     openedAt: "2026-11-20T09:00:00.000Z",
     closedAt: null,
   },

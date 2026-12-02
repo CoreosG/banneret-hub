@@ -192,6 +192,8 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
   [enrolment/machines.go:212-214].
 - **Joined:** also `me {id, login, role, admission, permissions, machineId}`, `sections`, `mcpTools`,
   `adapters`, `dashboards`, and when offered `chat` limits, `team` and `snapshot` [enrolment/machines.go:215-250].
+  The contract adds `workflow`, the company's workflow document, to every joined response, and an owner for each
+  of nine capabilities; the shipped relay serves neither yet (see Known gaps).
 - A request that sends a failing token gets its 401, never the public document [relay-v1/README.md:109-111].
 - Sections a person may not use are left out (`team`, `pool`, `health` by permission; `map` for an outside
   collaborator without plan access). `roles` is added for `relay.admin` holders [enrolment/machines.go:231-247].
@@ -205,8 +207,9 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
   relay-v1/README.md:899, 909-913].
 - Display name defaults to the `org` value; a test relay adds " (test)" [cmd/hub/main.go:560-565].
 
-The relay serves no `owners` or `sources` today; capability owners are in
-[plugins-and-capabilities.md](plugins-and-capabilities.md).
+The relay serves no `owners`, `sources` or `workflow` today; capability owners are in
+[plugins-and-capabilities.md](plugins-and-capabilities.md). The workflow document is part of the same response,
+so it is always the version `capabilitiesVersion` names.
 
 ### The contract and its versioning rule
 
@@ -269,7 +272,8 @@ The relay serves no `owners` or `sources` today; capability owners are in
 ## Known gaps
 
 - The reported adapters are a compiled-in list; the identity source, tracker and repository access are GitHub
-  only. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
+  only. The relay publishes no `owners` for nine capabilities, no `sources` and no workflow document, and runs
+  no source check. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
 - The contract still promises "a new minor version" for new fields and carries persona and dispatcher items.
   [PRD-RELAY-contract-current-shape](../prd/PRD-RELAY-contract-current-shape.md)
 - The network identity check is on unless switched off, and the browser pages need it.

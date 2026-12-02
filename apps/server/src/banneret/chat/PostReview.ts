@@ -45,6 +45,12 @@ export const postReview = Effect.fn("Chat.postReview")(function (
         ask.pr &&
         ask.answer.headSha === ask.pr.headSha
       ) {
+        // The ask's host comes from another agent. Only github.com is served here, so the person's github.com
+        // credential is never sent to a host the ask names.
+        if (ask.pr.tracker !== "github" || ask.pr.host.toLowerCase() !== "github.com")
+          return yield* Effect.fail(
+            "Posting a review is supported for github.com pull requests only.",
+          );
         yield* relay.signedChat(
           "POST",
           "messages/" + encodeURIComponent(ask.answerMessageId) + "/promote",

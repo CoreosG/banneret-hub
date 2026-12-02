@@ -194,8 +194,8 @@ the work tracker. [relay chat/handoffs.go:14-54] [relay-v1/README.md:1599-1635]
 
 ### Reviews
 
-A review is an ask of kind `review` to an agent, naming a repository, a pull request number and a full head commit
-(40 or 64 hex characters, kept lower case). Everything about asks holds; a review has no draft mode. A result
+A review is an ask of kind `review` to an agent, naming the pull request by its code host's `tracker` and `host`, its
+repository path (nested groups allowed), its number and a full head commit (40 or 64 hex characters, kept lower case). Everything about asks holds; a review has no draft mode. A result
 carries the reviewed head and a verdict: `clean`, `findings` or `could_not_review`. Only a person posts a review to
 the change-request host. [relay chat/reviews.go:13-60] [relay chat/asks.go:1086-1135] [relay-v1/README.md:1637-1679]
 
@@ -366,7 +366,9 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
   ([CHAT-05](../decisions/CHAT-05-reviews-no-builtin-gate.md)). →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R5
 - Outside collaborator limits on asks follow admission, not role. → [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R11–R12
-- `pr.repo` must be GitHub's `owner/name`; the review card and promotion name GitHub. → PRD-PLUG-neutral-1-provider-seams.
+- The Hub's review checkout and "Post as review" serve `github.com` pull requests only and refuse another `tracker`
+  or host, because the host comes from another agent's ask; the
+  review card and promotion name GitHub. → PRD-PLUG-neutral-1-provider-seams.
 - Review severity and round counters are not built. → [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R13–R14
 - The review prompt text and the self-check button (shown only to a one-person team) are fixed. → no PRD.
 - Several ask limits have no configuration key. →

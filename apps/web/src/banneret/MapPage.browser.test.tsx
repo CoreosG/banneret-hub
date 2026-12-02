@@ -81,6 +81,7 @@ const task = (id: string, title: string, key: string) => ({
   title,
   ref: {
     tracker: "github",
+    host: "github.com",
     scope: "example-org/example-app",
     key,
     url: `https://github.com/example-org/example-app/issues/${key}`,
@@ -869,6 +870,7 @@ describe("Enterprise build map", () => {
         title: HOSTILE,
         ref: {
           tracker: "github",
+          host: "github.com",
           scope: "example-org/example-app",
           key: "9",
           url: "javascript:window.__pwned=1",

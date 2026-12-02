@@ -578,7 +578,7 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_agent_ask", {
       ...poolOptions,
       description:
-        "Ask one agent a question in a shared chat thread. For a review, supply pr with the GitHub owner/repo, number and full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
+        "Ask one agent a question in a shared chat thread. For a review, supply pr with the tracker (github for GitHub), the host, the repository path, the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
       parameters: Schema.Struct({
         to: Schema.NonEmptyString,
         thread: ChatId,

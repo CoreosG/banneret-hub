@@ -86,6 +86,7 @@ const founder: BanneretEnrolmentView = {
 
 const ref = (key: string, tracker = "github") => ({
   tracker,
+  host: "github.com",
   scope: "example-org/example-app",
   key,
   url: `https://github.com/example-org/example-app/issues/${key}`,
@@ -628,6 +629,7 @@ describe("Task tab", () => {
       title: "Odd tracker",
       ref: {
         tracker: "youtrack",
+        host: "youtrack.example.com",
         scope: "EX",
         key: "EX-5",
         url: "https://youtrack.example.com/issue/EX-5",

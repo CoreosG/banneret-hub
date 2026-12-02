@@ -4247,14 +4247,21 @@ components:
       type: object
       additionalProperties: false
       required:
+      - tracker
+      - host
       - repo
       - number
       - headSha
       properties:
+        tracker:
+          description: The code host's tracker kind, the same open token a board task ref carries. Known value `github`.
+          $ref: '#/components/schemas/OpenToken'
+        host:
+          description: The code host the pull request lives on.
+          $ref: '#/components/schemas/TrackerHost'
         repo:
-          description: GitHub owner/name.
-          type: string
-          pattern: ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$
+          description: The repository path on `host`; nested groups are allowed.
+          $ref: '#/components/schemas/RepoPath'
         number:
           type: integer
           minimum: 1
@@ -5934,8 +5941,13 @@ components:
         permissions: {type: array, uniqueItems: true, items: {type: string}}
         machineId: { $ref: "#/components/schemas/Id" }
     RelayCapability:
+      description: |
+        The nine capabilities. `changes` (change requests, checks and approvals), `identity` (people and the
+        directory) and `repoAccess` (who may read which repository) join the original six. Tool names use the
+        lower-case capability as their prefix, so `repoAccess` tools are `repoaccess_*` (README, "Capability
+        owners and plugin sources").
       type: string
-      enum: [tasks, skills, memory, chat, search, health]
+      enum: [tasks, skills, memory, chat, search, health, changes, identity, repoAccess]
     SourceId:
       type: string
       pattern: '^(?!banneret|t3-code(?:-direct)?$)[a-z0-9][a-z0-9_-]*$'
@@ -5968,7 +5980,7 @@ components:
     CapabilityOwners:
       type: object
       additionalProperties: false
-      required: [tasks, skills, memory, chat, search, health]
+      required: [tasks, skills, memory, chat, search, health, changes, identity, repoAccess]
       properties:
         tasks: {$ref: '#/components/schemas/TasksOwner'}
         skills: {$ref: '#/components/schemas/CapabilityOwner'}
@@ -5976,6 +5988,9 @@ components:
         chat: {$ref: '#/components/schemas/CapabilityOwner'}
         search: {$ref: '#/components/schemas/CapabilityOwner'}
         health: {$ref: '#/components/schemas/CapabilityOwner'}
+        changes: {$ref: '#/components/schemas/CapabilityOwner'}
+        identity: {$ref: '#/components/schemas/CapabilityOwner'}
+        repoAccess: {$ref: '#/components/schemas/CapabilityOwner'}
     SourceAuth:
       type: object
       additionalProperties: false
@@ -6030,9 +6045,10 @@ components:
     Capabilities:
       description: |
         Source ids must be unique. Every external owner references a source providing that capability.
+        An enrolled caller always gets `workflow` (the company's workflow document, possibly `{}`); an anonymous caller never does.
         mcpTools omits tools for capabilities owned elsewhere (see README.md). When chat is external or off,
         omit chat and its section, and return 404 not_found on all chat routes.
-      dependentRequired: {owners: [me], sources: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me]}
       allOf:
         - if: {required: [owners], properties: {owners: {properties: {chat: {properties: {owner: {enum: ['off', external]}}}}}}}
           then: {not: {required: [chat]}}
@@ -6050,6 +6066,7 @@ components:
       properties:
         owners: {$ref: '#/components/schemas/CapabilityOwners'}
         sources: {type: array, items: {$ref: '#/components/schemas/CapabilitySource'}}
+        workflow: {$ref: '#/components/schemas/Workflow'}
         skills:
           description: Present for enrolled callers when the company registry is enabled.
           type: object
@@ -7006,6 +7023,50 @@ components:
       description: An open set. A lowercase token with known values documented where it is used; clients accept unknown values.
       type: string
       pattern: "^[a-z][a-z0-9_]{0,31}$"
+    TrackerHost:
+      description: The host of a tracker or code host, with an optional port. No scheme, path, user or space, so it is safe to place in a URL.
+      type: string
+      maxLength: 255
+      pattern: '^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$'
+    RepoPath:
+      description: |
+        A repository path on its host: two or more `/`-separated segments, so a nested group such as `group/subgroup/project`
+        is valid. A segment is never `.` or `..`.
+      type: string
+      maxLength: 200
+      pattern: '^(?!.*(?:^|/)\.{1,2}(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$'
+    ReleaseReasonEntry:
+      type: object
+      additionalProperties: false
+      required: [id, label, freeToContinueDefault]
+      properties:
+        id:
+          description: A release reason token. `other` is always accepted and is never listed; `lost_claim` and `take_failed` are withdrawals and are never listed.
+          allOf: [{ $ref: "#/components/schemas/OpenToken" }, { not: { enum: [other, lost_claim, take_failed] } }]
+        label: { description: "Plain words a client shows for the reason.", type: string, minLength: 1, maxLength: 80 }
+        freeToContinueDefault: { description: "Whether a release with this reason offers `free to continue` switched on.", type: boolean }
+    Workflow:
+      description: |
+        The company's workflow document: the policy values the product needs, served inline with the capabilities
+        to an enrolled caller and changed only together with `capabilitiesVersion`. A key that is absent means the
+        product mechanism has no rule for it. Each key's content belongs to the area that owns it; only
+        `release.reasons` is specified here. Clients ignore keys they do not know.
+      type: object
+      properties:
+        release:
+          type: object
+          properties:
+            reasons:
+              description: The reasons a person may pick when releasing a task, in display order. Not listing `other` leaves it available.
+              type: array
+              maxItems: 32
+              items: { $ref: "#/components/schemas/ReleaseReasonEntry" }
+        board: { description: "`columns` and `stuck`.", type: object }
+        leases: { description: "Clocks, settle window, label names, whether an assignee counts as a hold.", type: object }
+        needs: { description: "`classes`.", type: object }
+        chat: { description: "`reviews`, `asks`, `handoffs` and `agents`.", type: object }
+        admission: { description: "`approval`, `approver` and `approvalWait`.", type: object }
+        branches: { description: "Per repository: integration branch and release branches.", type: object }
     BoardCard:
       description: |
         Closed: an unknown field is a defect in the relay, not an extension. New card fields arrive with a new minor
@@ -7064,11 +7125,11 @@ components:
       description: Where the task lives in its tracker; the fields of a Hub issue target.
       type: object
       additionalProperties: false
-      required: [tracker, scope, key, url]
+      required: [tracker, host, scope, key, url]
       properties:
         tracker: { description: "Open string; known: `github`.", type: string, pattern: "^[a-z][a-z0-9_]{0,31}$" }
-        host: { type: string, maxLength: 255 }
-        scope: { description: "For GitHub, `owner/name`.", type: string, maxLength: 200 }
+        host: { description: "The tracker's host, always present; a client never assumes one.", $ref: "#/components/schemas/TrackerHost" }
+        scope: { description: "The project path in the tracker. For GitHub, `owner/name`; a nested group is allowed where the tracker has them.", type: string, maxLength: 200 }
         key: { description: "For GitHub, the issue number as text.", type: string, maxLength: 100 }
         url: { type: string, format: uri }
     BoardLease:
@@ -7093,9 +7154,11 @@ components:
         expiresAt: { description: "`lastSignalAt` plus 24 hours.", allOf: [{ $ref: "#/components/schemas/Timestamp" }] }
     LeaseReason:
       description: |
-        Why a lease was released. Open string; known values `done`, `blocked`, `handing_over`, `out_of_usage`,
-        `wrong_approach`, `duplicate`, `deprioritised` and `other`. The system-only `lost_claim` and `take_failed`
-        are withdrawals, never a release reason, so they never appear here.
+        Why a lease was released: the token written on line 1 of the release comment, or `other` when line 1 holds
+        no token. The company's list is `Workflow` `release.reasons` (shipped default: `done`, `blocked`,
+        `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised`); a client shows the listed
+        label, and an unlisted token as written. The system-only `lost_claim` and `take_failed` are withdrawals,
+        never a release reason, so they never appear here.
       allOf: [{ $ref: "#/components/schemas/OpenToken" }]
     LeaseLastRelease:
       description: |

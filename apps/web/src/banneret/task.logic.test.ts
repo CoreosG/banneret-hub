@@ -8,6 +8,7 @@ const task = {
   title: "Rate limits",
   ref: {
     tracker: "github",
+    host: "github.com",
     scope: "example-org/app",
     key: "1",
     url: "https://github.com/example-org/app/issues/1",
@@ -80,6 +81,9 @@ describe("Task surface", () => {
     expect(
       decodeTaskSurface({ ...surface, task: { ...task, ref: { tracker: "github" } } }),
     ).toBeNull();
+    // A tab saved before refs always carried a host has none: it is dropped, and no host is guessed.
+    const { host: _host, ...savedRef } = task.ref;
+    expect(decodeTaskSurface({ ...surface, task: { ...task, ref: savedRef } })).toBeNull();
     expect(decodeTaskSurface(null)).toBeNull();
   });
 

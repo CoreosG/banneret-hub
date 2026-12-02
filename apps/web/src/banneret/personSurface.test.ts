@@ -32,6 +32,7 @@ const PREVIOUS_RELEASE = {
             title: "Guild invites",
             ref: {
               tracker: "github",
+              host: "github.com",
               scope: "o/r",
               key: "42",
               url: "https://github.com/o/r/issues/42",

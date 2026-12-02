@@ -3,7 +3,11 @@
 // assignees and labels into who holds it. Pure and dependency free: the Hub server, the fake relay and the
 // fold fixtures in docs/banneret/relay-v1/fixtures/lease-fold/ all run this one copy.
 
-/** Reasons a person picks when releasing a task. Matched exactly; anything else reads as `other`. */
+/**
+ * The reasons the Hub offers a person when it releases a task, until it reads the company's list from the
+ * workflow document. A release reason is an open token: the fold reads any token written on line 1, and
+ * line 1 text that is not a token reads as `other`.
+ */
 export const LEASE_RELEASE_REASONS = [
   "done",
   "blocked",
@@ -14,7 +18,11 @@ export const LEASE_RELEASE_REASONS = [
   "deprioritised",
   "other",
 ] as const;
+/** What the Hub offers today; a release read from a tracker carries any token (`LeaseRelease.reason`). */
 export type LeaseReleaseReason = (typeof LEASE_RELEASE_REASONS)[number];
+
+/** The shape of an open token (relay-v1 `OpenToken`): a lower-case letter, then up to 31 of `a-z0-9_`. */
+const RELEASE_TOKEN = /^[a-z][a-z0-9_]{0,31}$/;
 
 /**
  * Written only by the Hub itself, never offered to a person. In a comment they withdraw the author's own claim;
@@ -116,7 +124,7 @@ export interface LeaseRelease {
   /** Whose claim it ended. Differs from `by` only for a founder release. */
   readonly holder: string;
   readonly at: string;
-  readonly reason: LeaseReleaseReason;
+  readonly reason: string;
   /** As written on line 1. */
   readonly freeToContinue: boolean;
   readonly reasonText?: string;
@@ -126,7 +134,7 @@ export interface LeaseRelease {
 export interface LeaseLastRelease {
   readonly by: string;
   readonly at: string;
-  readonly reason: LeaseReleaseReason;
+  readonly reason: string;
   /** Written as free to continue, and nobody is assigned now. */
   readonly freeToContinue: boolean;
   readonly reasonText?: string;
@@ -146,7 +154,7 @@ export type LeaseLine =
   | { readonly kind: "claim"; readonly login: string; readonly agent?: string }
   | {
       readonly kind: "release";
-      readonly reason: LeaseReleaseReason;
+      readonly reason: string;
       readonly freeToContinue: boolean;
       readonly reasonText?: string;
       readonly note?: string;
@@ -159,8 +167,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/;
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const isReleaseReason = (value: string): value is LeaseReleaseReason =>
-  (LEASE_RELEASE_REASONS as ReadonlyArray<string>).includes(value);
+const isReleaseToken = (value: string) => RELEASE_TOKEN.test(value);
 const isSystemReason = (value: string): value is LeaseSystemReason =>
   (LEASE_SYSTEM_REASONS as ReadonlyArray<string>).includes(value);
 
@@ -217,7 +224,7 @@ export const parseLeaseLine = (body: string): LeaseLine | null => {
   const token = (dot < 0 ? rest : rest.slice(0, dot)).trim();
   const extra = dot < 0 ? "" : rest.slice(dot + 1).trim();
   if (isSystemReason(token)) return { kind: "withdraw", reason: token };
-  const known = isReleaseReason(token);
+  const known = isReleaseToken(token);
   const rawText = known ? extra : rest;
   const reasonText = capCodePoints(rawText.replace(/\s+/g, " ").trim(), LEASE_REASON_TEXT_MAX);
   const note =
@@ -239,7 +246,7 @@ export const formatWithdrawLine = (reason: LeaseSystemReason, text?: string): st
     : `release: ${reason}${SEPARATOR}${text}`;
 
 export interface ReleaseCommentInput {
-  readonly reason: LeaseReleaseReason;
+  readonly reason: string;
   /** Required for `other`; one line. */
   readonly reasonText?: string | undefined;
   readonly freeToContinue: boolean;
@@ -250,7 +257,8 @@ export interface ReleaseCommentInput {
 
 /** Why a release comment cannot be written as asked, or null when it can. */
 export const checkReleaseComment = (input: ReleaseCommentInput): string | null => {
-  if (!isReleaseReason(input.reason)) return `Unknown release reason "${input.reason}".`;
+  if (!isReleaseToken(input.reason) || isSystemReason(input.reason))
+    return `"${input.reason}" is not a release reason.`;
   const text = input.reasonText?.trim() ?? "";
   if (input.reason === "other" && text === "") return "Say why when the reason is Other.";
   if (/[\r\n]/.test(text)) return "The reason text must be one line.";

@@ -1,0 +1,28 @@
+{
+  "tasks": {
+    "owner": "external",
+    "source": "acme-jira",
+    "leases": "provider"
+  },
+  "skills": {
+    "owner": "banneret"
+  },
+  "memory": {
+    "owner": "banneret"
+  },
+  "chat": {
+    "owner": "off"
+  },
+  "search": {
+    "owner": "banneret"
+  },
+  "health": {
+    "owner": "off"
+  },
+  "changes": {
+    "owner": "banneret"
+  },
+  "identity": {
+    "owner": "banneret"
+  }
+}

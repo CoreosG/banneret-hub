@@ -14,7 +14,7 @@ It prints its origin, such as `http://127.0.0.1:41234`. The API is under `/relay
 pairing is approved as soon as it starts, as the founder `ada-example`. The staff directory starts with `cy-example`, a limited staff member
 who has never signed in and has no machines or sessions. Options:
 
-- `--config <path>`: read health sources, dashboard links, critical recipients, board clocks, the stuck cutoff and the optional alarm database path from a private JSON file.
+- `--config <path>`: read health sources, dashboard links, critical recipients, board clocks, the stuck cutoff, the optional alarm database path, capability `owners`, plugin `sources` and the `workflow` document from a private JSON file. A source that leaves out `check` is served as `unchecked`; without `workflow` the fake serves the shipped list of release reasons.
 - `--manual-approval`: pairings wait until a test confirms them through the control surface below.
 - `--network-identity-header <name>`: turns on the optional network identity check, reading the caller's
   identity from that request header.
@@ -45,6 +45,10 @@ the event log, so a test can prove the 24-hour `Last-Event-ID` bound and its `re
 day. `handoffClock` replaces the clock that ages finished hand-offs, so a test can show their removal after 30
 days.
 
+The fake names an owner for all nine capabilities, `banneret` unless a test sets `owners`, and serves a `workflow`
+document to every enrolled caller. Its board lives on the code host `github.com`, so a review ask must name
+`tracker: "github"` and `host: "github.com"` to find a pull request on it.
+
 With chat on, the fake names the chat tools in `mcpTools` by itself (README, "Chat tools follow chat"). It leaves
 out `banneret_chat_search` with `search: false`, and every chat tool with chat off.
 
@@ -61,6 +65,10 @@ in test mode, set its origin:
 ```sh
 BANNERET_RELAY_URL=http://127.0.0.1:8080 vp test run --config ../../vite.config.ts --dir .
 ```
+
+A relay that has not yet shipped the fields the neutral-provider contract made required (a task ref's `host`, a review's
+`tracker` and `host`, the three new owners, the workflow document) skips the cases named in `awaitingNeutralRelay` in
+`conformance.test.ts`; remove a name from that set when the relay ships its fields.
 
 Use `POST /conformance/v1/pool/offer/expire` with `{sandboxId}` to expire an outstanding offer immediately.
 

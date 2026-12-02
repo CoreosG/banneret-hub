@@ -23,6 +23,8 @@ function gitEnvironment() {
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 function reviewRemote(pr: AskPr) {
   if (
+    pr.tracker !== "github" ||
+    pr.host.toLowerCase() !== "github.com" ||
     !/^[\w-]+\/[\w.-]+$/.test(pr.repo) ||
     /\/\.{1,2}$/.test(pr.repo) ||
     !Number.isSafeInteger(pr.number) ||

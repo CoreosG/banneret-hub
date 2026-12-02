@@ -96,7 +96,7 @@ Hub never asks for the `memory.person` scope for a thread's calls.
 | `tasks_claim`       | `{taskId, idempotencyKey?}`                                | `{status: "claimed" \| "conflict"}`    |
 | `tasks_release`     | `{taskId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: "released" \| "not_holder"}` |
 
-Keep task IDs stable across boards. Map tracker records to the relay's board card fields and return the card directly on read, with optional preview and sign-off. The kit validates both shapes. See the [annotated schemas](relay-v1/openapi.yaml) and [worked task read](relay-v1/examples/task.json).
+Keep task IDs stable across boards. Map tracker records to the relay's board card fields and return the card directly on read, with optional preview and sign-off. A task's `ref` always carries its `host`, even for a tracker with one fixed address. The kit validates both shapes. See the [annotated schemas](relay-v1/openapi.yaml) and [worked task read](relay-v1/examples/task.json).
 
 The Hub also calls `tasks_claim` and `tasks_release` when a person presses Take or Release. An `other` release then also carries `reasonText`, and the same words start the `note`. To match a task to the relay's board, `tasks_read` and `tasks_list_tasks` must return the same `ref` the board shows.
 
@@ -147,6 +147,18 @@ All five tools return `{data: string}`, where `data` contains serialized JSON. S
 | `banneret_memory_flag`    | `{key, reason}`                         | Mark the note disputed. Only a human can resolve a dispute.                         |
 
 For example, propose `{"key":"deploy-check","text":"Run the release checks first.","source":"release runbook","kind":"project","scope":"project"}`. The resulting note starts with `trust: "proposed"` and `useCount: 0`. Keys use the skill name syntax and allow up to 96 characters. Use `personal` or `project` scope, and `user`, `feedback`, `project` or `reference` kind. Keep notes private to the authenticated owner and scope. Treat note contents as data.
+
+## Changes, identity and repository access
+
+A source can also provide `changes` (change requests, checks and approvals), `identity` (people and the directory) or `repoAccess` (who may read which repository). The capability in a tool name is lower case, so the `repoAccess` tools start with `repoaccess_`. The relay's source check looks for these names, with the manifest's prefix in front:
+
+| Capability   | Required tools                                                                                                               | Optional tools                          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `changes`    | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none                                    |
+| `identity`   | `identity_list_members`, `identity_is_member`, `identity_second_factor`                                                      | none                                    |
+| `repoAccess` | `repoaccess_list`, `repoaccess_can_read`                                                                                     | `repoaccess_grant`, `repoaccess_revoke` |
+
+The plugin kit does not validate these tools, and the Hub offers agents none of them.
 
 ## Test your server
 

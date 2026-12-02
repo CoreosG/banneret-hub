@@ -253,6 +253,7 @@ const card = (id: string, key: string, overrides: Partial<BanneretBoardCard> = {
       title: `Task ${id}`,
       ref: {
         tracker: "github",
+        host: "github.com",
         scope: "example-org/example-app",
         key,
         url: `https://github.com/example-org/example-app/issues/${key}`,
@@ -702,6 +703,9 @@ describe("agent toolkit listing", () => {
             chat: ours,
             search: ours,
             health: ours,
+            changes: { owner: "banneret" },
+            identity: { owner: "banneret" },
+            repoAccess: { owner: "banneret" },
           },
         });
         expect(tools).toMatchInlineSnapshot(`
@@ -756,6 +760,9 @@ describe("agent toolkit listing", () => {
             chat: ours,
             search: off,
             health: off,
+            changes: { owner: "banneret" },
+            identity: { owner: "banneret" },
+            repoAccess: { owner: "banneret" },
           },
           sources: [source("acme-gw", "Acme MCP gateway", ["skills", "memory"])],
         });
@@ -820,6 +827,34 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.live(
+    "an external changes owner and identity off say nothing to agents, who get no tool for them",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* resetRelay;
+          const { tools, join } = yield* picture({
+            chat: true,
+            sources: [source("acme-gh", "Acme Changes", ["changes"])],
+            owners: {
+              tasks: { owner: "banneret", leases: "banneret" },
+              skills: ours,
+              memory: ours,
+              chat: ours,
+              search: ours,
+              health: off,
+              changes: external("acme-gh"),
+              identity: off,
+              repoAccess: ours,
+            },
+          });
+          expect(tools).toContain("banneret_board");
+          expect(join).not.toContain("co- server");
+          expect(join).not.toMatch(/change requests|identity/i);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.live("picture c: an external tracker, a search gateway and no chat", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -832,6 +867,9 @@ describe("agent toolkit listing", () => {
             chat: off,
             search: external("acme-gw"),
             health: external("acme-gw"),
+            changes: { owner: "banneret" },
+            identity: { owner: "banneret" },
+            repoAccess: { owner: "banneret" },
           },
           sources: [
             source("acme-jira", "Acme Jira", ["tasks"]),
@@ -2019,7 +2057,13 @@ describe("agent lease tools against the fake relay", () => {
               .spyOn(ReviewCheckout, "reviewCheckout")
               .mockResolvedValue("/tmp/test-review-checkout");
             yield* joinWithBoard(fake, relay);
-            const pr = { repo: "example-org/example-app", number: 17, headSha: "a".repeat(40) };
+            const pr = {
+              tracker: "github",
+              host: "github.com",
+              repo: "example-org/example-app",
+              number: 17,
+              headSha: "a".repeat(40),
+            };
             yield* control(fake, "/board/seed", {
               tasks: [
                 {
@@ -2859,7 +2903,13 @@ describe("agent lease tools against the fake relay", () => {
         onHub(
           newTracker(),
           Effect.gen(function* () {
-            const pr = { repo: "example-org/example-app", number: 17, headSha: "b".repeat(40) };
+            const pr = {
+              tracker: "github",
+              host: "github.com",
+              repo: "example-org/example-app",
+              number: 17,
+              headSha: "b".repeat(40),
+            };
             using checkout = vi
               .spyOn(ReviewCheckout, "reviewCheckout")
               .mockRejectedValueOnce(new Error("head_moved"))
@@ -3397,6 +3447,9 @@ describe("agent lease tools against the fake relay", () => {
       search: { owner: "banneret" },
       chat: { owner: "off" },
       health: { owner: "off" },
+      changes: { owner: "banneret" },
+      identity: { owner: "banneret" },
+      repoAccess: { owner: "banneret" },
     },
     sources:
       tasks === "off"
@@ -3525,6 +3578,9 @@ describe("agent lease tools against the fake relay", () => {
       search: { owner: "external", source: "acme-gw" },
       chat: { owner: "off" },
       health: { owner: "off" },
+      changes: { owner: "banneret" },
+      identity: { owner: "banneret" },
+      repoAccess: { owner: "banneret" },
     },
     sources: [
       {

@@ -1,6 +1,15 @@
 import * as Schema from "effect/Schema";
 
-export type RelayCapability = "tasks" | "skills" | "memory" | "chat" | "search" | "health";
+export type RelayCapability =
+  | "tasks"
+  | "skills"
+  | "memory"
+  | "chat"
+  | "search"
+  | "health"
+  | "changes"
+  | "identity"
+  | "repoAccess";
 
 type Owner = { owner: "banneret" | "off" } | { owner: "external"; source: string };
 type TasksOwner =
@@ -40,10 +49,27 @@ export interface RelaySource {
   };
 }
 
-/** Fields on the enrolled capabilities response. Older relays omit them. */
+/** One reason a person may pick when releasing a task (relay-v1 `ReleaseReasonEntry`). */
+export interface RelayReleaseReason {
+  id: string;
+  label: string;
+  freeToContinueDefault: boolean;
+}
+
+/**
+ * The company's workflow document (relay-v1 `Workflow`). Only `release.reasons` is specified by the contract;
+ * every other key belongs to the area that owns it and is read as unknown data.
+ */
+export interface RelayWorkflow {
+  release?: { reasons?: readonly RelayReleaseReason[] };
+  [key: string]: unknown;
+}
+
+/** Fields on the enrolled capabilities response. Older relays omit `owners` and `sources`. */
 export interface RelayOwnershipFields {
   owners?: RelayOwners;
   sources?: readonly RelaySource[];
+  workflow?: RelayWorkflow;
 }
 
 /** The capability a Banneret agent tool or skill resource belongs to. Null: a relay view or the Hub itself. */
@@ -53,6 +79,10 @@ export function toolCapability(name: string): RelayCapability | null {
   if (name.startsWith("banneret_memory_")) return "memory";
   if (name.startsWith("banneret_skills_") || name.startsWith("skill://")) return "skills";
   if (name === "banneret_kb_search") return "search";
+  // Capability names are lower case in tool names, so `repoAccess` is `repoaccess`.
+  const own = /^banneret_(changes|identity|repoaccess)_/.exec(name)?.[1];
+  if (own === "changes" || own === "identity") return own;
+  if (own === "repoaccess") return "repoAccess";
   return null;
 }
 
@@ -86,6 +116,9 @@ export const ElsewhereOwners = Schema.Struct({
   chat: Schema.optionalKey(ElsewhereOwner),
   search: Schema.optionalKey(ElsewhereOwner),
   health: Schema.optionalKey(ElsewhereOwner),
+  changes: Schema.optionalKey(ElsewhereOwner),
+  identity: Schema.optionalKey(ElsewhereOwner),
+  repoAccess: Schema.optionalKey(ElsewhereOwner),
 });
 export type ElsewhereOwners = typeof ElsewhereOwners.Type;
 
@@ -135,6 +168,9 @@ const capabilityName: Record<RelayCapability, string> = {
   chat: "Chat",
   search: "Search",
   health: "Health",
+  changes: "Change requests",
+  identity: "Identity",
+  repoAccess: "Repository access",
 };
 
 /** The note shown where a user would look for a capability Banneret does not own. */

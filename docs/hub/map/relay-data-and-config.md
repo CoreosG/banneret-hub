@@ -165,7 +165,7 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
   [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md)
 - `staff` is keyed by GitHub id and requires a Tailscale login; `role` allows only `founder` or `staff`.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md); [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
-- `hub.json` has no `owners` or `sources` keys and no admission settings. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
+- `hub.json` has no `owners`, `sources` or workflow document keys and no admission settings. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
 - `watchdogRepo` is required and must be one of `repos`, although no shipped command runs the `watchdog` package
   ([relay.md](relay.md) Known gaps). That package refuses any value other than one hard-coded repository name that belongs to a single company, and always labels issues `hub-down` [watchdog/watchdog.go:37-39;

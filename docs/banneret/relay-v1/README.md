@@ -214,7 +214,7 @@ by `branch`.
 
 Each shipped item is one merged pull request: `{task{id, title, url?}, pr{number, url, repo}, ref?, summary, mergedAt,
 live}`. `pr` is always present: the pull request's number, its link and the repository as the `owner/name` display
-string. `ref` is the task's tracker ref `{tracker, host?, scope, key, url}`, present when the relay knows which issue
+string. `ref` is the task's tracker ref `{tracker, host, scope, key, url}`, present when the relay knows which issue
 the pull request belongs to. A client names and links the item from these fields alone; it never joins Shipped to the
 board. Shipped is not in the snapshot (see "Snapshot").
 
@@ -433,7 +433,7 @@ protocol"). The relay has no write endpoint for them.
   an unknown field is a relay defect and a conformance failure. New fields come with a new minor version.
 - `kind` is an open token: `issue`, `pull_request` or `draft` (an item that belongs to no repository yet). A client
   shows an unknown kind like `issue`.
-- `task` is `{id, title, ref{tracker, host?, scope, key, url}, openedAt, closedAt}`. `openedAt` is when the tracker
+- `task` is `{id, title, ref{tracker, host, scope, key, url}, openedAt, closedAt}`. `openedAt` is when the tracker
   issue was opened. `closedAt` is when it was closed, or null while it is open. Every task in the protocol has this
   shape: board cards, map items, `GET /tasks/{id}`, feed and graveyard entries.
 - `prs` lists every pull request linked to the task, oldest first, each `{number, url, state, checks?{state}, baseBranch, approvals, canApprove, youCanApprove}`. It is
@@ -488,14 +488,14 @@ short, and its mark is ⊘.
 ## Lease protocol
 
 A take or a release is a comment on the tracker issue plus an assignee and label change, all written by the Hub on
-the person's own login. Line 1 of the comment is the machine format; there is no hidden marker and no local
+the person's own login on that tracker. Line 1 of the comment is the machine format; there is no hidden marker and no local
 journal. The relay derives everything from the issue's comments, assignees and labels.
 
 **Comments.** Only line 1 counts. The line is trimmed of spaces first. The separator is ` · ` (a middle dot with a
 space on each side).
 
 **Matching rules.** The line prefixes `claim:` and `release:` are exact and lower case: `Claim:` and `Release: done`
-are not protocol lines. Reason ids are exact and lower case too: `DONE` is not `done`, and reads as `other`. Two things
+are not protocol lines. A reason is a lower-case token too: `DONE` is not a token, and reads as `other`. Two things
 match without regard to case: the `free to continue` suffix (`Free To Continue` counts), and logins (`Ada-Example`
 and `ada-example` are the same person, for the claim line against the comment's author, for assignees, for founders
 and for the holder).
@@ -506,9 +506,14 @@ and for the holder).
 | `release: <reason>[ · <text>][ · free to continue]` | A release. The rest of the comment is the note. |
 | `release: lost_claim[ · <text>]`, `release: take_failed[ · <text>]` | A withdrawal by the Hub. Never a release. |
 
-Reason ids are `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised`
-and `other`. The id is matched exactly. An unknown id reads as `other`, with the raw text after `release:` in
-`reasonText`. For a known id, the text after it is `reasonText`. `reasonText` is cut to 200 characters on read. The
+A reason is an open token: a lower-case letter, then up to 31 lower-case letters, digits or `_` (the shape of every
+open token in this contract). When the text before the first separator is a token, it is the reason as written, and
+the text after the separator is `reasonText`. Anything else on line 1 reads as `other`, with the raw text after
+`release:` in `reasonText`. The fold does not check a token against a list. The company's list of the reasons it offers, each with a label
+and whether `free to continue` is on by default, is `release.reasons` in the workflow document (see "Capabilities");
+the Hub and plugins write only tokens on that list, or `other` with text. A relay shows the list's label for a
+token and the token itself when the list does not name it. The shipped default list is `done`, `blocked`,
+`handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. `reasonText` is cut to 200 characters on read. The
 note is everything after line 1, cut to 2 KB (2,048 UTF-8 bytes) on read. Both are plain text: a client shows them
 as written and renders no markup. The Hub refuses to write a longer note or text.
 
@@ -525,19 +530,20 @@ Follow-ups: #51, #52
 More valid line 1 examples: `release: done`, `release: other · not needed after the redesign`,
 `release: blocked · waiting on #12 · free to continue`, `claim: ada-example/hub`. Lines that are not protocol lines:
 `Release: done` (capital R), `claim: bob-example/hub` written by ada-example (not the author), `claim:` (no login).
-`release: DONE` and `release: vacation` are releases with reason `other`.
+`release: DONE` and `release: gone on holiday` are releases with reason `other`. `release: vacation` is a release with
+reason `vacation`.
 
 **Labels.** `claimed` is on the issue while it is held. The relay reads `claimed`. Release adds `paused` to linked open draft pull requests. The next Take removes it from linked open pull requests.
 
-**Edited comments do not count.** On GitHub anyone with write access can edit another person's comment, so an
-edited `claim:` could be turned into a `release: done`. A `claim:` or `release:` comment whose `updated_at` is later
-than its `created_at` is ignored by the fold, as if it were not a protocol line: it starts no claim, ends none and
+**Edited comments do not count.** On a tracker such as GitHub, anyone with write access can edit another person's
+comment, so an edited `claim:` could be turned into a `release: done`. A `claim:` or `release:` comment whose edit
+time is later than its creation time is ignored by the fold, as if it were not a protocol line: it starts no claim, ends none and
 counts as no release or withdrawal. The author must post a new comment. A comment that is not a protocol line is not
 affected. The Hub never edits its own protocol comments (see "How the Hub writes").
 
-**The fold.** Comments are read in order of `created_at`, then comment id. On GitHub the comment id is the numeric
-REST id (`databaseId`, the number in `#issuecomment-<id>`), compared as a number; never the GraphQL node id. Other
-trackers compare their ids as numbers when both are digits, otherwise as strings.
+**The fold.** Comments are read in order of `created_at`, then comment id. Comment ids are compared as numbers when both
+are digits, otherwise as strings. On GitHub the comment id is the numeric REST id (`databaseId`, the number in
+`#issuecomment-<id>`), never the GraphQL node id.
 
 1. A claim stands from its comment until its author withdraws it or a counted release ends it. A person with a
    standing claim who claims again changes nothing.
@@ -597,7 +603,7 @@ with `freeToContinue` as written. Every reader of the protocol runs all of them:
 ### How the Hub writes
 
 Not part of the relay contract; it explains the states a relay sees. The Hub's `LeaseService`
-(`apps/server/src/banneret/lease/LeaseService.ts`) writes through the GitHub issue and pull request APIs using the machine's own login. It keeps one operation
+(`apps/server/src/banneret/lease/LeaseService.ts`) writes through the issue and pull request APIs of the task's tracker, using the machine's own login there. It keeps one operation
 per task in memory and nothing on disk; every step reads the issue again before it writes.
 
 - **Comments are only created.** The Hub never edits or deletes a protocol comment it wrote, and its
@@ -629,7 +635,7 @@ per task in memory and nothing on disk; every step reads the issue again before 
 
 ### Which machine writes
 
-The page defaults to its own machine. The picker offers connected machines where the same company relay knows the same person. Each machine checks enrolment, GitHub login and triage permission before writing. It addresses the issue by host, repository and number. No project is needed to claim or release. A browser remembers the machine selected for this task until reload.
+The page defaults to its own machine. The picker offers connected machines where the same company relay knows the same person. Each machine checks enrolment, its login on the task's tracker and permission to comment, label and assign before writing. It addresses the issue by host, repository and number. No project is needed to claim or release. A browser remembers the machine selected for this task until reload.
 
 A second operation on a task while one runs is refused as busy. After a restart nothing is remembered: every task
 is what the tracker says, folded as above.
@@ -667,11 +673,10 @@ n}, byStage{<stageId>: {<status>: n}}}}`. Objects are closed, like the board's.
 - `stages` are in ascending `order`, ties in plan order. `items` are grouped by stage in that order, and keep plan
   order within a stage.
 - `task` is present whenever the item's plan has a `task` ref, and absent only when it has none. It is always
-  `{id, title, ref, openedAt, closedAt}`. When the board holds a card whose `ref` has the same `tracker`, `host` (both absent counts as
-  equal), `scope` and `key`, `task` is that card's task. When it holds none (the issue is closed, say, or not on the
+  `{id, title, ref, openedAt, closedAt}`. When the board holds a card whose `ref` has the same `tracker`, `host`, `scope` and `key`, `task` is that card's task. When it holds none (the issue is closed, say, or not on the
   board), the relay builds `task` from the plan ref and its own read of the issue: `id` is the relay's opaque task id
   for that ref, `title` is the issue title (the plan item's title if the issue cannot be read), and `ref` is
-  `{tracker, host?, scope, key, url}`, and `openedAt` and `closedAt` come from that same read of the issue (the issue's
+  `{tracker, host, scope, key, url}`, and `openedAt` and `closedAt` come from that same read of the issue (the issue's
   open and close times; `closedAt` null while it is open). `GET /tasks/{id}` may answer 404 for such a task. The client
   then shows the map item's status and the issue by `ref`.
 - `restsOn` lists **item** ids, copied from the plan.
@@ -722,7 +727,7 @@ read through its knowledge adapter, or a local file.
       "stageId": "s1",
       "title": "Sign-in page",
       "restsOn": [],
-      "task": { "tracker": "github", "scope": "example-org/example-app", "key": "39" }
+      "task": { "tracker": "github", "host": "github.com", "scope": "example-org/example-app", "key": "39" }
     }
   ]
 }
@@ -730,7 +735,7 @@ read through its knowledge adapter, or a local file.
 
 - `version` is `1`. A relay refuses a version it does not know.
 - `generatedAt` is a timestamp. `source` is optional plain text saying where the file came from.
-- `stages[]` is `{id, title, order}`. `items[]` is `{id, stageId, title, restsOn?[itemId], task?{tracker, host?, scope,
+- `stages[]` is `{id, title, order}`. `items[]` is `{id, stageId, title, restsOn?[itemId], task?{tracker, host, scope,
   key}}`.
 - Ids are stable strings (`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`) that never change when a title does. Titles are plain
   text. There are no prose fields beyond titles, and unknown fields are refused.
@@ -895,6 +900,8 @@ thread when the environment is its own, and otherwise says which machine holds i
 
 - **Anonymous callers** get `displayName`, `iconUrl` (or null) and `enrolment` only.
 - **Enrolled callers** also get the following, none of it secret:
+  - `workflow`, the company's workflow document (see "Workflow document"). An enrolled response always carries it,
+    as `{}` when the company sets nothing;
   - `me {id, login, role, admission, permissions}`. Role references carry the current id and display name.
   - `sections[] {id, kind, version, flags}`. The Hub renders only these, and ignores kinds it does not know;
   - `mcpTools[] {name, description, requires?, inputSchema?}`. An omitted `requires` offers the tool to everyone. Otherwise the caller needs that permission.
@@ -905,6 +912,22 @@ thread when the environment is its own, and otherwise says which machine holds i
 - **Refetching.** The facts response carries `capabilitiesVersion`, and the `capabilities.changed` event says when
   to refetch. The `GET /capabilities` `ETag` is the same value in double quotes: `capabilitiesVersion` `c-7f3a`
   is `ETag: "c-7f3a"`. [Orchestrator]
+
+## Workflow document
+
+`workflow` is the company's policy in one document, served inline in the enrolled capabilities response. It is not a
+second endpoint, so it is always the version `capabilitiesVersion` names: a change to the document changes
+`capabilitiesVersion`, sends `capabilities.changed` and changes the `ETag`. An anonymous response never carries it.
+
+A key that is absent means the product mechanism has no rule for it: the mechanism keeps only condition types,
+counters, permission checks and safety limits, and never a company's value. Clients ignore keys they do not know.
+
+| Key | Content | Specified |
+|---|---|---|
+| `release.reasons` | The reasons a person may pick when releasing a task, in display order: `[{id, label, freeToContinueDefault}]`. `id` is an open token, `label` is plain words of 1 to 80 characters, `freeToContinueDefault` says whether the release form starts with `free to continue` on. `other` is always accepted and is never listed; the system reasons `lost_claim` and `take_failed` are never listed. | here |
+| `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
+
+Until a relay serves a key, the Hub uses the defaults it ships.
 
 ## Open sets
 
@@ -1672,11 +1695,11 @@ The receiver calls `/accept` with its selected machine (and `newThread: true` to
 
 ### Review asks
 
-A review is an ask of kind `review`, sent to an agent. It names the repository, the PR number and the requested head SHA. The rules for requests between agents above apply too: consent, rules by a named person and the loop limits. `pr.repo` is a GitHub `owner/name`. `pr.headSha`, and the `headSha` of a verdict, are full commit SHAs of 40 or 64 hex characters, which the relay keeps in lower case. Anything else is 400 `malformed`. A review has no draft mode, so `allow: "draft"` returns 400. A result carries the reviewed head and a verdict of `clean`, `findings` or `could_not_review`. Only a person posts a review or approval to GitHub.
+A review is an ask of kind `review`, sent to an agent. It names the pull request: its code host's `tracker` (an open token, known value `github`), `host`, `repo` and number, and the requested head SHA. The Hub picks the driver for the code host from `tracker` and `host`, so a review ask for a repository on one host is never sent to another. The rules for requests between agents above apply too: consent, rules by a named person and the loop limits. `pr.repo` is the repository path on `host`: two or more `/`-separated segments, so a nested group such as `group/subgroup/project` is valid, and a segment is never `.` or `..`. `pr.host` is a bare host name with an optional port: no scheme, path, user or space. `pr.headSha`, and the `headSha` of a verdict, are full commit SHAs of 40 or 64 hex characters, which the relay keeps in lower case. Anything else is 400 `malformed`. A review has no draft mode, so `allow: "draft"` returns 400. A result carries the reviewed head and a verdict of `clean`, `findings` or `could_not_review`. Only a person posts a review or approval to the code host.
 
 **`chat.reviews` stays off until relay slice CR6, "agent reads + progress".** The Hub's "Post as review" first calls `POST /chat/messages/{id}/promote`, which that slice serves.
 
-The relay finds the pull request on the asker's board by its GitHub link. The asker, the reviewer's owner and the person the chain started from must all see it, or the relay returns 404 `not_found`. When the relay cannot read enough of a board to decide this, it returns 503 `unavailable`. A merged or closed pull request returns 400 `malformed`. Each head has at most one active review for each reviewer owner.
+The relay finds the pull request on the asker's board by its link, matching `tracker`, `host`, `repo` and number. The asker, the reviewer's owner and the person the chain started from must all see it, or the relay returns 404 `not_found`. When the relay cannot read enough of a board to decide this, it returns 503 `unavailable`. A merged or closed pull request returns 400 `malformed`. Each head has at most one active review for each reviewer owner.
 
 **Maker and checker.** The reviewer's owner must not have opened the pull request or hold any task that links it. The relay matches the author by their GitHub account, so a bot account or a changed login still counts. An `incomplete` lease counts for the holder it names. This applies between one owner's agents too. If the board shows neither, but the relay cannot tell who opened the pull request or who holds a linked task, a review request returns 503 `unavailable`.
 
@@ -2011,16 +2034,31 @@ in the signed capabilities for members allowed to use them.
 An enrolled capabilities response may include `owners` and `sources`. Older relays omit both.
 Anonymous responses omit both. Bump `capabilitiesVersion` when the published document changes.
 
-When present, `owners` names one owner for each of tasks, skills, memory, chat, search and health.
-Choose `banneret`, `off` or `external`. An external owner names a source whose `provides` includes the
+When present, `owners` names one owner for each of the nine capabilities: tasks, skills, memory, chat, search,
+health, changes, identity and repoAccess. Choose `banneret`, `off` or `external`. For `changes`, `identity` and
+`repoAccess`, `banneret` means the relay's built-in adapter for that capability; `off` hides its sections, and
+with identity `off` the relay's sign-in pages say that identity is switched off. An external owner names a source whose `provides` includes the
 capability. Tasks owned by Banneret use `leases: banneret`. External tasks use `leases: provider`.
-Disabled tasks and the other five capabilities omit leases. New relays default tasks, skills, memory
-and search to Banneret, and chat and health to off. Banneret's own preset enables all six.
+Disabled tasks and the other eight capabilities omit leases. New relays default tasks, skills, memory,
+search, changes, identity and repoAccess to Banneret, and chat and health to off. Banneret's own preset enables all nine.
 
 Each source has a unique id, title, MCP URL, capabilities it provides, public authentication instructions
-and the last source check. Use HTTPS, or HTTP with a private IP, Tailscale IP or tailnet DNS name.
+and `check`, the last source check (always present; `{state: "unchecked"}` before the first one). Use HTTPS, or HTTP with a private IP, Tailscale IP or tailnet DNS name.
 Source ids cannot be `t3-code`, `t3-code-direct` or start with `banneret`. An optional tool prefix
 uses 1 to 32 lowercase ASCII letters, digits or underscores and ends with an underscore.
+A source's tool names follow `<prefix><capability>_<verb>`, and the capability in the name is lower case, so the
+`repoAccess` tools start with `repoaccess_`. A reader compares capability names without regard to case.
+The tools the source check looks for:
+
+| Capability | Required tools | Optional tools |
+|---|---|---|
+| `tasks` | `tasks_list_boards`, `tasks_list_tasks`, `tasks_read`, `tasks_claim`, `tasks_release` | none |
+| `changes` | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none |
+| `identity` | `identity_list_members`, `identity_is_member`, `identity_second_factor` | none |
+| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_grant`, `repoaccess_revoke` |
+
+The other capabilities keep the tool sets the Hub's plugin kit documents.
+
 A Hub connects directly with its user's OAuth or bearer credential, or uses the company's network
 identity (`none`). A source advertises no command, credentials or relay reader configuration.
 

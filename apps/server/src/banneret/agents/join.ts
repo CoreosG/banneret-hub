@@ -61,9 +61,12 @@ const ownerLines = (input: JoinInput) => {
   });
 };
 
+// Only the capabilities the text above names: agents get no tool for health, changes, identity or repoAccess.
+const NOT_NAMED = new Set(["health", "changes", "identity", "repoAccess"]);
+
 const missingSource = (input: JoinInput) =>
   Object.entries(input.elsewhere ?? {}).some(
-    ([capability, owner]) => capability !== "health" && owner.owner === "external",
+    ([capability, owner]) => !NOT_NAMED.has(capability) && owner.owner === "external",
   )
     ? [
         `If a co- server named here is not among your tools, tell ${input.login}. Do not use another tool in its place.`,

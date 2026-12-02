@@ -77,10 +77,14 @@
           "description": "The tracker issue behind the item, so the relay can join it to the board's computed status.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["tracker", "scope", "key"],
+          "required": ["tracker", "host", "scope", "key"],
           "properties": {
             "tracker": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
-            "host": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "host": {
+              "type": "string",
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$"
+            },
             "scope": { "type": "string", "minLength": 1, "maxLength": 200 },
             "key": { "type": "string", "minLength": 1, "maxLength": 100 }
           }

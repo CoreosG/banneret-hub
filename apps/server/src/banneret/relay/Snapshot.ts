@@ -230,18 +230,24 @@ const lastRelease = (value: unknown): BanneretLastRelease | undefined => {
   };
 };
 
-/** A relay tracker ref `{tracker, host?, scope, key, url}`; undefined when a required field is missing. */
+/** A relay tracker ref `{tracker, host, scope, key, url}`; undefined when a required field is missing. */
 export const boardTaskRef = (value: unknown): BanneretBoardTask["ref"] | undefined => {
   const ref = fields(value);
   const tracker = text(ref?.tracker, 32);
   const scope = text(ref?.scope, 200);
   const key = text(ref?.key, 100);
   const url = text(ref?.url, 2048);
-  if (tracker === undefined || scope === undefined || key === undefined || url === undefined) {
+  const host = text(ref?.host, 255);
+  if (
+    tracker === undefined ||
+    host === undefined ||
+    scope === undefined ||
+    key === undefined ||
+    url === undefined
+  ) {
     return undefined;
   }
-  const host = text(ref?.host, 255);
-  return { tracker, scope, key, url, ...(host === undefined ? {} : { host }) };
+  return { tracker, host, scope, key, url };
 };
 
 /**

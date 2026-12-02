@@ -26,7 +26,7 @@
           "kind": "review",
           "question": "Does the retry path keep the upload order?",
           "doneWhen": "A verdict on the pinned head.",
-          "pr": { "repo": "example-org/example-app", "number": 17, "headSha": "8d1f0c2b9a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c" },
+          "pr": { "tracker": "github", "host": "github.com", "repo": "example-org/example-app", "number": 17, "headSha": "8d1f0c2b9a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c" },
           "choices": [],
           "depth": 1,
           "receipts": [],

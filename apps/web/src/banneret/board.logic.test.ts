@@ -81,7 +81,13 @@ describe("board words", () => {
     const task = {
       id: "1",
       title: "t",
-      ref: { tracker: "github", scope: "banneret-app/banneret-hub/", key: "58", url: "https://x" },
+      ref: {
+        tracker: "github",
+        host: "github.com",
+        scope: "banneret-app/banneret-hub/",
+        key: "58",
+        url: "https://x",
+      },
       openedAt: "2026-11-20T09:00:00.000Z",
       closedAt: null,
     };
@@ -112,7 +118,7 @@ describe("board words", () => {
       task: {
         id,
         title: id,
-        ref: { tracker: "github", scope: "o/r", key: id, url: "https://x" },
+        ref: { tracker: "github", host: "github.com", scope: "o/r", key: id, url: "https://x" },
         openedAt: "2026-11-20T09:00:00.000Z",
         closedAt: null,
       },
@@ -160,7 +166,13 @@ describe("board words", () => {
       task: {
         id: String(index),
         title: String(index),
-        ref: { tracker: "github", scope: "o/r", key: String(index), url: "https://x" },
+        ref: {
+          tracker: "github",
+          host: "github.com",
+          scope: "o/r",
+          key: String(index),
+          url: "https://x",
+        },
         openedAt: "2026-11-20T09:00:00.000Z",
         closedAt: null,
       },

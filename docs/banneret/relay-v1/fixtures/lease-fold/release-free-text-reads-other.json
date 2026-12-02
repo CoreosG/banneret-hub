@@ -1,0 +1,44 @@
+{
+  "name": "release-free-text-reads-other",
+  "description": "Line 1 text that is not a token reads as other, with the raw text kept.",
+  "input": {
+    "comments": [
+      {
+        "id": "10",
+        "author": "ada-example",
+        "createdAt": "2026-11-20T10:01:00Z",
+        "body": "claim: ada-example/hub"
+      },
+      {
+        "id": "11",
+        "author": "ada-example",
+        "createdAt": "2026-11-20T10:05:00Z",
+        "body": "release: gone on holiday \u00b7 back on monday"
+      }
+    ],
+    "assignees": [],
+    "labels": [],
+    "founders": [],
+    "now": "2026-11-20T10:30:00Z"
+  },
+  "expected": {
+    "lease": null,
+    "lastRelease": {
+      "by": "ada-example",
+      "at": "2026-11-20T10:05:00Z",
+      "reason": "other",
+      "freeToContinue": false,
+      "reasonText": "gone on holiday \u00b7 back on monday"
+    },
+    "releases": [
+      {
+        "by": "ada-example",
+        "holder": "ada-example",
+        "at": "2026-11-20T10:05:00Z",
+        "reason": "other",
+        "freeToContinue": false,
+        "reasonText": "gone on holiday \u00b7 back on monday"
+      }
+    ]
+  }
+}

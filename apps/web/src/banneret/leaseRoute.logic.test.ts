@@ -41,7 +41,13 @@ describe("machineAgent", () => {
 describe("leaseRoute", () => {
   const base: Omit<LeaseRouteInput, "environments"> = {
     page: { environmentId: DESK, relayOrigin: RELAY },
-    taskRef: { tracker: "github", key: "2", scope: "example-org/example-app", url: URL },
+    taskRef: {
+      tracker: "github",
+      host: "github.com",
+      key: "2",
+      scope: "example-org/example-app",
+      url: URL,
+    },
     heldOn: null,
     preferred: [],
   };
@@ -95,7 +101,13 @@ describe("sourceRoute", () => {
   const input = {
     page: { environmentId, relayOrigin: "https://relay.example.com" },
     taskId: "t_9",
-    taskRef: { tracker: "acme_jira", scope: "", key: "PLAT-9", url: "https://jira.example.test/9" },
+    taskRef: {
+      tracker: "acme_jira",
+      host: "jira.example.test",
+      scope: "",
+      key: "PLAT-9",
+      url: "https://jira.example.test/9",
+    },
     source: "Acme Jira",
   };
 
@@ -112,7 +124,13 @@ describe("sourceRoute", () => {
         environmentId,
         label: "Desktop",
         // Well formed for the call, though the tracker's name and the empty scope are not.
-        ref: { tracker: "external", scope: "-", key: "PLAT-9", taskId: "t_9" },
+        ref: {
+          tracker: "external",
+          host: "jira.example.test",
+          scope: "-",
+          key: "PLAT-9",
+          taskId: "t_9",
+        },
       },
     });
     expect(route.kind === "ready" && route.machines).toHaveLength(1);

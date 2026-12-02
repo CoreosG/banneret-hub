@@ -12,7 +12,17 @@ import { workspacesFilePath } from "../Workspaces.ts";
 import { sourceUrlAllowed } from "./addresses.ts";
 import { applyCredential, notifySignIns } from "./tokens.ts";
 
-const Capability = Schema.Literals(["tasks", "skills", "memory", "chat", "search", "health"]);
+const Capability = Schema.Literals([
+  "tasks",
+  "skills",
+  "memory",
+  "chat",
+  "search",
+  "health",
+  "changes",
+  "identity",
+  "repoAccess",
+]);
 const isCapability = Schema.is(Capability);
 const AuthKind = Schema.Literals(["none", "oauth", "bearer_per_person"]);
 const isAuthKind = Schema.is(AuthKind);

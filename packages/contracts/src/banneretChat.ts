@@ -122,6 +122,10 @@ export const AskTarget = Schema.Union([
 export type AskTarget = typeof AskTarget.Type;
 
 export const AskPr = Schema.Struct({
+  /** The code host's tracker kind (an open token; known: `github`). */
+  tracker: Schema.String,
+  host: Schema.String,
+  /** The repository path on `host`; nested groups are allowed. */
   repo: Schema.String,
   number: PositiveInt,
   headSha: Schema.String,
