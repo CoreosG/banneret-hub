@@ -235,9 +235,9 @@ A client shows the reasons in the order it receives them.
 
 The block may carry `foldAfterSeconds`, the relay's cutoff. A client folds the items stuck for longer into one line
 that opens in place. Without the field nothing folds. The relay holds no value of its own: its configuration key
-`stuckFoldSeconds` (an integer from 1 to 31536000, absent by default) sets it, and the relay's shipped default
-configuration sets 604800 (7 days). A company may change it or remove it. An item's `task` carries the task's `id`, so a
-client can place the item on a board.
+`stuckFoldSeconds` (an integer from 1 to 31536000) sets it. The shipped relay configuration in the Hub's
+template pack sets it to 604800 (seven days). An installation can replace the value or remove the key.
+An item's `task` carries the task's `id`, so a client can place the item on a board.
 
 An item has exactly one of `task` or `subject`. Neither is refused, and so is both. A `subject` is
 `{ repo?, run?, job? }` and carries at least `repo` or `job`:

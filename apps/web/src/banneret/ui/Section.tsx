@@ -65,6 +65,7 @@ export function SectionRow(props: {
   readonly children: ReactNode;
   readonly onSelect?: (() => void) | undefined;
   readonly className?: string;
+  readonly "aria-expanded"?: boolean;
 }) {
   const className = cn(
     "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent",
@@ -80,7 +81,13 @@ export function SectionRow(props: {
     );
   }
   return (
-    <button type="button" className={className} data-slot="section-row" onClick={props.onSelect}>
+    <button
+      type="button"
+      className={className}
+      data-slot="section-row"
+      aria-expanded={props["aria-expanded"]}
+      onClick={props.onSelect}
+    >
       {props.children}
     </button>
   );

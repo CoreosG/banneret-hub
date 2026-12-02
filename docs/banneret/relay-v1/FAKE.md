@@ -201,6 +201,9 @@ command. The import overwrites the canonical `openapi.yaml`, `README.md` and `ex
 before committing.
 
 Pass `healthSources`, `dashboards`, `criticalRecipients`, `board` and `stuckFoldSeconds` to `startFakeRelay`.
+To test the shipped Today cutoff, pass `stuckFoldSeconds` from `docs/banneret/template-pack/relay-defaults.json`
+or supply that file to the fake CLI with `--config`. When the setting is absent, the fake omits `foldAfterSeconds`
+from Today.
 Each test source may supply a `label` (plain words) and a `measurement` with label, state, observedAt and optional summary.
 A per-source `secret` enables signed incoming alarms. Sources and dashboards default to empty.
 The fake stores alarms and replay receipts in SQLite. Its default `alarmDatabase` is `:memory:`;

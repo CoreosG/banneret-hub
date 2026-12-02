@@ -22,6 +22,7 @@ import {
   type TestContext,
 } from "vite-plus/test";
 
+import relayDefaults from "../../../docs/banneret/template-pack/relay-defaults.json" with { type: "json" };
 import { RelayClient, rfc3339, SseReader, type Reply } from "./client.ts";
 import { type FakeRelay, type FakeRelayOptions, startFakeRelay } from "./fake.ts";
 import {
@@ -3714,7 +3715,7 @@ describe("opt-in health", () => {
   });
 
   it.skipIf(external !== undefined || process.env.BANNERET_RELAY_HEALTH_URL !== undefined)(
-    "serves a health source's label on its tile and on its alarms, and the stuck cutoff only when set",
+    "serves health source labels and the Stuck cutoff from the shipped relay configuration",
     async () => {
       const secret = randomText(32);
       const relay = await startFakeRelay({
@@ -3727,7 +3728,7 @@ describe("opt-in health", () => {
             measurement: { label: "uptime", state: "good", observedAt: null },
           },
         ],
-        stuckFoldSeconds: 604800,
+        stuckFoldSeconds: relayDefaults.stuckFoldSeconds,
       });
       const local = new RelayClient(relay.url);
       try {
