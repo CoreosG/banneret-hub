@@ -422,11 +422,10 @@ Product code and documentation use no company-specific names. Providers and host
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
-- The contract text names one company's own configuration. → same PRD R9.
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
 - Plugin and source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
-- The relay `/mcp` gateway is dead code with one company's repository names. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8.
+- The relay `/mcp` gateway is unserved. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8.
 
 ## Decisions
 

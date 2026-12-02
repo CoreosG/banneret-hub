@@ -284,9 +284,8 @@ so it is always the version `capabilitiesVersion` names.
 - The network identity check is on unless switched off, and the browser pages need it.
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
 - The `internal/hub/watchdog` package exists, and no shipped command builds or runs it: the relay snapshot has
-  only `cmd/hub`. The package would read `status.json` and file tracker issues [watchdog/watchdog.go:206-207];
-  it refuses any `watchdogRepo` other than one hard-coded repository name that belongs to a single company, and always labels issues `hub-down`
-  [watchdog/watchdog.go:37-39; watchdog/github.go:27-31]. → no PRD.
+  only `cmd/hub`. The package would read `status.json` and file tracker issues [watchdog/watchdog.go:206-207].
+  → no PRD.
 - The public guide says adapters are chosen in config and the relay is "one SQLite file". → no PRD.
 
 ## Decisions

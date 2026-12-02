@@ -4,8 +4,7 @@
 
 ## Context
 
-The relay and the Hub's added code were built for one company on GitHub. One organisation name, repository names and a
-role name are written into code as powers.
+The adapter supplies work records. Configuration supplies repository scope and roles supply named permissions.
 
 ## Decision
 

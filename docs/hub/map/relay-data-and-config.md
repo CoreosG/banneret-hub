@@ -195,8 +195,7 @@ While unread, the Hub offers the shipped reasons and adds no pause label.
   shipped `release.reasons` and no `leases` key, so a Hub on it adds no pause label. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
 - `watchdogRepo` is required and must be one of `repos`, although no shipped command runs the `watchdog` package
-  ([relay.md](relay.md) Known gaps). That package refuses any value other than one hard-coded repository name that belongs to a single company, and always labels issues `hub-down` [watchdog/watchdog.go:37-39;
-  watchdog/github.go:27-31]. → no PRD.
+  ([relay.md](relay.md) Known gaps). → no PRD.
 - Board, task and feed sections have no switch: they are served whenever a board source exists, and production
   always wires one [enrolment/server.go:291-308; cmd/hub/main.go:336-337, 355]. This is the shipped mechanism, not
   an opt-in feature.
