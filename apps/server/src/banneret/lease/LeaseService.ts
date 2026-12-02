@@ -225,7 +225,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       comments: foldComments,
       assignees: detail.assignees.map((actor) => actor.login),
       labels: detail.labels.map((label) => label.name),
-      // The Hub knows only its own person's role, so it sees no other founder's release.
+      // Only the signed-in person's release permission is available to this fold.
       founders: me !== undefined && me.permissions.includes("relay.admin") ? [me.login] : [],
       now: DateTime.formatIso(now),
     });
