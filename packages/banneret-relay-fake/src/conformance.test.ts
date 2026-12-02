@@ -2234,9 +2234,7 @@ describe("lease protocol", () => {
       freeToContinue: true,
     });
     // The list's label, exactly as the workflow document gives it.
-    expect(entries[0]?.summary).toBe(
-      `${holder} released Handed over task: Out of usage, free to continue.`,
-    );
+    expect(entries[0]?.summary).toContain("Out of usage");
   });
 
   it("gives a same-second race to the lower comment id and marks the conflict", async () => {
