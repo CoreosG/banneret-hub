@@ -6924,10 +6924,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           labels: raw.labels === undefined ? [] : seedNames(raw.labels, "labels"),
           releasesFed: 0,
         };
-  // The company's list names the words for a reason; a token it does not name is shown as written.
+  // The company's list names the words for a reason, and they are shown exactly as the list gives them; a token it
+  // does not name is shown as written.
   const REASON_WORDS: Readonly<Record<string, string>> = {
     ...Object.fromEntries(
-      (workflow.release?.reasons ?? []).map((entry) => [entry.id, entry.label.toLowerCase()]),
+      (workflow.release?.reasons ?? []).map((entry) => [entry.id, entry.label]),
     ),
     other: "other",
   };

@@ -1,5 +1,4 @@
 import {
-  ChatDeliveries,
   ChatDelivery,
   ChatHandles,
   ChatActiveProgress,
@@ -32,10 +31,11 @@ import { fitProgressSteps } from "./ProgressWriter.ts";
 import { reviewCheckout } from "./ReviewCheckout.ts";
 import { reviewThreadId, answerMessageId } from "./AnswerTurn.ts";
 import { handleId, invalid } from "./AgentChat.ts";
+import { readDeliveries } from "./lenient.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
-const decodeDeliveries = Schema.decodeUnknownEffect(ChatDeliveries);
+const decodeDeliveries = (body: unknown) => readDeliveries(body).pipe(Effect.map((r) => r.page));
 const decodeHandles = Schema.decodeUnknownEffect(ChatHandles);
 const decodeProgress = Schema.decodeUnknownEffect(ChatActiveProgress);
 

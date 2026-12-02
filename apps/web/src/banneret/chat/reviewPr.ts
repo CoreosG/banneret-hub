@@ -7,6 +7,9 @@ export function reviewPullRequest(pr: BanneretBoardPr) {
     ? { tracker: "github", host: "github.com", repo: match[1]! }
     : undefined;
 }
+/** The one code host the Hub posts a review to, and checks one out from, for now. The ask's host is another agent's word. */
+export const postsToGitHub = (pr: AskPr | undefined) =>
+  pr !== undefined && pr.tracker === "github" && pr.host.toLowerCase() === "github.com";
 export function matchesReview(pr: BanneretBoardPr, ask: AskPr | undefined) {
   const where = reviewPullRequest(pr);
   return (

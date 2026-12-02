@@ -1,10 +1,10 @@
-import { ChatAsks, type ChannelResult } from "@t3tools/contracts";
+import type { ChatAsks, ChannelResult } from "@t3tools/contracts";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
+import { readAsks } from "./lenient.ts";
 
-const decodeAsks = Schema.decodeUnknownEffect(ChatAsks);
+const decodeAsks = (body: unknown) => readAsks(body).pipe(Effect.map((r) => r.page));
 
 // Channel RPC only. Resolve text, repository and head from the signed owner's relay.
 export const postReview = Effect.fn("Chat.postReview")(function (

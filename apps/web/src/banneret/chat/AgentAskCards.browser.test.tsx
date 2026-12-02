@@ -135,6 +135,17 @@ it("shows the reviewed commit and findings and posts only on a person's click at
   );
   await expect.element(stale.getByText(/Stale: reviewed at/)).toBeVisible();
   expect(stale.getByRole("button", { name: "Post as review" }).elements()).toHaveLength(0);
+  // Only github.com is posted to: another host's pull request has no button.
+  await using elsewhere = await render(
+    <AskCard
+      viewer={owner}
+      ask={{ ...result, pr: { ...result.pr, tracker: "gitlab", host: "gitlab.example.com" } }}
+      currentHead={headSha}
+      postReview={postReview}
+    />,
+  );
+  await expect.element(elsewhere.getByText("Review result: findings")).toBeVisible();
+  expect(elsewhere.getByRole("button", { name: "Post as review" }).elements()).toHaveLength(0);
 });
 
 it("says in plain words that a review ended because its pull request left the board", async () => {

@@ -1,18 +1,17 @@
 import { countLabel } from "../countLabel";
 import { useState } from "react";
-import { ChatMessages, type ChatConversation, type ChatMember } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import type { ChatConversation, ChatMember } from "@t3tools/contracts";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import type { RelayTarget } from "../enrolmentStore";
 import { chatRpc, useChatRead } from "./client";
 import { AddMyAgents } from "./AddMyAgents";
+import { decodeMessagesPage } from "./lenient";
 
-const decodeMessages = Schema.decodeUnknownSync(ChatMessages);
 async function historyCount(target: RelayTarget, id: string) {
   let count = 0;
   let cursor: string | null = null;
   do {
-    const page = decodeMessages(
+    const page = decodeMessagesPage(
       await chatRpc.run(target, { kind: "messages", id, ...(cursor ? { cursor } : {}) }),
     );
     for (const message of page.items) count += Number(!message.deleted) + message.replyCount;

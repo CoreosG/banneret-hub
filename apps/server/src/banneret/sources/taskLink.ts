@@ -69,7 +69,7 @@ export function linkFor(card: ProviderCard) {
   const { ref, title } = card.task;
   const url = httpUrl(ref.url);
   const tracker = linkTracker(ref.tracker);
-  const host = ref.host?.trim() || url?.host;
+  const host = ref.host.trim();
   const scope = ref.scope.trim();
   const key = ref.key.trim();
   if (!url || !isTracker(tracker) || !host || !scope || !key) return undefined;

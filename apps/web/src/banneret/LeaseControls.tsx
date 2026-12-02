@@ -87,13 +87,13 @@ export function useLeaseCheck(
   const on = machine?.environmentId ?? null;
   const label = machine?.label ?? "";
   const tracker = machine?.ref.tracker ?? null;
-  const host = machine?.ref.host ?? "";
+  const host = machine?.ref.host ?? null;
   const scope = machine?.ref.scope ?? "";
   const key = machine?.ref.key ?? "";
   const boardTaskId = machine?.ref.taskId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the tracker's lease when the task is shown
   useEffect(() => {
-    if (!enabled || on === null || tracker === null) return;
+    if (!enabled || on === null || tracker === null || host === null) return;
     void checkLease({ environmentId, relayOrigin }, taskId, {
       environmentId: on,
       label,

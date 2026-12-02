@@ -512,7 +512,7 @@ the text after the separator is `reasonText`. Anything else on line 1 reads as `
 `release:` in `reasonText`. The fold does not check a token against a list. The company's list of the reasons it offers, each with a label
 and whether `free to continue` is on by default, is `release.reasons` in the workflow document (see "Capabilities");
 the Hub and plugins write only tokens on that list, or `other` with text. A relay shows the list's label for a
-token and the token itself when the list does not name it. The shipped default list is `done`, `blocked`,
+token exactly as the list gives it, capitals included ("QA rejected" stays "QA rejected"), and the token itself when the list does not name it. The shipped default list is `done`, `blocked`,
 `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. `reasonText` is cut to 200 characters on read. The
 note is everything after line 1, cut to 2 KB (2,048 UTF-8 bytes) on read. Both are plain text: a client shows them
 as written and renders no markup. The Hub refuses to write a longer note or text.

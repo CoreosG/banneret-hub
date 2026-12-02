@@ -50,7 +50,7 @@ export const readTask = (session: SourceSession, taskId: string) =>
 type Ref = BanneretBoardTask["ref"];
 const sameTask = (a: Ref, b: Ref) =>
   a.tracker === b.tracker &&
-  (a.host ?? "") === (b.host ?? "") &&
+  a.host === b.host &&
   a.scope === b.scope &&
   a.key === b.key &&
   a.url === b.url;

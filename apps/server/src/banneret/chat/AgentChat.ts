@@ -6,10 +6,9 @@ import {
   ChatHandles,
   ChatMembers,
   type ChatMember,
-  ChatAsks,
   ChatSettings,
-  ChatDeliveries,
-  ChatThread,
+  type ChatAsks,
+  type LenientPage,
   OrchestratorMcpFailure,
   type ProviderInstanceId,
   type ThreadId,
@@ -20,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { BanneretEnrolment, RelayEnrolment } from "../relay/Enrolment.ts";
+import { readAsks, readDeliveries, readThread } from "./lenient.ts";
 
 export const handleId = (thread: string) =>
   "h_" + NodeCrypto.createHash("sha256").update(thread).digest("hex").slice(0, 40);
@@ -27,8 +27,6 @@ export const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const decodeConversations = Schema.decodeUnknownEffect(ChatConversations);
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
-const decodeInbox = Schema.decodeUnknownEffect(ChatDeliveries);
-const decodeThread = Schema.decodeUnknownEffect(ChatThread);
 const decodeMembers = Schema.decodeUnknownEffect(ChatMembers);
 const decodeHandle = Schema.decodeUnknownEffect(ChatHandle);
 const decodeHandlePage = Schema.decodeUnknownEffect(ChatHandles);
@@ -195,9 +193,9 @@ export function chatClient(
   const ownerLookup = (path: OwnerLookup) => request("GET", path);
   const root = (id: string) =>
     read(`threads/${id}`, { limit: "1" }).pipe(
-      Effect.flatMap(decodeThread),
+      Effect.flatMap(readThread),
       Effect.mapError(() => invalid("Cannot read this thread.")),
-      Effect.map((r) => r.root),
+      Effect.map((r) => r.page.root),
     );
   const pages = Effect.fn("BanneretAgentChat.pages")(function* <
     A extends { readonly nextCursor: string | null },
@@ -410,17 +408,18 @@ export function chatClient(
     review: Effect.fn(function* (id: string) {
       let cursor: string | null = null;
       do {
-        const page: ChatAsks = yield* ownerLookup(
+        const reply: LenientPage<ChatAsks> = yield* ownerLookup(
           `asks?role=answerer&state=open&limit=100${
             cursor ? "&cursor=" + encodeURIComponent(cursor) : ""
           }`,
         ).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(ChatAsks)),
+          Effect.flatMap(readAsks),
           Effect.mapError(() => invalid("Cannot read the review request.")),
         );
-        const ask = page.items.find((a) => a.id === id && a.kind === "review");
+        const ask = reply.page.items.find((a) => a.id === id && a.kind === "review");
         if (ask) return ask;
-        cursor = page.nextCursor;
+        if (reply.dropped.includes(id)) return yield* invalid("Cannot read the review request.");
+        cursor = reply.page.nextCursor;
       } while (cursor);
       return yield* invalid("This review is closed.");
     }),
@@ -479,9 +478,14 @@ export function chatClient(
       );
     }),
     ensure,
+    // The relay consumes on this read, so a delivery this Hub cannot read is lost to the agent.
+    // The loss is logged once; the other deliveries still arrive.
     consumeInbox: send("POST", "inbox", {}).pipe(
       Effect.flatMap((body) =>
-        decodeInbox(body).pipe(Effect.mapError(() => invalid("Invalid inbox response."))),
+        readDeliveries(body).pipe(
+          Effect.map((r) => r.page),
+          Effect.mapError(() => invalid("Invalid inbox response.")),
+        ),
       ),
     ),
     read,

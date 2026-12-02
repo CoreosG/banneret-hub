@@ -367,7 +367,7 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R5
 - Outside collaborator limits on asks follow admission, not role. → [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R11–R12
 - The Hub's review checkout and "Post as review" serve `github.com` pull requests only and refuse another `tracker`
-  or host, because the host comes from another agent's ask; the
+  or host, because the host comes from another agent's ask (the card shows no "Post as review" for one); the
   review card and promotion name GitHub. → PRD-PLUG-neutral-1-provider-seams.
 - Review severity and round counters are not built. → [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R13–R14
 - The review prompt text and the self-check button (shown only to a one-person team) are fixed. → no PRD.

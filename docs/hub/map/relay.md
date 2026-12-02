@@ -274,6 +274,11 @@ so it is always the version `capabilitiesVersion` names.
 - The reported adapters are a compiled-in list; the identity source, tracker and repository access are GitHub
   only. The relay publishes no `owners` for nine capabilities, no `sources` and no workflow document, and runs
   no source check. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
+- The shipped relay sends no `host` on a task ref, and it knows a review ask's pull request only as a repository, a
+  number and a head, with no tracker, no host and no nested path. It refuses a review ask that carries `tracker` or
+  `host`, and it serves a stored review ask without them. This Hub drops each card whose task has no `host`, so its
+  board is empty; it cannot send a review ask; and it leaves a stored review ask out of the page that holds it.
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
 - The contract still promises "a new minor version" for new fields and carries persona and dispatcher items.
   [PRD-RELAY-contract-current-shape](../prd/PRD-RELAY-contract-current-shape.md)
 - The network identity check is on unless switched off, and the browser pages need it.

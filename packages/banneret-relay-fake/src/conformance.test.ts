@@ -43,77 +43,12 @@ const external = process.env.BANNERET_RELAY_URL;
 const spec = loadSpec();
 
 /**
- * Cases whose payloads carry what the neutral-provider contract made required: a task ref's `host`, a review's
- * `tracker` and `host`, the three new capability owners and the workflow document. A relay that has not shipped
- * them yet fails these, so against BANNERET_RELAY_URL they are skipped. Remove a name when the relay ships the
- * fields.
+ * Cases whose payloads carry what the neutral-provider contract made required and a relay has not shipped yet: the
+ * three new capability owners. Against BANNERET_RELAY_URL they are skipped. Remove the name when the relay ships
+ * them.
  */
 const awaitingNeutralRelay = new Set([
-  "board and leases > advertises the board section beside the snapshot and the base sections",
-  "board and leases > ages a lease to stale at 7 h and expired at 25 h, in Stuck and never Free",
-  "board and leases > dates every task: openedAt always, closedAt null while open",
-  "board and leases > gives each shipped item its own pr and the task's ref, so no board join is needed",
-  "board and leases > ignores a fact from a machine whose owner is not the lease holder",
-  "board and leases > ignores a fact from a stopped session",
-  "board and leases > lists every linked pull request in prs, with per-PR checks, and no card-level pr or checks",
-  "board and leases > publishes each board in its own file, with an index whose counts match its cards",
-  "board and leases > puts a seeded board in the head, with the five columns, and validates it",
-  "board and leases > refreshes a lease from a fact that matches the task's branch and projectKey",
-  "board and leases > returns the lease to active when a fact carries the taskId",
-  "capabilities > adds me, sections, tools and adapters for an enrolled caller",
   "capabilities > names an owner for all nine capabilities and serves the workflow document to an enrolled caller only",
-  "chat contract > takes a review only for a repository path and a full commit SHA, kept in lower case",
-  "chat contract > binds reviews to the PR head through acceptance, answer, head move and closure",
-  "chat contract > checks the reviewer's independence again when the verdict arrives",
-  "chat contract > ends a review as head_moved only after the board has shown the requested commit",
-  "chat contract > ends a review as pr_gone when the whole board no longer shows its pull request",
-  "chat contract > finds the pull request by its tracker, host and repository path, not by its number alone",
-  "chat contract > keeps a review waiting while the board was not read whole, and answers 503",
-  "chat contract > keeps the reviewer independent and derives hand-off progress from the task holder",
-  "chat contract > refuses a review with 503 when it cannot tell who opened the pull request",
-  "chat contract > refuses an ask about work the asking side may not see, whether or not it exists",
-  "chat contract > asks nobody about a task or a pull request they may not see",
-  "chat contract > asks nobody in a task's thread that is hidden from them",
-  "chat contract > gives a task on an unmapped board no thread, and still takes its hand-off and review",
-  "chat contract > hides an ask that names work from whoever may not see that work now",
-  "chat contract > hides task lines, titles and counts from a reader whose current role cannot see the task",
-  "chat contract > keeps a task line hidden after it loses its chip, and keeps no chip on a deleted message",
-  "chat contract > keeps hidden task content out of changes, Needs, deliveries and the agent inbox",
-  "chat contract > links a thread only in the board's channel, and never a DM",
-  "chat contract > moves a task to its board's new channel at the next open or link, archived or not",
-  "chat contract > names a board's channel only to who can read it or sees it in the directory",
-  "chat contract > opens and links no thread while any reader of the channel cannot see the task",
-  "chat contract > opens one discussion per task and echoes lease transitions only while linked",
-  "chat contract > records the task's thread on a hand-off offered without one",
-  "chat contract > sends a hand-off without a thread when the receiver cannot read the task's thread",
-  "chat contract > sends only the position of a live event about an ask that names work, alerting only who is asked",
-  "chat contract > sends only the position of a live event about task content, and no alert under a task line",
-  "chat contract > stops using a task's thread, and writes no line there, while a reader cannot see the task",
-  "chat contract > tells a caller only the channels of boards their role lets them see",
-  "chat contract > tells a caller whose role hides a task nothing about its thread",
-  "chat contract > writes no lease line into an archived channel, and makes none up when it returns",
-  "feed, graveyard, tasks and checked > advertises the feed and task sections and the checked flag",
-  "feed, graveyard, tasks and checked > checked > is invalid, with the reason, when the checker lacks the sign-off role",
-  "feed, graveyard, tasks and checked > checked > is valid when a sign-off role holder adds the company label",
-  "feed, graveyard, tasks and checked > directs approval-only PRs to the reviewer and author separately",
-  "feed, graveyard, tasks and checked > reads one task with the board card fields, and answers 404 for an unknown or malformed id",
-  "feed, graveyard, tasks and checked > shows the cause of a graveyard entry, in the head and in the paging call",
-  "lease protocol > frees a released task with lastRelease and one released feed entry",
-  "lease protocol > gives a same-second race to the lower comment id and marks the conflict",
-  "lease protocol > holds a task from its claim comment, assignee and claimed label",
-  "lease protocol > ignores another person's release and counts a founder's",
-  "lease protocol > marks a take that never landed as incomplete after the settle window",
-  "lease protocol > shows a plain assignee as Taken with no lease, and names the assignees",
-  "map and the stage plan > builds the map from the plan, in stage order, and validates it",
-  "map and the stage plan > carries task from the plan ref even when the board has no card for it",
-  "map and the stage plan > does not advertise the map, or name a file, while no plan is configured",
-  "map and the stage plan > is not measured, with a reason, for a plan with a cycle",
-  "map and the stage plan > keeps a higher status on a dependant, and counts every item once",
-  "map and the stage plan > makes an item that rests on a blocking one blocked, not needs_you, and names the blocker",
-  "map and the stage plan > starts a card that is blocked on the board from its unblocked status on the map",
-  "map and the stage plan > stops advertising the map when the plan is removed",
-  "snapshot > advertises the snapshot to an enrolled caller, and not to anyone else",
-  "team > advertises the team section and names the team file in the head",
 ]);
 
 beforeEach((context) => {
@@ -2206,6 +2141,7 @@ describe("lease protocol", () => {
     readonly reason?: string;
     readonly freeToContinue?: boolean;
     readonly note?: string;
+    readonly summary?: string;
   }
   const id = () => `t_${randomText(5)}`;
   const headFile = async (machine: Enrolled, kind: "board" | "feed", schema: string) => {
@@ -2297,6 +2233,10 @@ describe("lease protocol", () => {
       reason: "out_of_usage",
       freeToContinue: true,
     });
+    // The list's label, exactly as the workflow document gives it.
+    expect(entries[0]?.summary).toBe(
+      `${holder} released Handed over task: Out of usage, free to continue.`,
+    );
   });
 
   it("gives a same-second race to the lower comment id and marks the conflict", async () => {
@@ -6542,7 +6482,7 @@ describe("chat contract", () => {
     expect((await call(member, "GET", thread)).body).toMatchObject({
       items: [
         { kind: "system", systemEvent: "lease_taken" },
-        { systemEvent: "lease_released", text: expect.stringContaining("done") },
+        { systemEvent: "lease_released", text: expect.stringContaining("Done") },
         { systemEvent: "lease_taken" },
         { systemEvent: "lease_handed_over" },
       ],

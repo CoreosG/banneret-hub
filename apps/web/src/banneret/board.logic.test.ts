@@ -84,14 +84,14 @@ describe("board words", () => {
       ref: {
         tracker: "github",
         host: "github.com",
-        scope: "banneret-app/banneret-hub/",
+        scope: "example-org/example-app/",
         key: "58",
         url: "https://x",
       },
       openedAt: "2026-11-20T09:00:00.000Z",
       closedAt: null,
     };
-    expect(taskRef(task)).toEqual({ repo: "banneret-hub", number: "#58" });
+    expect(taskRef(task)).toEqual({ repo: "example-app", number: "#58" });
     expect(heldBy({ lease: lease("active", 0, " Ada ") }, "ada")).toBe(true);
     expect(heldBy({ lease: lease("active", 0, "bo") }, "ada")).toBe(false);
     expect(heldBy({ lease: lease("active", 0, "") }, "")).toBe(false);

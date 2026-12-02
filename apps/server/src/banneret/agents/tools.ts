@@ -5,7 +5,7 @@
 import {
   HandoffOfferInput,
   ChatCard,
-  ChatNewAsk,
+  AskPr,
   ChatDeliveries,
   LEASE_RELEASE_REASONS,
   PoolResources,
@@ -33,6 +33,31 @@ const failure = Schema.Union([OrchestratorMcpFailure, TaskLeaseError]);
 const TaskId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)).annotate({
   description: "The task id from banneret_board.",
 });
+
+// The patterns of the relay contract's OpenToken, TrackerHost and RepoPath (docs/banneret/relay-v1/openapi.yaml).
+// They are on the tool's parameter only: a model that writes a URL or a bare repository name is told at once,
+// while an ask the relay already stores still decodes.
+const AskPrParameter = Schema.optionalKey(
+  Schema.Struct({
+    ...AskPr.fields,
+    tracker: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/)).annotate({
+      description: "The code host's tracker kind: github for GitHub.",
+    }),
+    host: Schema.String.check(
+      Schema.isMaxLength(255),
+      Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/),
+    ).annotate({
+      description: "The host of the code host, e.g. github.com. No scheme, path, user or space.",
+    }),
+    repo: Schema.String.check(
+      Schema.isMaxLength(200),
+      Schema.isPattern(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/),
+    ).annotate({
+      description:
+        "The repository path on the host, e.g. example-org/example-app. Two or more segments, so group/subgroup/project is valid.",
+    }),
+  }),
+);
 
 const TaskInput = Schema.Struct({ taskId: TaskId });
 
@@ -578,14 +603,14 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_agent_ask", {
       ...poolOptions,
       description:
-        "Ask one agent a question in a shared chat thread. For a review, supply pr with the tracker (github for GitHub), the host, the repository path, the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
+        "Ask one agent a question in a shared chat thread. For a review, supply pr with the tracker (github for GitHub), the host (for example github.com, no scheme), the repository path (for example example-org/example-app), the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
       parameters: Schema.Struct({
         to: Schema.NonEmptyString,
         thread: ChatId,
         question: bounded(6144),
         context: bounded(8192),
         doneWhen: bounded(300),
-        pr: ChatNewAsk.fields.pr,
+        pr: AskPrParameter,
         key: Schema.NonEmptyString,
         taskRef: Schema.optional(ChatId),
         choices: Schema.optional(

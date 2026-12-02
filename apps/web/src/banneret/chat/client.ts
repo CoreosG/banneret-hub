@@ -6,8 +6,6 @@ import {
   type ChatConversation,
   ChatMembers,
   ChatHandles,
-  ChatMessages,
-  ChatThread,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useState, useEffect, useEffectEvent } from "react";
@@ -15,10 +13,9 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { toastManager } from "../../components/ui/toast";
 import { useEnrolmentStore, type RelayTarget } from "../enrolmentStore";
+import { decodeMessagesPage, decodeThreadPage } from "./lenient";
 const decodeChatConversations = Schema.decodeUnknownSync(ChatConversations);
-const decodeChatThread = Schema.decodeUnknownSync(ChatThread);
 const decodeChatMembers = Schema.decodeUnknownSync(ChatMembers);
-const decodeChatMessages = Schema.decodeUnknownSync(ChatMessages);
 
 /** The refusals `chatRpc` already tells the person about. */
 const ANNOUNCED_REFUSALS: ReadonlySet<string> = new Set([
@@ -107,7 +104,7 @@ export function conversationTitle(c: ChatConversation, login?: string) {
     .join(", ");
 }
 export async function replyAuthors(target: RelayTarget, root: string) {
-  const page = decodeChatThread(await chatRpc.run(target, { kind: "replyPreview", id: root }));
+  const page = decodeThreadPage(await chatRpc.run(target, { kind: "replyPreview", id: root }));
   return [
     ...new Set(
       page.items.flatMap((m) => (!m.deleted && m.author.kind === "person" ? [m.author.login] : [])),
@@ -128,7 +125,7 @@ export async function history(
   while (remaining > 0) {
     const extra = cursor ? { cursor } : {};
     if (root) {
-      const page = decodeChatThread(
+      const page = decodeThreadPage(
         await chatRpc.run(target, { kind: "thread", id: root, ...extra }),
       );
       if (page.root.conversationId !== id)
@@ -138,7 +135,7 @@ export async function history(
       if (!focus || items.some((m) => m.id === focus)) remaining--;
       cursor = page.nextCursor;
     } else {
-      const page = decodeChatMessages(
+      const page = decodeMessagesPage(
         await chatRpc.run(
           target,
           focus

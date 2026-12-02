@@ -369,6 +369,9 @@ Take flow (built-in):
   [PRD-TASK-take-from-any-machine](../prd/PRD-TASK-take-from-any-machine.md).
 - The built-in lease protocol and the machine picker run only on `github` refs, though the tracker seam declares
   comment, label and assign capabilities → PRD-PLUG-neutral-1-provider-seams.
+- The shipped relay sends no `host` on a task ref, so a board, map or task read from it holds no card this Hub can
+  show, take or release: a ref without a host is dropped, and the card with it →
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md).
 - The relay's own fold still reads an id outside the shipped list as `other`, and the Hub offers only the shipped
   list; both follow the workflow document → PRD-PLUG-neutral-1-provider-seams R6, R7.
 - The contract text still states 6 h / 24 h as fixed and lists `paused` as a lease state no rule produces → no PRD.
