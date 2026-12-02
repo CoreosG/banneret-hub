@@ -62,8 +62,9 @@ treats every new build as a different app. Two things would ask for your keychai
 update, and the app avoids both:
 
 - **Saved connections.** The other environments you added, with their sign-in tokens, are kept in
-  `connection-catalog.json` in your home's `userdata` folder, readable by your user only. The file
-  appears when you first add one; with only this computer's own environment it does not exist.
+  `connection-catalog.json` in your home's `userdata` folder, readable by your user only. The file is
+  not encrypted by Chromium or Electron: the `0600` mode is its only protection. It appears when you
+  first add one; with only this computer's own environment it does not exist.
 - **Chromium's own key.** On macOS the app starts Chromium with its mock keychain. Anything the app
   encrypts through Chromium or Electron (today the T3 Connect sign-in) uses a fixed key built into
   Chromium, not a secret in your keychain, so it protects nothing beyond the file's `0600` mode.

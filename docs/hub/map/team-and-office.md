@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects this change to the fork on top of `d182b25d` and relay `1b83753c`. Map = shipped and approved.
+> Reflects this change to the fork on top of `a20352b5` and relay `3a529fbcb`. Map = shipped and approved.
 
 ## What it is
 
@@ -44,10 +44,11 @@ them. A company with none turned on sees an office of rooms, people and agents a
   [docs/banneret/relay-v1/README.md:770-772]. The Hub shows a feature only when its flag is there: no presence
   dot or status line, no "My presence…" part, no machine list, no meeting link or room menu entry otherwise
   [apps/web/src/banneret/offices/TeamView.tsx:216-221] [apps/web/src/banneret/WorkspaceSwitcher.tsx:72-80].
-- Today the relay always sends all four flags when it has a team directory
-  [relay internal/hub/enrolment/server.go:311-314]; making a new relay start with them off is relay work
-  ([PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md) R10). The fake relay takes the
-  list as an option [packages/banneret-relay-fake/src/fake.ts:3992].
+- The relay advertises the list in its `teamFeatures` setting in `hub.json`, in that order. Absent or empty
+  advertises none, so a new relay starts with every feature off; a company turns each one on there
+  [relay internal/hub/config/config.go:190-192] [relay internal/hub/enrolment/server.go:319-321]. The relay refuses
+  an unknown or repeated name at start-up [relay internal/hub/config/config.go:535-537]. The fake relay takes the
+  list as an option and defaults to all four [packages/banneret-relay-fake/src/fake.ts:4057].
 - The page needs the `hub.team` permission [apps/web/src/banneret/useEnterpriseFeed.ts:60-62].
 - Presets are `company` and `community`; they share one wire format [docs/banneret/relay-v1/README.md:771].
 
@@ -199,24 +200,21 @@ sits in the header, since the tab's own × shows only on hover. Agent facts only
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                     | Kind                 | Shipped value                                             | Where it is set                         | Source                                                                                           |
-| --------------------------------------------------- | -------------------- | --------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Team flags presence, status, sharing, meeting links | mechanism            | all four sent today (the Hub shows only those advertised) | relay code                              | [relay internal/hub/enrolment/server.go:311-314]                                                 |
-| Preset                                              | default              | `company`                                                 | `team.preset` in `hub.json`             | [relay internal/hub/enrolment/machines.go:257-261] [relay internal/hub/config/config.go:386-387] |
-| Default sharing                                     | default              | agents only (company), hidden (community)                 | Hub, from preset                        | [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118]                                       |
-| Share stopped-agent reason                          | privacy, default off | off                                                       | per machine                             | [apps/web/src/banneret/offices/OfficeSettings.tsx:116]                                           |
-| Not heard from after                                | safety               | 90 s                                                      | relay                                   | [relay internal/hub/store/relay_team.go:18]                                                      |
-| Keep stopped agents                                 | fixed in code        | 3,600 s                                                   | relay capabilities `stoppedKeptSeconds` | [docs/banneret/relay-v1/README.md:771, 816]                                                      |
-| Status line                                         | safety               | 80 bytes                                                  | relay                                   | [docs/banneret/relay-v1/README.md:805]                                                           |
-| Meeting link                                        | safety               | https, 300 bytes, no credentials                          | relay                                   | [relay internal/hub/enrolment/team_routes.go:63-74]                                              |
-| Who edits meeting links                             | mechanism            | `relay.admin` permission                                  | relay roles                             | [relay internal/hub/enrolment/team_routes.go:59]                                                 |
-| Presence values                                     | mechanism            | closed set off/available/focusing/away                    | relay store                             | [relay internal/hub/store/relay_team.go:15]                                                      |
+| Setting or rule                                     | Kind                 | Shipped value                              | Where it is set                         | Source                                                                                           |
+| --------------------------------------------------- | -------------------- | ------------------------------------------ | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Team flags presence, status, sharing, meeting links | mechanism            | none (the Hub shows only those advertised) | `teamFeatures` in `hub.json`            | [relay internal/hub/config/config.go:190-192] [relay internal/hub/enrolment/server.go:319-321]   |
+| Preset                                              | default              | `company`                                  | `team.preset` in `hub.json`             | [relay internal/hub/enrolment/machines.go:257-261] [relay internal/hub/config/config.go:386-387] |
+| Default sharing                                     | default              | agents only (company), hidden (community)  | Hub, from preset                        | [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118]                                       |
+| Share stopped-agent reason                          | privacy, default off | off                                        | per machine                             | [apps/web/src/banneret/offices/OfficeSettings.tsx:116]                                           |
+| Not heard from after                                | safety               | 90 s                                       | relay                                   | [relay internal/hub/store/relay_team.go:18]                                                      |
+| Keep stopped agents                                 | fixed in code        | 3,600 s                                    | relay capabilities `stoppedKeptSeconds` | [docs/banneret/relay-v1/README.md:771, 816]                                                      |
+| Status line                                         | safety               | 80 bytes                                   | relay                                   | [docs/banneret/relay-v1/README.md:805]                                                           |
+| Meeting link                                        | safety               | https, 300 bytes, no credentials           | relay                                   | [relay internal/hub/enrolment/team_routes.go:63-74]                                              |
+| Who edits meeting links                             | mechanism            | `relay.admin` permission                   | relay roles                             | [relay internal/hub/enrolment/team_routes.go:59]                                                 |
+| Presence values                                     | mechanism            | closed set off/available/focusing/away     | relay store                             | [relay internal/hub/store/relay_team.go:15]                                                      |
 
 ## Known gaps
 
-- The four office features are always on: a relay cannot turn them off, and a new relay does not start with them off.
-  The Hub already shows only what the relay advertises; the relay change is not made. →
-  [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md) R10.
 - The person panel has no **Wake** button: waking an agent is a chat message that mentions it, which belongs to chat
   ([chat.md](chat.md)), and the relay has no wake call of its own. → PRD R9 (Wake).
 - Usage sharing (a person's percentage of a provider window) is not drawn: the relay has no flag for it. → PRD R13.

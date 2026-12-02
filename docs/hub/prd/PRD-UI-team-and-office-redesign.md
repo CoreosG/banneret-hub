@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built, except R9's Wake, R13 and the relay half of R10 (see Agent decisions).
+Approved PRD · 2026-12-01. Built, except R9's Wake and R13 (see Agent decisions).
 
 ## Current behaviour (the known gap)
 
@@ -140,8 +140,9 @@ Each is an agent decision pending approval, not an approved decision. They were 
    out of scope; the relay has no wake call of its own.
 3. **The usage percentage is unbuilt** (R13). The relay advertises no flag for it, so there is nothing to turn on.
    It needs a relay flag first.
-4. **R10, the relay half**: the Hub shows only the features the relay advertises, and the fake relay can advertise
-   fewer. A new relay still starts with all four, because the relay is another repository.
+4. **R10's setting is `teamFeatures`**, a top-level list in `hub.json`, not `team.features`. Absent or empty
+   advertises none, so a new relay starts with all four off. Basis: the relay keeps its other Today and Team
+   settings as top-level keys (`stuckFoldSeconds`, `criticalRecipients`).
 5. **The office column is wider than a page of text**: header, filters and canvas share one column of at most
    2,400 px, so the canvas frame lines up with the header and rooms scale up on a 4K screen; List keeps 1,200 px.
 6. **The community "Show machines" checkbox is gone.** Machine sharing is already each person's choice, hidden by
