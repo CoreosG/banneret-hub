@@ -49,6 +49,7 @@ export function AskCard({
   currentHead,
   viewer,
   postReview,
+  startReview,
   taskTitle,
 }: {
   ask: ChatAsk;
@@ -59,8 +60,11 @@ export function AskCard({
   currentHead?: string | undefined;
   viewer?: string | undefined;
   postReview?: (() => Promise<unknown>) | undefined;
+  startReview?: (() => Promise<unknown>) | undefined;
 }) {
   const [post, setPost] = useState("");
+  const [start, setStart] = useState<"idle" | "running" | "started">("idle");
+  const [startError, setStartError] = useState("");
   const reviewed = ask.answer?.headSha;
   const stale = reviewed && currentHead && currentHead !== reviewed;
   if (ask.to.kind !== "agent") return null;
@@ -81,7 +85,7 @@ export function AskCard({
           <>
             <dt>Pull request</dt>
             <dd>
-              {ask.pr.repo}#{ask.pr.number} at <CommitSha sha={ask.pr.headSha} />
+              {ask.pr.host}/{ask.pr.repo}#{ask.pr.number} at <CommitSha sha={ask.pr.headSha} />
             </dd>
           </>
         )}
@@ -114,6 +118,34 @@ export function AskCard({
       </small>
       {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
       {ending && <Ending {...ending} />}
+      {ask.kind === "review" &&
+        ask.state === "open" &&
+        ask.pr &&
+        viewer === ask.to.owner.login &&
+        startReview && (
+          <div className="grid justify-items-start gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={start !== "idle"}
+              onClick={async () => {
+                setStart("running");
+                setStartError("");
+                try {
+                  await startReview();
+                  setStart("started");
+                } catch (e) {
+                  setStartError(String(e));
+                  setStart("idle");
+                }
+              }}
+            >
+              {start === "started" ? "Review started" : "Review in a new thread"}
+            </Button>
+            {startError && <p role="alert">{startError}</p>}
+          </div>
+        )}
       {ask.state === "answered" && answer && (
         <section className="grid justify-items-start gap-1.5 border-t pt-2 text-sm">
           <strong>
@@ -198,6 +230,7 @@ export function TaskReviews({
       currentHead={card.prs.find((p) => matchesReview(p, ask.pr))?.headSha}
       taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
       viewer={owner}
+      startReview={() => chatRpc.run(target, { kind: "startReview", id: ask.id })}
       postReview={() => chatRpc.run(target, { kind: "postReview", id: ask.id })}
     />
   ));

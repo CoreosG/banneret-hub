@@ -713,6 +713,9 @@ function Timeline({
                               .find((p) => matchesReview(p, m.ask?.pr))?.headSha
                           }
                           viewer={enterprise.enrolment.me?.login}
+                          startReview={() =>
+                            chatRpc.run(enterprise.target, { kind: "startReview", id: m.ask!.id })
+                          }
                           postReview={
                             flags.includes("promote")
                               ? () =>

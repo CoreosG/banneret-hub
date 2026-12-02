@@ -1,6 +1,7 @@
 import { vi } from "vite-plus/test";
 import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
 import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import { ReviewHosts } from "../chat/ReviewHosts.ts";
 import { type FindTracker, Trackers } from "../trackers.ts";
 import { pushedCheckout } from "../chat/pushedCheckout.testkit.ts";
 import { CHANNELS_READ, handleId } from "../chat/AgentChat.ts";
@@ -1853,6 +1854,11 @@ describe("agent lease tools against the fake relay", () => {
       ),
       Layer.provideMerge(localLayer(baseDir)),
       Layer.provideMerge(Layer.succeed(Trackers, reviewTrackers)),
+      Layer.provideMerge(
+        Layer.succeed(ReviewHosts, ({ tracker, host }) =>
+          Effect.succeed(tracker === "github" && host === "github.com"),
+        ),
+      ),
     );
 
   const invocation = Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -3028,6 +3034,101 @@ describe("agent lease tools against the fake relay", () => {
     return { threads, sent, lose: () => runs.clear() };
   });
 
+  it.live("defers an unknown tracker authority until the reviewing agent's owner clicks", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            using checkout = vi
+              .spyOn(ReviewCheckout, "reviewCheckout")
+              .mockResolvedValue("/tmp/test-review-checkout");
+            const viewer = vi.fn(() => Effect.succeed("ada-example"));
+            yield* joinWithBoard(fake, relay);
+            const pr = {
+              tracker: "github",
+              host: "github.com",
+              repo: "example-org/example-app",
+              number: 17,
+              headSha: "a".repeat(40),
+            };
+            yield* control(fake, "/board/seed", {
+              tasks: [
+                {
+                  id: "t_free",
+                  title: "Review",
+                  projectKey: pr.repo,
+                  prs: [{ ...pr, state: "open", author: "another-person" }],
+                },
+              ],
+            });
+            const root = yield* call("banneret_chat_post", {
+              conversation: "c_general",
+              key: "root",
+              text: "Check retries.",
+            });
+            const { askId } = yield* call("banneret_agent_ask", {
+              pr,
+              to: handleId(COMPANY_THREAD),
+              thread: root.messageId,
+              question: "Check retries",
+              context: "Retry handling.",
+              doneWhen: "List findings.",
+              key: "unknown-host-review",
+            });
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const { threads, sent } = yield* answerThreads;
+            const shell = (yield* threads.getThreadShell(COMPANY_THREAD))!;
+            const fakeThreads = {
+              ...threads,
+              dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+              getShellSnapshot: () =>
+                Effect.succeed({
+                  threads: [shell],
+                  archivedThreads: [],
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                }),
+            };
+            const deliveries = yield* makeDeliveries.pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, fakeThreads),
+            );
+            const find: FindTracker = (kind) => {
+              const driver = reviewTrackers(kind);
+              return driver && { ...driver, issues: { ...driver.issues!, getViewer: viewer } };
+            };
+            expect((yield* device.signedChat("GET", "deliveries")).body).toMatchObject({
+              items: [{ wakes: true, message: { ask: { id: askId } } }],
+            });
+            yield* deliveries.reconcile(device).pipe(
+              Effect.provideService(Trackers, find),
+              Effect.provideService(ReviewHosts, ({ tracker, host }) =>
+                Effect.succeed(tracker === pr.tracker && host === "github.com:8443"),
+              ),
+            );
+            expect(viewer).not.toHaveBeenCalled();
+            expect(checkout).not.toHaveBeenCalled();
+            expect(sent).toEqual([]);
+            const state = yield* device.status;
+            const listed = yield* device.signedChat("GET", "asks?limit=100&role=owner&state=open");
+            expect(listed.body, JSON.stringify(state.me)).toMatchObject({
+              items: [{ id: askId, state: "open", to: { owner: { id: state.me?.id } }, pr }],
+            });
+            const result = yield* deliveries
+              .startReview(device, String(askId))
+              .pipe(Effect.provideService(Trackers, find));
+            expect(result.ok, JSON.stringify(result)).toBe(true);
+            expect(viewer).toHaveBeenCalledOnce();
+            expect(checkout).toHaveBeenCalledWith(
+              { remote: `https://${pr.host}/${pr.repo}.git`, ref: "refs/pull/17/head" },
+              pr.headSha,
+            );
+            expect(sent).toHaveLength(1);
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
+    ),
+  );
   it.live("runs a question read from the inbox as its own capped answer turn", () =>
     withFake(
       (fake, relay) =>

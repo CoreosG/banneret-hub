@@ -1692,21 +1692,25 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ? agents && chatFlags.includes("agents")
               ? agents.settings(enrolment, action)
               : Effect.succeed(chatUnavailable)
-            : action.kind === "selfCheck"
+            : action.kind === "startReview"
               ? agents && chatFlags.includes("reviews")
-                ? agents.selfCheck(enrolment, action)
+                ? agents.startReview(enrolment, action.id)
                 : Effect.succeed(chatUnavailable)
-              : action.kind === "postReview"
-                ? chatFlags.includes("promote")
-                  ? postReview(enrolment, trackers, action.id)
+              : action.kind === "selfCheck"
+                ? agents && chatFlags.includes("reviews")
+                  ? agents.selfCheck(enrolment, action)
                   : Effect.succeed(chatUnavailable)
-                : action.kind === "promote"
+                : action.kind === "postReview"
                   ? chatFlags.includes("promote")
-                    ? promote(enrolment, trackers, action)
+                    ? postReview(enrolment, trackers, action.id)
                     : Effect.succeed(chatUnavailable)
-                  : action.kind === "search" && !chatFlags.includes("search")
-                    ? Effect.succeed(chatUnavailable)
-                    : channelAction(enrolment.signedChat, action)
+                  : action.kind === "promote"
+                    ? chatFlags.includes("promote")
+                      ? promote(enrolment, trackers, action)
+                      : Effect.succeed(chatUnavailable)
+                    : action.kind === "search" && !chatFlags.includes("search")
+                      ? Effect.succeed(chatUnavailable)
+                      : channelAction(enrolment.signedChat, action)
         : Effect.succeed(chatUnavailable),
     today: readToday,
     needs: readNeeds,

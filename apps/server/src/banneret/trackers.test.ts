@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { isNamedHost } from "./trackers.ts";
+
 const ROOT = NodePath.resolve(import.meta.dirname, "../../../..");
 const SCANNED = ["apps/server/src/banneret", "apps/web/src/banneret"];
 // Memory copies pin one code host by design; their own PRD covers it.
@@ -13,6 +15,7 @@ const BY_NAME = [
   /(?:===|!==)\s*["'`]github["'`]/,
   /["'`]github["'`]\s*(?:===|!==)/,
   /\.(?:get|find)\(\s*["'`]github["'`]\s*\)/,
+  /\?\?\s*["'`]github\.com["'`]/,
   /host:\s*["'`]github\.com["'`]/,
   /["'`]https:\/\/github\.com\/["'`]\s*\+/,
   /=\s*["'`]github["'`]\s*;/,
@@ -55,9 +58,15 @@ describe("tracker selection guard", () => {
           'return "https://github.com/" + pr.repo + ".git";',
           'const GITHUB = "github";',
           'const kind = IssueTrackerKind.make("github");',
+          'const named = registry.find("github");',
+          'const fallback = host ?? "github.com";',
           "const ok = registry.get(ref.tracker);",
         ].join("\n"),
       ),
-    ).toEqual([1, 2, 3, 4, 5, 6]);
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
+});
+
+it("accepts a DNS name in punycode with a valid port", () => {
+  expect(isNamedHost("xn--bcher-kva.example:65535")).toBe(true);
 });

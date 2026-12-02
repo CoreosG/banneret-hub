@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { postReview } from "../chat/PostReview.ts";
+import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { trackerDrivers } from "../trackers.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import * as LeaseService from "./LeaseService.ts";
@@ -26,6 +27,7 @@ const PROJECT = "group/sub/app";
 const ISSUES = `projects/${encodeURIComponent(PROJECT)}/issues`;
 const MERGE_REQUEST = `projects/${encodeURIComponent(PROJECT)}/merge_requests/12`;
 const HEAD = "a".repeat(40);
+const PAUSE_LABEL = "on-hold";
 
 const ref = {
   relayOrigin: "https://relay.example",
@@ -49,7 +51,6 @@ const newLab = () => ({
   assignees: [] as Array<string>,
   labels: [] as Array<string>,
   mr: { draft: true, labels: [] as Array<string> },
-  /** Whether the project or its groups define `paused`; GitLab's driver never creates a label. */
   pausedLabel: true,
   signedIn: new Set([HOST]),
   calls: [] as Array<{ readonly host: string | undefined; readonly path: string }>,
@@ -161,8 +162,8 @@ const glab =
       lab.writes.push(`issue assignees=${lab.assignees.join(",")} labels=${lab.labels.join(",")}`);
       return json({});
     }
-    if (path.startsWith(`projects/${encodeURIComponent(PROJECT)}/labels/paused`))
-      return json(lab.pausedLabel ? { name: "paused" } : {});
+    if (path.startsWith(`projects/${encodeURIComponent(PROJECT)}/labels/${PAUSE_LABEL}`))
+      return json(lab.pausedLabel ? { name: PAUSE_LABEL } : {});
     if (path.startsWith(MERGE_REQUEST) && method === "PUT") {
       const added = typeof body.add_labels === "string" ? body.add_labels.split(",") : [];
       const removed = typeof body.remove_labels === "string" ? body.remove_labels.split(",") : [];
@@ -171,7 +172,7 @@ const glab =
       return json({});
     }
     if (path === `${MERGE_REQUEST}/notes` && method === "POST") {
-      lab.writes.push(`mr note ${String(body.body).split("\n")[0]}`);
+      lab.writes.push(`mr note ${String(body.body)}`);
       return json({ id: 1 });
     }
     return Effect.die(`Unexpected glab ${method} ${path}`);
@@ -227,6 +228,10 @@ const leases = (lab: Lab) =>
               Layer.succeed(LeaseTracker, repositoryTracker(find)),
               Layer.succeed(CommentEdits.CommentEdits, CommentEdits.fromTrackers(find)),
               enrolledAs(ME),
+              Layer.succeed(WorkflowDocuments, {
+                get: () => ({ releaseReasons: null, pauseLabel: PAUSE_LABEL }),
+                set: () => {},
+              }),
             ),
           ),
         ),
@@ -257,11 +262,11 @@ describe("leases on GitLab through glab", () => {
       const result = yield* service.release({ ...ref, reason: "blocked", freeToContinue: true });
       expect(result.outcome).toBe("released");
       expect(lab.writes[0]).toMatch(/^note release: /);
-      expect(lab.writes.slice(1)).toEqual(["issue assignees= labels=", "mr labels=paused"]);
+      expect(lab.writes.slice(1)).toEqual(["issue assignees= labels=", `mr labels=${PAUSE_LABEL}`]);
     }),
   );
 
-  it.effect("reports the release incomplete when the project has no paused label", () =>
+  it.effect("offers Finish after a fresh read when the configured label is missing", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);
       const lab = newLab();
@@ -271,28 +276,52 @@ describe("leases on GitLab through glab", () => {
       const result = yield* service.release({ ...ref, reason: "blocked", freeToContinue: true });
       expect(result.outcome).toBe("incomplete");
       expect(result.detail).toMatch(
-        /^Released, but adding paused to the draft pull request failed/,
+        /^Released, but adding on-hold to the draft pull request failed/,
       );
       expect(result.status.actions.finish).toBe(true);
       expect(lab.mr.labels).toEqual([]);
+      expect((yield* service.check(ref)).actions.finish).toBe(true);
+      lab.pausedLabel = true;
+      expect((yield* service.finish(ref)).outcome).toBe("released");
+      expect(lab.mr.labels).toEqual([PAUSE_LABEL]);
+      expect((yield* service.check(ref)).actions.finish).toBe(false);
+      expect(lab.writes.filter((write) => write.startsWith("note release:"))).toHaveLength(1);
     }),
   );
 
-  it.effect("ignores an edited claim note: the issue reads as free", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(EPOCH);
-      const lab = newLab();
-      lab.notes.push({
-        id: 500,
-        body: `claim: ${OTHER}/desk`,
-        username: OTHER,
-        createdAt: new Date(EPOCH - 60_000).toISOString(),
-        lastEditedAt: new Date(EPOCH - 30_000).toISOString(),
-      });
-      const status = yield* (yield* leases(lab)).check({ ...ref });
-      expect(status.lease).toBeNull();
-      expect(status.actions.take).toBe(true);
-    }),
+  it.effect.each(["later", "equal", "unreadable"])(
+    "ignores an edited claim with a %s edit time",
+    (edit) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(EPOCH);
+        const lab = newLab();
+        const createdAt = new Date(EPOCH - 60_000).toISOString();
+        lab.notes.push({
+          id: 500,
+          body: `claim: ${OTHER}/desk`,
+          username: OTHER,
+          createdAt,
+          lastEditedAt:
+            edit === "later"
+              ? new Date(EPOCH - 30_000).toISOString()
+              : edit === "equal"
+                ? createdAt
+                : "unreadable",
+        });
+        const status = yield* (yield* leases(lab)).check({ ...ref });
+        expect(status.lease).toBeNull();
+        expect(status.actions.take).toBe(true);
+      }),
+  );
+  it.effect.each(["127.0.0.1", "localhost", "gitlab", "gitlab.example.test:65536"])(
+    "refuses the task host %s before invoking glab",
+    (host) =>
+      Effect.gen(function* () {
+        const lab = newLab();
+        const service = yield* leases(lab);
+        expect((yield* Effect.flip(service.check({ ...ref, host }))).reason).toBe("failed");
+        expect(lab.calls).toEqual([]);
+      }),
   );
 });
 
@@ -365,7 +394,9 @@ describe("Post review on GitLab through glab", () => {
       const ask = reviewAsk(HOST);
       const result = yield* postReview(relayWith(ask), find, ask.id);
       expect(result).toEqual({ ok: true, value: "Posted to GitLab" });
-      expect(lab.writes).toEqual(["mr note findings"]);
+      expect(lab.writes).toEqual([
+        `mr note findings\n\nReviewed commit: ${HEAD}\n\nRetry drops one batch.`,
+      ]);
     }),
   );
 

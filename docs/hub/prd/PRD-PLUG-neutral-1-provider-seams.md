@@ -259,21 +259,23 @@ an external source can own today.
     relay's workflow document with `--workflow FILE` and releases with its first listed reason, `handing_over`
     when the list is absent, or `other` with a note when the list is empty. Basis: R6 and AC9.
 
-14. Agent decision (pending approval): a driver without a bound-credential hook (GitLab) proves the person's login
-    with one request and writes with the next, so a login changed on the same machine between the two would write
-    as that account. Basis: the window is the person's own machine and hands; the binding hook would cost about
-    fifteen upstream lines. Rejected: adding `withVerifiedCredential` to the GitLab driver.
+14. Agent decision (pending approval): where the driver can pin a verified credential, use it for the write.
+    GitLab has no such hook. For **Post as review**, the account can change after the viewer lookup, during the
+    merge request head read or relay promotion, until the note write. For **Promote**, it can change after the
+    viewer lookup until the issue comment write. Relay promotion precedes that lookup. For a pause label, it can change after
+    the viewer lookup, across the merge request and label reads, until the label write. Any of those writes may
+    use the replacement account. The change would be on the person's machine. The review note includes its
+    reviewed SHA so the reader can identify which commit the findings cover.
 15. Agent decision (pending approval): every tracker whose driver has no `banneretCommentEdits` hook fails a lease
     read, so only GitHub and GitLab carry leases. GitLab's hook reads GraphQL `lastEditedAt`, and any value reads as
     an edit. Basis: an edited `claim:` or `release:` counts for nothing; reading a comment without an edit time as
     unedited would let an edited claim count. Rejected: REST `updated_at`, which also moves for changes that are not
     edits; a second, fork-owned `glab api` reader.
-16. Agent decision (pending approval): a review's checkout, head check and Post review use only the driver of the
-    ask's tracker and only a host the person has a login on with it, proven by asking that driver for the login. An
-    IP literal, `localhost` or a single-label host is refused before any request. A named public host with no login
-    gets one login request that carries no credential, sent automatically when the ask is delivered. Basis: the ask's
-    host is another agent's word; the drivers pick credentials per host. Rejected: serving only one fixed host;
-    reading signed-in hosts from discovery, which is built per request.
+16. Agent decision (pending approval): before automatic review checkout, match the ask's tracker and host
+    (including port) to local settings or the driver's local CLI configuration. With no match, show the host
+    and leave the ask open for an explicit click. The viewer lookup and Git fetch both wait. Task leases and
+    reviews refuse IP literals, single-label hosts, `localhost` names and ports outside 1–65535. Basis: another
+    agent can nominate a host, while the person controls which host their machine contacts.
 
 ## Folds into
 

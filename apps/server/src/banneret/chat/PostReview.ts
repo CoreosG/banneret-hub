@@ -16,7 +16,7 @@ const decodeAsks = (body: unknown) => readAsks(body).pipe(Effect.map((r) => r.pa
 
 // Channel RPC only. Resolve text, repository and head from the signed owner's relay. The pull request's
 // tracker and host come from another agent, so the write goes only through the driver of that tracker, and
-// only after the person's own login on that host proves to be the reviewer's owner: no credential is used
+// only after the person's own login on that host proves to be the person responsible for the reviewing agent: no credential is used
 // on a host where the person has no login of their own.
 export const postReview = Effect.fn("Chat.postReview")(function (
   relay: Pick<RelayEnrolment, "status" | "signedChat">,
@@ -63,7 +63,7 @@ export const postReview = Effect.fn("Chat.postReview")(function (
           Effect.gen(function* () {
             if (login.toLowerCase() !== viewer.toLowerCase())
               return yield* Effect.fail(
-                `Sign in to ${driver.name} on ${pr.host} as the reviewer's owner.`,
+                `Sign in to ${driver.name} on ${pr.host} as the person responsible for the reviewing agent.`,
               );
             const current = yield* api.getChangeRequest(ref);
             if (current.state !== "open" || current.headSha !== pr.headSha)
@@ -75,7 +75,7 @@ export const postReview = Effect.fn("Chat.postReview")(function (
             yield* api.submitReview({
               ...ref,
               verdict: "comment",
-              body: answer.verdict + "\n\n" + answer.text,
+              body: answer.verdict + "\n\nReviewed commit: " + pr.headSha + "\n\n" + answer.text,
               comments: [],
               expectedHeadSha: pr.headSha,
             });
@@ -85,7 +85,9 @@ export const postReview = Effect.fn("Chat.postReview")(function (
       }
       cursor = page.nextCursor;
     } while (cursor);
-    return yield* Effect.fail("Only the reviewer’s owner can post the result.");
+    return yield* Effect.fail(
+      "Only the person responsible for the reviewing agent can post the result.",
+    );
   }).pipe(
     Effect.match({
       onSuccess: (value) => ({ ok: true as const, value }),

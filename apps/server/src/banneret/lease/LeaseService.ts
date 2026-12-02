@@ -209,6 +209,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             detail: "A lease comment changed while it was read. Try again.",
           });
         }
+        if (times.edited) continue;
         if (Date.parse(times.updatedAt) > Date.parse(times.createdAt)) updatedAt = times.updatedAt;
       }
       foldComments.push({
@@ -509,11 +510,37 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     return yield* result(ref, outcome, detail);
   });
 
+  const needsPauseRetry = Effect.fn("LeaseService.needsPauseRetry")(function* (
+    ref: TaskLeaseRef,
+    snapshot: Snapshot,
+  ) {
+    if (snapshot.availability !== "available" || snapshot.viewer === null) return false;
+    const holder = snapshot.fold.lease?.claimants[0];
+    const released = holder === undefined && ownRelease(snapshot) !== null;
+    if (!released && (holder === undefined || !same(holder, snapshot.viewer))) return false;
+    const label = (yield* workflowOf(ref))?.pauseLabel;
+    if (!label) return false;
+    for (const pr of snapshot.detail.linkedPullRequests) {
+      if (pr.state !== "open" || (released && !pr.isDraft)) continue;
+      if (
+        yield* issues
+          .needsPauseLabel(ref, pr.repository, pr.number, released, label)
+          .pipe(Effect.orElseSucceed(() => true))
+      )
+        return true;
+    }
+    return false;
+  });
+
   const check = Effect.fn("LeaseService.check")(function* (input: TaskLeaseRef) {
     const ref = input;
     const snapshot = yield* read(ref);
+    const status = statusOf(snapshot, ref);
+    const finish =
+      status.actions.finish || (!status.busy && (yield* needsPauseRetry(ref, snapshot)));
     return {
-      ...statusOf(snapshot, ref),
+      ...status,
+      actions: { ...status.actions, finish },
       ...(snapshot.fold.sandboxAgent && { sandboxAgent: snapshot.fold.sandboxAgent }),
     };
   });

@@ -5,7 +5,7 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import {
   asSignedIn,
   type FindTracker,
-  isHostName,
+  isNamedHost,
   isRepositoryPath,
   TrackerSignInError,
 } from "../trackers.ts";
@@ -28,7 +28,7 @@ export const promote = Effect.fn("Chat.promote")(function (
     if (
       !isRepositoryPath(action.scope) ||
       !/^[1-9]\d*$/.test(action.key) ||
-      !isHostName(action.host)
+      !isNamedHost(action.host)
     )
       return yield* Effect.fail(`Choose a ${name} issue.`);
     const draft = yield* relay

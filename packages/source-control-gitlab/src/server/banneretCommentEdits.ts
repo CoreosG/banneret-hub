@@ -57,7 +57,10 @@ export const make = Effect.gen(function* () {
         message: "A note was named that GitLab cannot address.",
       });
     }
-    const times = new Map<string, { readonly createdAt: string; readonly updatedAt: string }>();
+    const times = new Map<
+      string,
+      { readonly createdAt: string; readonly updatedAt: string; readonly edited: boolean }
+    >();
     for (let start = 0; start < input.commentIds.length; start += BATCH) {
       const ids = input.commentIds.slice(start, start + BATCH);
       const result = yield* gitlab
@@ -100,6 +103,7 @@ export const make = Effect.gen(function* () {
         times.set(id, {
           createdAt: note.createdAt,
           updatedAt: note.lastEditedAt ?? note.createdAt,
+          edited: note.lastEditedAt !== null,
         });
       });
     }

@@ -17,6 +17,7 @@ import {
 export interface CommentTimes {
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly edited?: boolean;
 }
 
 /** A driver's `banneretCommentEdits` hook (packages/source-control-*\/src/server/banneretCommentEdits.ts). */
@@ -67,24 +68,22 @@ export const trackerDrivers = (drivers: ReadonlyArray<SourceControlDriverEntry>)
   };
 };
 
-/** A bare host name with an optional port, so it cannot carry a scheme, user, path or query into a URL. */
-export const isHostName = (host: string) =>
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?$/i.test(
-    host,
-  );
-
-/**
- * A host another agent named that this machine may contact: a public-looking name, never an IP literal,
- * `localhost` or a single label, so an ask cannot point the reviewer's machine into its own network.
- */
+/** A DNS name with an optional TCP port. ASCII IDN labels are accepted as written. */
 export const isNamedHost = (host: string) => {
-  const name = host.replace(/:\d+$/, "").toLowerCase();
-  const labels = name.split(".");
+  const match =
+    /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(?::([1-9]\d{0,4}))?$/i.exec(
+      host,
+    );
+  if (!match || match[0] !== host) return false;
+  const name = match[1]!.toLowerCase();
+  const last = name.slice(name.lastIndexOf(".") + 1);
+  // A numeric or hexadecimal last label can make the URL parser interpret the host as IPv4.
   return (
-    isHostName(host) &&
-    labels.length > 1 &&
-    /[a-z]/.test(labels.at(-1) ?? "") &&
-    labels.at(-1) !== "localhost"
+    name.length <= 253 &&
+    last !== "localhost" &&
+    /[a-z]/.test(last) &&
+    !/^0x[0-9a-f]*$/.test(last) &&
+    (match[2] === undefined || Number(match[2]) <= 65535)
   );
 };
 
@@ -100,8 +99,7 @@ export class TrackerSignInError extends Schema.TaggedError<TrackerSignInError>()
 
 /**
  * Runs `use` with the person's login on `host`. A driver that can pin the credential it proved the login with
- * does so. Any other driver (GitLab) asks for the login first and writes with a second call: a login changed
- * on this machine between the two calls would write as that other account.
+ * does so. Any other driver (GitLab) checks the login separately from the write. See the provider seams PRD for that window.
  */
 export const asSignedIn = <A, E, R>(
   driver: TrackerDriver,

@@ -114,6 +114,14 @@ const makeInstance = Effect.gen(function* () {
       isRepositoryStarred: makeIsRepositoryStarred,
       starRepository: makeStarRepository,
       banneretCommentEdits: BanneretCommentEdits.make,
+      banneretLocalHosts: Effect.succeed({
+        hostEnv: "GH_HOST",
+        configEnv: "GH_CONFIG_DIR",
+        directory: "gh",
+        windowsConfigEnv: "APPDATA",
+        windowsDirectory: "GitHub CLI",
+        filename: "hosts.yml",
+      }),
     }),
     services,
   );

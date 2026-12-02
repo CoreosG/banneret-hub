@@ -116,30 +116,28 @@ the tracker with the label its driver reports. A guard test fails on any compari
 `host: "github.com"` default and any `https://github.com/` URL built by concatenation in Banneret code outside
 memory copies [apps/server/src/banneret/trackers.test.ts].
 
-| Path                                              | What it does                                                                                                                                                                                     | Source                                            |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| Lease tracker                                     | The task's tracker; refuses a host that is not a bare host name, a repository path with an empty, `.` or `..` segment, or a key that is not a positive number, with a message naming the tracker | [apps/server/src/banneret/lease/LeaseTracker.ts]  |
-| Release labels the draft change request | Through the tracker's pull request driver, using the workflow document's `leases.labels.paused` if configured, after the person's login on that host proves to be the lease holder                                                                                   | [apps/server/src/banneret/lease/LeaseTracker.ts]  |
-| Claim comment edit times                          | The driver's `banneretCommentEdits` hook; a tracker without it fails the lease read                                                                                                              | [apps/server/src/banneret/lease/CommentEdits.ts]  |
-| Post a review                                     | Through the ask's tracker, on the ask's host, only after the person's own login there proves to be the reviewer's owner                                                                          | [apps/server/src/banneret/chat/PostReview.ts]     |
-| Promote a message                                 | Comments on the chosen task's issue through its tracker; the person's login there must match their company login                                                                                 | [apps/server/src/banneret/chat/Promote.ts]        |
-| Review checkout                                   | Fetches `https://<host>/<repository>.git` at the change request head ref the tracker's definition publishes, only from a host the person has a login on with that tracker                        | [apps/server/src/banneret/chat/ReviewCheckout.ts] |
-| Account identity in the web app                   | Every signed-in source control provider, by its label; the account matches when any login equals the relay login                                                                                 | [apps/web/src/banneret/accountIdentity.ts]        |
-| Lease route on the web                            | Every tracker; the server reports whether take and release are available                                                                                                                         | [apps/web/src/banneret/leaseRoute.logic.ts]       |
+| Path                                    | What it does                                                                                                                                                                                     | Source                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| Lease tracker                           | The task's tracker; refuses a host that is not a bare host name, a repository path with an empty, `.` or `..` segment, or a key that is not a positive number, with a message naming the tracker | [apps/server/src/banneret/lease/LeaseTracker.ts]  |
+| Release labels the draft change request | Through the tracker's pull request driver, using the workflow document's `leases.labels.paused` if configured, after the person's login on that host proves to be the lease holder               | [apps/server/src/banneret/lease/LeaseTracker.ts]  |
+| Claim comment edit times                | The driver's `banneretCommentEdits` hook; a tracker without it fails the lease read                                                                                                              | [apps/server/src/banneret/lease/CommentEdits.ts]  |
+| Post a review                           | Through the ask's tracker, on the ask's host, only after the person's own login there proves to be the person responsible for the reviewing agent                                                | [apps/server/src/banneret/chat/PostReview.ts]     |
+| Promote a message                       | Comments on the chosen task's issue through its tracker; the person's login there must match their company login                                                                                 | [apps/server/src/banneret/chat/Promote.ts]        |
+| Review checkout                         | Fetches `https://<host>/<repository>.git` at the change request head ref the tracker's definition publishes, only from a host the person has a login on with that tracker                        | [apps/server/src/banneret/chat/ReviewCheckout.ts] |
+| Account identity in the web app         | Every signed-in source control provider, by its label; the account matches when any login equals the relay login                                                                                 | [apps/web/src/banneret/accountIdentity.ts]        |
+| Lease route on the web                  | Every tracker; the server reports whether take and release are available                                                                                                                         | [apps/web/src/banneret/leaseRoute.logic.ts]       |
 
-**Proving the person's login.** A driver that can bind the credential it proved the login with (GitHub's
-`withVerifiedCredential`) writes with that credential. A driver without it (GitLab) asks for the login with one
-`glab` request and writes with the next. Agent decision, pending approval: a login changed on the same machine between
-those two requests (`glab auth login` as another account) would write as that account. The window is the person's own
-machine and their own hands. Basis: adding the binding hook to the GitLab driver costs about fifteen upstream lines.
+**Proving the person's login.** A driver that can bind the verified credential writes with it. GitLab checks the
+login and performs subsequent reads and writes in separate CLI calls. The provider-seams PRD records the account
+switch window.
 
-**Hosts another agent names.** A review ask's tracker, host and repository come from another agent. The review
-checkout, its head check and Post review refuse an IP literal, `localhost` and a single-label host before any
-request [apps/server/src/banneret/trackers.ts]. The drivers choose credentials per host (`gh` and `glab` logins per
-host; the GitHub `GH_TOKEN` only for `github.com` and `*.ghe.com`; the GitLab environment token only for its default
-host), so the Hub uses a credential only on a host the person signed in to. A named host with no login gets one login
-check that carries no credential, and is refused. For a review that check runs when the ask is delivered, before
-anyone acts.
+**Hosts another agent names.** Before automatic review checkout, the Hub matches the ask's tracker and host,
+including the port, against local source control settings or that driver's CLI configuration. DNS names are
+matched without regard to case. Without a local match, the ask stays open and shows the host. The person responsible
+for the reviewing agent can approve the request or select **Review in a new thread**. Either path still checks the
+person's sign-in before fetching. Review actions and task leases accept multi-label ASCII DNS names, including
+punycode, with an optional port from 1 to 65535. They refuse IP literals, single labels, `localhost` names and
+trailing dots [apps/server/src/banneret/chat/ReviewHosts.ts], [apps/server/src/banneret/trackers.ts].
 
 A task reference and a review ask's pull request both carry the tracker and the host, always: the Hub never
 fills in `github.com`. A pull request path may have nested groups (`group/subgroup/project`).

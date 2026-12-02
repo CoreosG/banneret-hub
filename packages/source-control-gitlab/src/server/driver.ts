@@ -22,6 +22,15 @@ const makeInstance = Effect.all({
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
   banneretCommentEdits: BanneretCommentEdits.make,
+  banneretLocalHosts: Effect.succeed({
+    hostEnv: "GITLAB_HOST",
+    configEnv: "GLAB_CONFIG_DIR",
+    directory: "glab-cli",
+    windowsConfigEnv: "LOCALAPPDATA",
+    legacyFirst: true,
+    filename: "config.yml",
+    hostsKey: "hosts",
+  }),
 });
 
 export const driver = defineSourceControlDriver({

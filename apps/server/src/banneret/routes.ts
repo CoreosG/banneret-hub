@@ -8,6 +8,7 @@ import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
+import * as ReviewHosts from "./chat/ReviewHosts.ts";
 import * as Trackers from "./trackers.ts";
 
 export const files = Layer.merge(
@@ -24,5 +25,6 @@ export const services = Orchestrator.lifecycle.pipe(
   Layer.provideMerge(BanneretEnrolment.layer.pipe(Layer.provide(BanneretFacts.layer))),
   Layer.provideMerge(WorktreeJanitor.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Last, so every service above finds trackers; its default finds none.
+  Layer.provide(ReviewHosts.layer),
   Layer.provideMerge(Trackers.layer),
 );

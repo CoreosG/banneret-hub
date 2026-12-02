@@ -8,7 +8,7 @@ import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
 import {
   asSignedIn,
   type FindTracker,
-  isHostName,
+  isNamedHost,
   isRepositoryPath,
   TrackerSignInError,
   trackerDrivers,
@@ -29,7 +29,7 @@ export function repositoryTracker(find: FindTracker) {
         detail: `No ${name} driver on this machine can take or release tasks.`,
       });
     }
-    if (!isHostName(ref.host) || !isRepositoryPath(ref.scope) || !/^[1-9]\d*$/.test(ref.key)) {
+    if (!isNamedHost(ref.host) || !isRepositoryPath(ref.scope) || !/^[1-9]\d*$/.test(ref.key)) {
       return yield* new IssueOperationError({
         operation: "lease",
         detail: `The task needs a ${name} repository and issue number.`,
@@ -41,6 +41,33 @@ export function repositoryTracker(find: FindTracker) {
       target: { cwd: "/", host: ref.host, scope: ref.scope, key: ref.key },
     };
   });
+  const pauseTarget = Effect.fn("LeaseTracker.pauseTarget")(function* (
+    ref: LeaseIssue,
+    repository: string,
+    number: number,
+  ) {
+    const { driver } = yield* target(ref);
+    const prs = driver.pullRequests;
+    const setLabels = prs?.setLabels;
+    if (!prs || !setLabels || !isRepositoryPath(repository))
+      return yield* new IssueOperationError({
+        operation: "lease",
+        detail: "Pull request labels are unavailable.",
+      });
+    return { driver, prs, setLabels, pr: { cwd: "/", host: ref.host, repository, number } };
+  });
+  const needsLabel = (
+    current: {
+      readonly state: string;
+      readonly isDraft: boolean;
+      readonly labels: ReadonlyArray<{ readonly name: string }>;
+    },
+    applied: boolean,
+    label: string,
+  ) =>
+    current.state === "open" &&
+    (!applied || current.isDraft) &&
+    current.labels.some((entry) => entry.name.toLowerCase() === label.toLowerCase()) !== applied;
   return {
     detail: Effect.fn(function* (ref: LeaseIssue) {
       const { api, target: issue } = yield* target(ref);
@@ -61,15 +88,7 @@ export function repositoryTracker(find: FindTracker) {
       applied: boolean,
       label: string,
     ) {
-      const { driver } = yield* target(ref);
-      const prs = driver.pullRequests;
-      const setLabels = prs?.setLabels;
-      if (!prs || !setLabels || !isRepositoryPath(repository))
-        return yield* new IssueOperationError({
-          operation: "lease",
-          detail: "Pull request labels are unavailable.",
-        });
-      const pr = { cwd: "/", host: ref.host, repository, number };
+      const { driver, prs, setLabels, pr } = yield* pauseTarget(ref, repository, number);
       yield* asSignedIn(driver, pr, (login) =>
         Effect.gen(function* () {
           if (login.toLowerCase() !== viewer.toLowerCase())
@@ -78,11 +97,8 @@ export function repositoryTracker(find: FindTracker) {
               detail: `The pull request account is ${login}. The lease holder is ${viewer}.`,
             });
           const current = yield* prs.getChangeRequest(pr);
-          if (current.state !== "open" || (applied && !current.isDraft)) return;
-          const has = current.labels.some(
-            (name) => name.name.toLowerCase() === label.toLowerCase(),
-          );
-          if (has !== applied) yield* setLabels({ ...pr, labels: [label], applied });
+          if (needsLabel(current, applied, label))
+            yield* setLabels({ ...pr, labels: [label], applied });
         }),
       ).pipe(
         Effect.catchIf(
@@ -90,6 +106,16 @@ export function repositoryTracker(find: FindTracker) {
           (error) => new IssueOperationError({ operation: "lease", detail: error.message }),
         ),
       );
+    }),
+    needsPauseLabel: Effect.fn(function* (
+      ref: LeaseIssue,
+      repository: string,
+      number: number,
+      applied: boolean,
+      label: string,
+    ) {
+      const { prs, pr } = yield* pauseTarget(ref, repository, number);
+      return needsLabel(yield* prs.getChangeRequest(pr), applied, label);
     }),
     comments: Effect.fn(function* (ref: LeaseIssue & { cursor: string }) {
       const { api, target: issue } = yield* target(ref);
