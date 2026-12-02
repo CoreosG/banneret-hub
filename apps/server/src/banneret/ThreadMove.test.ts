@@ -369,9 +369,9 @@ it.effect(
       Effect.gen(function* () {
         const result = yield* selection({ action: "set", threadId: id("in-personal") });
         expect(result.main).toBe(id("in-personal"));
-        expect((yield* designatedThreads).has(id("in-personal"))).toBe(true);
+        expect((yield* yield* designatedThreads).has(id("in-personal"))).toBe(true);
         yield* selection({ action: "set", threadId: null });
-        expect((yield* designatedThreads).has(id("in-personal"))).toBe(false);
+        expect((yield* yield* designatedThreads).has(id("in-personal"))).toBe(false);
       }),
     );
   },

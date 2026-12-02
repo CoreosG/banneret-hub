@@ -64,27 +64,38 @@ export const dropThreadRoles = Effect.fn("BanneretOrchestrator.dropThreadRoles")
   }
 });
 
+/** Where the designated threads come from instead of the file; only tests set it. */
+export const DesignationsSource = Context.Reference<Effect.Effect<ReadonlySet<ThreadId>> | null>(
+  "t3/banneret/DesignationsSource",
+  { defaultValue: () => null },
+);
+
 /**
- * Threads that hold an orchestrator role. T3's automatic settlement leaves them alone: a person
- * settles an orchestrator by hand, or answers Settle when replacing it. Where the server's files
- * cannot be read, none is excluded, since a missed exclusion is the lesser harm.
+ * Built once, with the services at hand: a reader of the threads that hold an orchestrator role.
+ * T3's automatic settlement leaves them alone: a person settles an orchestrator by hand, or answers
+ * Settle when replacing it. Where the server's files cannot be read, none is excluded, since a
+ * missed exclusion is the lesser harm.
  */
 export const designatedThreads = Effect.gen(function* () {
+  const source = yield* DesignationsSource;
+  if (source !== null) return source;
   const services = yield* Effect.context<never>();
   const config = Context.getOption(services, ServerConfig.ServerConfig);
   const fs = Context.getOption(services, FileSystem.FileSystem);
   const path = Context.getOption(services, Path.Path);
-  const held = new Set<ThreadId>();
-  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return held;
-  const all = yield* readDesignations.pipe(
-    Effect.provideService(ServerConfig.ServerConfig, config.value),
-    Effect.provideService(FileSystem.FileSystem, fs.value),
-    Effect.provideService(Path.Path, path.value),
-    Effect.orElseSucceed(() => ({})),
-  );
-  for (const state of Object.values(all)) {
-    if (state.main) held.add(state.main);
-    for (const id of Object.values(state.projects)) held.add(id);
-  }
-  return held as ReadonlySet<ThreadId>;
+  return Effect.gen(function* () {
+    const held = new Set<ThreadId>();
+    if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return held;
+    const all = yield* readDesignations.pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config.value),
+      Effect.provideService(FileSystem.FileSystem, fs.value),
+      Effect.provideService(Path.Path, path.value),
+      Effect.orElseSucceed(() => ({})),
+    );
+    for (const state of Object.values(all)) {
+      if (state.main) held.add(state.main);
+      for (const id of Object.values(state.projects)) held.add(id);
+    }
+    return held as ReadonlySet<ThreadId>;
+  });
 });

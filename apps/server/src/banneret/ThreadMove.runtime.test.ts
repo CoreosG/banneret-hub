@@ -1,0 +1,226 @@
+// Moving a thread against the real orchestrator: the two commands a move is made of, with nothing
+// about the thread's own commands mocked. The harness repeats the one in runtimeLayer.test.ts.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type ModelSelection,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { layerNoTaskFolders } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { move } from "./ThreadMove.ts";
+
+const layerPlatform = Layer.mergeAll(
+  Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+    runForThread: () => Effect.succeed({ status: "no-script" }),
+  }),
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+  Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+    resolveLink: () => Effect.die("unused title link"),
+  }),
+);
+const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "thread-move-runtime-" });
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4",
+} satisfies ModelSelection;
+const driver = ProviderDriverKind.make("codex");
+const providerInstance = {
+  instanceId: modelSelection.instanceId,
+  driverKind: driver,
+  continuationIdentity: { driverKind: driver, continuationKey: "codex:test" },
+  displayName: "Codex test",
+  enabled: true,
+  snapshot: { getSnapshot: Effect.succeed({}) } as unknown as ProviderInstance["snapshot"],
+  orchestrationAdapter: {
+    instanceId: modelSelection.instanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: () => Effect.die("sessions are not used here"),
+  } as ProviderAdapter.ProviderAdapterV2["Service"],
+  textGeneration: {} as ProviderInstance["textGeneration"],
+} satisfies ProviderInstance;
+
+const layerOrchestrator = Layer.mergeAll(
+  RuntimeLayer.layer,
+  RuntimeLayer.layerEventSink,
+  ProjectStore.layer,
+  ProjectionStore.layer,
+  EffectOutbox.layer,
+  ThreadCommandExecutor.layer,
+).pipe(
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provide(McpProviderSessions.layer),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(
+    CheckpointStore.layer.pipe(
+      Layer.provide(
+        VcsDriverRegistry.layer.pipe(
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(layerConfig),
+          Layer.provide(layerPlatform),
+        ),
+      ),
+    ),
+  ),
+  Layer.provideMerge(layerConfig),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(
+    Layer.merge(
+      ModelManifest.layerTest,
+      Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+        getInstance: (instanceId) =>
+          Effect.succeed(instanceId === providerInstance.instanceId ? providerInstance : undefined),
+        listInstances: Effect.succeed([providerInstance]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.empty,
+        subscribeChanges: Effect.never,
+      }),
+    ),
+  ),
+  Layer.provide(
+    Layer.merge(
+      Layer.mock(GitWorkflow.GitWorkflowService)({
+        pruneWorktrees: () => Effect.void,
+        createWorktree: () => Effect.succeed({} as never),
+      }),
+      layerNoTaskFolders,
+    ),
+  ),
+  Layer.provide(Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone })),
+  Layer.provideMerge(layerPlatform),
+);
+
+const APP = ProjectId.make("move-runtime-app");
+const OTHER = ProjectId.make("move-runtime-other");
+const SCRATCH = ProjectId.make("move-runtime-scratch");
+const roots = new Map([
+  [APP, "/tmp/move-runtime/app"],
+  [OTHER, "/tmp/move-runtime/other"],
+  [SCRATCH, "/tmp/move-runtime/scratch"],
+]);
+const projects = [...roots].map(([id, workspaceRoot]) => ({
+  id,
+  title: id,
+  workspaceRoot,
+  deletedAt: null,
+}));
+
+/** What the move reads about projects and folders; the thread side is the real orchestrator. */
+const layerAround = Layer.mergeAll(
+  Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(EnvironmentId.make("local")) }),
+  Layer.mock(ProjectService.ProjectService)({
+    getById: (id) =>
+      Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id)) as never),
+    listShells: () => Effect.succeed(projects as never),
+  }),
+  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+    namedProjectsRoot: "/projects",
+    ensureScratchProject: Effect.succeed({ projectId: SCRATCH }),
+    isScratchProject: (id) => Effect.succeed(id === SCRATCH),
+    folderForThread: ({ threadId }) =>
+      Effect.succeedSome(`${roots.get(SCRATCH)}/2026-01-01-${threadId}`),
+  }),
+  Layer.mock(ScheduledTaskService.ScheduledTaskService)({ moveThreadTasks: () => Effect.void }),
+);
+
+it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it) => {
+  it.effect("changes the folder and the project, and keeps the thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ProjectStore.ProjectStoreV2;
+      for (const project of projects)
+        yield* store.apply({
+          sequence: 0,
+          eventId: EventId.make(`seed:${project.id}`),
+          aggregateKind: "project",
+          aggregateId: project.id,
+          occurredAt: "2026-01-01T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: project.id,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        });
+      const threadId = ThreadId.make("move-runtime-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-runtime-create"),
+        threadId,
+        projectId: APP,
+        title: "Plan the menu",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: null,
+      });
+      const shell = () => orchestrator.getThreadShell(threadId);
+      const around = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(Effect.provide(layerAround));
+
+      yield* around(move({ threadId, projectId: OTHER }));
+      assert.deepEqual(
+        [(yield* shell())?.projectId, (yield* shell())?.worktreePath, (yield* shell())?.branch],
+        [OTHER, null, null],
+      );
+
+      yield* around(move({ threadId, projectId: null }));
+      assert.equal((yield* shell())?.projectId, SCRATCH);
+      assert.equal((yield* shell())?.worktreePath, `${roots.get(SCRATCH)}/2026-01-01-${threadId}`);
+
+      yield* around(move({ threadId, projectId: APP }));
+      assert.deepEqual([(yield* shell())?.projectId, (yield* shell())?.worktreePath], [APP, null]);
+      assert.equal((yield* shell())?.title, "Plan the menu");
+    }),
+  );
+});
