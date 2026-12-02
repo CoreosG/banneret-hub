@@ -218,11 +218,13 @@ Settle and Delete are T3's own thread actions. Settle, Archive and Delete end th
 ### Moving a thread
 
 The thread menu's **Move to…** groups the projects the app can list by machine display name. Each group starts
-with **No project**, then lists projects by name across workspaces. The app's local machine appears first with
-“this machine.” The thread's current project or **No project** row is checked and disabled. Projects on another
-machine are disabled with **Different machine**. Archived projects on the thread's machine are disabled with
-**Archived project**. Moves and copies stay on the thread's machine.
+with **No project**, then lists projects by name under workspace headings. Personal comes first, followed by
+other workspaces in name order. The app's local machine appears first with “this machine.” The thread's current
+project or **No project** row is checked and disabled. Projects on another machine are disabled with **Different
+machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
+on the thread's machine.
 
+An ordinary project named No project appears as **Project "No project"** in the picker and in the confirmation.
 A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates
 standard home-directory prefixes to `~`. The row's tooltip and accessible description give the full path.
 When there are more than eight destinations, the submenu opens with focus in **Search destinations**. It filters

@@ -1,11 +1,43 @@
 // Banneret Hub: what the "Move to…" menu offers and what its questions say.
-import type { EndedOrchestratorRole, EnvironmentId, ThreadMovePlan } from "@t3tools/contracts";
+import type {
+  BanneretWorkspace,
+  EndedOrchestratorRole,
+  EnvironmentId,
+  ThreadMovePlan,
+} from "@t3tools/contracts";
 
 import type { Project } from "../types";
+import { workspaceIdForProject } from "./workspaces.logic";
+
+function groupByWorkspace(projects: readonly Project[], workspaces: readonly BanneretWorkspace[]) {
+  const groups = new Map<string | null, Project[]>();
+  for (const project of projects) {
+    if (project.isScratch) continue;
+    const id = workspaceIdForProject(project, workspaces);
+    const group = groups.get(id);
+    if (group) group.push(project);
+    else groups.set(id, [project]);
+  }
+
+  return [...groups]
+    .map(([id, projects]) => ({
+      id,
+      name:
+        id === null
+          ? "Personal"
+          : (workspaces.find((workspace) => workspace.id === id)?.name ?? "Workspace"),
+      projects: projects.sort(
+        (a, b) => a.title.localeCompare(b.title) || a.workspaceRoot.localeCompare(b.workspaceRoot),
+      ),
+    }))
+    .sort((a, b) => Number(b.id === null) - Number(a.id === null) || a.name.localeCompare(b.name));
+}
+
 export function moveGroups(input: {
   readonly source: EnvironmentId;
   readonly local: EnvironmentId | null;
   readonly projects: ReadonlyArray<Project>;
+  readonly workspaces: ReadonlyArray<BanneretWorkspace>;
   readonly machineName: (environmentId: EnvironmentId) => string;
 }) {
   const byMachine = new Map<EnvironmentId, Project[]>([[input.source, []]]);
@@ -21,12 +53,7 @@ export function moveGroups(input: {
       name: input.machineName(environmentId),
       isLocal: environmentId === input.local,
       scratch: projects.find((project) => project.isScratch),
-      projects: projects
-        .filter((project) => !project.isScratch)
-        .sort(
-          (a, b) =>
-            a.title.localeCompare(b.title) || a.workspaceRoot.localeCompare(b.workspaceRoot),
-        ),
+      workspaces: groupByWorkspace(projects, input.workspaces),
     }))
     .sort((a, b) => Number(b.isLocal) - Number(a.isLocal) || a.name.localeCompare(b.name));
 }

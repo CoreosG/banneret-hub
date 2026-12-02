@@ -2,7 +2,7 @@ import type { ContextMenuItem } from "@t3tools/contracts";
 
 export interface MoveMenuEntry<T extends string> extends ContextMenuItem<T> {
   readonly machine: string;
-  readonly path?: string;
+  readonly workspaceHeader?: true;
   readonly reason?: string;
 }
 
@@ -30,6 +30,12 @@ function shortenMovePath(path: string) {
     : `${characters.slice(0, 13).join("")}…${characters.slice(-20).join("")}`;
 }
 
+interface DestinationSection {
+  element: HTMLDivElement;
+  header?: Element;
+  rows: { button: HTMLButtonElement; text: string }[];
+}
+
 export function presentMoveSubmenu(
   entries: readonly ContextMenuItem<string>[],
   menu: HTMLDivElement,
@@ -41,8 +47,8 @@ export function presentMoveSubmenu(
     return;
   }
   menu.style.minWidth = "min(17rem, calc(100vw - 0.5rem))";
-  const groups: { element: HTMLDivElement; rows: { button: HTMLButtonElement; text: string }[] }[] =
-    [];
+  const groups: { element: HTMLDivElement; sections: DestinationSection[] }[] = [];
+  let rowCount = 0;
   const elements = [...inner.children];
   for (const [index, item] of destinations.entries()) {
     const element = elements[index]!;
@@ -50,43 +56,54 @@ export function presentMoveSubmenu(
       const group = document.createElement("div");
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", item.label);
-      group.className = "border-b border-border last:border-b-0";
-      group.append(element);
-      groups.push({ element: group, rows: [] });
-      inner.append(group);
+      if (item.workspaceHeader) {
+        group.className = "ps-2";
+        group.append(element);
+        const machine = groups.at(-1)!;
+        machine.sections.push({ element: group, header: element, rows: [] });
+        machine.element.append(group);
+      } else {
+        group.className = "border-b border-border last:border-b-0";
+        element.className = "px-2 py-1.5 text-xs font-semibold";
+        const scratch = document.createElement("div");
+        group.append(element, scratch);
+        groups.push({ element: group, sections: [{ element: scratch, rows: [] }] });
+        inner.append(group);
+      }
       continue;
     }
 
     const button = element as HTMLButtonElement;
     button.setAttribute("aria-label", `${item.label}, ${item.machine}`);
+    const path = item.detail;
+    if (path) button.lastElementChild!.remove();
     const label = button.lastElementChild!;
-    if (item.path || item.reason) {
-      button.setAttribute("aria-description", [item.path, item.reason].filter(Boolean).join(". "));
+    if (path || item.reason) {
+      button.setAttribute("aria-description", [path, item.reason].filter(Boolean).join(". "));
     }
-    if (item.path) {
-      button.title = item.path;
+    if (path) {
+      button.title = path;
       button.style.pointerEvents = "auto";
       if (item.disabled) button.style.cursor = "not-allowed";
     }
-    for (const detail of [item.path && shortenMovePath(item.path), item.reason]) {
+    const shortPath = path && shortenMovePath(path);
+    for (const detail of [shortPath, item.reason]) {
       if (!detail) continue;
       const line = document.createElement("span");
       line.className = "block truncate text-xs leading-4 text-muted-foreground";
       line.textContent = detail;
       label.append(line);
     }
-    const group = groups.at(-1)!;
-    group.rows.push({
+    const section = groups.at(-1)!.sections.at(-1)!;
+    section.rows.push({
       button,
-      text: [item.label, item.path, item.path && shortenMovePath(item.path), item.machine]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase(),
+      text: [item.label, path, shortPath, item.machine].filter(Boolean).join(" ").toLowerCase(),
     });
-    group.element.append(button);
+    section.element.append(button);
+    rowCount++;
   }
 
-  if (destinations.length - groups.length <= 8) {
+  if (rowCount <= 8) {
     if (!inner.querySelector("button:not(:disabled)"))
       queueMicrotask(() => menu.focus({ preventScroll: true }));
     return;
@@ -108,12 +125,25 @@ export function presentMoveSubmenu(
   search.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
     let hasMatches = false;
-    for (const { element, rows } of groups) {
-      const matching = rows.filter((row) => row.text.includes(query));
-      hasMatches ||= matching.length > 0;
-      // The menu's arrow-key handling skips rows that are out of the DOM.
-      element.replaceChildren(element.firstElementChild!, ...matching.map(({ button }) => button));
-      element.hidden = matching.length === 0;
+    for (const machine of groups) {
+      let machineHasMatches = false;
+      for (const { element, header, rows } of machine.sections) {
+        const matching = rows
+          .filter(({ text }) => text.includes(query))
+          .map(({ button }) => button);
+        machineHasMatches ||= matching.length > 0;
+        const offset = header ? 1 : 0;
+        // The menu's arrow-key handling skips rows that are out of the DOM.
+        if (
+          element.children.length !== matching.length + offset ||
+          matching.some((button, index) => element.children[index + offset] !== button)
+        ) {
+          element.replaceChildren(...(header ? [header, ...matching] : matching));
+        }
+        element.hidden = matching.length === 0;
+      }
+      machine.element.hidden = !machineHasMatches;
+      hasMatches ||= machineHasMatches;
     }
     if (hasMatches) empty.remove();
     else inner.append(empty);

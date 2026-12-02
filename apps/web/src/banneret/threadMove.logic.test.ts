@@ -15,11 +15,20 @@ const project = (id: string, title: string, root: string, extra: Partial<Project
   }) as Project;
 const other = "remote" as EnvironmentId;
 
-it("groups projects by machine, preserving archived projects and one scratch home per machine", () => {
+it("groups projects by workspace within each machine and preserves archived projects", () => {
   const groups = moveGroups({
     source: other,
     local: environmentId,
     machineName: (id) => (id === environmentId ? "Workshop" : "Studio"),
+    workspaces: [
+      {
+        id: "guild",
+        name: "Guild",
+        kind: "solo",
+        projectKeys: ["path:local:/me/zebra", "path:remote:/other/alpha"],
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+    ],
     projects: [
       project("b", "Zebra", "/me/zebra"),
       project("a", "Alpha", "/me/alpha", { archivedAt: "2026-12-01T00:00:00Z" }),
@@ -32,11 +41,19 @@ it("groups projects by machine, preserving archived projects and one scratch hom
       group.name,
       group.isLocal,
       group.scratch?.id,
-      group.projects.map((p) => p.title),
+      group.workspaces.map(({ name, projects }) => [name, projects.map((p) => p.title)]),
     ]),
   ).toEqual([
-    ["Workshop", true, "scratch", ["Alpha", "Zebra"]],
-    ["Studio", false, undefined, ["Remote app"]],
+    [
+      "Workshop",
+      true,
+      "scratch",
+      [
+        ["Personal", ["Alpha"]],
+        ["Guild", ["Zebra"]],
+      ],
+    ],
+    ["Studio", false, undefined, [["Guild", ["Remote app"]]]],
   ]);
 });
 

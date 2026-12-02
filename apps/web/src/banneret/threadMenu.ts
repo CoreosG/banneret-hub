@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
+import type { Project } from "../types";
 import { toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, readThreadShells } from "../state/entities";
@@ -150,6 +151,7 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
     source: ref.environmentId,
     local: appAtomRegistry.get(localEnvironmentIdAtom),
     projects: readProjects(),
+    workspaces,
     machineName: (environmentId) => readEnvironment(environmentId)?.label ?? "Unnamed machine",
   });
   const places: MoveMenuEntry<MenuId>[] = [];
@@ -162,10 +164,11 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
       header: true,
       disabled: true,
     });
-    for (const target of [group.scratch ?? null, ...group.projects]) {
+    const addDestination = (target: Project | null) => {
       const projectTarget = target?.isScratch ? null : target;
       const projectId = projectTarget?.id ?? null;
-      const label = projectTarget?.title ?? "No project";
+      const name = projectTarget?.title ?? "No project";
+      const label = projectTarget && name === "No project" ? 'Project "No project"' : name;
       const here =
         sameMachine && (projectId === null ? project.isScratch === true : projectId === project.id);
       const reason = !sameMachine
@@ -182,9 +185,21 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
         machine: group.name,
         disabled: here || reason !== undefined,
         ...(here ? { checked: true } : {}),
-        ...(target ? { path: target.workspaceRoot } : {}),
+        ...(target ? { detail: target.workspaceRoot } : {}),
         ...(reason ? { reason } : {}),
       });
+    };
+    addDestination(group.scratch ?? null);
+    for (const workspace of group.workspaces) {
+      places.push({
+        id: `banneret-move-workspace:${group.environmentId}:${workspace.id ?? ""}`,
+        label: workspace.name,
+        machine: group.name,
+        header: true,
+        workspaceHeader: true,
+        disabled: true,
+      });
+      workspace.projects.forEach(addDestination);
     }
   }
   items.push({

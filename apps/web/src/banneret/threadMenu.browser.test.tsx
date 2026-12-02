@@ -1,19 +1,25 @@
 import "../index.css";
 
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuItem, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { render } from "../../test/render";
 import { buildThreadActionMenuItems } from "../components/threadActionMenu.logic";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { createLocalApi } from "../localApi";
 import { relayKey } from "./enrolmentStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
-import { expectInside, forEachViewport, windowRect } from "./test/viewports";
+import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 import { banneretThreadMenu } from "./threadMenu";
+import { QuestionDialog } from "./ThreadMoveHost";
+import { closeQuestion } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
 
+vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
 vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
 
 const env = "local" as EnvironmentId;
@@ -128,7 +134,11 @@ function showMenu(
         id: "company",
         name: "Guild",
         kind: "enterprise",
-        projectKeys: [`path:${env}:/co/platform`, `path:${env}:/co/site`],
+        projectKeys: [
+          `path:${env}:/co/platform`,
+          `path:${env}:/co/site`,
+          `path:${remote}:/vault/photos`,
+        ],
         updatedAt: "2026-12-01T00:00:00Z",
         relay: { origin: "https://relay.example.com", displayName: "Guild" },
       },
@@ -157,6 +167,10 @@ function showMenu(
     result,
     native,
     opener,
+    async runSelection() {
+      const selection = await result;
+      if (menu.handles(selection)) await menu.run(selection);
+    },
     [Symbol.dispose]() {
       dismissContextMenu();
       opener.remove();
@@ -175,7 +189,7 @@ function showMenu(
 const moveTo = () => page.getByRole("menuitem", { name: "Move to…" });
 const search = () => page.getByRole("searchbox", { name: "Search destinations" });
 
-it("groups destinations by machine, including both No project rows and disabled reasons", async () => {
+it("groups destinations by workspace within each machine and shows disabled reasons", async () => {
   using _storage = keepBrowserStorage();
   using menu = showMenu({ loose: true, desktop: true });
   await moveTo().click();
@@ -193,9 +207,40 @@ it("groups destinations by machine, including both No project rows and disabled 
     .element(local.getByRole("menuitem", { name: "Old journal, Workshop" }))
     .toBeDisabled();
   await expect.element(local.getByText("Archived project")).toBeVisible();
+  const guild = local.getByRole("group", { name: "Guild" });
   await expect
-    .element(local.getByRole("menuitem", { name: "Guild website, Workshop" }))
+    .element(guild.getByRole("menuitem", { name: "Guild website, Workshop" }))
     .toBeEnabled();
+  await expect.element(local.getByRole("group", { name: "Personal" })).toBeVisible();
+  await expect
+    .element(
+      away
+        .getByRole("group", { name: "Guild" })
+        .getByRole("menuitem", { name: "Photo library, Studio" }),
+    )
+    .toBeDisabled();
+});
+
+it.each([
+  ["No project", 'Move "Plan the weekly menu" to No project?'],
+  ['Project "No project"', 'Move "Plan the weekly menu" to Project "No project"?'],
+])("shows a distinct confirmation after selecting %s", async (label, title) => {
+  using _storage = keepBrowserStorage();
+  using menu = showMenu({ many: true });
+  await using screen = await render(<QuestionDialog />);
+  vi.mocked(runAtomCommand).mockResolvedValueOnce(
+    AsyncResult.success({ mode: "move", endedRoles: [] }) as never,
+  );
+  try {
+    await moveTo().click();
+    const destination = page.getByRole("menuitem", { name: `${label}, Workshop`, exact: true });
+    await expect.element(destination).toBeEnabled();
+    await destination.click();
+    await menu.runSelection();
+    await expect.element(screen.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  } finally {
+    closeQuestion();
+  }
 });
 
 it("focuses search above eight destinations and finds projects by name, full path and machine", async () => {
@@ -213,6 +258,7 @@ it("focuses search above eight destinations and finds projects by name, full pat
   await expect
     .element(report)
     .toHaveAttribute("title", "/home/tester/very-long-workspace-folder/nested/report");
+  await expect.element(page.getByRole("group", { name: "Guild" })).not.toBeInTheDocument();
   await search().fill("studio");
   await expect.element(page.getByRole("group", { name: "Studio" })).toBeVisible();
   await expect
@@ -257,11 +303,15 @@ forEachViewport("the move picker groups destinations under their machines", asyn
     ["Move to…", moveTo().element()],
     ["Search destinations", search().element()],
     ["Weekly report", destination.element()],
-    ["Studio", page.getByRole("group", { name: "Studio" }).element()],
+    ["Move destinations", page.getByRole("menu", { name: "Move to…" }).element()],
   ] as const) {
     expectInside(element, windowRect(), label);
   }
   await at.screenshot();
+
+  const studio = page.getByRole("group", { name: "Studio" }).element();
+  studio.scrollIntoView({ block: "nearest" });
+  expectUnclipped(studio, "Studio destinations");
 });
 
 forEachViewport("the thread menu's Orchestrator submenu holds the role items", async (at) => {
