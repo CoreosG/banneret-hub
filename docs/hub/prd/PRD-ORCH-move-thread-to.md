@@ -4,7 +4,8 @@
 
 Approved PRD · 2026-12-01. Partly built. Moving a thread, copying it, designating in Personal, replacing,
 retiring, archiving and the settlement skip are built and described in
-[map/orchestrators.md](../map/orchestrators.md).
+[map/orchestrators.md](../map/orchestrators.md). The machine-grouped destination picker, including search
+and disabled reasons, is folded into “Moving a thread” on that page. Cross-machine moves remain out of scope.
 
 ## Current behaviour
 

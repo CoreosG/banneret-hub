@@ -10,6 +10,7 @@ import { useQuestion } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
+vi.mock("../state/environments", () => ({ readEnvironment: () => ({ label: "Workshop" }) }));
 vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
 
 const env = "local" as EnvironmentId;
@@ -33,6 +34,7 @@ const projects = [
   project("scratch", "No project", "/scratch", { isScratch: true }),
   project("mine", "My app", "/me/app"),
   project("co", "Company app", "/co/app"),
+  project("former-scratch", "No project", "/me/previous-scratch"),
 ];
 const threads = [
   thread("in-mine", "mine", "Notes"),
@@ -88,22 +90,48 @@ describe("the thread menu's Banneret items", () => {
     ]);
   });
 
-  it("lists every workspace's projects under Move to…, and the current one cannot be picked", () => {
+  it("lists same-machine projects across workspaces and disables the current project", () => {
     const moveTo = find(banneretThreadMenu(ref("in-mine"))!.items, "Move to…")!;
     expect(labels(moveTo.children!)).toEqual([
+      "Workshop",
       "No project",
       "Personal",
       "My app",
+      'Project "No project"',
       "Company",
       "Company app",
     ]);
+    expect(find(moveTo.children!, 'Project "No project"')).toMatchObject({
+      detail: "/me/previous-scratch",
+    });
     expect(find(moveTo.children!, "My app")).toMatchObject({ disabled: true, checked: true });
-    expect(find(moveTo.children!, "Personal")).toMatchObject({ header: true, disabled: true });
+    expect(find(moveTo.children!, "Company app")).toMatchObject({ disabled: false });
   });
 
-  it("leaves No project out of the choices for a thread already in it", () => {
+  it.each([
+    ["No project", null, 'Move "Notes" to No project?'],
+    ['Project "No project"', "former-scratch", 'Move "Notes" to Project "No project"?'],
+  ])(
+    "selects %s and names the destination in the confirmation",
+    async (label, projectId, title) => {
+      vi.mocked(runAtomCommand).mockResolvedValue(
+        AsyncResult.success({ mode: "move", endedRoles: [] }) as never,
+      );
+      const menu = banneretThreadMenu(ref("in-mine"))!;
+      const destination = find(find(menu.items, "Move to…")!.children!, label)!;
+      expect(destination).toMatchObject({ disabled: false });
+      await menu.run(destination.id as `banneret-${string}`);
+      expect(runAtomCommand).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+        environmentId: env,
+        input: { threadId: "in-mine", projectId },
+      });
+      expect(useQuestion.getState().question?.title).toBe(title);
+    },
+  );
+
+  it("checks and disables No project for a thread already there", () => {
     const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
-    expect(labels(moveTo.children!)).not.toContain("No project");
+    expect(find(moveTo.children!, "No project")).toMatchObject({ disabled: true, checked: true });
   });
 
   it("gives the main orchestrator Retire and Replace, and renames Archive", () => {

@@ -217,11 +217,22 @@ Settle and Delete are T3's own thread actions. Settle, Archive and Delete end th
 
 ### Moving a thread
 
-The thread menu's **Move to…** lists **No project** (not for a thread already in it), then every project of this
-machine by workspace: Personal first, then the other workspaces by name, with a header per workspace when there is
-more than one (the command palette lists a header as a disabled row). The thread's current project is shown ticked and cannot be picked. Archived projects are left out
-[apps/web/src/banneret/threadMove.logic.ts:20-48]. The move is also a service method with three WS calls and one
-agent tool (`banneret_thread_move`), so people and agents get the same rules.
+The thread menu's **Move to…** groups the projects the app can list by machine display name. Each group starts
+with **No project**, then lists projects by name under workspace headings. Personal comes first, followed by
+other workspaces in name order. The app's local machine appears first with “this machine.” The thread's current
+project or **No project** row is checked and disabled. Projects on another machine are disabled with **Different
+machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
+on the thread's machine.
+
+An ordinary project named No project appears as **Project "No project"** in the picker and in the confirmation.
+A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates
+standard home-directory prefixes to `~`. The row's tooltip and accessible description give the full path.
+When there are more than eight destinations, the submenu opens with focus in **Search destinations**. It filters
+project name, full path and machine display name. Arrow keys move among available destinations, Enter selects,
+and Escape returns to the parent menu. [apps/web/src/banneret/threadMenu.ts]
+[apps/web/src/banneret/threadMove.logic.ts] [apps/web/src/banneret/threadMoveMenu.ts]
+
+The move is also a service method with three WS calls and one agent tool (`banneret_thread_move`).
 
 `plan` decides, and `move` and `copy` act on what `plan` decides [apps/server/src/banneret/ThreadMove.ts:141-172]:
 

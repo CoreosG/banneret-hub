@@ -1,4 +1,4 @@
-import type { BanneretWorkspace, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Project } from "../types";
@@ -13,44 +13,48 @@ const project = (id: string, title: string, root: string, extra: Partial<Project
     workspaceRoot: root,
     ...extra,
   }) as Project;
-const company: BanneretWorkspace = {
-  id: "company",
-  name: "Company",
-  kind: "enterprise",
-  projectKeys: [`path:${environmentId}:/company/app`],
-  updatedAt: "2026-12-01T00:00:00Z",
-};
+const other = "remote" as EnvironmentId;
 
-describe("moveGroups", () => {
-  it("lists Personal first, then each workspace by name, with its projects by name", () => {
-    const groups = moveGroups({
-      environmentId,
-      workspaces: [company],
-      projects: [
-        project("b", "Zebra", "/me/zebra"),
-        project("a", "Alpha", "/me/alpha"),
-        project("c", "Company app", "/company/app"),
-      ],
-    });
-    expect(groups.map((group) => [group.name, group.projects.map((p) => p.title)])).toEqual([
-      ["Personal", ["Alpha", "Zebra"]],
-      ["Company", ["Company app"]],
-    ]);
+it("groups projects by workspace within each machine and preserves archived projects", () => {
+  const groups = moveGroups({
+    source: other,
+    local: environmentId,
+    machineName: (id) => (id === environmentId ? "Workshop" : "Studio"),
+    workspaces: [
+      {
+        id: "guild",
+        name: "Guild",
+        kind: "solo",
+        projectKeys: ["path:local:/me/zebra", "path:remote:/other/alpha"],
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+    ],
+    projects: [
+      project("b", "Zebra", "/me/zebra"),
+      project("a", "Alpha", "/me/alpha", { archivedAt: "2026-12-01T00:00:00Z" }),
+      project("scratch", "No project", "/me/scratch", { isScratch: true }),
+      project("a", "Remote app", "/other/alpha", { environmentId: other }),
+    ],
   });
-
-  it("leaves out archived projects, No project and other machines", () => {
-    const groups = moveGroups({
-      environmentId,
-      workspaces: [],
-      projects: [
-        project("a", "Kept", "/a"),
-        project("b", "Archived", "/b", { archivedAt: "2026-12-01T00:00:00Z" }),
-        project("s", "No project", "/scratch", { isScratch: true }),
-        project("o", "Elsewhere", "/o", { environmentId: "other" as EnvironmentId }),
+  expect(
+    groups.map((group) => [
+      group.name,
+      group.isLocal,
+      group.scratch?.id,
+      group.workspaces.map(({ name, projects }) => [name, projects.map((p) => p.title)]),
+    ]),
+  ).toEqual([
+    [
+      "Workshop",
+      true,
+      "scratch",
+      [
+        ["Personal", ["Alpha"]],
+        ["Guild", ["Zebra"]],
       ],
-    });
-    expect(groups.flatMap((group) => group.projects.map((p) => p.title))).toEqual(["Kept"]);
-  });
+    ],
+    ["Studio", false, undefined, [["Guild", ["Remote app"]]]],
+  ]);
 });
 
 describe("moveQuestion", () => {

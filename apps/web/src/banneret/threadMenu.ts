@@ -14,13 +14,18 @@ import {
 } from "@t3tools/contracts";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
+import type { Project } from "../types";
 import { toastManager } from "../components/ui/toast";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, readThreadShells } from "../state/entities";
+import { readEnvironment } from "../state/environments";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { openSetupCard } from "./orchestratorSetupStore";
 import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { moveGroups } from "./threadMove.logic";
+import { moveSubmenu, type MoveMenuEntry } from "./threadMoveMenu";
 import { askQuestion, planThreadMove, startThreadMove } from "./threadMoveStore";
 import { resolveWorkspaces, workspaceIdForProject } from "./workspaces.logic";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -143,40 +148,65 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
   let holdsRole = false;
 
   const groups = moveGroups({
-    environmentId: ref.environmentId,
+    source: ref.environmentId,
+    local: appAtomRegistry.get(localEnvironmentIdAtom),
     projects: readProjects(),
     workspaces,
+    machineName: (environmentId) => readEnvironment(environmentId)?.label ?? "Unnamed machine",
   });
-  const places: ContextMenuItem<MenuId>[] = [];
-  if (!project.isScratch) {
-    actions.set("banneret-move:none", () =>
-      startThreadMove(ref, { projectId: null, label: "No project" }),
-    );
-    places.push({ id: "banneret-move:none", label: "No project" });
-  }
+  const places: MoveMenuEntry<MenuId>[] = [];
   for (const group of groups) {
-    if (groups.length > 1)
+    const sameMachine = group.environmentId === ref.environmentId;
+    places.push({
+      id: `banneret-move-group:${group.environmentId}`,
+      label: group.isLocal ? `${group.name} · this machine` : group.name,
+      machine: group.name,
+      header: true,
+      disabled: true,
+    });
+    const addDestination = (target: Project | null) => {
+      const projectTarget = target?.isScratch ? null : target;
+      const projectId = projectTarget?.id ?? null;
+      const name = projectTarget?.title ?? "No project";
+      const label = projectTarget && name === "No project" ? 'Project "No project"' : name;
+      const here =
+        sameMachine && (projectId === null ? project.isScratch === true : projectId === project.id);
+      const reason = !sameMachine
+        ? "Different machine"
+        : target?.archivedAt && projectId !== null
+          ? "Archived project"
+          : undefined;
+      const destination = projectId === null ? "none" : `project:${projectId}`;
+      const id = `banneret-move:${group.environmentId}:${destination}` as const;
+      if (!here && !reason) actions.set(id, () => startThreadMove(ref, { projectId, label }));
       places.push({
-        id: `banneret-move-group:${group.key}`,
-        label: group.name,
-        header: true,
-        disabled: true,
-        separatorBefore: places.length > 0,
+        id,
+        label,
+        machine: group.name,
+        disabled: here || reason !== undefined,
+        ...(here ? { checked: true } : {}),
+        ...(target ? { detail: target.workspaceRoot } : {}),
+        ...(reason ? { reason } : {}),
       });
-    for (const target of group.projects) {
-      const id = `banneret-move:${target.id}` as const;
-      const here = target.id === thread.projectId;
-      if (!here)
-        actions.set(id, () => startThreadMove(ref, { projectId: target.id, label: target.title }));
-      places.push({ id, label: target.title, disabled: here, ...(here ? { checked: true } : {}) });
+    };
+    addDestination(group.scratch ?? null);
+    for (const workspace of group.workspaces) {
+      places.push({
+        id: `banneret-move-workspace:${group.environmentId}:${workspace.id ?? ""}`,
+        label: workspace.name,
+        machine: group.name,
+        header: true,
+        workspaceHeader: true,
+        disabled: true,
+      });
+      workspace.projects.forEach(addDestination);
     }
   }
   items.push({
     id: "banneret-move",
     label: "Move to…",
-    disabled: places.length === 0,
     separatorBefore: true,
-    children: places,
+    children: moveSubmenu(places),
   });
 
   // Every orchestrator item lives in one submenu, so the thread menu grows by two items.

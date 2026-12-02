@@ -3,43 +3,59 @@ import type {
   BanneretWorkspace,
   EndedOrchestratorRole,
   EnvironmentId,
-  ProjectId,
   ThreadMovePlan,
 } from "@t3tools/contracts";
 
 import type { Project } from "../types";
 import { workspaceIdForProject } from "./workspaces.logic";
 
-export interface MoveGroup {
-  readonly key: string;
-  readonly name: string;
-  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+function groupByWorkspace(projects: readonly Project[], workspaces: readonly BanneretWorkspace[]) {
+  const groups = new Map<string | null, Project[]>();
+  for (const project of projects) {
+    if (project.isScratch) continue;
+    const id = workspaceIdForProject(project, workspaces);
+    const group = groups.get(id);
+    if (group) group.push(project);
+    else groups.set(id, [project]);
+  }
+
+  return [...groups]
+    .map(([id, projects]) => ({
+      id,
+      name:
+        id === null
+          ? "Personal"
+          : (workspaces.find((workspace) => workspace.id === id)?.name ?? "Workspace"),
+      projects: projects.sort(
+        (a, b) => a.title.localeCompare(b.title) || a.workspaceRoot.localeCompare(b.workspaceRoot),
+      ),
+    }))
+    .sort((a, b) => Number(b.id === null) - Number(a.id === null) || a.name.localeCompare(b.name));
 }
 
-/** The projects of the thread's machine, by workspace: Personal first, then the others by name. */
 export function moveGroups(input: {
-  readonly environmentId: EnvironmentId;
+  readonly source: EnvironmentId;
+  readonly local: EnvironmentId | null;
   readonly projects: ReadonlyArray<Project>;
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
-}): ReadonlyArray<MoveGroup> {
-  const byWorkspace = new Map<string | null, Project[]>();
+  readonly machineName: (environmentId: EnvironmentId) => string;
+}) {
+  const byMachine = new Map<EnvironmentId, Project[]>([[input.source, []]]);
   for (const project of input.projects) {
-    if (project.environmentId !== input.environmentId || project.isScratch) continue;
-    if (project.archivedAt) continue;
-    const owner = workspaceIdForProject(project, input.workspaces);
-    byWorkspace.set(owner, [...(byWorkspace.get(owner) ?? []), project]);
+    const group = byMachine.get(project.environmentId);
+    if (group) group.push(project);
+    else byMachine.set(project.environmentId, [project]);
   }
-  const named = (id: string | null) =>
-    id === null ? "Personal" : (input.workspaces.find((w) => w.id === id)?.name ?? "Workspace");
-  return [...byWorkspace.entries()]
-    .toSorted(([a], [b]) => (a === null ? -1 : b === null ? 1 : named(a).localeCompare(named(b))))
-    .map(([id, projects]) => ({
-      key: id ?? "personal",
-      name: named(id),
-      projects: projects
-        .map((project) => ({ id: project.id, title: project.title }))
-        .toSorted((a, b) => a.title.localeCompare(b.title)),
-    }));
+
+  return [...byMachine]
+    .map(([environmentId, projects]) => ({
+      environmentId,
+      name: input.machineName(environmentId),
+      isLocal: environmentId === input.local,
+      scratch: projects.find((project) => project.isScratch),
+      workspaces: groupByWorkspace(projects, input.workspaces),
+    }))
+    .sort((a, b) => Number(b.isLocal) - Number(a.isLocal) || a.name.localeCompare(b.name));
 }
 
 const roleSentence = (role: EndedOrchestratorRole) =>
