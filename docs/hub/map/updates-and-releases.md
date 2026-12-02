@@ -193,7 +193,8 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 
 - Sync → release: `workflow_call` with `ref` only [sync.yml:192-201].
 - Update dialog → own server RPC `serverGetNpmRelease` → GitHub API [ws.ts:2818; releaseLookup.ts].
-- Relay contract is synced into the fork by `scripts/banneret/sync-relay-spec.mjs` (RELAY).
+- The Hub holds the canonical relay contract. A one-off import from a relay checkout requires its contract
+  folder and full commit SHA [FAKE.md:175-187].
 
 ## Mechanism and shipped defaults
 

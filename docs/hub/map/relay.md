@@ -219,8 +219,8 @@ so it is always the version `capabilitiesVersion` names.
 - The Go relay keeps a byte-for-byte mirror at `internal/hub/contract/relay-v1/`; a drift test fails when the copy
   differs [relay-v1/README.md:8-10; FAKE.md:166-170].
 - A change goes in the fork first, with the fake and the suite in the same pull request
-  [FAKE.md:168-170]. `scripts/banneret/sync-relay-spec.mjs` exists only for a one-off import from the platform
-  [scripts/banneret/sync-relay-spec.mjs:2-5].
+  [FAKE.md:175-177]. A one-off import requires the relay checkout's `relay-v1` folder and its full commit SHA
+  [scripts/banneret/sync-relay-spec.mjs:10-17].
 - The name `/relay/v1` and every `version` field are labels for the current shape. Before launch a contract
   change moves the relay, the Hub, the fake and the spec together, with no compatibility kept
   ([RELAY-02](../decisions/RELAY-02-no-backwards-compatibility-before-launch.md)).

@@ -176,15 +176,15 @@ This folder is the canonical contract. Change `openapi.yaml`, `README.md` and `e
 and the conformance suite in the same pull request, and run the suite. Copy the folder
 to the relay mirror at `internal/hub/contract/relay-v1/`, where a drift test fails until the copy matches.
 
-`scripts/banneret/sync-relay-spec.mjs` remains only for a one-off import from the platform, for example to take
-over a change made there first:
+For a one-off import, pass the relay checkout's contract folder and its full 40-character commit SHA.
 
 ```sh
-node scripts/banneret/sync-relay-spec.mjs <relay-checkout>/internal/hub/contract/relay-v1 <commit-sha>
+node scripts/banneret/sync-relay-spec.mjs "$RELAY_CHECKOUT/internal/hub/contract/relay-v1" "$RELAY_COMMIT"
 ```
 
-It overwrites the canonical `openapi.yaml`, `README.md` and `examples/` here with the platform's, so review the
-diff before committing.
+Set `RELAY_CHECKOUT` to the local checkout path and `RELAY_COMMIT` to its full commit SHA before running the
+command. The import overwrites the canonical `openapi.yaml`, `README.md` and `examples/`. Review the diff
+before committing.
 
 Pass `healthSources`, `dashboards`, `criticalRecipients`, `board` and `stuckFoldSeconds` to `startFakeRelay`.
 Each test source may supply a `label` (plain words) and a `measurement` with label, state, observedAt and optional summary.
