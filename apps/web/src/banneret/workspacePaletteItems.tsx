@@ -76,6 +76,13 @@ export function useBanneretPaletteItems(
   // Only a company workspace has a main orchestrator chat.
   const relayOrigin = workspaces.find((w) => w.id === activeId && w.kind === "enterprise")?.relay
     ?.origin;
+  const pauseTarget =
+    pause?.targets?.find((target) => target.relayOrigin === relayOrigin) ??
+    (pause?.targets?.length === 1 ? pause.targets[0] : undefined);
+  const localResume = pause?.localPaused && (!pauseTarget?.paused || !pauseTarget.supported);
+  const pauseAvailable =
+    localResume || (!pause?.waiting && (pauseTarget?.supported ?? !pause?.targets?.length));
+  const isPaused = pauseTarget?.paused || pause?.localPaused || (!pauseTarget && pause?.paused);
   const relayFeed = useEnvironmentFeed(
     machine && relayOrigin ? { environmentId: machine, relayOrigin } : null,
   );
@@ -168,15 +175,24 @@ export function useBanneretPaletteItems(
           },
         ]
       : []),
-    ...(machine && pause
+    ...(machine && pause && pauseAvailable
       ? [
           {
             kind: "action" as const,
             value: "action:pause-everything",
-            title: pause.paused ? "Resume automatic work" : "Pause everything",
+            title: isPaused ? "Resume automatic work" : "Pause everything",
             searchTerms: ["pause", "stop", "new work", "resume"],
             icon: <PauseIcon className={ITEM_ICON_CLASS} />,
-            run: () => changePause(machine, { kind: pause.paused ? "resume" : "pause" }),
+            run: () =>
+              changePause(
+                machine,
+                localResume
+                  ? { kind: "resumeLocal" }
+                  : {
+                      kind: isPaused ? "resume" : "pause",
+                      ...(pauseTarget && { relayOrigin: pauseTarget.relayOrigin }),
+                    },
+              ),
           },
         ]
       : []),

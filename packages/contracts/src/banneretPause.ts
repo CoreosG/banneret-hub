@@ -3,26 +3,77 @@ import * as Schema from "effect/Schema";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { RunId, ThreadId } from "./baseSchemas.ts";
 
+const relayOrigin = Schema.optionalKey(Schema.String);
+const PauseTarget = Schema.Struct({ relayOrigin });
+
 export const PauseAction = Schema.Union([
-  Schema.Struct({ kind: Schema.Literals(["pause", "resume", "stopAll"]) }),
-  Schema.Struct({ kind: Schema.Literal("stop"), threadId: ThreadId, runId: RunId }),
+  Schema.Struct({
+    kind: Schema.Literal("resumeLocal"),
+    relayOrigin: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({ kind: Schema.Literals(["pause", "resume", "stopAll"]), relayOrigin }),
+  Schema.Struct({ kind: Schema.Literal("stop"), threadId: ThreadId, runId: RunId, relayOrigin }),
 ]);
 export type PauseAction = typeof PauseAction.Type;
+
+const CompanyPauseInput = Schema.Struct({ relayOrigin: Schema.String, paused: Schema.Boolean });
+export type CompanyPauseInput = typeof CompanyPauseInput.Type;
+
 export const PauseStatus = Schema.Struct({
   paused: Schema.Boolean,
   held: Schema.Number,
+  localPaused: Schema.optionalKey(Schema.Boolean),
+  waiting: Schema.optionalKey(Schema.String),
+  discarded: Schema.optionalKey(Schema.Number),
+  targets: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        relayOrigin: Schema.String,
+        name: Schema.String,
+        paused: Schema.optionalKey(Schema.Boolean),
+        supported: Schema.optionalKey(Schema.Boolean),
+        waiting: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+  stop: Schema.optionalKey(
+    Schema.Struct({
+      interruptionError: Schema.optionalKey(Schema.String),
+      pauseError: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  company: Schema.optionalKey(
+    Schema.Struct({
+      relayOrigin: Schema.String,
+      name: Schema.String,
+      paused: Schema.Boolean,
+      canChange: Schema.Boolean,
+    }),
+  ),
   running: Schema.Array(Schema.Struct({ threadId: ThreadId, runId: RunId, title: Schema.String })),
 });
 export type PauseStatus = typeof PauseStatus.Type;
+export class PauseError extends Schema.TaggedError<PauseError>()("PauseError", {
+  message: Schema.String,
+  code: Schema.String,
+  status: Schema.optionalKey(Schema.Number),
+}) {}
+
+const RpcError = Schema.Union([EnvironmentAuthorizationError, PauseError]);
 export const pauseRpcs = [
   Rpc.make("banneretPause.status", {
-    payload: Schema.Struct({}),
+    payload: PauseTarget,
     success: PauseStatus,
-    error: EnvironmentAuthorizationError,
+    error: RpcError,
   }),
   Rpc.make("banneretPause.change", {
     payload: PauseAction,
     success: PauseStatus,
-    error: EnvironmentAuthorizationError,
+    error: RpcError,
+  }),
+  Rpc.make("server.banneretCompanyPause", {
+    payload: CompanyPauseInput,
+    success: PauseStatus,
+    error: RpcError,
   }),
 ] as const;

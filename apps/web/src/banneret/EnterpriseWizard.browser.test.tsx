@@ -257,6 +257,39 @@ function Harness() {
 const relaySpies = (spies: ReturnType<typeof setup>["spies"]) => Object.values(spies);
 
 describe("EnterpriseWizard", () => {
+  it("lets a person explicitly remove a saved join while its repair is pending", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    server.spies.status.mockResolvedValue({
+      ok: true,
+      value: {
+        enrolments: [server.pending],
+        unreadableWorkspaces: [WORKSPACE_ID],
+        machine: { environmentId: LOCAL, hostname: "desk", hubVersion: "1.0" },
+      },
+    });
+    server.spies.leave.mockImplementation(async () => {
+      const removed = none("forgotten");
+      server.spies.status.mockResolvedValue({
+        ok: true,
+        value: {
+          enrolments: [removed],
+          machine: { environmentId: LOCAL, hostname: "desk", hubVersion: "1.0" },
+        },
+      });
+      return { ok: true, value: removed };
+    });
+    await using _screen = await render(<Harness />);
+    await act(async () => {
+      await refreshEnrolment(LOCAL);
+      openWorkspaceDialog({ kind: "enterprise", origin: ORIGIN });
+    });
+    await page.getByRole("button", { name: "Remove saved join" }).click();
+    expect(server.spies.leave).toHaveBeenCalledWith(TARGET, "forget", false);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("manages each connected machine on the selected company's relay", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

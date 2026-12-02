@@ -294,6 +294,7 @@ const EVENT_SCHEMAS: Record<string, string> = {
   "team.rooms_changed": "TeamRoomsChangedEvent",
   "chat.changed": "ChatChangedEvent",
   "chat.delivery": "ChatDeliveryEvent",
+  "chat.pause.changed": "ChatPauseChangedEvent",
   "needs.changed": "NeedsChangedEvent",
   mention: "MentionEvent",
   "bundle.changed": "BundleChangedEvent",
@@ -311,6 +312,136 @@ const nextEvent = async (reader: SseReader) => {
   expectSchema(EVENT_SCHEMAS[event.event] ?? "unknown event", event.data);
   return event;
 };
+
+it.skipIf(external)(
+  "sends pause invalidations to the affected machines and keeps settings changes separate",
+  async () => {
+    const first = await enrol();
+    const second = await enrol({ login: first.login });
+    const teammate = await enrol({ role: "staff" });
+    const path = "/relay/v1/chat/";
+    const read = (device: Enrolled) => call(device, "GET", path + "pause");
+    const personal = (device: Enrolled, paused: boolean) =>
+      call(device, "PUT", path + "pause/personal", { paused });
+    const company = (device: Enrolled, paused: boolean) =>
+      call(device, "PUT", path + "pause/company", { paused });
+    const a = await openEvents(first);
+    const b = await openEvents(second);
+    const other = await openEvents(teammate);
+    const invalidation = async (reader: SseReader) => {
+      for (;;) {
+        const event = await nextEvent(reader);
+        if (event.event === "chat.pause.changed") {
+          expect(event.data).toEqual({});
+          return;
+        }
+      }
+    };
+
+    try {
+      expect((await call(second, "GET", "/relay/v1/capabilities")).body).toHaveProperty(
+        "pauseResource",
+        true,
+      );
+      const originalSettings = await call(second, "GET", path + "me/settings");
+      expectSchema("ChatSettings", originalSettings.body);
+      expect(originalSettings.body).toEqual(readExample("chat-settings.json"));
+      expect((await read(second)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: false,
+      });
+      const { agentAsks } = readExample("chat-settings.json") as { agentAsks: unknown };
+      const preferences = (device: Enrolled, agentsReadMyDms: boolean) =>
+        call(device, "PATCH", path + "me/settings", {
+          agentWakeDefault: "owner",
+          agentsReadMyDms,
+          agentAsks,
+        });
+      expect((await preferences(second, true)).status).toBe(200);
+      const [paused, revoked] = await Promise.all([
+        personal(first, true),
+        preferences(second, false),
+      ]);
+      expect(paused.status).toBe(200);
+      expect(revoked.status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b)]);
+      expect((await read(second)).body).toMatchObject({ agentsPaused: true, companyPaused: false });
+      expect((await read(teammate)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: false,
+      });
+      expect((await call(second, "GET", path + "me/settings")).body).toMatchObject({
+        agentWakeDefault: "owner",
+        agentsReadMyDms: false,
+        agentsPaused: true,
+      });
+      expect((await personal(second, false)).body).toEqual({ paused: false });
+      expect((await call(second, "GET", path + "me/settings")).body).toMatchObject({
+        agentWakeDefault: "owner",
+        agentsReadMyDms: false,
+        agentsPaused: false,
+      });
+      await Promise.all([invalidation(a), invalidation(b)]);
+      expectError(await company(teammate, true), 403, "role_permission_missing");
+      expect((await company(first, true)).status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b), invalidation(other)]);
+      expect((await read(second)).body).toMatchObject({ agentsPaused: false, companyPaused: true });
+      expect((await read(teammate)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: true,
+      });
+      expect((await company(first, false)).status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b), invalidation(other)]);
+      expect((await read(teammate)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: false,
+      });
+    } finally {
+      await company(first, false);
+      await Promise.all([a.cancel(), b.cancel(), other.cancel()]);
+    }
+  },
+);
+
+it.skipIf(external)(
+  "keeps DM access revoked when a second machine saves a stale wake preference",
+  async () => {
+    const first = await enrol();
+    const second = await enrol({ login: first.login });
+    const settings = "/relay/v1/chat/me/settings";
+    expect((await call(first, "PATCH", settings, { agentsReadMyDms: true })).status).toBe(200);
+    const stale = await call(second, "GET", settings);
+    expect(stale.body).toMatchObject({ agentsReadMyDms: true, agentWakeDefault: "everyone" });
+    expect((await call(first, "PATCH", settings, { agentsReadMyDms: false })).status).toBe(200);
+
+    const saved = await call(second, "PATCH", settings, { agentWakeDefault: "nobody" });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      agentsReadMyDms: false,
+      agentWakeDefault: "nobody",
+      agentAsks: (stale.body as { agentAsks: unknown }).agentAsks,
+    });
+    expect((await call(first, "GET", settings)).body).toEqual(saved.body);
+  },
+);
+
+it.skipIf(external)("advertises and serves pause while chat delivery is off", () =>
+  onOwnFake({ chat: false }, async () => {
+    const device = await enrol();
+    const routes = "/relay/v1/chat/";
+    const signed = await call(device, "GET", "/relay/v1/capabilities");
+    expect(signed.body).toHaveProperty("pauseResource", true);
+    expect(signed.body).not.toHaveProperty("chat");
+    expect((await call(device, "PUT", routes + "pause/personal", { paused: true })).body).toEqual({
+      paused: true,
+    });
+    expect((await call(device, "GET", routes + "pause")).body).toEqual({
+      agentsPaused: true,
+      companyPaused: false,
+    });
+    expectError(await call(device, "GET", routes + "deliveries"), 404, "not_found");
+  }),
+);
 
 describe("capabilities", () => {
   it("decodes the enrolled response served before capability ownership", () => {

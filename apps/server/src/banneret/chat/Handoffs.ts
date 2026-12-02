@@ -1,3 +1,4 @@
+import { makePauseStore } from "../PauseStore.ts";
 import {
   ChatHandoffs,
   ChatSettings,
@@ -25,7 +26,7 @@ import { invalid } from "./AgentChat.ts";
 import { verifyPushedWork } from "./pushedWork.ts";
 import { handoffNote } from "./handoffNote.ts";
 
-type RelayEnrolment = Pick<FullEnrolment, "origin" | "status" | "signedChat">;
+type RelayEnrolment = Pick<FullEnrolment, "origin" | "status" | "pauseSupport" | "signedChat">;
 const isRelayRefusal = Schema.is(RelayCallError);
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
 const decode = Schema.decodeUnknownEffect(ChatHandoffs);
@@ -81,6 +82,7 @@ export const makeHandoffs = Effect.gen(function* () {
     projects,
     (input, task) => sendTask(input, task).pipe(Effect.provideContext(context)),
     yield* WorkflowDocuments,
+    yield* makePauseStore,
   );
 });
 
@@ -92,6 +94,7 @@ export function handoffsForMachine(
     task: Parameters<typeof sendTask>[1],
   ) => Effect.Effect<unknown, { message: string }>,
   workflows: WorkflowDocumentsShape = NO_WORKFLOW_DOCUMENTS,
+  pause?: Pick<Effect.Success<typeof makePauseStore>, "whenRunning">,
 ) {
   const lock = Semaphore.makeUnsafe(1);
   const advance = Effect.fn("Handoffs.advance")(function* (
@@ -156,6 +159,8 @@ export function handoffsForMachine(
       ...(newThread && { newThread: true }),
     })).body;
   });
+  const admit = <A, E, R>(relay: RelayEnrolment, work: Effect.Effect<A, E, R>) =>
+    pause === undefined ? work : pause.whenRunning(work, Effect.void, relay);
   const reconcile = (relay: RelayEnrolment, read: ReadTask) =>
     lock
       .withPermits(1)(
@@ -163,8 +168,11 @@ export function handoffsForMachine(
           const { me } = yield* relay.status;
           if (!me) return;
           for (const h of yield* list(relay, "accepted"))
-            yield* advance(relay, read, h).pipe(
-              Effect.catch((e) => Effect.logWarning("Hand-off still waiting", h.id, e.message)),
+            yield* admit(
+              relay,
+              advance(relay, read, h).pipe(
+                Effect.catch((e) => Effect.logWarning("Hand-off still waiting", h.id, e.message)),
+              ),
             );
           const incoming = (yield* list(relay, "offered")).filter((h) => h.to.id === me.id);
           if (!incoming.length) return;
@@ -181,7 +189,7 @@ export function handoffsForMachine(
                   r.kinds.some((k) => k === "handoff"),
               )
             )
-              yield* accept(relay, read, h, true).pipe(Effect.ignore);
+              yield* admit(relay, accept(relay, read, h, true).pipe(Effect.ignore));
         }),
       )
       .pipe(Effect.ignore);

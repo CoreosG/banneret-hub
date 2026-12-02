@@ -23,8 +23,8 @@ import {
   type ThreadManagementServiceShape,
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { makeThreadRelay } from "../agents/AgentRelays.ts";
-import { makePauseStore, admission } from "../PauseStore.ts";
+import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
+import { makePauseStore, admission, chatDeliveryKey } from "../PauseStore.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { makeAnswerRuns } from "./AnswerRuns.ts";
 import { fitProgressSteps } from "./ProgressWriter.ts";
@@ -202,8 +202,8 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
   relay: RelayEnrolment,
   t: OrchestrationV2ThreadShell,
   items: ReadonlyArray<ChatDelivery>,
+  paused: boolean,
 ) {
-  const pause = yield* makePauseStore;
   let started = 0;
   for (const d of items) {
     const ask = d.message.ask;
@@ -215,17 +215,11 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
     )
       continue;
     if (!(yield* mayStartReview(ask))) continue;
-    const paused = noAnswer(relay, ask, d.handleId, "paused");
-    // A relay pause turns queued wakes inbox-only, so an inbox read must not start one either.
-    const turn = yield* services.answers.settings(relay).pipe(
-      Effect.flatMap((settings) =>
-        settings.agentsPaused
-          ? paused
-          : pause.whenRunning(
-              startAnswerTurn(services, relay, t, ask, { id: d.id, text: deliveryText(d) }),
-              paused,
-            ),
-      ),
+    const turn = yield* (
+      paused
+        ? noAnswer(relay, ask, d.handleId, "paused")
+        : startAnswerTurn(services, relay, t, ask, { id: d.id, text: deliveryText(d) })
+    ).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not start an answer turn for an inbox question", cause).pipe(
           Effect.andThen(noAnswer(relay, ask, d.handleId, "start_failed")),
@@ -262,13 +256,22 @@ const pages = Effect.fn("Chat.pages")(function* <A, E>(
 // Working/stale progress | no live session at start or during reconciliation | stopped.
 export const makeDeliveries = Effect.gen(function* () {
   const threads = yield* ThreadManagementService,
-    resolve = yield* makeThreadRelay,
+    { forThread: resolve, workspaceRelay } = yield* makeThreadRelayResolvers,
     providers = yield* ProviderRegistry;
   const pause = yield* makePauseStore;
+  const drainHeld = admission(pause.drain(threads, workspaceRelay)).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("Could not resume held chat deliveries", cause)),
+  );
+  yield* forkParked(drainHeld);
   yield* forkParked(
-    admission(pause.drain(threads)).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not resume held chat deliveries", cause),
+    Effect.forever(
+      Effect.sleep("30 seconds").pipe(
+        Effect.andThen(
+          Effect.when(
+            drainHeld,
+            Effect.map(pause.held, (count) => count > 0),
+          ),
+        ),
       ),
     ),
   );
@@ -297,8 +300,6 @@ export const makeDeliveries = Effect.gen(function* () {
   const startReview = Effect.fn("Chat.startReview")(function* (relay: RelayEnrolment, id: string) {
     const { me, machineId } = yield* relay.status;
     if (!me || !machineId) return yield* invalid("Join the company to start a review.");
-    if ((yield* answers.settings(relay)).agentsPaused)
-      return yield* invalid("Resume your agents to start a review.");
     const asks = yield* pages((q) =>
       relay.signedChat("GET", "asks" + q + "&role=owner&state=open").pipe(
         Effect.flatMap((r) => readAsks(r.body)),
@@ -402,7 +403,7 @@ export const makeDeliveries = Effect.gen(function* () {
     return yield* invalid("Open a Codex or Claude thread in this company first.");
   });
   const drain = Effect.fn("Chat.drain")(function* (relay: RelayEnrolment) {
-    yield* admission(pause.drain(threads));
+    yield* drainHeld;
     const call = relay.signedChat;
     const rows = yield* pages((q) =>
       call("GET", "deliveries" + q).pipe(Effect.flatMap((r) => decodeDeliveries(r.body))),
@@ -454,13 +455,19 @@ export const makeDeliveries = Effect.gen(function* () {
             if (started) yield* call("POST", path + "/consume", body);
           }),
           Effect.void,
+          relay,
         );
         continue;
       }
-      const key = (d.reason === "dm" ? "chat-dm:" : "chat-") + row.handleId + "-" + row.id;
+      const key = chatDeliveryKey(relay.origin, row.handleId, row.id, d.reason === "dm");
       const commandId = CommandId.make(key);
+      const hold = pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner, relay.origin);
       yield* pause.whenRunning(
         Effect.gen(function* () {
+          const destination = yield* workspaceRelay(t.id).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (destination !== relay.origin) return yield* hold;
           if (!(yield* threads.hasReceipt(commandId)))
             yield* threads.sendToThread({
               threadId: t.id,
@@ -474,7 +481,8 @@ export const makeDeliveries = Effect.gen(function* () {
               creationSource: "server",
             });
         }),
-        pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner),
+        hold,
+        relay,
       );
       yield* call(
         "PUT",
@@ -535,6 +543,7 @@ export const makeDeliveries = Effect.gen(function* () {
     return handles.find((h) => h.id === handleId(thread.id)) ?? { unregistered: true };
   });
   return {
+    drainHeld,
     startReview: (relay: RelayEnrolment, id: string) =>
       lock
         .withPermits(1)(

@@ -1,36 +1,23 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { type BanneretEnrolmentView, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { makePause } from "./Pause.ts";
-import { makePauseStore } from "./PauseStore.ts";
+import { admission, chatDeliveryKey, makePauseStore } from "./PauseStore.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
+import { RelayCallError } from "./relay/RelayClient.ts";
 
-it.effect("keeps the switch and FIFO across database reopen, and stops every running turn", () =>
+it.effect("keeps the switch across database reopen, and stops every running turn", () =>
   Effect.gen(function* () {
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const filename = dir + "/pause.sqlite";
-    const sent: string[] = [],
-      stopped: string[] = [];
-    const projectId = ProjectId.make("project");
-    const threadId = ThreadId.make("chat");
+    const stopped: string[] = [];
     const threads = Layer.mock(ThreadManagementService)({
-      hasReceipt: () => Effect.succeed(false),
-      getThreadShell: () =>
-        Effect.succeed({ id: threadId, projectId } as NonNullable<
-          Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
-        >),
-      sendToThread: (input) =>
-        Effect.sync(() => {
-          sent.push(input.text);
-          return { delivery: "queued" } as Effect.Success<
-            ReturnType<ThreadManagementService["Service"]["sendToThread"]>
-          >;
-        }),
       interruptThread: (input) =>
         Effect.sync(() => {
           stopped.push(input.runId!);
@@ -43,21 +30,354 @@ it.effect("keeps the switch and FIFO across database reopen, and stops every run
       yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
       yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('a','project','First'),('b','project','Second')`;
       yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('a','first','running',1),('b','second','waiting',2)`;
-      const service = yield* makePause;
+      const service = yield* makePause();
       yield* service.change({ kind: "pause" });
       expect(stopped).toEqual([]);
-      const store = yield* makePauseStore;
-      yield* store.hold("a", threadId, projectId, "First", false);
-      yield* store.hold("b", threadId, projectId, "Second", true);
     }).pipe(Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename }), threads)));
     yield* Effect.gen(function* () {
-      const service = yield* makePause;
-      expect(yield* service.status).toMatchObject({ paused: true, held: 2 });
+      const service = yield* makePause();
+      expect(yield* service.status()).toMatchObject({ paused: true, held: 0 });
       yield* service.change({ kind: "stopAll" });
       expect(stopped).toEqual(["first", "second"]);
-      expect(sent).toEqual([]);
       expect(yield* service.change({ kind: "resume" })).toMatchObject({ paused: false, held: 0 });
-      expect(sent).toEqual(["First", "Second"]);
     }).pipe(Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename }), threads)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("uses relay state across two machines and keeps each held queue local", () =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const origin = "https://relay.example.test";
+    const view: BanneretEnrolmentView = {
+      state: "configured",
+      workspaceId: "company",
+      relayOrigin: origin,
+      displayName: "Example Company",
+      me: {
+        id: "p1",
+        login: "test",
+        admission: "member",
+        role: { id: "staff", name: "Staff" },
+        permissions: [],
+      },
+    };
+    let agentsPaused = false;
+    const signedChat: RelayEnrolment["signedChat"] = (method, path, body) =>
+      Effect.suspend(() => {
+        if (path === "pause/company")
+          return Effect.fail(
+            new RelayCallError({
+              status: 403,
+              code: "role_permission_missing",
+              message: "Requires relay.admin.",
+              retryable: false,
+            }),
+          );
+        if (method === "PUT" && path === "pause/personal")
+          agentsPaused = (body as { paused: boolean }).paused;
+        return Effect.succeed({
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: {
+            agentsPaused,
+            companyPaused: false,
+            agentsReadMyDms: false,
+            agentWakeDefault: "owner",
+            agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+          },
+        });
+      });
+    const relay = {
+      origin,
+      signedChat,
+      status: Effect.succeed(view),
+      pauseSupport: Effect.succeed(true),
+    } as unknown as RelayEnrolment;
+    const enrolment = Layer.succeed(BanneretEnrolment, {
+      ...BanneretEnrolment.defaultValue(),
+      list: Effect.succeed([view]),
+      relay: () => Effect.succeed(relay),
+    });
+    const threadId = ThreadId.make("chat");
+    const projectId = ProjectId.make("project");
+    const sent: string[] = [];
+    const machines = ["a", "b"].map((machine) =>
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: dir + "/" + machine + ".sqlite" }),
+        enrolment,
+        Layer.mock(ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadShell: () =>
+            Effect.succeed({ id: threadId, projectId } as NonNullable<
+              Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
+            >),
+          sendToThread: (input) =>
+            Effect.sync(() => {
+              sent.push(machine + ":" + input.text);
+              return { delivery: "queued" } as Effect.Success<
+                ReturnType<ThreadManagementService["Service"]["sendToThread"]>
+              >;
+            }),
+        }),
+      ),
+    );
+    for (const machine of machines) {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+        const store = yield* makePauseStore;
+        yield* store.hold("one", threadId, projectId, "first", false, origin);
+        yield* store.hold("two", threadId, projectId, "second", true, origin);
+      }).pipe(Effect.provide(machine));
+    }
+    const a = machines[0]!;
+    const b = machines[1]!;
+    yield* Effect.gen(function* () {
+      const service = yield* makePause(() => Effect.succeed(origin));
+      expect(yield* service.change({ kind: "pause" })).toMatchObject({ paused: true, held: 2 });
+      expect(yield* (yield* makePauseStore).paused).toBe(false);
+    }).pipe(Effect.provide(a));
+    yield* Effect.gen(function* () {
+      const service = yield* makePause(() => Effect.succeed(origin));
+      const store = yield* makePauseStore;
+      expect(yield* service.status()).toMatchObject({
+        paused: true,
+        held: 2,
+        company: { name: "Example Company", canChange: false },
+      });
+      const refused = yield* Effect.flip(
+        service.change({ kind: "company", relayOrigin: origin, paused: true }),
+      );
+      expect(refused).toMatchObject({ status: 403, code: "role_permission_missing" });
+      expect(
+        yield* store.whenRunning(Effect.succeed("started"), Effect.succeed("paused"), relay),
+      ).toBe("paused");
+      expect(yield* service.change({ kind: "resume" })).toMatchObject({ paused: false, held: 0 });
+    }).pipe(Effect.provide(b));
+    yield* Effect.gen(function* () {
+      const service = yield* makePause(() => Effect.succeed(origin));
+      const store = yield* makePauseStore;
+      const threads = yield* ThreadManagementService;
+      expect(yield* service.status()).toMatchObject({ paused: false, held: 2 });
+      yield* admission(store.drain(threads, () => Effect.succeed(origin)));
+      yield* admission(store.drain(threads, () => Effect.succeed(origin)));
+      expect(sent).toEqual(["b:first", "b:second", "a:first", "a:second"]);
+      yield* store.hold("unresolved", threadId, projectId, "held", false, origin);
+      yield* admission(store.drain(threads, () => Effect.undefined));
+      expect(yield* store.held).toBe(1);
+      expect(yield* store.discarded).toBe(0);
+      yield* admission(store.drain(threads, () => Effect.succeed("https://other.example.test")));
+      expect(yield* store.held).toBe(0);
+      expect(yield* store.discarded).toBe(1);
+      expect(sent).toHaveLength(4);
+      const sql = yield* SqlClient.SqlClient;
+      const [moved] = yield* sql<{
+        body: string;
+      }>`SELECT body FROM banneret_held WHERE id='unresolved'`;
+      expect(moved?.body).toBe("");
+    }).pipe(Effect.provide(a));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "keeps held deliveries and receipts distinct for the same thread and delivery ID on two relays",
+  () =>
+    Effect.gen(function* () {
+      const first = "https://first.example.test";
+      const second = "https://second.example.test";
+      const threadId = ThreadId.make("thread");
+      const projectId = ProjectId.make("project");
+      const key = (origin: string) => chatDeliveryKey(origin, "handle", "delivery", true);
+      const relay = {
+        origin: second,
+        status: Effect.succeed({
+          state: "configured",
+          workspaceId: "workspace",
+          relayOrigin: second,
+        }),
+        pauseSupport: Effect.succeed(true),
+        signedChat: () =>
+          Effect.succeed({
+            status: 200,
+            etag: undefined,
+            bytes: new Uint8Array(),
+            body: { agentsPaused: false, companyPaused: false },
+          }),
+      } satisfies Pick<RelayEnrolment, "origin" | "status" | "pauseSupport" | "signedChat">;
+      const enrolment = {
+        ...BanneretEnrolment.defaultValue(),
+        list: Effect.succeed([]),
+        relay: () => Effect.succeed(relay as unknown as RelayEnrolment),
+      };
+      yield* Effect.gen(function* () {
+        const store = yield* makePauseStore;
+        yield* store.hold(key(first), threadId, projectId, "first", false, first);
+        yield* store.hold(key(first), threadId, projectId, "retry", false, first);
+        yield* store.hold(key(second), threadId, projectId, "second", false, second);
+        expect(yield* store.held).toBe(2);
+
+        const sent: string[] = [];
+        yield* store.drain(
+          {
+            // The first dispatch left a receipt before dequeue. The thread has since moved.
+            hasReceipt: (id) => Effect.succeed(id === key(first)),
+            getThreadShell: () =>
+              Effect.succeed({ id: threadId, projectId } as NonNullable<
+                Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
+              >),
+            sendToThread: ({ commandId, text }) =>
+              Effect.sync(() => {
+                expect(commandId).toBe(key(second));
+                sent.push(text);
+                return { delivery: "queued" } as Effect.Success<
+                  ReturnType<ThreadManagementService["Service"]["sendToThread"]>
+                >;
+              }),
+          },
+          () => Effect.succeed(second),
+        );
+        expect(sent).toEqual(["second"]);
+        expect(yield* store.held).toBe(0);
+      }).pipe(Effect.provideService(BanneretEnrolment, enrolment));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("reports recovery and relay outages while preserving independent stop results", () =>
+  Effect.gen(function* () {
+    const origin = "https://relay.example.test";
+    const view = { state: "configured", workspaceId: "workspace", relayOrigin: origin } as const;
+    const calls: string[] = [];
+    let online = false;
+    let unreadable = ["ent-unreadable"];
+    let interruptions = 0;
+    const unreachable = new RelayCallError({
+      code: "network",
+      message: "Relay is offline.",
+      status: 0,
+      retryable: true,
+    });
+    const signedChat: RelayEnrolment["signedChat"] = (method, path) =>
+      Effect.suspend(() => {
+        calls.push(method + " " + path);
+        return online
+          ? Effect.succeed({
+              status: 200,
+              etag: undefined,
+              bytes: new Uint8Array(),
+              body: { agentsPaused: false, companyPaused: false },
+            })
+          : Effect.fail(unreachable);
+      });
+    const relay = {
+      origin,
+      signedChat,
+      status: Effect.succeed(view),
+      pauseSupport: Effect.succeed(true),
+    } as unknown as RelayEnrolment;
+    const enrolment = {
+      ...BanneretEnrolment.defaultValue(),
+      list: Effect.succeed([view]),
+      unreadableWorkspaces: Effect.sync(() => unreadable),
+      relay: () => Effect.succeed(relay),
+    };
+    const threads = Layer.mock(ThreadManagementService)({
+      interruptThread: () =>
+        Effect.sync(() => {
+          interruptions++;
+          return { type: "no_active_run" } as const;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('a','project','One turn')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('a','first','running',1)`;
+      const service = yield* makePause();
+      const store = yield* makePauseStore;
+      expect(yield* service.status()).toMatchObject({
+        waiting: expect.stringContaining("Repair the join"),
+      });
+      online = true;
+      expect(yield* store.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(false);
+      unreadable = [];
+      online = false;
+      expect(yield* service.status()).toMatchObject({
+        paused: false,
+        waiting: expect.stringContaining(origin),
+        running: [{ runId: "first" }],
+      });
+      const stopped = yield* service.change({ kind: "stopAll", relayOrigin: origin });
+      expect(stopped).toMatchObject({
+        localPaused: true,
+        stop: { pauseError: unreachable.message },
+      });
+      expect(stopped).not.toHaveProperty("stop.interruptionError");
+      expect(interruptions).toBe(1);
+      online = true;
+      expect(yield* service.status()).not.toHaveProperty("waiting");
+      expect(yield* service.change({ kind: "resumeLocal" })).toMatchObject({ paused: false });
+      expect(calls).toContain("PUT pause/personal");
+      expect(calls).not.toContain("PUT me/settings");
+    }).pipe(
+      Effect.provideService(BanneretEnrolment, enrolment),
+      Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), threads)),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses pause writes when the relay does not advertise the resource", () =>
+  Effect.gen(function* () {
+    const origin = "https://relay.example.test";
+    const view = { state: "configured", workspaceId: "workspace", relayOrigin: origin } as const;
+    const requests: string[] = [];
+    const signedChat: RelayEnrolment["signedChat"] = (method, path) =>
+      Effect.sync(() => {
+        requests.push(method + " " + path);
+        return {
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: {
+            agentsPaused: false,
+            agentsReadMyDms: false,
+            agentWakeDefault: "owner",
+            agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+          },
+        };
+      });
+    const relay = {
+      origin,
+      signedChat,
+      status: Effect.succeed(view),
+      pauseSupport: Effect.succeed(false),
+    } as unknown as RelayEnrolment;
+    yield* Effect.gen(function* () {
+      const service = yield* makePause();
+      expect(yield* service.status()).toMatchObject({
+        targets: [{ relayOrigin: origin, supported: false }],
+      });
+      expect(
+        yield* Effect.flip(service.change({ kind: "pause", relayOrigin: origin })),
+      ).toMatchObject({ code: "pause_unsupported" });
+      expect(
+        yield* Effect.flip(service.change({ kind: "company", paused: true, relayOrigin: origin })),
+      ).toMatchObject({ code: "pause_unsupported" });
+      expect(requests).toEqual(["GET me/settings"]);
+    }).pipe(
+      Effect.provideService(BanneretEnrolment, {
+        ...BanneretEnrolment.defaultValue(),
+        list: Effect.succeed([view]),
+        relay: () => Effect.succeed(relay),
+      }),
+      Effect.provide(
+        Layer.merge(
+          NodeSqliteClient.layer({ filename: ":memory:" }),
+          Layer.mock(ThreadManagementService)({}),
+        ),
+      ),
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

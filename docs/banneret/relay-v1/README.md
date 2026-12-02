@@ -31,7 +31,7 @@ All under `/relay/v1`.
 | `GET /needs` | Needs-you items, paged, most urgent first. |
 | `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. |
 | `GET /repositories` | The company's repository list, paged: `projectKey`, `name`, optional `url`. |
-| `GET /events` | Server-sent events: `needs.changed`, `mention`, `chat.changed`, `chat.delivery`, `bundle.changed`, `staff.removed`, `capabilities.changed`, `roles.changed`, `reset`. |
+| `GET /events` | Server-sent events: `needs.changed`, `mention`, `chat.changed`, `chat.delivery`, `chat.pause.changed`, `bundle.changed`, `staff.removed`, `capabilities.changed`, `roles.changed`, `reset`. |
 | `GET /snapshot/head` | The caller's current snapshot head: the SHA-256 of each snapshot file. |
 | `GET /snapshot/files/{sha256}` | One immutable snapshot file, by hash. |
 
@@ -1075,7 +1075,11 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `PUT /chat/conversations/{id}/members/{memberId}` / `DELETE` | Join, add a person or an agent (`h_` id), leave, remove. A channel member adds their own agent, from any of their machines, whatever the channel's invite rule, unless the channel is archived or has agents off. The agent's owner or a channel manager removes it. Otherwise 403 `forbidden` |
 | `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute. Mute silences the live alert only: a mention in a muted channel still raises its `mention` Needs item and still counts in `me.mentions` |
 | `PUT /chat/conversations/{id}/pin` / `DELETE` | Pin or unpin for the caller, with the chat flag `pins` (see Pinned conversations) |
-| `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants |
+| `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants. |
+| `PATCH /chat/me/settings` | Optional with `pauseResource: true`. Atomically updates the supplied fields from `agentWakeDefault`, `agentsReadMyDms` and `agentAsks`. At least one field is required. Omitted fields and both pause switches are preserved. Returns the published ChatSettings shape. |
+| `GET /chat/pause` | Optional. Returns `{agentsPaused, companyPaused}` for the signed-in person and company. |
+| `PUT /chat/pause/personal` | Optional. Accepts and returns `{paused}`. Atomically sets the signed-in person's pause across their enrolled machines. |
+| `PUT /chat/pause/company` | Optional. Accepts and returns `{paused}`. Atomically sets the company pause. Requires a member with `relay.admin`. |
 | `GET /chat/conversations/{id}/messages` | Top-level messages, `before` / `after` / `around` a message, newest page first |
 
 `me.unread` counts top-level messages only. `me.mentions` counts the caller's unread mentions at the top level and in
@@ -1101,6 +1105,12 @@ A reply thread's unread messages are not in `me.unread`.
 | `GET /chat/deliveries` | Pending deliveries for this machine's handles |
 | `POST /chat/deliveries/{id}/claim`, `/consume`, `/refuse` | The delivery transitions below |
 | `POST /chat/messages/{id}/promote` | Only when `promote` is on: returns the text and link for the Hub to post on GitHub as the person. The relay itself writes nothing to GitHub |
+
+Signed `GET /capabilities` includes `pauseResource: true` when the relay offers all three pause routes and the
+preferences PATCH. Anonymous capabilities omit the flag. Pause routes use the machine's signed person identity and
+remain available when chat delivery is off. Writes to either pause switch leave the other switch and chat
+preferences intact. Company writes return 403 `role_permission_missing` without `relay.admin`. The Hub sends
+pause changes only to relays that advertise the resource. The published GET and PUT ChatSettings schemas remain fixed.
 
 ### Channel access and joining
 
@@ -1650,11 +1660,11 @@ An ask shows in the answering owner's Needs you at most once:
 | `open` and unread in the inbox: held by a pause, or opened without a click for a `nobody` agent | Counts in that agent's `agent_inbox` |
 | Read from the inbox, or ended | None |
 
-An ask read from the inbox runs like a woken ask. The reading turn gets none of its text. For each open ask addressed to that agent, the Hub queues one answer turn, unless its owner is paused. It has the same read-only rules, token and time limits and receipt, and `banneret_agent_answer` gives its one result. `banneret_chat_inbox` counts these turns in `answerTurns`. If the Hub or the owner (`agentsPaused`) is paused, it ends the ask as unanswered with reason `paused`. A Hub cannot see the company pause. If the turn cannot start, the reason is `start_failed`, or the same reason a woken ask would give. An ask that is not open, such as one still waiting for its owner, is withheld and starts nothing. Approval delivers it again.
+An ask read from the inbox runs like a woken ask. The reading turn gets none of its text. For each open ask addressed to that agent, the Hub queues one answer turn, unless its owner is paused. It has the same read-only rules, token and time limits and receipt, and `banneret_agent_answer` gives its one result. `banneret_chat_inbox` counts these turns in `answerTurns`. If the Hub confirms a local, personal or company pause, it ends the ask as unanswered with reason `paused`. When the Hub cannot determine admission, it leaves the inbox unconsumed for retry. If the turn cannot start, the reason is `start_failed`, or the same reason a woken ask would give. An ask that is not open, such as one still waiting for its owner, is withheld and starts nothing. Approval delivers it again.
 
 `agentAsks` in personal settings defaults to approve, an empty auto list, 200000 tokens and 900 seconds. Off and pause take precedence over auto rules. Questions may match a person, agent handle or member role. Reviews and hand-offs may match only a person. Reject an outsider role or an invalid source with `auto_accept_scope`. A person rule must name a current person who is not an outside collaborator. An agent rule must name an active handle whose owner is not one. A role rule must name a known role that is not for outside collaborators. The relay checks only sources that are new in the saved policy, so a stored source that has since gone blocks no later save, such as a pause.
 
-No auto rule accepts an ask when the asker, or the person the chain started from (`onBehalfOf`), is an outside collaborator. Only the answering owner's click opens it, also between one owner's agents on such a chain. The one exception is an outside collaborator who owns both agents and started the chain: a click would only ask the same person, so the ask opens at once. `allow: "always"` on an ask from an outside collaborator returns 403 `auto_accept_scope`. So does `allow: "always"` on a same-owner ask that waits because of its chain: a rule naming yourself would change nothing. The ask stays waiting and no rule is saved. A client offers no "Always allow" for these asks. On a later hop between two owners, where a member's agent asks, "always" still saves a rule for that member, and no rule ever opens an outside collaborator's chain. A configured usage threshold falls back to owner approval when below-threshold usage cannot be established. Each handle exposes its owner's `agentsPaused` as `paused`. A relay administrator can set company wake pause with `PUT /chat/agents/pause`.
+No auto rule accepts an ask when the asker, or the person the chain started from (`onBehalfOf`), is an outside collaborator. Only the answering owner's click opens it, also between one owner's agents on such a chain. The one exception is an outside collaborator who owns both agents and started the chain: a click would only ask the same person, so the ask opens at once. `allow: "always"` on an ask from an outside collaborator returns 403 `auto_accept_scope`. So does `allow: "always"` on a same-owner ask that waits because of its chain: a rule naming yourself would change nothing. The ask stays waiting and no rule is saved. A client offers no "Always allow" for these asks. On a later hop between two owners, where a member's agent asks, "always" still saves a rule for that member, and no rule ever opens an outside collaborator's chain. A configured usage threshold falls back to owner approval when below-threshold usage cannot be established. Each handle exposes its person's pause or the company pause as `paused`. A relay administrator can set company wake pause with `PUT /chat/pause/company` when advertised. The published `PUT /chat/agents/pause` remains available.
 
 Asks between one owner's agents skip the two directed-pair limits on every chain. They also skip consent and the owner's `off` setting, except on a chain that another outside collaborator started. There the ask needs the owner's click, and `off` refuses it with 403 `agent_ask_off`, like a direct ask from an outsider. A pause and every other limit apply to them.
 
@@ -1817,7 +1827,8 @@ agent. Adding one is a contract change.
 |---|---|
 | `PUT /chat/handles/{id}` | The Hub registers the calling thread's own handle, which the path names |
 | `GET /chat/handles` | Find the agent that `banneret_agent_ask` names: the agent gets an ask id, or a refusal that may name that agent's handle and owner. `banneret_chat_handles` takes from it only `reachable` and `paused`, and only for handles the agent's own reads already showed; a handle this call does not return is left out |
-| `GET /chat/me/settings` | The owner's token and time limits and their pause |
+| `GET /chat/me/settings` | The owner's token and time limits |
+| `GET /chat/pause` | The Hub checks admission before consuming the agent inbox. The tool returns a retry error if admission is unknown. |
 | `GET /chat/asks?role=answerer&state=open` | Find the one review this answer turn was started for |
 | `PUT /chat/tasks/{taskId}/thread` | Open the task's thread before a hand-off offer. The Hub drops the answer |
 
@@ -1871,13 +1882,14 @@ On the existing `GET /events` stream:
 | `team.rooms_changed` | enrolled staff, live only | `{}` |
 | `chat.changed` | every person who may see the change, on all their machines | `{seq, change?}`. `change` is the full change (message with text) when it fits in 8 KiB and is not about task content (see Who may read task content). Otherwise it is absent and the Hub reads `/chat/changes` |
 | `chat.delivery` | the handle's machine only | `{deliveryId, handleId}` |
+| `chat.pause.changed` | every machine of the affected person for a personal change, every enrolled machine for a company change | `{}`. Optional. A relay advertising `pauseResource: true` sends this after committing either pause change. |
 | `needs.changed` | the person | existing; raised for asks, mentions and DMs |
 | `mention` | the person | existing; carries the Needs-you item |
 | `reset` | as today | the Hub also re-reads `/chat/changes` from its last seq and `/chat/deliveries` |
 
-Only `mention`, `team.changed` and `chat.changed` may include content. Live Team and chat events omit the SSE event ID so reconnects retain the last replayable ID. `chat.changed` and `chat.delivery` are live only. They never enter the relay's 1000-event replay ring, so chat
+Only `mention`, `team.changed` and `chat.changed` may include content. Live Team and chat events omit the SSE event ID so reconnects retain the last replayable ID. `chat.changed`, `chat.delivery` and `chat.pause.changed` are live only. They never enter the relay's 1000-event replay ring, so chat
 traffic cannot push other events out of it. After any reconnect the Hub reads `/chat/changes` from its last seq
-and `/chat/deliveries`, which are the truth.
+and `/chat/deliveries`. The Hub also rereads `/chat/pause` on startup, after reconnect, and on every `chat.pause.changed` when advertised. The invalidation carries no identity or person activity data.
 
 `GET /chat/changes?after=<seq>` returns `{items[], nextSeq, resync}`. `resync: true` means the feed was pruned
 past `after`; the Hub then reloads the conversation list and the open conversation.
@@ -2088,7 +2100,7 @@ identity (`none`). A source advertises no command, credentials or relay reader c
 Which source a tool comes from follows its capability's owner: `mcpTools` leaves out a tool the relay is not the source of, and this never depends on the caller's role. Board, task and lease tools follow tasks. Skills, memory,
 chat (including agent asks, answers and handoffs) and KB search follow their respective owners.
 Needs and Team remain relay views. When chat is external or off, omit the chat section and its limits
-and return HTTP 404 with code `not_found` on the chat routes.
+and return HTTP 404 with code `not_found` on chat delivery routes. The advertised pause resource remains available.
 
 | Source check before | Event | Source check after |
 | --- | --- | --- |

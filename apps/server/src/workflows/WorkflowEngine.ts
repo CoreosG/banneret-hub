@@ -118,7 +118,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
-  const pause = yield* makePauseStore;
+  const { hook: admit, workflowStart: admitRun } = yield* makePauseStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
@@ -413,7 +413,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           if (DateTime.isLessThan(now, dueAt)) continue;
           if (!isMissedFixedTimeRun(trigger.schedule, dueAt, now)) {
             // The key is the time it was due, so a crash before the next line starts no second run.
-            const started = yield* start(
+            const started = yield* admitRun(start)(
               definition.name,
               { scheduledAt: due },
               { idempotencyKey: `trigger:${id}:${due}` },
@@ -509,7 +509,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                   !turnedDown.has(key) &&
                   (yield* store.runByKey(definition.name, key)) === undefined
                 ) {
-                  yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
+                  yield* admitRun(start)(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
                       noteFor(
@@ -644,9 +644,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }
         hookStarts.set(hook.hookId, [...recent, now]);
       }
-      return Option.some(
-        yield* pause.hookStart(start(hook.workflow, delivery.request, { idempotencyKey })),
-      );
+      return Option.some(yield* admit(start(hook.workflow, delivery.request, { idempotencyKey })));
     },
   );
 
@@ -846,8 +844,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
     yield* store.mailExpire;
-    yield* pause.whenRunning(fireSchedules, Effect.void);
-    yield* pause.whenRunning(fireOpened, Effect.void);
+    yield* fireSchedules;
+    yield* fireOpened;
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.

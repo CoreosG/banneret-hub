@@ -21,7 +21,7 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
-import { enterpriseRelayOf } from "../relay/Facts.ts";
+import { ownerOf, ownersByKey } from "../relay/Facts.ts";
 import { BanneretRelayFeed, type RelayMcpTool } from "../relay/RelayFeed.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { readDesignations } from "../OrchestratorState.ts";
@@ -77,6 +77,9 @@ export class BanneretAgentRelays extends Context.Service<
   BanneretAgentRelays,
   {
     /** The company the thread works for, read now; null for a Solo thread or a relay not joined. */
+    readonly workspaceRelay: (
+      threadId: ThreadId,
+    ) => Effect.Effect<string | null | undefined, OrchestratorMcpFailure>;
     readonly forThread: (
       threadId: ThreadId,
     ) => Effect.Effect<AgentRelay | null, OrchestratorMcpFailure>;
@@ -95,7 +98,7 @@ export class BanneretAgentRelays extends Context.Service<
   }
 >()("t3/banneret/agents/AgentRelays/BanneretAgentRelays") {}
 
-export const makeThreadRelay = Effect.gen(function* () {
+export const makeThreadRelayResolvers = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const projects = yield* ProjectService;
   const enrolment = yield* BanneretEnrolment;
@@ -103,13 +106,16 @@ export const makeThreadRelay = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof Workspaces.list>>>();
 
-  return Effect.fn("BanneretAgentRelays.forThread")(function* (threadId: ThreadId) {
+  const findWorkspace = Effect.fn("BanneretAgentRelays.findWorkspace")(function* (
+    threadId: ThreadId,
+  ) {
     const thread = yield* threads.getThreadShell(threadId);
-    if (thread === null) return null;
+    if (thread === null) return undefined;
     const project = yield* projects.getShell(thread.projectId);
-    if (Option.isNone(project)) return null;
+    if (Option.isNone(project)) return undefined;
     const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
-    let relay = enterpriseRelayOf({ workspaces, project: project.value, environmentId });
+    const owner = ownerOf(ownersByKey(workspaces), project.value, environmentId);
+    let relay = owner?.kind === "enterprise" ? owner.relay : undefined;
     if (
       !relay &&
       !thread.archivedAt &&
@@ -121,22 +127,40 @@ export const makeThreadRelay = Effect.gen(function* () {
         (w) => !w.deleted && w.kind === "enterprise" && roles[w.id]?.main === threadId,
       )?.relay;
     }
-    if (relay === undefined) return null;
+    return relay
+      ? { relay, projectId: thread.projectId }
+      : owner?.kind === "solo"
+        ? null
+        : undefined;
+  }, Effect.mapError(readFailed));
+
+  const workspaceRelay = Effect.fn("BanneretAgentRelays.workspaceRelay")(function* (
+    threadId: ThreadId,
+  ) {
+    const found = yield* findWorkspace(threadId);
+    return found === null ? null : found?.relay.origin;
+  });
+
+  const forThread = Effect.fn("BanneretAgentRelays.forThread")(function* (threadId: ThreadId) {
+    const found = yield* findWorkspace(threadId);
+    if (!found) return null;
+    const { relay, projectId } = found;
     const view = yield* enrolment.status(relay.origin);
     if (view.state !== "configured" || view.me === undefined) return null;
     return {
       relayOrigin: view.relayOrigin,
       company: view.displayName ?? relay.displayName,
       me: view.me,
-      projectId: thread.projectId,
+      projectId,
     } satisfies AgentRelay;
-  }, Effect.mapError(readFailed));
+  });
+  return { forThread, workspaceRelay };
 });
 
 export const layer = Layer.effect(
   BanneretAgentRelays,
   Effect.gen(function* () {
-    const forThread = yield* makeThreadRelay;
+    const { forThread, workspaceRelay } = yield* makeThreadRelayResolvers;
     const feed = yield* BanneretRelayFeed;
     const enrolment = yield* BanneretEnrolment;
     const context = yield* Effect.context<Effect.Services<ReturnType<typeof Workspaces.list>>>();
@@ -200,6 +224,7 @@ export const layer = Layer.effect(
 
     return BanneretAgentRelays.of({
       forThread,
+      workspaceRelay,
       elsewhere,
       offered,
       offerInputs,

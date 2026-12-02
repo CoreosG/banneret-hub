@@ -151,24 +151,28 @@ export function WorkspaceSwitcher(props: {
               />
             ))}
           </MenuRadioGroup>
-          {unreadable?.map((id) => {
-            const workspace = workspaces.find((entry) => entry.id === id);
-            return (
-              <MenuItem
-                key={id}
-                onClick={() =>
-                  openWorkspaceDialog({
-                    kind: "enterprise",
-                    ...(workspace?.relay && { origin: workspace.relay.origin }),
-                  })
-                }
-              >
-                <span>
-                  {workspace?.name ?? id} · This company's saved join could not be read · Re-join
-                </span>
-              </MenuItem>
-            );
-          })}
+          {unreadable
+            ?.filter((id) => !pending.some((view) => view.workspaceId === id))
+            .map((id) => {
+              const workspace = workspaces.find((entry) => entry.id === id);
+              const view = views.find((entry) => entry.workspaceId === id);
+              const origin = workspace?.relay?.origin ?? view?.relayOrigin;
+              return (
+                <MenuItem
+                  key={id}
+                  onClick={() =>
+                    openWorkspaceDialog({
+                      kind: "enterprise",
+                      ...(origin === undefined ? {} : { origin }),
+                    })
+                  }
+                >
+                  <span>
+                    {workspace?.name ?? id} · This company's saved join could not be read · Re-join
+                  </span>
+                </MenuItem>
+              );
+            })}
           {pending.map((view) => (
             <PendingJoinItem key={view.relayOrigin} view={view} />
           ))}

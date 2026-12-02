@@ -12,48 +12,111 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import { ScheduledTaskUpsertInput, type BanneretEnrolmentView } from "@t3tools/contracts";
 import { makePauseStore } from "./PauseStore.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
+import { RelayCallError } from "./relay/RelayClient.ts";
 const decodeInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
-it.effect("skips automatic task dispatch while this machine is paused", () =>
-  Effect.gen(function* () {
-    const layerDependencies = Layer.mergeAll(
-      NodeCrypto.layer,
-      Scheduler.layer,
-      ManagedPolicy.layerTest(),
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: () => Effect.succeed(false),
-      }),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-      Layer.mock(SecretRequests.SecretRequests)({}),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const pause = yield* makePauseStore;
-      const task = yield* service.upsert(
-        yield* decodeInput({
-          commandId: "paused-task",
-          title: "Review",
-          prompt: "Review changes",
-          enabled: true,
-          schedule: { type: "interval", everyMs: 60000 },
-          projectId: "project",
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
+it.effect.each(["Solo", "Enterprise"] as const)(
+  "skips automatic task dispatch during a %s personal pause",
+  (mode) =>
+    Effect.gen(function* () {
+      let agentsPaused = false;
+      let companyPaused = false;
+      let reachable = true;
+      const origin = "https://relay.example.test";
+      const view: BanneretEnrolmentView = {
+        state: "configured",
+        workspaceId: "company",
+        relayOrigin: origin,
+      };
+      const signedChat: RelayEnrolment["signedChat"] = () =>
+        Effect.suspend(() =>
+          reachable
+            ? Effect.succeed({
+                status: 200,
+                etag: undefined,
+                bytes: new Uint8Array(),
+                body: {
+                  agentsPaused,
+                  companyPaused,
+                  agentsReadMyDms: false,
+                  agentWakeDefault: "owner",
+                  agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+                },
+              })
+            : Effect.fail(
+                new RelayCallError({
+                  status: 0,
+                  code: "network",
+                  message: "Offline.",
+                  retryable: true,
+                }),
+              ),
+        );
+      const relay = {
+        origin,
+        signedChat,
+        status: Effect.succeed(view),
+        pauseSupport: Effect.succeed(true),
+      } as unknown as RelayEnrolment;
+      const layerDependencies = Layer.mergeAll(
+        Layer.succeed(BanneretEnrolment, {
+          ...BanneretEnrolment.defaultValue(),
+          list: Effect.succeed(mode === "Enterprise" ? [view] : []),
+          relay: () => Effect.succeed(relay),
         }),
+        NodeCrypto.layer,
+        Scheduler.layer,
+        ManagedPolicy.layerTest(),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
       );
-      yield* pause.set(true);
-      yield* TestClock.adjust("65 seconds");
-      expect((yield* service.list()).tasks[0]?.runCount).toBe(0);
-      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(task.task.nextRunAt);
-      yield* pause.set(false);
-      yield* TestClock.adjust("6 seconds");
-      expect((yield* service.list()).tasks[0]?.runCount).toBe(1);
-    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const pause = yield* makePauseStore;
+        const task = yield* service.upsert(
+          yield* decodeInput({
+            commandId: "paused-task",
+            title: "Review",
+            prompt: "Review changes",
+            enabled: true,
+            schedule: { type: "interval", everyMs: 60000 },
+            projectId: "project",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          }),
+        );
+        if (mode === "Enterprise") agentsPaused = true;
+        else yield* pause.set(true);
+        yield* TestClock.adjust("65 seconds");
+        expect((yield* service.list()).tasks[0]?.runCount).toBe(0);
+        expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(task.task.nextRunAt);
+        if (mode === "Enterprise") {
+          agentsPaused = false;
+          reachable = false;
+          yield* TestClock.adjust("6 seconds");
+          expect((yield* service.list()).tasks[0]?.runCount).toBe(0);
+          reachable = true;
+          companyPaused = true;
+          expect(
+            yield* pause.whenRunning(Effect.succeed("started"), Effect.succeed("paused"), relay),
+          ).toBe("paused");
+        } else {
+          yield* pause.set(false);
+        }
+        yield* TestClock.adjust("6 seconds");
+        expect((yield* service.list()).tasks[0]?.runCount).toBe(1);
+      }).pipe(
+        Effect.provide(ScheduledTaskService.layer.pipe(Layer.provideMerge(layerDependencies))),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

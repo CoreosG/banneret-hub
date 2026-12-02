@@ -30,3 +30,33 @@ it("shows held work and targets the displayed run when stopped", async () => {
   await screen.getByRole("button", { name: "Resume" }).click();
   expect(onAction).toHaveBeenLastCalledWith({ kind: "resume" });
 });
+
+it("shows the waiting relay immediately and keeps local Stop available", async () => {
+  const onAction = vi.fn();
+  const run = { runId: RunId.make("running"), threadId: ThreadId.make("thread"), title: "Review" };
+  const origin = "https://relay.example.test";
+  await using screen = await render(
+    <PauseBanner
+      status={{
+        paused: false,
+        waiting: "Waiting for the relay to report its pause state.",
+        held: 0,
+        running: [run],
+      }}
+      label="This machine"
+      origin={origin}
+      disabled={false}
+      onAction={onAction}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("region", { name: "Waiting for pause state" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Stop", exact: true }).click();
+  expect(onAction).toHaveBeenLastCalledWith({
+    kind: "stop",
+    threadId: run.threadId,
+    runId: run.runId,
+    relayOrigin: origin,
+  });
+});

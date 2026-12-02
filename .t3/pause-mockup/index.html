@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Company pause mockup</title>
+  <style id="theme">
+    :root {
+      color-scheme: light dark;
+      --background: light-dark(#fcfcfc, #000);
+      --foreground: light-dark(#18181b, #f5f5f5);
+      --sidebar: light-dark(#fafafa, color-mix(in srgb, #0a0a0a 97%, white));
+      --muted-foreground: light-dark(#71717a, #a3a3a3);
+      --border: light-dark(#e4e4e7, rgb(255 255 255 / 8%));
+      --secondary: light-dark(#fafafa, rgb(255 255 255 / 3%));
+      --warning: #f59e0b;
+      --warning-foreground: light-dark(#b45309, #fbbf24);
+      --ring: light-dark(oklch(0.488 0.217 264), oklch(0.571 0.21 264));
+    }
+  </style>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font: 14px system-ui;
+      margin: 0;
+      color: var(--foreground);
+    }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-bottom: 0.6rem;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: var(--secondary);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45em 0.7em;
+    }
+    button[aria-pressed="true"] {
+      border-color: var(--ring);
+    }
+    .preview {
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      position: relative;
+      background: var(--background);
+    }
+    iframe {
+      display: block;
+      border: 0;
+      transform-origin: top left;
+    }
+    form {
+      display: flex;
+      gap: 0.8rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.65rem;
+    }
+  </style>
+  <nav aria-label="Viewport"></nav>
+  <form>
+    <label
+      >View
+      <select id="view">
+        <option value="workspace">Workspace banner</option>
+        <option value="settings">Company settings</option>
+      </select></label
+    >
+    <label
+      >Access
+      <select id="access">
+        <option value="admin">Administrator</option>
+        <option value="member">Member</option>
+      </select></label
+    >
+    <label
+      >Pause
+      <select id="pause">
+        <option value="on">On</option>
+        <option value="off">Off</option>
+      </select></label
+    >
+  </form>
+  <div class="preview"><iframe title="Hub screen mockup"></iframe></div>
+  <script>
+    const sizes = [
+      [900, 700, 1],
+      [1920, 1080, 1],
+      [2560, 1080, 1],
+      [3440, 1440, 1],
+      [3840, 2160, 1],
+      [1920, 1080, 2],
+    ];
+    let selected = 0;
+    const nav = document.querySelector("nav"),
+      frame = document.querySelector("iframe"),
+      preview = document.querySelector(".preview");
+    for (const [i, [w, h, dpr]] of sizes.entries()) {
+      const button = document.createElement("button");
+      button.textContent = w + " × " + h + " · " + dpr + "×";
+      button.onclick = () => {
+        selected = i;
+        render();
+      };
+      nav.append(button);
+    }
+    function fit() {
+      const [w, h, dpr] = sizes[selected],
+        scale = preview.clientWidth / w;
+      frame.style.cssText =
+        "width:" + w / dpr + "px;height:" + h / dpr + "px;transform:scale(" + scale * dpr + ")";
+      preview.style.height = h * scale + "px";
+    }
+    function render() {
+      const active = pause.value === "on",
+        admin = access.value === "admin",
+        settings = view.value === "settings";
+      [...nav.children].forEach((el, i) => el.setAttribute("aria-pressed", String(i === selected)));
+      frame.srcdoc = `<!doctype html><meta charset="utf-8"><style>
+  ${document.querySelector("#theme").textContent}
+  *{box-sizing:border-box}body{margin:0;background:var(--background);color:var(--foreground);font:14px system-ui;display:grid;grid-template-columns:224px minmax(0,1fr);height:100vh}
+  aside{background:var(--sidebar);border-right:1px solid var(--border);padding:20px 16px} aside p{color:var(--muted-foreground);margin:18px 0}
+  main{min-width:0;display:grid;grid-template-rows:48px minmax(0,1fr)}
+  header{height:48px;border-bottom:1px solid var(--border);padding:14px 20px;font-weight:600;display:flex;align-items:center;justify-content:space-between}
+  article{overflow:auto;width:100%;max-width:760px;margin:0 auto;padding:24px}
+  h1{font-size:20px;margin:0 0 24px} h2{font-size:15px;margin:0}p{margin:5px 0;color:var(--muted-foreground)}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:14px 0;border-top:1px solid var(--border)}
+  .status{color:var(--warning-foreground);font-size:13px;font-weight:400}.banner{border:1px solid var(--warning);border-radius:8px;padding:12px 16px;margin-bottom:20px}.banner p{margin-bottom:0}
+  button{font:inherit;color:var(--foreground);background:var(--secondary);border:1px solid var(--border);border-radius:6px;padding:7px 12px;white-space:nowrap}strong{font-weight:600}
+  </style><aside><strong>Company workspace</strong><p>Today</p><p>Team</p><p>Chat</p><p>Settings</p></aside><main><header><span>${settings ? "Settings / Company" : "Company workspace"}</span></header><article>
+  ${active ? '<section class="banner" aria-label="Company pause"><strong>Company agents are paused</strong><p>Chat waits in the inbox. You can still start a turn.</p></section>' : ""}
+  ${settings ? `<h1>Company settings</h1>${admin ? `<h2>Automatic work</h2><div class="row"><div><strong>Pause agents for the company</strong><p>Chat mentions and asks wait in the inbox.</p></div><button>${active ? "Resume agents" : "Pause agents"}</button></div>` : ""}` : `<h1>Team</h1><div class="row"><span>Release agent</span>${active ? '<span class="status">Paused</span>' : ""}</div>`}
+
+  </article></main>`;
+      fit();
+    }
+    document.querySelector("form").onchange = render;
+    new ResizeObserver(fit).observe(preview);
+    render();
+  </script>
+</html>

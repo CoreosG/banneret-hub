@@ -168,6 +168,7 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 | `approved`                                                                | 401 `unauthenticated`, then poll returns a token  | `approved`, new token                                  |
 | `approved`                                                                | person forgets the machine                        | `none`, `forgotten` (still listed on the relay)        |
 | `approved`, `configured`                                                  | 401 `token_revoked`                               | `revoked`                                              |
+| `configured`                                                              | Key or token missing at startup                   | `none`, `key_lost` or `token_lost`, with recovery hold |
 | `configured`                                                              | Leave, relay confirms                             | `none`, `left`; workspace tombstoned                   |
 | `configured`                                                              | Leave, relay replies 404 or 401 `unauthenticated` | `none`, `unknown_machine`                              |
 | `configured` (relay unreachable)                                          | Forget                                            | `none`, `forgotten`; the relay still lists the machine |

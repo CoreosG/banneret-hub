@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
-import { pauseRpcHandlers } from "./Pause.ts";
+import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -37,11 +37,13 @@ export const sessionServices = Effect.gen(function* () {
   const leaseService = yield* LeaseService.LeaseService;
   const workflowDocuments = yield* WorkflowDocuments;
   const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
+  const pauseThreadRelay = yield* PauseThreadRelay;
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
     Layer.succeed(BanneretRelayFeed.BanneretRelayFeed, banneretRelayFeed),
     Layer.succeed(LeaseService.LeaseService, leaseService),
     Layer.succeed(WorkflowDocuments, workflowDocuments),
     Layer.succeed(WorktreeJanitor.WorktreeJanitor, worktreeJanitor),
+    Layer.succeed(PauseThreadRelay, pauseThreadRelay),
   );
 });

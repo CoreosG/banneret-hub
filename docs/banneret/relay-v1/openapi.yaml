@@ -980,6 +980,36 @@ paths:
                 $ref: '#/components/schemas/ChatSettings'
         default:
           $ref: '#/components/responses/Error'
+    patch:
+      tags:
+      - chat
+      operationId: patchChatSettings
+      description: Optional. Advertised by pauseResource in signed capabilities. Updates only the supplied chat preference fields atomically. Omitted preferences and both pause switches are preserved.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatSettingsPatch'
+            examples:
+              wakeDefault:
+                value: {agentWakeDefault: owner}
+              revokeDmReads:
+                value: {agentsReadMyDms: false}
+      responses:
+        '200':
+          description: The caller's chat settings after the update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatSettings'
+        default:
+          $ref: '#/components/responses/Error'
   /chat/conversations/{id}/messages:
     get:
       tags:
@@ -1671,6 +1701,77 @@ paths:
       tags:
       - chat
       operationId: pauseAgentWakes
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentPause'
+      responses:
+        '200':
+          description: AgentPause
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPause'
+        default:
+          $ref: '#/components/responses/Error'
+  /chat/pause:
+    get:
+      tags:
+      - chat
+      operationId: getRelayPause
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      responses:
+        '200':
+          description: RelayPauseState
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelayPauseState'
+        default:
+          $ref: '#/components/responses/Error'
+  /chat/pause/personal:
+    put:
+      tags:
+      - chat
+      operationId: setPersonalRelayPause
+      description: Sets only the authenticated caller’s pause across their enrolled machines.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentPause'
+      responses:
+        '200':
+          description: AgentPause
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPause'
+        default:
+          $ref: '#/components/responses/Error'
+  /chat/pause/company:
+    put:
+      tags:
+      - chat
+      operationId: setCompanyRelayPause
+      description: Sets only the company pause. Requires a member with relay.admin.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -2701,7 +2802,8 @@ paths:
         over the smaller of the last 1000 events and the last 24 hours. When the relay no longer holds every event
         after that id, or does not know the id, it sends one `reset` event instead of a replay, then continues live; on `reset` the client refetches
         `GET /today`, `GET /needs` and `GET /capabilities`. A comment line (`:`) is sent every 25 seconds. Only `mention`, `team.changed` and `chat.changed` may carry content. Chat events omit the id and bypass replay.
-        On reconnect read /chat/changes and /chat/deliveries. The stream is closed when the machine is
+        On reconnect read /chat/changes, /chat/deliveries and /chat/me/settings. When pauseResource is advertised,
+        also read /chat/pause on reconnect and on chat.pause.changed. The stream is closed when the machine is
         revoked or its person is removed.
       parameters:
         - $ref: "#/components/parameters/Device"
@@ -2716,6 +2818,7 @@ paths:
         chat.changed: { $ref: "#/components/schemas/ChatChangedEvent" }
         roles.changed: {$ref: "#/components/schemas/RolesChangedEvent"}
         chat.delivery: { $ref: "#/components/schemas/ChatDeliveryEvent" }
+        chat.pause.changed: { $ref: "#/components/schemas/ChatPauseChangedEvent" }
         needs.changed: { $ref: "#/components/schemas/NeedsChangedEvent" }
         mention: { $ref: "#/components/schemas/MentionEvent" }
         bundle.changed: { $ref: "#/components/schemas/BundleChangedEvent" }
@@ -5434,6 +5537,11 @@ components:
         archived:
           type: boolean
       minProperties: 1
+    ChatPauseChangedEvent:
+      type: object
+      additionalProperties: false
+      maxProperties: 0
+      description: Live invalidation for the affected machines. Read GET /chat/pause.
     ChatSettings:
       type: object
       additionalProperties: false
@@ -5451,6 +5559,24 @@ components:
           $ref: '#/components/schemas/AgentAskPolicy'
         agentsPaused:
           type: boolean
+    RelayPauseState:
+      type: object
+      additionalProperties: false
+      required: [agentsPaused, companyPaused]
+      properties:
+        agentsPaused: {type: boolean}
+        companyPaused: {type: boolean}
+    ChatSettingsPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        agentWakeDefault:
+          $ref: '#/components/schemas/ChatWake'
+        agentsReadMyDms:
+          type: boolean
+        agentAsks:
+          $ref: '#/components/schemas/AgentAskPolicy'
     ChatNotifications:
       type: object
       additionalProperties: false
@@ -6077,8 +6203,8 @@ components:
         Source ids must be unique. Every external owner references a source providing that capability.
         An enrolled caller always gets `workflow` (the company's workflow document, possibly `{}`); an anonymous caller never does.
         mcpTools omits tools for capabilities owned elsewhere (see README.md). When chat is external or off,
-        omit chat and its section, and return 404 not_found on all chat routes.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me]}
+        omit chat and its section. Pause resource routes remain available when advertised.
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me]}
       allOf:
         - if: {required: [owners], properties: {owners: {properties: {chat: {properties: {owner: {enum: ['off', external]}}}}}}}
           then: {not: {required: [chat]}}
@@ -6096,6 +6222,9 @@ components:
       properties:
         owners: {$ref: '#/components/schemas/CapabilityOwners'}
         sources: {type: array, items: {$ref: '#/components/schemas/CapabilitySource'}}
+        pauseResource:
+          const: true
+          description: Enrolled callers can read and write the pause resource independently of chat availability.
         workflow: {$ref: '#/components/schemas/Workflow'}
         skills:
           description: Present for enrolled callers when the company registry is enabled.

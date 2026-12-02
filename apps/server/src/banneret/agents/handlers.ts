@@ -1,6 +1,7 @@
 import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
 import { answerInboxAsks } from "../chat/Deliveries.ts";
+import { makePauseStore } from "../PauseStore.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
 import {
   reviewThreadId,
@@ -9,8 +10,8 @@ import {
   runReceipt,
   capReached,
 } from "../chat/AnswerTurn.ts";
-import { mayPause } from "./pause.ts";
-import { makePauseStore, admission } from "../PauseStore.ts";
+import { pauseRelayOrigin } from "./pause.ts";
+import { makePause } from "../Pause.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as DateTime from "effect/DateTime";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -383,25 +384,35 @@ const make = Effect.gen(function* () {
           Effect.provideContext(threadContext),
         ),
     ),
-    banneret_pause: McpToolAccess.actsAsCaller(() =>
+    banneret_pause: McpToolAccess.actsAsCaller(({ action = "pause" }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        if (
-          !scope.thread ||
-          Option.isNone(pauseDatabase) ||
-          !(yield* mayPause(scope.thread.threadId, scope.environmentId).pipe(
-            Effect.provideContext(memoryContext),
-          ))
-        )
+        const relayOrigin = !scope.thread
+          ? undefined
+          : yield* pauseRelayOrigin(scope.thread.threadId, scope.environmentId).pipe(
+              Effect.provideContext(memoryContext),
+            );
+        if (relayOrigin === undefined || Option.isNone(pauseDatabase))
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message: "Only a local orchestrator can pause this machine.",
+            message: "Only a local company orchestrator can change pause.",
           });
-        const store = yield* makePauseStore.pipe(
+        const service = yield* makePause(relays.workspaceRelay).pipe(
+          Effect.provideContext(memoryContext),
           Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+          Effect.provideService(BanneretEnrolment, enrolment),
         );
-        yield* admission(store.set(true));
-        return { paused: true as const };
+        const company = action === "pauseCompany" || action === "resumeCompany";
+        const status = yield* service
+          .change(
+            company
+              ? { kind: "company", relayOrigin, paused: action === "pauseCompany" }
+              : { kind: action, relayOrigin },
+          )
+          .pipe(Effect.mapError(reason));
+        return {
+          paused: company ? (status.company?.paused ?? action === "pauseCompany") : status.paused,
+        };
       }),
     ),
     banneret_kb_search: McpToolAccess.readsAsCaller(({ query }) =>
@@ -692,18 +703,30 @@ const make = Effect.gen(function* () {
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
           ),
         };
-        // Uninterruptible: the relay consumes on the read, so a stopped turn must not lose a question.
-        return yield* Effect.gen(function* () {
-          const inbox = yield* client.consumeInbox;
-          const answerTurns = yield* answerInboxAsks(services, device, shell, inbox.items).pipe(
-            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
-          );
-          return {
-            ...inbox,
-            items: inbox.items.filter((d) => d.reason !== "ask"),
-            answerTurns,
-          };
-        }).pipe(Effect.uninterruptible);
+        const pause = yield* makePauseStore.pipe(
+          Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+          Effect.provideService(BanneretEnrolment, enrolment),
+        );
+        return yield* pause.withInboxAdmission(
+          device,
+          (paused) =>
+            Effect.gen(function* () {
+              const inbox = yield* client.consumeInbox;
+              const answerTurns = yield* answerInboxAsks(
+                services,
+                device,
+                shell,
+                inbox.items,
+                paused,
+              );
+              return {
+                ...inbox,
+                items: inbox.items.filter((d) => d.reason !== "ask"),
+                answerTurns,
+              };
+            }).pipe(Effect.uninterruptible),
+          () => invalid("Could not verify pause state. Try the agent inbox again."),
+        );
       }),
     ),
     banneret_pool_status: McpToolAccess.readsAsCaller(() =>

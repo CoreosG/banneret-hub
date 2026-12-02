@@ -506,6 +506,8 @@ export const ChatDeliveryEvent = Schema.Struct({
 });
 export type ChatDeliveryEvent = typeof ChatDeliveryEvent.Type;
 
+export const CHAT_PAUSE_CHANGED_EVENT = "chat.pause.changed";
+
 export const ChatChanges = Schema.Struct({
   items: Schema.Array(ChatChange),
   nextSeq: Schema.Int,
@@ -668,6 +670,29 @@ export const ChatSettings = Schema.Struct({
   agentsPaused: Schema.Boolean,
 });
 export type ChatSettings = typeof ChatSettings.Type;
+
+export const ChatSettingsPatch = Schema.Struct({
+  agentWakeDefault: Schema.optionalKey(ChatWake),
+  agentsReadMyDms: Schema.optionalKey(Schema.Boolean),
+  agentAsks: Schema.optionalKey(AgentAskPolicy),
+}).check(Schema.makeFilter((patch) => Object.keys(patch).length > 0));
+export type ChatSettingsPatch = typeof ChatSettingsPatch.Type;
+
+export const ChatSettingsView = Schema.Struct({
+  ...ChatSettings.fields,
+  preferencesEditable: Schema.Boolean,
+});
+export const CHAT_PREFERENCES_UNAVAILABLE =
+  "This relay does not yet support changing chat preferences safely.";
+
+export const RelayPauseState = Schema.Struct({
+  agentsPaused: Schema.Boolean,
+  companyPaused: Schema.Boolean,
+});
+
+export const RelayPauseCapability = Schema.Struct({
+  pauseResource: Schema.optionalKey(Schema.Literal(true)),
+});
 
 export const ChatNotifications = Schema.Struct({
   notify: Schema.Literals(["all", "mentions", "nothing"]),
@@ -956,7 +981,7 @@ export const ChatAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("askDecision"), id: Id, decision: ChatDecision }),
   Schema.Struct({ kind: Schema.Literal("askConfirm"), id: Id, confirm: ChatConfirm }),
   Schema.Struct({ kind: Schema.Literal("dmSettings") }),
-  Schema.Struct({ kind: Schema.Literal("setDmSettings"), settings: ChatSettings }),
+  Schema.Struct({ kind: Schema.Literal("setDmSettings"), settings: ChatSettingsPatch }),
   Schema.Struct({ kind: Schema.Literals(["join", "leave", "follow", "unfollow"]), id: Id }),
   Schema.Struct({
     kind: Schema.Literal("reaction"),
@@ -1104,7 +1129,7 @@ export function callChannel<A>(
     case "dmSettings":
       return call("GET", "me/settings");
     case "setDmSettings":
-      return call("PUT", "me/settings", action.settings);
+      return call("PATCH", "me/settings", action.settings);
     case "follow":
     case "unfollow":
       return call(action.kind === "follow" ? "PUT" : "DELETE", "threads/" + action.id + "/follow");

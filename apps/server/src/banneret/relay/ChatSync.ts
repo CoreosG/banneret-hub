@@ -1,11 +1,14 @@
 import {
   callChannel,
+  CHAT_PREFERENCES_UNAVAILABLE,
   CHAT_SEARCH_TOO_LONG,
+  ChatSettings,
   chatSearchFits,
   type ChannelAction,
   type ChannelResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { RelayCallError } from "./RelayClient.ts";
 import type { RelayEnrolment } from "./Enrolment.ts";
 import { readChanges } from "../chat/lenient.ts";
@@ -15,9 +18,19 @@ export const chatUnavailable: ChannelResult = {
   message: "Company chat is unavailable.",
 };
 
+const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
+const invalidSettings = () =>
+  new RelayCallError({
+    status: 0,
+    code: "bad_response",
+    message: "The relay returned invalid chat settings.",
+    retryable: true,
+  });
+
 export function channelAction(
   call: RelayEnrolment["signedChat"],
   action: ChannelAction,
+  pauseSupport: Effect.Effect<boolean, RelayCallError> = Effect.succeed(false),
 ): Effect.Effect<ChannelResult> {
   // Never sent: the relay refuses it with the same code.
   if (action.kind === "search" && !chatSearchFits(action.query))
@@ -26,11 +39,24 @@ export function channelAction(
       message: CHAT_SEARCH_TOO_LONG,
       code: "search_query_too_long",
     });
-  return callChannel(action, call).pipe(
-    Effect.match({
-      onSuccess: (r) => ({ ok: true as const, value: r.body }),
-      onFailure: (e) => ({ ok: false as const, message: e.message, code: e.code }),
-    }),
+  return Effect.gen(function* () {
+    if (action.kind === "setDmSettings" && !(yield* pauseSupport))
+      return {
+        ok: false as const,
+        message: CHAT_PREFERENCES_UNAVAILABLE,
+        code: "pause_unsupported",
+      };
+    const reply = yield* callChannel(action, call);
+    if (action.kind === "dmSettings") {
+      const settings = yield* decodeSettings(reply.body).pipe(Effect.mapError(invalidSettings));
+      return {
+        ok: true as const,
+        value: { ...settings, preferencesEditable: yield* pauseSupport },
+      };
+    }
+    return { ok: true as const, value: reply.body };
+  }).pipe(
+    Effect.catch((e) => Effect.succeed({ ok: false as const, message: e.message, code: e.code })),
   );
 }
 

@@ -47,6 +47,7 @@ import {
   refreshEnrolment,
   storeEnrolmentView,
   useEnrolmentMachine,
+  useEnrolmentStore,
   useEnrolmentView,
   useJoinedElsewhere,
 } from "./enrolmentStore";
@@ -551,6 +552,43 @@ function RevokedStep(props: {
   );
 }
 
+function RemoveSavedJoin({ target, onClose }: { target: RelayTarget; onClose: () => void }) {
+  const keepWorkspace = useJoinedElsewhere(target.environmentId, target.relayOrigin);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const remove = async () => {
+    setBusy(true);
+    setError(undefined);
+    const result = await enrolmentRpc.leave(target, "forget", keepWorkspace);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    storeEnrolmentView(target.environmentId, result.value);
+    void refreshEnrolment(target.environmentId);
+    void loadEnvironmentWorkspaces(target.environmentId);
+    onClose();
+  };
+  return (
+    <>
+      {error && (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="destructive-outline"
+        disabled={busy}
+        onClick={() => void remove()}
+      >
+        Remove saved join
+      </Button>
+    </>
+  );
+}
+
 export function EnterpriseWizard(props: {
   readonly selectedId: EnvironmentId | undefined;
   /** The relay to show, from a workspace's "Join on this machine"; none for a new join. */
@@ -578,6 +616,16 @@ export function EnterpriseWizard(props: {
     view !== null && canJoinAgain(view) ? joinAgainNotice(view) : lastResultMessage(view);
   const target =
     environmentId === null || origin === undefined ? null : { environmentId, relayOrigin: origin };
+  const workspaceId =
+    view?.workspaceId ?? workspaces.find((entry) => entry.relay?.origin === origin)?.id;
+  const repairing = useEnrolmentStore(
+    (state) =>
+      environmentId !== null &&
+      workspaceId !== undefined &&
+      state.unreadable[environmentId]?.includes(workspaceId) === true,
+  );
+  const canRemoveSavedJoin =
+    repairing && target !== null && (step === "address" || step === "code" || step === "awaiting");
 
   return (
     <>
@@ -646,11 +694,14 @@ export function EnterpriseWizard(props: {
           )}
         </div>
       </DialogPanel>
-      {step === "address" ? (
+      {step === "address" || canRemoveSavedJoin ? (
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={props.onClose}>
-            Close
-          </Button>
+          {canRemoveSavedJoin && <RemoveSavedJoin target={target} onClose={props.onClose} />}
+          {step === "address" && (
+            <Button type="button" variant="outline" onClick={props.onClose}>
+              Close
+            </Button>
+          )}
         </DialogFooter>
       ) : null}
     </>

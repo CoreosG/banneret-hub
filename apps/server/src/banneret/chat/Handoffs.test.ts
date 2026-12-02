@@ -60,6 +60,7 @@ it.effect(
         };
         return {
           origin: ref.relayOrigin,
+          pauseSupport: Effect.succeed(false),
           status: Effect.succeed(status),
           signedChat: () =>
             Effect.succeed({
@@ -178,6 +179,7 @@ it.effect("opens the task thread before an offer only on a relay with task threa
     const calls: string[] = [];
     let noThread = false;
     const relay = {
+      pauseSupport: Effect.succeed(false),
       origin: ref.relayOrigin,
       status: Effect.succeed<BanneretEnrolmentView>({ state: "none" } as BanneretEnrolmentView),
       signedChat: (method: string, path: string) =>
@@ -286,6 +288,7 @@ it.effect("keeps the no_model code when a taken hand-off has no model to continu
       expiresAt: "tomorrow",
     };
     const relay = {
+      pauseSupport: Effect.succeed(false),
       origin: ref.relayOrigin,
       status: Effect.succeed({
         machineId: "desk",
@@ -342,6 +345,7 @@ it.effect("releases a hand-off as other when the company's list leaves out handi
       expiresAt: "tomorrow",
     };
     const giverDevice = {
+      pauseSupport: Effect.succeed(false),
       origin: ref.relayOrigin,
       status: Effect.succeed<BanneretEnrolmentView>({
         state: "configured",

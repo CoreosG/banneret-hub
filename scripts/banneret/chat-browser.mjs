@@ -42,7 +42,7 @@ async function enrol(relay, login, admission = "member") {
       throw Object.assign(new Error(result.body.error.message), { code: result.body.error.code });
     return result;
   };
-  const me = (await call("GET", "capabilities")).body.me;
+  const { me, pauseResource } = (await call("GET", "capabilities")).body;
   const run = async (action) => {
     try {
       const result = await callChannel(action, (method, path, body, namespace) =>
@@ -53,7 +53,13 @@ async function enrol(relay, login, admission = "member") {
           body,
         ),
       );
-      return { ok: true, value: result.body };
+      return {
+        ok: true,
+        value:
+          action.kind === "dmSettings"
+            ? { ...result.body, preferencesEditable: pauseResource === true }
+            : result.body,
+      };
     } catch (error) {
       return { ok: false, message: error.message, code: error.code };
     }

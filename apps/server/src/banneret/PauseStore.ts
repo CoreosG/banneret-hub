@@ -1,8 +1,18 @@
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestratorMcpFailure,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import { WorkflowInputError } from "../workflows/Workflows.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
+import { changeRelayPause, readRelayPause, type PauseRelay } from "./RelayPause.ts";
 import type { ThreadManagementServiceShape } from "../orchestration-v2/ThreadManagementService.ts";
 
 // Saved switch | pause / Stop all -> paused | resume -> running | restart -> saved value.
@@ -13,19 +23,100 @@ const permits = 1024;
 const gate = Semaphore.makeUnsafe(permits);
 export const admission = gate.withPermits(permits);
 const dispatch = gate.withPermits(1);
+export const chatDeliveryKey = (origin: string, handle: string, id: string, dm: boolean) =>
+  (dm ? "chat-dm:" : "chat-") + [origin, handle, id].map(encodeURIComponent).join(":");
+
+type Admission = { kind: "running" } | { kind: "paused" } | { kind: "waiting"; reason: string };
+
+class WorkflowPauseHold extends Schema.TaggedError<
+  WorkflowPauseHold,
+  { readonly brand: unique symbol }
+>()("WorkflowPauseHold", { message: Schema.String }) {}
+
 export const makePauseStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const enrolment = yield* BanneretEnrolment;
   yield* sql`CREATE TABLE IF NOT EXISTS banneret_pause (singleton INTEGER PRIMARY KEY)`.pipe(
     Effect.orDie,
   );
-  yield* sql`CREATE TABLE IF NOT EXISTS banneret_held (id TEXT NOT NULL UNIQUE, thread TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL, owner INTEGER NOT NULL)`.pipe(
-    Effect.orDie,
-  );
+  yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        yield* sql`CREATE TABLE IF NOT EXISTS banneret_held (
+      id TEXT NOT NULL UNIQUE, thread TEXT NOT NULL, project TEXT NOT NULL,
+      body TEXT NOT NULL, owner INTEGER NOT NULL, origin TEXT, discarded INTEGER NOT NULL DEFAULT 0
+    )`;
+        const columns = yield* sql<{ name: string }>`PRAGMA table_info(banneret_held)`;
+        // A row saved before origin tracking has no safe destination.
+        if (!columns.some(({ name }) => name === "origin")) {
+          yield* sql`ALTER TABLE banneret_held ADD COLUMN origin TEXT`;
+          yield* sql`ALTER TABLE banneret_held ADD COLUMN discarded INTEGER NOT NULL DEFAULT 0`;
+        }
+      }),
+    )
+    .pipe(Effect.orDie);
   const paused = sql`SELECT 1 FROM banneret_pause LIMIT 1`.pipe(
     Effect.map((rows) => rows.length > 0),
     Effect.orDie,
   );
-  const held = sql<{ count: number }>`SELECT count(*) AS count FROM banneret_held`.pipe(
+  const joined = Effect.gen(function* () {
+    const relays: RelayEnrolment[] = [];
+    for (const view of yield* enrolment.list) {
+      if (view.state !== "configured") continue;
+      const relay = yield* enrolment.relay(view.relayOrigin);
+      if (relay !== undefined) relays.push(relay);
+    }
+    return relays;
+  });
+  const recovery = Effect.map(enrolment.unreadableWorkspaces, (workspaces) =>
+    workspaces.length
+      ? "A saved company join could not be read. Repair the join in Workspaces to resume automatic work."
+      : undefined,
+  );
+  const read = Effect.fn("BanneretPause.read")(function* (relay: PauseRelay) {
+    const view = yield* relay.status;
+    const name = view.displayName ?? relay.origin;
+    const result = yield* Effect.result(readRelayPause(relay));
+    return {
+      relayOrigin: relay.origin,
+      name,
+      state: Result.isSuccess(result) ? result.success : undefined,
+      waiting: Result.isFailure(result)
+        ? `Waiting for ${name} to report its pause state.`
+        : undefined,
+      canChange: view.me?.admission === "member" && view.me.permissions.includes("relay.admin"),
+    };
+  });
+
+  const admissionState = Effect.fn("BanneretPause.admissionState")(function* (
+    delivery?: PauseRelay,
+  ): Effect.fn.Return<Admission> {
+    if (yield* paused) return { kind: "paused" };
+    const recoveryBefore = yield* recovery;
+    if (recoveryBefore) return { kind: "waiting", reason: recoveryBefore };
+    const relays: PauseRelay[] = yield* joined;
+    // A configured join may enter repair while the relay list is being read.
+    const recoveryAfter = yield* recovery;
+    if (recoveryAfter) return { kind: "waiting", reason: recoveryAfter };
+    if (delivery !== undefined && !relays.some((relay) => relay.origin === delivery.origin))
+      relays.push(delivery);
+    for (const relay of relays) {
+      const { state, waiting } = yield* read(relay);
+      if (waiting) return { kind: "waiting", reason: waiting };
+      if (state?.agentsPaused || (relay.origin === delivery?.origin && state?.companyPaused))
+        return { kind: "paused" };
+    }
+    return { kind: "running" };
+  });
+  const held = sql<{
+    count: number;
+  }>`SELECT count(*) AS count FROM banneret_held WHERE discarded=0`.pipe(
+    Effect.map((r) => Number(r[0]?.count ?? 0)),
+    Effect.orDie,
+  );
+  const discarded = sql<{
+    count: number;
+  }>`SELECT count(*) AS count FROM banneret_held WHERE discarded=1`.pipe(
     Effect.map((r) => Number(r[0]?.count ?? 0)),
     Effect.orDie,
   );
@@ -34,22 +125,44 @@ export const makePauseStore = Effect.gen(function* () {
       ? sql`INSERT OR IGNORE INTO banneret_pause VALUES (1)`
       : sql`DELETE FROM banneret_pause`
     ).pipe(Effect.asVoid, Effect.orDie);
-  const hold = (id: string, thread: string, project: string, body: string, owner: boolean) =>
-    sql`INSERT OR IGNORE INTO banneret_held VALUES (${id},${thread},${project},${body},${Number(owner)})`.pipe(
+  const setPersonal = Effect.fn("BanneretPause.setPersonal")(function* (
+    value: boolean,
+    relay?: RelayEnrolment,
+  ) {
+    if (relay !== undefined) {
+      yield* changeRelayPause(relay, "personal", value);
+      if (value) return;
+    }
+    yield* set(value);
+  });
+  const hold = (
+    id: string,
+    thread: string,
+    project: string,
+    body: string,
+    owner: boolean,
+    origin: string,
+  ) =>
+    sql`INSERT OR IGNORE INTO banneret_held (id, thread, project, body, owner, origin)
+        VALUES (${id},${thread},${project},${body},${Number(owner)},${origin})`.pipe(
       Effect.asVoid,
       Effect.orDie,
     );
   const drain = Effect.fn("BanneretPause.drain")(function* (
     threads: Pick<ThreadManagementServiceShape, "getThreadShell" | "sendToThread" | "hasReceipt">,
+    destination?: (
+      threadId: ThreadId,
+    ) => Effect.Effect<string | null | undefined, OrchestratorMcpFailure>,
   ) {
-    if (yield* paused) return;
     const rows = yield* sql<{
       id: string;
       thread: string;
       project: string;
       body: string;
       owner: number;
-    }>`SELECT * FROM banneret_held ORDER BY rowid`.pipe(Effect.orDie);
+      origin: string | null;
+    }>`SELECT * FROM banneret_held WHERE discarded=0 ORDER BY rowid`.pipe(Effect.orDie);
+    const deferred = new Set<string>();
     for (const row of rows) {
       const commandId = CommandId.make(row.id);
       const threadId = ThreadId.make(row.thread);
@@ -58,9 +171,32 @@ export const makePauseStore = Effect.gen(function* () {
         target &&
         !target.deletedAt &&
         !target.archivedAt &&
-        target.projectId === row.project &&
         !(yield* threads.hasReceipt(commandId))
       ) {
+        if (row.origin === null || destination === undefined) continue;
+        const origin = row.origin;
+        const resolve = destination(threadId).pipe(Effect.orElseSucceed(() => undefined));
+        const discard = sql`UPDATE banneret_held SET discarded=1, body='' WHERE id=${row.id}`.pipe(
+          Effect.orDie,
+        );
+        const current = yield* resolve;
+        if (target.projectId !== row.project || (current !== undefined && current !== origin)) {
+          yield* discard;
+          continue;
+        }
+        if (deferred.has(origin)) continue;
+        const relay = current === undefined ? undefined : yield* enrolment.relay(origin);
+        if (!relay || (yield* admissionState(relay)).kind !== "running") {
+          deferred.add(origin);
+          continue;
+        }
+        // Admission can await a relay read while the thread changes workspace.
+        const latest = yield* resolve;
+        if (latest !== origin) {
+          if (latest === undefined) deferred.add(origin);
+          else yield* discard;
+          continue;
+        }
         yield* threads.sendToThread({
           threadId,
           projectId: ProjectId.make(row.project),
@@ -79,14 +215,43 @@ export const makePauseStore = Effect.gen(function* () {
   const whenRunning = <A, E, R, B, F, S>(
     work: Effect.Effect<A, E, R>,
     skipped: Effect.Effect<B, F, S>,
+    delivery?: PauseRelay,
   ) =>
     dispatch(
-      Effect.flatMap(paused, (stopped): Effect.Effect<A | B, E | F, R | S> =>
-        stopped ? skipped : work,
+      Effect.flatMap(admissionState(delivery), (state): Effect.Effect<A | B, E | F, R | S> =>
+        state.kind === "running" ? work : skipped,
+      ),
+    );
+  const withInboxAdmission = <A, E, R, F>(
+    relay: PauseRelay,
+    consume: (paused: boolean) => Effect.Effect<A, E, R>,
+    onWaiting: (reason: string) => F,
+  ) =>
+    dispatch(
+      Effect.flatMap(admissionState(relay), (state): Effect.Effect<A, E | F, R> =>
+        state.kind === "waiting"
+          ? Effect.fail(onWaiting(state.reason))
+          : consume(state.kind === "paused"),
       ),
     );
   const reason = "Automatic work is paused.";
-  const hookStart = <A, E, R>(start: Effect.Effect<A, E, R>) =>
+  const workflowStart =
+    <Args extends ReadonlyArray<unknown>, A, E, R>(
+      start: (...args: Args) => Effect.Effect<A, E, R>,
+    ) =>
+    (...args: Args) =>
+      dispatch(
+        Effect.flatMap(admissionState(), (state): Effect.Effect<A, E | WorkflowPauseHold, R> =>
+          state.kind === "running"
+            ? start(...args)
+            : Effect.fail(
+                new WorkflowPauseHold({
+                  message: state.kind === "waiting" ? state.reason : reason,
+                }),
+              ),
+        ),
+      );
+  const hook = <A, E, R>(start: Effect.Effect<A, E, R>) =>
     whenRunning(start, Effect.fail(new WorkflowInputError({ problem: reason })));
   // A manual run ignores the pause. A paused webhook delivery fails with the caller's skip error;
   // any other paused trigger reports that it started nothing.
@@ -106,5 +271,21 @@ export const makePauseStore = Effect.gen(function* () {
               : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
           ),
         );
-  return { paused, held, set, hold, drain, whenRunning, hookStart, scheduledRun };
+  return {
+    paused,
+    joined,
+    read,
+    recovery,
+    held,
+    discarded,
+    set,
+    setPersonal,
+    hold,
+    drain,
+    whenRunning,
+    hook,
+    workflowStart,
+    scheduledRun,
+    withInboxAdmission,
+  };
 });

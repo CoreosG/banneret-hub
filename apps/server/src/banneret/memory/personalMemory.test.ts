@@ -17,7 +17,7 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
-import { mayPause } from "../agents/pause.ts";
+import { pauseRelayOrigin } from "../agents/pause.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
@@ -66,6 +66,6 @@ it.effect(
         main: false,
       });
       // Pausing is a company control: the Personal orchestrator does not get it.
-      expect(yield* mayPause(main, environmentId)).toBe(false);
+      expect(yield* pauseRelayOrigin(main, environmentId)).toBeUndefined();
     }).pipe(Effect.provide(layers)),
 );
