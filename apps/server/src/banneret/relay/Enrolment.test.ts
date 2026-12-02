@@ -660,6 +660,43 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live.each([
+    { credential: "token", secretName: Enrolment.tokenSecret, reason: "token_lost" },
+    { credential: "key", secretName: Enrolment.keySecret, reason: "key_lost" },
+  ])(
+    "keeps automatic work held across restarts when the configured $credential is missing",
+    ({ secretName, reason }) =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const base = yield* makeBaseDir;
+          const filename = yield* Effect.gen(function* () {
+            yield* join(fake, relay);
+            const service = yield* Enrolment.BanneretEnrolment;
+            const instance = (yield* service.relay(relay.origin))!;
+            yield* instance.signedChat("PUT", "pause/personal", { paused: true });
+            const config = yield* ServerConfig.ServerConfig;
+            const path = yield* Path.Path;
+            return path.join(config.secretsDir, secretName(relay.origin) + ".bin");
+          }).pipe(Effect.provide(hubLayer(base)));
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.remove(filename);
+
+          const checkHold = Effect.gen(function* () {
+            const pause = yield* makePauseStore;
+            expect(yield* status).toEqual(noneOf({ reason }));
+            expect(yield* pause.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(
+              false,
+            );
+            expect(yield* pause.recovery).toBe(
+              "A saved company join could not be read. Repair the join in Workspaces to resume automatic work.",
+            );
+          });
+          yield* checkHold.pipe(Effect.provide(hubLayer(base)));
+          yield* checkHold.pipe(Effect.provide(hubLayer(base)));
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
   it.live(
     "holds admission through repair, restart and approval until the pause read verifies",
     () =>

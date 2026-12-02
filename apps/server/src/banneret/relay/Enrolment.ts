@@ -702,7 +702,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     reason: string,
     message?: string,
     refusedLogin?: string,
-    repairPending = recovering(),
+    repairPending = recovering() || current.state === "configured",
   ) {
     yield* persist(
       {

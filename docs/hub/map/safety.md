@@ -240,8 +240,9 @@ during any pause. A work item already dispatched to the thread queue keeps its p
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A relay without this capability shows an unsupported message.
 - A failed pause read holds automatic starts and shows the relay the machine is waiting for. A credential-store
-  read error keeps the configured join and retries. An unreadable saved join holds automatic starts through
-  pairing and restart. The hold clears when the replacement join verifies the relay's pause state or the person
+  read error keeps the configured join and retries. An unreadable saved join or a configured join missing its
+  key or token holds automatic starts through pairing and restart and directs the person to repair it in
+  Workspaces. The hold clears when the replacement join verifies the relay's pause state or the person
   removes the saved join. Local interruption remains available. Pause events carry an empty invalidation.
 
 | Work                                               | While paused                                                                                                                                                                          |
