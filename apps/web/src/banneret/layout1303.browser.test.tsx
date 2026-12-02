@@ -1,18 +1,14 @@
-// Layout at every supported window size for the click-test surfaces: channel settings, Roles and
-// the thread header entry points.
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { ComponentProps } from "react";
+// Layout at every supported window size for channel settings and Roles.
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import appCss from "../index.css?inline";
-import { ThreadTimeline } from "./chat/AgentSettings";
 import { ChannelSettings } from "./chat/ChannelSettings";
 import { chatRpc } from "./chat/client";
 import { WorkspaceRoles } from "./chat/Roles";
 import "./nativeSelect.css";
-import { usePause } from "./Pause";
 import { expectReadableLines, expectUnclipped, forEachViewport } from "./test/viewports";
 
 const { useEnterpriseFeed } = vi.hoisted(() => ({ useEnterpriseFeed: vi.fn() }));
@@ -28,34 +24,6 @@ vi.mock("../state/session", async (load) => ({
   ...(await load<typeof import("../state/session")>()),
   useEnvironmentScope: () => true,
 }));
-vi.mock("../components/chat/ThreadTimeline", () => ({
-  ThreadTimeline: () => <div className="grow" />,
-}));
-vi.mock("./CallApprovals", () => ({ CallApprovals: () => null }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
-  const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
-  const Atom = await import("effect/reactivity/Atom");
-  const values: Record<string, unknown> = {
-    "memory.summary": { main: true, total: 128, proposed: 12, disputed: 3 },
-    "memory.workflow": { weekly: false, report: null },
-    "plugins.levels": [{ source: "banneret", level: "read" }],
-    "memory.list": [],
-  };
-  return {
-    ...original,
-    createEnvironmentRpcCommand: (
-      ...args: Parameters<typeof original.createEnvironmentRpcCommand>
-    ) =>
-      /^(memory|plugins|banneretPause)\./.test(args[1].tag)
-        ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
-        : original.createEnvironmentRpcCommand(...args),
-    runAtomCommand: async (_registry: unknown, command: { tag: string }) => ({
-      _tag: "Success",
-      value: values[command.tag] ?? { paused: false, held: 0, running: [] },
-    }),
-  };
-});
-
 /** The app sidebar's default width. */
 const SIDEBAR = 256;
 
@@ -349,98 +317,3 @@ forEachViewport("Roles fits the settings page", async (at) => {
   expect(Math.abs(left - right), "roles is centred").toBeLessThanOrEqual(24);
 });
 
-/** A thread that has no agent handle yet: the header offers a name and shows the person's default. */
-function unnamedThread() {
-  const answer = vi.mocked(chatRpc.run).getMockImplementation()!;
-  vi.mocked(chatRpc.run).mockImplementation(async (relayTarget, action) =>
-    action.kind === "threadChat"
-      ? { unregistered: true }
-      : action.kind === "dmSettings"
-        ? {
-            agentWakeDefault: "everyone",
-            agentsReadMyDms: false,
-            agentsPaused: false,
-            agentAsks: { default: "off", auto: [], maxTokens: 1, maxSeconds: 1 },
-          }
-        : answer(relayTarget, action),
-  );
-  return { [Symbol.dispose]: () => void vi.mocked(chatRpc.run).mockImplementation(answer) };
-}
-
-forEachViewport("the thread header entry points fit", async (at) => {
-  using _styles = styles();
-  using _relay = relay();
-  usePause.setState({ [env]: { status: { paused: false, held: 0, running: [] } } });
-  const timeline = {
-    draftEntries: null,
-    threadDetailRef: { environmentId: env, threadId: ThreadId.make("main") },
-    isWorking: false,
-  } as unknown as ComponentProps<typeof ThreadTimeline>;
-  // Both relays, and a handle with and without a name: the short label moves the wake panel left.
-  for (const header of ["default only", "named", "unnamed"] as const) {
-    const flags = header === "default only" ? ["agent_inbox"] : ["agents", "agent_inbox"];
-    const agents = header !== "default only";
-    useEnterpriseFeed.mockReturnValue(enterprise(flags));
-    using _unnamed = header === "unnamed" ? unnamedThread() : undefined;
-    await using screen = await render(
-      // The chat column clips what leaves it.
-      <main
-        className="flex flex-col overflow-hidden"
-        style={{ height: "100vh", marginLeft: SIDEBAR }}
-      >
-        <ThreadTimeline {...timeline} />
-      </main>,
-    );
-    const main = screen.container.querySelector("main")!;
-    await expect.element(screen.getByRole("button", { name: "Review my workflow" })).toBeVisible();
-    const summary = screen.getByText(
-      header === "unnamed" ? /^Give a chat name/ : /· Wake: Only me/,
-    );
-    await expect
-      .element(agents ? summary : screen.getByRole("link", { name: "Wake settings" }))
-      .toBeVisible();
-    const lane = Math.min(box(main).width, 46 * 16);
-    const lanes = [...main.querySelectorAll(".chat-content-lane")].filter((node) =>
-      node.checkVisibility(),
-    );
-    expect(lanes.length, "memory bar and header use the chat lane").toBeGreaterThanOrEqual(2);
-    for (const node of lanes) {
-      expect(box(node).width, "lane width").toBeLessThanOrEqual(lane + 0.5);
-      expect(
-        Math.abs(box(node).left - box(main).left - (box(main).right - box(node).right)),
-        "lane is centred",
-      ).toBeLessThanOrEqual(2);
-    }
-    const bar = main.querySelector("header")!;
-    const memory = screen
-      .getByRole("button", { name: /Memory/ })
-      .element()
-      .closest("section")!;
-    expect(box(memory).bottom, "memory bar sits above the header").toBeLessThanOrEqual(
-      box(bar).top + 0.5,
-    );
-    expectControls(main, "thread header");
-    await screen.getByRole("button", { name: "Stop all" }).click();
-    expectControls(main, "stop all confirm");
-    expectReadable(bar, "header", box(main).width);
-    if (header === "named") await at.screenshot();
-    await screen.getByRole("button", { name: "Cancel" }).click();
-    // Each popover opens inside the window.
-    await screen.getByRole("button", { name: "Tool access" }).click();
-    const levels = page.getByRole("combobox", { name: "Banneret tools" });
-    await expect.element(levels).toBeVisible();
-    const panel = levels.element().closest("fieldset")!;
-    await Promise.all(
-      document.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
-    );
-    expectUnclipped(panel, "tool access panel");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(levels).not.toBeInTheDocument();
-    if (agents) {
-      await summary.click();
-      const wake = screen.getByRole("combobox", { name: "Who can wake this agent" });
-      await expect.element(wake).toBeVisible();
-      expectUnclipped(wake.element().closest("form")!, "wake panel");
-    }
-  }
-});

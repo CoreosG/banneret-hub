@@ -3,7 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { forEachViewport } from "../test/viewports";
-import { AgentThreadHeader, AgentWakeSetting } from "./AgentSettings";
+import { ThreadWakeSettings, AgentWakeSetting } from "./AgentSettings";
 import { AskSettings } from "./AskSettings";
 import { chatRpc } from "./client";
 const { useEnterpriseFeed } = vi.hoisted(() => ({ useEnterpriseFeed: vi.fn() }));
@@ -32,10 +32,10 @@ it("shows waiting deliveries and saves the agent's wake choice", async () => {
     if (!r.ok) throw new Error(r.message);
     return r.value;
   });
-  await using screen = await render(<AgentThreadHeader environmentId={env} thread="review1" />);
+  await using screen = await render(
+    <ThreadWakeSettings enterprise={useEnterpriseFeed()} thread="review1" onClose={() => {}} />,
+  );
   await expect.element(screen.getByText("3 waiting")).toBeVisible();
-  await expect.element(screen.getByText(/· Wake: /)).toBeVisible();
-  await screen.getByText("3 waiting").click();
   await screen.getByLabelText("Who can wake this agent").selectOptions("owner");
   await screen.getByRole("button", { name: "Save" }).click();
   await vi.waitFor(async () =>
@@ -45,7 +45,7 @@ it("shows waiting deliveries and saves the agent's wake choice", async () => {
   );
 });
 
-it("sets the wake default in Settings and links to it from a thread when the relay has no agent handles", async () => {
+it("sets the wake default in Settings when the relay has no agent handles", async () => {
   await commands.companyChat("wake:start");
   await using resources = new AsyncDisposableStack();
   resources.defer(() => commands.companyChat("wake:stop"));
@@ -62,12 +62,6 @@ it("sets the wake default in Settings and links to it from a thread when the rel
     if (!r.ok) throw new Error(r.message);
     return r.value;
   });
-  {
-    await using header = await render(<AgentThreadHeader environmentId={env} thread="review1" />);
-    await expect
-      .element(header.getByRole("link", { name: "Wake settings" }))
-      .toHaveAttribute("href", "/settings/chat#agent-wake");
-  }
   await using screen = await render(<AgentWakeSetting />);
   await expect.element(screen.getByText("Who can wake your agents in Engineering")).toBeVisible();
   const select = screen.getByRole("combobox", { name: "Who can wake new agents" });

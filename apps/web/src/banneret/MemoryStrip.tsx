@@ -28,6 +28,7 @@ import {
   setMemoryCard,
 } from "./memoryCommand";
 import { MemoryNotes } from "./MemoryReview";
+import { focusConversation, setMemoryPanel, useMemoryPanel } from "./chat/memoryPanel";
 const skills = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-skills",
   tag: "memory.skills",
@@ -54,7 +55,7 @@ function MemoryOwnerLine() {
   const enterprise = useEnterpriseFeed();
   const owner = enterprise?.feed.elsewhere?.memory;
   return owner ? (
-    <p className="px-4 pb-1 text-xs">
+    <p className="text-xs">
       {owner.owner === "external"
         ? `Memory is managed by ${owner.title}.`
         : `Memory is turned off at ${enterprise.workspace.name}.`}{" "}
@@ -70,7 +71,7 @@ export function MemoryStrip({
   working,
 }: ScopedThreadRef & { renderTimeline?: (cards: ReactNode) => ReactNode; working?: boolean }) {
   const allowed = useAtomValue(summary.permissionAtom(environmentId));
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useMemoryPanel((state) => Boolean(state[memoryThreadKey({ environmentId, threadId })]));
   const writable = useAtomValue(review.permissionAtom(environmentId));
   const prefix = relayKey({ environmentId, relayOrigin: "" });
   const designated = useOrchestrators((state) =>
@@ -130,7 +131,8 @@ export function MemoryStrip({
       threads: { ...state.threads, [key]: visible },
       mains: { ...state.mains, [key]: main },
     }));
-    return () =>
+    return () => {
+      setMemoryPanel({ environmentId, threadId }, false);
       useMemoryAvailability.setState((state) => {
         const threads = { ...state.threads };
         const mains = { ...state.mains };
@@ -138,6 +140,7 @@ export function MemoryStrip({
         delete mains[key];
         return { threads, mains };
       });
+    };
   }, [allowed, resolved, visible, main, environmentId, threadId]);
   const [reviewing, setReviewing] = useState(false);
   const loadNotes =
@@ -250,26 +253,31 @@ export function MemoryStrip({
   );
   return (
     <>
-      {visible && (
-        <section className="shrink-0 border-b">
-          <div className="chat-content-lane">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="flex grow flex-wrap items-center gap-x-2 px-4 py-1 text-left text-xs text-muted-foreground hover:bg-accent"
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
+      {visible && expanded && (
+        <section aria-label="Memory" className="max-h-[min(37dvh,24rem)] shrink-0 overflow-auto overscroll-contain border-b">
+          <div className="chat-content-lane grid gap-2 px-4 py-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-semibold">Memory</h2>
+              <Button
+                size="xs"
+                variant="outline"
+                autoFocus
+                onClick={(event) => {
+                  focusConversation(event.currentTarget);
+                  setMemoryPanel(ref, false);
+                }}
               >
-                <span aria-hidden>{expanded ? "▾" : "▸"}</span>
-                <strong>Memory</strong>
-                <span>
-                  {countLabel(counts.total, "note")} · {counts.proposed} proposed ·{" "}
-                  {counts.disputed} disputed
-                </span>
-                <span>Stored unencrypted on this machine</span>
-              </button>
+                Close Memory
+              </Button>
+            </div>
+            <p className="text-muted-foreground">Stored unencrypted on this machine</p>
+            {counts.total === 0 ? (
+              <p>Notes will appear here when an agent saves something to remember.</p>
+            ) : (
+              <p>{countLabel(counts.total, "note")} · {counts.proposed} proposed · {counts.disputed} disputed</p>
+            )}
               {main && writable && (
-                <div className="shrink-0 py-1 pr-4">
+                <div>
                   <Button
                     size="xs"
                     variant="outline"
@@ -291,10 +299,9 @@ export function MemoryStrip({
                   </Button>
                 </div>
               )}
-            </div>
             <MemoryOwnerLine />
             {counts.reminders && (
-              <div className="px-4 text-xs">
+              <div>
                 Rule reminders: {counts.reminders.fired} fired · {counts.reminders.acknowledged}{" "}
                 acknowledged · {counts.reminders.contested} contested
                 {counts.reminders.latest.map((note) => (
@@ -307,8 +314,8 @@ export function MemoryStrip({
               </div>
             )}
             {loadNotes && notes.error && <p role="alert">{notes.error}</p>}
-            {expanded && writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
-            {expanded && notes.value && (
+            {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
+            {notes.value && notes.value.length > 0 && (
               <MemoryNotes expanded notes={notes.value} writable={writable} apply={apply} />
             )}
           </div>

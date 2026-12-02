@@ -1,8 +1,7 @@
-import type { ThreadId, EnvironmentId, ToolLevel } from "@t3tools/contracts";
+import type { ScopedThreadRef, ToolLevel } from "@t3tools/contracts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { Button } from "../components/ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
@@ -15,25 +14,52 @@ const save = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Change thread tool level",
   tag: "plugins.setLevel",
 });
-/** The thread tool level calls, for other panels that show the same setting. */
 export const toolLevelCommands = { list, save };
 type Rows = readonly { source: string; level: ToolLevel }[];
-export function LevelsPanel({
-  load,
-  change,
-}: {
-  load: () => Promise<Rows>;
-  change: (source: string, level: ToolLevel) => Promise<Rows>;
-}) {
-  const state = useChatRead(load, 0);
+
+export function useThreadToolLevels({ environmentId, threadId }: ScopedThreadRef) {
+  const readable = useAtomValue(list.permissionAtom(environmentId));
+  const writable = useAtomValue(save.permissionAtom(environmentId));
+  const state = useChatRead(async () => {
+    if (!readable) return [];
+    const result = await runAtomCommand(appAtomRegistry, list, {
+      environmentId,
+      input: { threadId },
+    });
+    if (result._tag !== "Success") throw new Error("Could not read thread tool levels.");
+    return result.value;
+  }, [environmentId, threadId, readable].join(":"));
   const [saved, setSaved] = useState<Rows>();
+  const change = async (source: string, level: ToolLevel) => {
+    const result = await runAtomCommand(appAtomRegistry, save, {
+      environmentId,
+      input: { threadId, source, level },
+    });
+    if (result._tag !== "Success") throw new Error("Could not save the tool level.");
+    setSaved(result.value);
+  };
+  return {
+    rows: readable ? saved ?? state.value : undefined,
+    readError: state.error,
+    readable,
+    writable,
+    change,
+  };
+}
+
+export function LevelsPanel({
+  rows,
+  readError,
+  writable,
+  change,
+}: Pick<ReturnType<typeof useThreadToolLevels>, "rows" | "readError" | "writable" | "change">) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
-    <fieldset disabled={busy} className="grid gap-3 text-xs">
-      {(saved ?? state.value)?.map(({ source, level }) => (
+    <fieldset disabled={busy || !writable} className="grid gap-3 text-sm">
+      {rows?.map(({ source, level }) => (
         <label key={source} className="flex justify-between gap-2">
-          {source === "banneret" ? "Banneret tools" : source.slice("plugin:".length)}
+          {source === "banneret" ? "Workspace tools" : source.slice("plugin:".length)}
           <select
             value={level}
             onChange={async (event) => {
@@ -41,59 +67,23 @@ export function LevelsPanel({
               setBusy(true);
               setError("");
               try {
-                setSaved(await change(source, next));
+                await change(source, next);
               } catch {
                 setError("Could not save the tool level.");
+              } finally {
+                setBusy(false);
               }
-              setBusy(false);
             }}
           >
             <option value="none">None</option>
             <option value="read">Read</option>
-            <option value="read_write">Read + write</option>
+            <option value="read_write">Read and write</option>
           </select>
         </label>
       ))}
-      {!state.value && !state.error && <span>Loading tool levels...</span>}
-      <p>Shell and files follow this thread's CLI permission mode.</p>
-      {(state.error || error) && <span role="alert">{error || state.error}</span>}
+      {!rows && !readError && <p role="status">Loading tool levels…</p>}
+      <p className="text-muted-foreground">Shell and file access follow this thread's permission mode.</p>
+      {(readError || error) && <p role="alert">{error || readError}</p>}
     </fieldset>
-  );
-}
-export function ThreadToolLevels({
-  environmentId,
-  threadId,
-}: {
-  environmentId: EnvironmentId;
-  threadId: ThreadId;
-}) {
-  return (
-    // Outlined and padded off the breadcrumb: bare text flush against it read as a stuck tooltip.
-    // The thread's header row places it at the start of the chat column.
-    <div className="pt-1">
-      <Popover>
-        <PopoverTrigger render={<Button variant="outline" size="xs" />}>Tool access</PopoverTrigger>
-        <PopoverPopup align="start" width="md">
-          <LevelsPanel
-            load={async () => {
-              const result = await runAtomCommand(appAtomRegistry, list, {
-                environmentId,
-                input: { threadId },
-              });
-              if (result._tag !== "Success") throw new Error("Could not read thread tool levels.");
-              return result.value;
-            }}
-            change={async (source, level) => {
-              const result = await runAtomCommand(appAtomRegistry, save, {
-                environmentId,
-                input: { threadId, source, level },
-              });
-              if (result._tag !== "Success") throw new Error("Could not save the tool level.");
-              return result.value;
-            }}
-          />
-        </PopoverPopup>
-      </Popover>
-    </div>
   );
 }

@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { PauseControls } from "../Pause";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -7,7 +6,6 @@ import "./chat.css";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { AskSettings } from "./AskSettings";
 import { CallApprovals } from "../CallApprovals";
-import { ThreadToolLevels } from "../ThreadToolLevels";
 import { ThreadSignIns } from "../SourceSignIns";
 import { MemoryStrip } from "../MemoryStrip";
 import {
@@ -18,7 +16,6 @@ import {
   ChatSettings,
   ChatSettingsView,
   type AgentAskPolicyEdit,
-  type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -302,42 +299,20 @@ export function WakeOptions() {
   ));
 }
 
-export function AgentThreadHeader({
-  environmentId,
+export function ThreadWakeSettings({
+  enterprise,
   thread,
+  onClose,
 }: {
-  environmentId: EnvironmentId;
+  enterprise: EnterpriseFeed;
   thread: string;
+  onClose: () => void;
 }) {
-  const enterprise = useEnterpriseFeed();
-  if (enterprise?.environmentId !== environmentId) return null;
-  if (enterprise.feed.chatFlags?.includes("agents"))
-    return (
-      <ThreadSettings
-        key={enterprise.target.relayOrigin + thread}
-        enterprise={enterprise}
-        thread={thread}
-      />
-    );
-  // A relay with an agent inbox but no per-agent handles still has the person's wake default.
-  return enterprise.feed.chatFlags?.includes("agent_inbox") ? (
-    <Link
-      className="text-xs underline"
-      to="/settings/chat"
-      hash="agent-wake"
-      hashScrollIntoView={false}
-    >
-      Wake settings
-    </Link>
-  ) : null;
-}
-function ThreadSettings({ enterprise, thread }: { enterprise: EnterpriseFeed; thread: string }) {
-  const [revision, refresh] = useState(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const state = useChatRead(
     () => chatRpc.run(enterprise.target, { kind: "threadChat", thread }),
-    [thread, revision, enterprise.feed.chatRevision].join(":"),
+    [thread, enterprise.feed.chatRevision].join(":"),
   );
   const h = Option.getOrUndefined(decodeHandle(state.value));
   const defaults = useChatRead(
@@ -346,7 +321,7 @@ function ThreadSettings({ enterprise, thread }: { enterprise: EnterpriseFeed; th
         ? decodeSettings(await chatRpc.run(enterprise.target, { kind: "dmSettings" }))
             .agentWakeDefault
         : null,
-    [Boolean(state.value), h?.id, revision].join(":"),
+    [Boolean(state.value), h?.id].join(":"),
   );
   const feed = enterprise.feed;
   const direct = feed.needs?.find(
@@ -365,22 +340,12 @@ function ThreadSettings({ enterprise, thread }: { enterprise: EnterpriseFeed; th
     return undefined;
   }, [h?.id, direct, feed.needsFetchedAt, feed.needsNextCursor].join(":"));
   const waiting = direct ?? more.value;
-  if (!state.value) return null;
+  if (state.error) return <p role="alert">{state.error}</p>;
+  if (!state.value) return <p role="status">Loading wake settings…</p>;
   return (
-    <details
-      className="relative text-xs"
-      onToggle={(e) => {
-        if (e.currentTarget.open) refresh((n) => n + 1);
-      }}
-    >
-      <summary className="cursor-pointer">
-        {h ? h.owner.login + "/" + (h.shortName ?? h.claimName) : "Give a chat name"}
-        {(h?.wake ?? defaults.value) && ` · Wake: ${wakeLabels[h?.wake ?? defaults.value!]}`}{" "}
-        {waiting ? <b>{waiting} waiting</b> : null}
-      </summary>
       <form
         key={[h?.shortName, h?.wake, defaults.value].join(":")}
-        className="absolute right-0 z-30 grid w-64 gap-3 rounded-md border bg-popover p-3"
+        className="grid gap-3 text-sm"
         onSubmit={async (e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
@@ -394,15 +359,16 @@ function ThreadSettings({ enterprise, thread }: { enterprise: EnterpriseFeed; th
                 wake: wakeValue(data.get("wake")),
               },
             });
-            refresh((n) => n + 1);
             setError("");
+            onClose();
           } catch (e) {
             setError(String(e));
           }
           setPending(false);
         }}
       >
-        <label>
+        {waiting ? <p>{waiting} waiting</p> : null}
+        <label className="flex flex-wrap items-center justify-between gap-2">
           Chat name{" "}
           <input
             name="name"
@@ -411,7 +377,7 @@ function ThreadSettings({ enterprise, thread }: { enterprise: EnterpriseFeed; th
             placeholder={h?.claimName ?? "builder"}
           />
         </label>
-        <label>
+        <label className="flex flex-wrap items-center justify-between gap-2">
           Who can wake this agent{" "}
           <select
             aria-label="Who can wake this agent"
@@ -421,10 +387,13 @@ function ThreadSettings({ enterprise, thread }: { enterprise: EnterpriseFeed; th
             <WakeOptions />
           </select>
         </label>
-        <button disabled={pending || (!h && !defaults.value)}>Save</button>
-        {error && <span role="alert">{error}</span>}
+        {defaults.error && <p role="alert">{defaults.error}</p>}
+        {error && <p role="alert">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={pending || (!h && !defaults.value)}>Save</Button>
+        </div>
       </form>
-    </details>
   );
 }
 
@@ -437,28 +406,17 @@ export function ThreadTimeline(props: ComponentProps<typeof Timeline>) {
       {...thread}
       working={props.isWorking}
       renderTimeline={(cards) => (
-        <>
-          <header className="py-1 text-xs">
-            <div className="chat-content-lane flex flex-wrap items-center gap-3 px-4">
-              <ThreadToolLevels {...thread} />
-              <AgentThreadHeader environmentId={thread.environmentId} thread={thread.threadId} />
-              <div className="ml-auto">
-                <PauseControls key={thread.environmentId} id={thread.environmentId} size="xs" />
-              </div>
-            </div>
-          </header>
-          <Timeline
-            {...props}
-            footer={
-              <>
-                {props.footer}
-                {cards}
-                <ThreadSignIns {...thread} />
-                <CallApprovals {...thread} />
-              </>
-            }
-          />
-        </>
+        <Timeline
+          {...props}
+          footer={
+            <>
+              {props.footer}
+              {cards}
+              <ThreadSignIns {...thread} />
+              <CallApprovals {...thread} />
+            </>
+          }
+        />
       )}
     />
   );

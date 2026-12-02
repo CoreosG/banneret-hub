@@ -1,5 +1,5 @@
 // Banneret Hub: the tabs bar in the real app. A tab can always be closed, tabs have a context menu,
-// and the thread's Tool access panel closes like any popover. Behaviour runs in the narrowest
+// and the thread's Tool access dialog opens from the title menu. Behaviour runs in the narrowest
 // window (900px); the layout checks at the end run at every size.
 import type { ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -312,45 +312,21 @@ describe("tab context menu", () => {
   });
 });
 
-const trigger = () => page.getByRole("button", { name: "Tool access" });
-const selector = () => page.getByRole("combobox", { name: "Banneret tools" });
+const trigger = () => page.getByRole("button", { name: /^Thread actions for / });
+const toolAccess = () => page.getByRole("dialog", { name: "Tool access" });
 
-describe("tool access panel", () => {
-  async function open() {
-    await go(threadPath(THREAD.id));
-    await trigger().click();
-    await expect.element(selector()).toBeVisible();
-  }
+async function openToolAccess() {
+  await trigger().click();
+  await page.getByRole("menuitem", { name: "Tool access…" }).click();
+}
 
-  it("sits clear of the breadcrumb and opens under its button", async () => {
-    await open();
-    const header = document.querySelector("[data-chat-header]")!.getBoundingClientRect();
-    const button = trigger().element().getBoundingClientRect();
-    expect(button.top).toBeGreaterThanOrEqual(header.bottom + 3);
-    expect(button.left).toBeGreaterThanOrEqual(header.left + 8);
-    const popup = document.querySelector('[data-slot="popover-popup"]')!.getBoundingClientRect();
-    expect(popup.top).toBeGreaterThanOrEqual(button.bottom);
-    expect(popup.left).toBeCloseTo(button.left, 0);
-    await userEvent.keyboard("{Escape}");
-  });
-
-  it("closes on Escape", async () => {
-    await open();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(selector()).not.toBeInTheDocument();
-  });
-
-  it("closes on a click outside", async () => {
-    await open();
-    await userEvent.click(document.querySelector<HTMLElement>('[contenteditable="true"]')!);
-    await expect.element(selector()).not.toBeInTheDocument();
-  });
-
-  it("closes when its button is pressed again", async () => {
-    await open();
-    await trigger().click();
-    await expect.element(selector()).not.toBeInTheDocument();
-  });
+it("returns focus to the thread title after closing Tool access", async () => {
+  await go(threadPath(THREAD.id));
+  await openToolAccess();
+  await expect.element(toolAccess()).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(toolAccess()).not.toBeInTheDocument();
+  await expect.element(trigger()).toHaveFocus();
 });
 
 /** One layout test's bar: it starts the test's own tabs and leaves none, in memory or saved. */
@@ -542,24 +518,16 @@ describe("tab menu actions in a row", () => {
   });
 });
 
-forEachViewport("Tool access stays clear of the breadcrumb", async (at) => {
+forEachViewport("Tool access dialog fits the chat window", async (at) => {
   await using _tabs = ownTabs();
   await openTabs(threadPath(THREAD.id));
-  await trigger().click();
-  await expect.element(selector()).toBeVisible();
+  await openToolAccess();
+  await expect.element(toolAccess()).toBeVisible();
   await vi.waitFor(() => {
     expectLayout();
-    const header = document.querySelector("[data-chat-header]")!.getBoundingClientRect();
-    const button = trigger().element();
-    expectInside(button, windowRect(), "Tool access");
-    expect(button.getBoundingClientRect().top).toBeGreaterThanOrEqual(header.bottom + 3);
-    const popup = document.querySelector('[data-slot="popover-popup"]')!;
-    expectInside(popup, windowRect(), "the tool access panel");
-    expect(popup.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      button.getBoundingClientRect().bottom,
-    );
+    expectInside(toolAccess().element(), windowRect(), "Tool access dialog");
   });
   await at.screenshot();
   await userEvent.keyboard("{Escape}");
-  await expect.element(selector()).not.toBeInTheDocument();
+  await expect.element(trigger()).toHaveFocus();
 });

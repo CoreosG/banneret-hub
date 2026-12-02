@@ -133,11 +133,8 @@ forEachViewport("keeps the chat column and the composer in one centred lane", as
     document.querySelector("[data-chat-canvas] .messages-timeline-scroll")!,
     "chat messages",
   );
-  const toolAccess = page.getByRole("button", { name: "Tool access" }).element();
-  expectClickable(toolAccess, "tool access");
-  // The fork's row above the timeline starts with the chat column, not at the canvas edge. A narrow
-  // window insets the column a little further for the timeline minimap.
-  expect(Math.abs(toolAccess.getBoundingClientRect().left - composer.left)).toBeLessThanOrEqual(32);
+  const titleMenu = page.getByRole("button", { name: /^Thread actions for / }).element();
+  expectClickable(titleMenu, "thread actions");
   expectClickable(
     document.querySelector('[data-chat-composer-stack="true"] [contenteditable="true"]')!,
     "the composer input",
