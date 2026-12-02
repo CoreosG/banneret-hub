@@ -1,14 +1,16 @@
 # PRD-MEM: Agent setup sync
 
-## Status
-
-Pending approval. Not built.
+- **Status:** draft
+- **Folds into:** [Skills and instructions](../map/skills-and-instructions.md),
+  [machines and environments](../map/machines-and-environments.md), [providers](../map/providers.md),
+  [plugins and capabilities](../map/plugins-and-capabilities.md), and [safety](../map/safety.md).
 
 ## Request
 
 Keep the native setup of installed agent providers in step on one machine. A person can keep editing the
 files their provider already reads. The app should carry each supported edit to the other providers, so the
 person can retire their copy scripts. The global and project switches start off and are independent.
+Shared instructions follow the canonical `AGENTS.md` flow in both switch states.
 
 ## Current behaviour
 
@@ -21,85 +23,133 @@ provider integration registry and hook translation are still proposed.
 ## Requirements
 
 - R1. **Independent opt-ins.** **Settings → Agent setup sync** controls user-level setup on the selected
-  machine, including native files under folders such as `~/.claude` and `~/.codex`. In the project sidebar,
-  right-click the project and choose **Sync agent setup** to control its own setup, including paths such as
-  `.claude/`, `AGENTS.md`, `CLAUDE.md`, `.codex/` and `.mcp.json`. Both switches default to off. A project
-  never inherits the global switch. Only the person can enable a scope, resolve a conflict, approve a hook
-  or undo a sync. A reference-only machine refuses setup sync. Each switch affects only its own files and
-  the account running the app. Turning it off stops watching and cancels pending writes in that scope.
-- R2. **Native formats.** Use a neutral model and one read/write adapter per installed provider. Each adapter
-  declares supported paths, item kinds and mappings by scope. Scope and item identity distinguish, for
-  example, two MCP servers with the same name in different projects. Preserve unrelated destination fields,
-  native-only settings and local credentials. Show each skipped item with its provider, scope and reason.
-  Report an unsupported provider without guessing its files. New providers can supply a plugin adapter.
-- R3. **Two-way changes.** Watch only enabled paths. Group bursts of edits with a short delay, then read the
-  latest files. Compare each provider's item with its last agreed version. If one provider has a portable
-  change, translate it to the other eligible providers. Equivalent edits agree. Different edits to the same
-  item since the last sync, including edit versus deletion, pause that item and ask the person which version
-  to use or whether to keep the versions separate. Other items can continue. On first scan, different
-  existing versions count as a conflict. An unreadable file or removed adapter never counts as a deletion.
-  Use content hashes of the files last written by sync to ignore its own watcher events.
-- R4. **Preview, apply and undo.** Show adds, edits, removals and skips before each batch. Confirm the first
-  batch in each scope and any deletion. Later unambiguous edits can apply automatically after the preview
-  has been shown and the person has had time to cancel. Compare the planned inputs and destinations again
-  before replacing a file. If something changed, recalculate and show a fresh preview. Save the original
-  affected fields or files locally before each write. Undo restores those changes in the same scope,
-  including removing a file sync created when it still matches the written version. If a later edit would
-  be lost, show a conflict before undo. Undo or cancellation must not be replayed as a new sync by the watcher.
-- R5. **Keep secrets local.** Exclude credential files and sign-in state. Leave environment values, tokens and
-  other secret-bearing fields with their original provider. Reuse an existing destination value or write a
-  provider-supported placeholder for the environment name. If the mapping cannot safely omit an embedded
-  credential, skip it. The neutral model passed to plugins, previews, backups and logs contain no secret
-  values. A backup may restore changed portable fields while leaving local secret fields in place.
+  machine. In the project sidebar, right-click the project and choose **Sync agent setup** to control its own
+  setup. Both switches default to off. A project never inherits the global switch. Each switch applies only
+  to its scope and the account running the app. Before enabling either one, show the selected machine, exact
+  destination paths, redacted before-and-after diffs, and which later changes can apply automatically.
+  Confirm enables the scope and authorizes the reviewed first batch. Cancel leaves the switch and files
+  untouched. A reference-only machine refuses **Preview** and **Apply**. Only the person can enable a scope,
+  resolve a conflict, approve a hook or start undo. Turning off a scope stops its watcher and cancels its
+  remaining writes.
+- R2. **Native formats and coverage.** Translate through a shared setup format and an adapter for each
+  supported provider. Each adapter declares its provider and supported versions, allowed directories,
+  individually named setup files, item kinds and mappings by scope. Scope and item identity distinguish,
+  for example, two MCP servers with the same name in different projects. Preserve unrelated destination
+  fields and native-only settings. Name the provider, scope and reason for each skip. Report unsupported
+  providers without guessing which files they use.
+- R3. **Two-way changes.** Watch only enabled setup paths. At the end of the batch window, read the latest
+  versions and compare each provider's item with its last agreed version. Translate a portable edit to
+  the other eligible providers. Equivalent edits agree. Different edits to the same item, including edit
+  versus deletion, pause that item until the person chooses a version or keeps the versions separate. Other
+  items can continue. Different versions on the first scan also count as a conflict. An unreadable file or
+  removed adapter never counts as a deletion. Use hashes of files last written by sync to ignore its own
+  watcher events. Shared instructions follow R11.
+- R4. **Preview, apply and undo.** Show additions, edits, removals and skips before each batch. Confirm the
+  first batch and every deletion. A later unambiguous addition or edit can apply automatically after its
+  preview has been available to cancel for 30 seconds, subject to R6. Apply and undo must update each
+  destination atomically, including conditional creation or removal. Each operation must check and change
+  the exact previewed destination and version as one guarded operation. An edit made between comparison
+  and replacement must survive. If the machine cannot enforce this, or the destination changes, leave that
+  file untouched and explain why. A changed destination needs a fresh preview.
+
+  Before replacing a file, durably record the operation, destination, before-and-after version hashes
+  and the sanitized data needed to undo the change. Keep undo data locally for 30 days. On restart,
+  compare any interrupted replacement with the file on disk. Keep an undo entry for a completed apply
+  and mark a completed undo as restored. Leave a file
+  whose version differs from both recorded versions alone and report the conflict. A remaining write needs
+  a fresh preview. Undo previews the restoration against the version written by sync, including removal
+  of a file it created. If that version has changed, show a conflict and leave the file alone. Afterwards,
+  the watcher must leave restored or cancelled changes in place until a new edit or an explicit retry.
+
+- R5. **Keep secrets local.** Exclude credential files and sign-in state. Leave environment values, tokens
+  and secret-bearing fields with their original provider. Reuse an existing destination value or use a
+  provider-supported reference to a local environment variable. Allow only known portable fields, including
+  within nested values. Check URLs, command arguments and free text for embedded credentials. Skip any field
+  or companion file that cannot be carried safely, and skip the whole item if leaving out a part changes its
+  meaning or makes it unusable. Saved versions and recovery records may contain only sanitized portable
+  values or version hashes, with the metadata needed to locate the change. Restore portable values without
+  copying local secret fields. If safe undo is impossible, skip the write. Use sanitized data for conflict
+  diffs, previews, adapter requests, fallback prompts, errors, logs and every other output. Skip a file
+  if its exact destination path cannot safely be shown.
 - R6. **Keep control of execution.** A new or changed synced hook stays inactive until the person approves
-  its exact destination, event, inputs and executable content. If the provider cannot keep it inactive,
-  keep it out of its live config before approval. An approval stops applying when that content changes.
-  Skip a hook whose behavior or executable content cannot be checked, or whose event has no equivalent.
+  its exact destination, event, inputs and executable content. This includes scripts and other executable
+  content an active hook uses, even if the hook's own definition is unchanged. Approval stops applying
+  when any of that content changes. Undo that restores executable content requires the same approval before
+  it can run. If a provider cannot keep the changed hook inactive, wait for approval before writing the
+  live change. Skip a hook whose behavior or executable content cannot be checked, or whose event has no
+  equivalent.
   Adding or changing an MCP server's executable command or endpoint needs explicit confirmation before
   it can become active. Translate native permission rules only when their effect can be established and
   the change cannot widen access. Report the rest. The provider's permission prompts and the machine's
   managed limits still apply.
-- R7. **Stay within the selected scope.** Read and write only the declared paths, with no writes through
-  links that escape the scope. Treat Git-tracked files as read-only, and list a tracked destination as a
-  skip. Exclude files and blocks managed by the canonical-instructions setup, relay bundles, or another
-  Hub feature as write targets. Managed outputs are also excluded as change sources. The app owns file
-  access and enforces these rules even for plugin adapters. Plugins supply translations through an
-  explicitly installed local boundary without loading third-party code into the app or relay. An external
-  adapter contract follows the declared-version rules in the
-  [plugin contract PRD](PRD-PLUG-plugin-contract-versioning.md).
+- R7. **Stay within the selected scope.** Before reading, applying or undoing, check every path component
+  against the selected scope and the adapter's allowed provider directories and individually named setup
+  files. Include the provider root and its parent directories in the check. Check resolved paths as well
+  as requested paths. Skip a link in any component if it points to an undeclared target. Treat
+  Git-tracked files as read-only, including through aliases. At replacement, resolve and check the path
+  again, and recheck the real destination's tracked
+  and managed status. If the destination changed since preview or those checks cannot be enforced through
+  replacement, skip it and explain why. Exclude files and blocks managed by canonical instructions, relay
+  bundles or another app feature from sync writes. Managed outputs are also excluded as change sources.
+  The app owns file access and enforces these rules for built-in and external adapters.
+- R8. **Batch window.** Wait five minutes after the latest eligible change by default. Allow the person to
+  change the wait. Every new change in the same scope restarts its window. **Sync now** ends the wait in
+  that scope and starts the batch immediately. Preview, cancellation and approval rules still apply. A
+  short internal delay may group file events without changing the configured sync window.
+- R9. **Sync status.** Put a small sync icon on each enabled project's sidebar row and next to the global
+  sync setting. Show **Pending** during the batch window, with the remaining time in the tooltip. Show
+  **Syncing** while the batch is being prepared or applied, **Synced** when the scope is up to date, and
+  **Needs attention** when a choice, approval, translation skip or failure remains. Clicking the icon opens
+  the changes and their outcomes by provider for that scope.
+- R10. **Fix with agent.** When items could not be translated, show how many need manual adaptation and
+  offer **Fix with agent** for the selected item. Open a draft thread on the target provider in that project,
+  or in **No project** for global sync. Show a prefilled prompt with the sanitized source item, target
+  provider and reason for the skip. Ask the agent to propose the closest working equivalent. The person
+  sees the prompt and must choose to run it. The agent proposes a change without writing live setup. The
+  person reviews and confirms the change before the app applies it through the same file and execution
+  checks. Any new hook still requires its own one-time approval before it can run.
+- R11. **One source for shared instructions.** In both switch states, a provider-side edit to shared
+  instructions raises a proposed change to `AGENTS.md` in the canonical instructions flow (MEM-04, #203).
+  Inside a repository, differing instruction files raise a notice through that flow. The notice identifies
+  the proposed change to `AGENTS.md` for the person to resolve, with no in-repository merge offer or sync
+  write. The canonical flow owns personal proposals, shims and marked blocks. Setup sync never treats
+  a provider instruction file as a second source of shared instructions.
+- R12. **Local plugin adapters.** Extend the [external plugin contract](PRD-PLUG-plugin-contract-versioning.md)
+  (#215) with a local setup translation capability. Declare the capability and supported versions in the
+  adapter contract. Give it only sanitized inputs and accept only proposed changes to declared items, or
+  a reason for refusal. The app checks and applies every proposal under R4–R7. An incompatible contract
+  version is refused with its declared version and the accepted range. Missing mappings or unsupported
+  provider versions return a skip reason without any write. Installing the adapter grants translation
+  only. It grants no local file access, and full provider integration still follows PLUG-03. Run external
+  adapters locally, outside the app and relay processes.
 
-| Item                 | What can travel                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Instructions         | Shared text in native instruction formats, such as `AGENTS.md` and `CLAUDE.md`. Keep provider-only text, folder scope and order. |
-| Skills               | Names, descriptions, instructions and companion files the adapter can safely carry. Leave unsupported parts visible as skips.    |
-| Commands and prompts | Names and prompt text. Leave template syntax or execution features that have no equivalent in the original provider.             |
-| MCP servers          | Portable server definitions, such as JSON to TOML and back, with local values omitted and safe references preserved.             |
-| Hooks                | Events, inputs and handler definitions with equivalent behavior. Approval applies at the destination.                            |
-| Native permissions   | Best-effort mapping of provider rules with equivalent effects, subject to the access restriction in R6.                          |
+| Item                 | What can travel                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Shared instructions  | Changes go through the canonical `AGENTS.md` flow in R11. Provider-only text stays with its provider.                                 |
+| Skills               | Names, descriptions, instructions and companion files the adapter can safely carry. Leave unsupported parts visible as skips.         |
+| Commands and prompts | Names and prompt text. A template or execution feature with no equivalent stays with its original provider and is reported as a skip. |
+| MCP servers          | Portable server definitions, such as JSON to TOML and back, with local values omitted and safe references preserved.                  |
+| Hooks                | Equivalent events, inputs and handler definitions. Approval applies at the destination.                                               |
+| Native permissions   | Rules with equivalent effects under the access restriction in R6.                                                                     |
 
-| State          | What happens next                                                                                                                                                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Off            | Watch nothing and cancel queued writes. Undo requires the scope to be enabled again.                                                                                                                      |
-| Watching       | Group edits, then show a preview of the settled changes.                                                                                                                                                  |
-| Preview        | Wait for confirmation where required. A newer edit replaces the preview. Dismissal keeps those versions separate until a new edit or an explicit retry.                                                   |
-| Needs a choice | Pause the conflicted item until the person chooses a version or keeps the versions separate. Other items can proceed.                                                                                     |
-| Applying       | Save backups and record completed writes. A partial failure leaves successful writes undoable, names the failures and requires a fresh preview to retry. Turning off the scope prevents remaining writes. |
-| Applied        | Return to watching with the updated baseline. Record the restored versions after undo so they do not restart the same batch.                                                                              |
+| State           | What happens next                                                                                                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Off             | Wait for opt-in. Clear pending timers and cancel remaining writes. Undo requires the scope to be enabled again.                                                                                                                                   |
+| Watching        | Wait for an eligible edit. Show **Synced** once the scope is up to date and has no unresolved items.                                                                                                                                              |
+| Pending         | Start or restart the timer on an eligible edit. On expiry or **Sync now**, prepare a fresh preview.                                                                                                                                               |
+| Preview         | Show **Syncing** during preparation and the automatic apply cancellation window. Show **Needs attention** when a confirmation is due. New edits invalidate the preview and start a new window. Cancel leaves files alone and returns to watching. |
+| Applying        | Show **Syncing**. Finish each guarded replacement before starting another. Keep completed writes undoable after a failure or interruption. Queue new edits for a later batch.                                                                     |
+| Needs attention | Show unresolved items and their reasons. Unaffected items can continue. A choice, approval or retry goes through a fresh preview if the destination has changed. Return to watching when unresolved items have been cleared.                      |
 
-Keep agreed versions, last-written hashes, backups and recorded writes across restarts. On startup, compare
-any interrupted batch with the files on disk and preserve its undo entries. Recheck unresolved conflicts and
-previews before presenting them again. Never resume a pending write from an old preview.
+Keep agreed versions, last-written hashes and undo data across restarts under R5. When an enabled scope starts
+again, reconcile interrupted writes first. Detect unsynced edits and start a fresh batch window for them.
+Recheck unresolved conflicts and previews before showing them again. Never resume a write from an old preview.
 
 ## Fit with existing decisions and requirements
 
-- **One instructions source (#203).** [MEM-04](../decisions/MEM-04-one-instructions-source.md) sets `AGENTS.md`
-  as the standard and rules out tracked-file writes. [The canonical instructions PRD](PRD-MEM-canonical-instructions-and-shim.md)
-  owns its shims, marked blocks and the one-time personal merge. Where that setup is active, it owns the whole
-  instruction chain for those files. Native two-way instruction sync applies to eligible files outside that
-  chain. A tracked project instruction may be read as a source once its project is enabled. Its own changes
-  can reach an eligible local destination. The reverse direction stops at the tracked destination and reports
-  why. Changing tracked files or treating shims as equal sources would require changing the earlier decision
-  and PRD explicitly.
+- **One instructions source (#203).** [MEM-04](../decisions/MEM-04-one-instructions-source.md) sets
+  `AGENTS.md` as the standard. [The canonical instructions PRD](PRD-MEM-canonical-instructions-and-shim.md)
+  owns shared instructions and their review flow. Use its 30-day undo retention for setup sync.
 - **Default skills and relay setup (#204 and #207).** [Default skills](PRD-MEM-default-skills-as-examples.md)
   stay in the catalog with their existing replacement and trust rules.
   [Relay bundles](PRD-MEM-skills-served-with-drift-report.md) keep their own update and drift flow. They never
@@ -108,7 +158,8 @@ previews before presenting them again. Never resume a pending write from an old 
 - **Plugins (#215).** [PLUG-02](../decisions/PLUG-02-plugins-referenced-never-hosted.md) keeps plugins outside
   the app and relay processes. Reuse the [provider integration registry and hook maps](PRD-PLUG-provider-adapters.md)
   for native support. The [plugin contract PRD](PRD-PLUG-plugin-contract-versioning.md) governs external
-  contract versions. It does not give existing plugin tools access to local setup.
+  contract versions. R12 extends it with local setup translation under the same version rules.
+  [PLUG-03](../decisions/PLUG-03-agent-provider-support-levels.md) still governs full integration.
 - **Safety.** [SAFE-01](../decisions/SAFE-01-no-hub-side-permission-gate.md) leaves CLI prompts with the
   provider. Approval of a synced hook controls installing runnable setup. It adds no prompt to ordinary CLI
   tool use. The [existing push-hook approval](../../internals/04_environment-auth.md#non-standard-principals)
@@ -122,8 +173,8 @@ previews before presenting them again. Never resume a pending write from an old 
   [Rulesync supported tools](https://rulesync.dyoshikawa.com/reference/supported-tools.html)
   and [generation and import](https://github.com/dyoshikawa/rulesync/blob/main/README.md).
 - agentsync previews local changes and saves backups for rollback. Reuse those two actions. Its linked
-  canonical files suit one-source distribution, but links cannot express every native format and can make
-  an edit visible outside the chosen scope. Use the existing shim flow only where it already owns instructions.
+  canonical files suit one-source distribution. Links can make an edit visible outside the chosen
+  scope. Use the canonical instructions flow for shared instructions.
   [agentsync workflow](https://github.com/x0c/agentsync#readme).
 - agent-rules-sync watches native files for changes in either direction. Reuse that interaction. Its
   project-to-global MCP merge would widen the scope of a project server, so keep the two scopes independent.
@@ -134,63 +185,92 @@ previews before presenting them again. Never resume a pending write from an old 
 1. On a fresh machine, editing provider setup causes zero sync writes. Turn on one project with global off.
    Only that project syncs. Turn on global and turn the project off. Only user-level setup syncs. A second
    project and another machine receive no writes in either case.
-2. In an enabled scope with two supported providers, edit an eligible instruction in each provider in turn.
-   Each edit reaches the other provider once. Send a portable MCP server definition across JSON and TOML in
-   both directions. Check both resulting definitions and their unrelated native settings.
-3. Start with two different versions of the same item, or make competing edits after a successful sync.
-   The app shows both versions and writes neither until a person decides. The same applies to an edit
+2. With setup sync off and again with it on, edit shared text in a personal provider instruction file.
+   The canonical flow offers a proposed change to the personal `AGENTS.md` and sync copies nothing from
+   the provider file. In a repository with differing files, see a notice identifying the proposed change
+   to the repository's `AGENTS.md`. Both files remain intact and no merge is offered.
+3. In an enabled scope with two supported providers, send an MCP server definition across JSON and TOML
+   and back. Round-trip a skill with a companion file and a named prompt. Check the names, portable content,
+   companion file and unrelated settings. Apply an equivalent native permission rule and verify its effect.
+   Include a prompt feature with no target equivalent and check that its skip names the provider, scope
+   and reason.
+4. Start with two different versions of the same item, or make competing edits after a successful sync.
+   The app shows redacted versions and writes neither until a person decides. The same applies to an edit
    competing with a deletion. A third provider's unrelated edit can still sync.
-4. Save repeatedly in one burst. See one preview for the settled edit and no extra batch caused by sync's
-   own writes. Change a destination after preview or turn off the scope before apply. The stale batch makes
-   no write to that destination. Interrupt a batch after one write. On restart, its recorded result agrees
-   with the files on disk and remaining changes require a fresh preview.
-5. Apply an edit and a file creation, then undo. Portable fields return to their prior values, the untouched
-   new file is removed, credentials stay in place and the watcher does not reapply the batch. If a destination
-   was edited after apply, it stays intact until a person resolves the undo conflict.
-6. Sync a server definition with test tokens and environment values. The target keeps its own values or
-   receives placeholders. No source values appear in the target, plugin request, preview, log or backup.
-7. A supported hook cannot run at the destination before approval. Approve it, fire its event and see it
-   run. Change its command or script and confirm that the old approval no longer applies. An unsupported
-   event, unverified permission mapping or broader permission change stays unapplied and shows a reason.
-8. With a tracked project instruction, an edited personal shim and a relay-managed skill, sync leaves all
-   three intact and names the reason where they would otherwise be changed. A tracked source can still
-   update an eligible project target. A reference-only machine refuses sync.
-9. Install a supported local adapter for another provider. Its declared items sync without a Hub core change.
-   An absent or unsupported adapter produces a reason and no write. A path outside the allowed scope is refused.
+5. Put a different portable item in each provider's setup. Preview a first batch touching files under
+   both `~/.claude` and `~/.codex`. Check the selected machine,
+   exact paths, redacted before-and-after diffs and explanation of later automatic changes. Cancel and
+   verify that both directories and the switch are unchanged. Preview again, confirm and verify that the
+   reviewed changes reach both directories. Undo and verify that the previous portable values return,
+   untouched files created by sync are removed and local credentials stay in place. The watcher does not
+   replay the batch. Repeat the opt-in preview for a project and check that it names only project
+   destinations. Preview a later eligible edit and cancel once within 30 seconds. Repeat and let the
+   30 seconds elapse to see it apply automatically. A reference-only machine refuses both **Preview**
+   and **Apply**.
+6. Interrupt apply and undo during a replacement. The destination ends as one complete version. On restart,
+   completed writes remain undoable, and incomplete writes require a fresh preview. Save from an editor
+   between comparison and replacement during apply and again during undo. The editor's complete version
+   survives and the app explains why the operation was skipped. Where a guarded replacement is unavailable,
+   the app leaves the file untouched and explains why. Turning the scope off before apply cancels the write.
+   After 30 days the undo data has expired.
+7. Use distinct test credentials in a URL, a command argument and an unfamiliar nested field. Exercise
+   translation, conflict display, apply and recovery. Each unsafe value is omitted or its item is skipped.
+   None of the values appears in another provider's files, conflict diffs, saved versions, recovery
+   records, adapter requests, previews, fallback prompts, errors, logs or other outputs. Check that destination
+   credentials stay in place and an unsafe companion file is skipped.
+8. A supported hook cannot run at the destination before approval. Approve it, fire its event and see it
+   run. Change its command and verify that the old approval no longer applies. An unsupported event,
+   unverified permission mapping or broader permission change stays unapplied and shows a reason.
+9. **Proposed check for indirect hook changes.** Sync a change to a script used by an active approved hook
+   while leaving the hook definition unchanged. Fire the event and verify the changed script cannot run
+   before a fresh approval. Undo to restore earlier executable content and verify the restored version
+   also cannot run before approval.
+10. Exercise read, apply and undo with a linked parent folder leading to an undeclared target. Check
+    that the target is skipped. Try an alias to a tracked file and verify that it stays read-only. Preview
+    an allowed destination, then change its link before apply or undo. Verify the app skips the replacement,
+    explains why and leaves both targets untouched. Check that a file newly tracked or managed after preview also
+    stays untouched. A relay-managed skill remains intact.
+11. Install a supported local adapter for another provider. Its declared items translate without a core
+    change or full provider integration. Check that it receives only sanitized values and returns a
+    proposal without writing files. Install an adapter with an incompatible contract version. The app
+    reports its version and the accepted range, refuses translation and writes nothing. A missing adapter
+    or unsupported mapping shows a reason and writes nothing.
+12. **Batch window.** Save a setup edit and see five minutes pending. Save again before expiry and verify
+    that the count starts over. Check that the final edit produces one batch after the full window and
+    sync's own writes produce no new batch. Change the configured duration and verify it takes effect.
+    With a batch pending, select **Sync now** and see it start immediately with the usual preview and
+    approvals.
+13. **Sync status.** In the project row and global settings, observe **Pending** with the remaining time in
+    its tooltip, then **Syncing**, then **Synced**. Cause a translation skip and see **Needs attention**.
+    Click each icon and verify that the details show changes and outcomes by provider for that scope.
+14. **Fix with agent.** Use an untranslated item in a project and another in global sync. Check the
+    count and open **Fix with agent** for each. Verify the target provider, project or **No project**, and
+    the visible prompt contents. Confirm opening the draft sends no prompt. Start it explicitly, review
+    the proposed change, and verify that files stay untouched until confirmation and any new hook stays
+    inactive until separately approved.
 
 ## Mechanism vs default
 
-Adapters, watching, comparison, preview, conflict choices, backups and undo are mechanisms. Global and project
-enablement are separate opt-ins, both off, outside the shipped template pack. Secret exclusion, scope isolation,
-tracked-file protection and approval before executable setup becomes active are fixed rules. Which providers are
-installed and the contents of their personal and project files are local configuration.
+Adapters, watching, comparison, preview, conflict choices and undo are mechanisms. Global and project
+enablement are separate opt-ins, both off, outside the shipped template pack. The batch window defaults to
+five minutes and can be changed. Undo data expires after 30 days, following #203. Secret exclusion, scope
+isolation, tracked-file protection and approval before executable setup becomes active are fixed rules.
+Which providers are installed and the contents of their personal and project files are local configuration.
 
-## Decisions taken
+## Settled points
 
-- **Agent decision, pending approval.** Preserve tracked-file protection and existing instruction ownership.
-  This lets local native sync coexist with MEM-04 and avoids two features rewriting the same files.
-- **Agent decision, pending approval.** Confirm the first batch and deletions. Preview later clean edits before
-  automatic apply. This keeps the watcher useful without treating missing or pre-existing files as consent.
+- **Approver additions.** R8, R9 and R10 record the requested batch window, sync icon and agent fallback.
+  The wording is pending approval with the rest of the draft.
+- **Agent decision, pending approval.** Confirm the first batch and all deletions. Give later unambiguous
+  additions and edits a 30-second cancellation window after preview. This keeps opt-in and removal explicit
+  and gives the person time to stop a routine edit.
+- **Agent decision, pending approval.** Start a fresh window for unsynced edits on restart. The app cannot
+  know when an edit happened while it was off. Rebuild the preview from the current files.
 - **Agent decision, pending approval.** Confirm an MCP command or endpoint before activation, keep unsafe
-  permission mappings local, and give adapters no direct file access through the sync contract. Copying a
-  definition can otherwise start a process, change its authority or send setup outside the selected scope.
-
-## Open points
-
-- Should project opt-in ever allow writing tracked setup? It would require an explicit revision of MEM-04
-  and #203. This proposal keeps tracked destinations read-only.
-- What coverage does each additional provider have by scope, and which can keep hooks inactive safely
-  until approval? Declare support only where the adapter proves it.
-- Set the debounce, automatic apply delay and local backup retention. Use the same backup controls as
-  the canonical setup where practical.
+  permission mappings local, and give translation adapters no direct file access. This keeps the person
+  in control of which setup can run and which files it can affect.
 
 ## Out of scope
 
 Sync between machines, relay distribution, Git commits or pushes, provider installation and sign-in, and
 syncing learned memory or agent transcripts.
-
-## Folds into
-
-[Skills and instructions](../map/skills-and-instructions.md), [machines and environments](../map/machines-and-environments.md),
-[providers](../map/providers.md), [plugins and capabilities](../map/plugins-and-capabilities.md), and
-[safety](../map/safety.md).
