@@ -1501,7 +1501,10 @@ describe("agent toolkit listing", () => {
               ?.structuredContent,
           ).toMatchObject({ data: expect.stringContaining('"key":"indent"') });
           const scratchMain = yield* session("scratch-main");
-          expect((yield* scratchMain.call("banneret_pause", {})).error).toBeDefined();
+          const pause = yield* scratchMain.call("banneret_pause", {});
+          expect(JSON.stringify(pause.result)).toContain(
+            "This machine has not joined that company.",
+          );
           expect((yield* company.call("banneret_pause", {})).error).toBeDefined();
           // Orchestrator roles are the person's own; an agent acts in its own workspace only (the
           // workspaces' rules are in ThreadMove.test.ts), and a thread of a named Solo workspace has none.
