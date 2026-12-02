@@ -23,7 +23,7 @@ const MAX_REASONS = 32;
 const MAX_REASON_LABEL = 80;
 const MAX_LABEL_NAME = 50;
 const NOT_LISTED = new Set(["other", "lost_claim", "take_failed"]);
-const CONTROL = /[\u0000-\u001F\u007F]/;
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -34,7 +34,7 @@ const plain = (value: unknown, max: number): string | undefined =>
   typeof value === "string" &&
   value.trim() !== "" &&
   Array.from(value).length <= max &&
-  !CONTROL.test(value)
+  !LINE_BREAK.test(value)
     ? value
     : undefined;
 
@@ -58,8 +58,10 @@ function releaseReasons(document: Readonly<Record<string, unknown>> | undefined)
 /** Reads the workflow document from an enrolled capabilities body. */
 export function readWorkflow(capabilities: unknown): WorkflowDocument {
   const document = record(record(capabilities)?.workflow);
-  const paused = plain(record(record(document?.leases)?.labels)?.paused, MAX_LABEL_NAME);
-  return { releaseReasons: releaseReasons(document), pauseLabel: paused?.trim() ?? null };
+  const paused = plain(record(record(document?.leases)?.labels)?.paused, MAX_LABEL_NAME)?.trim();
+  const pauseLabel =
+    paused && paused !== "." && paused !== ".." && !paused.includes("/") ? paused : null;
+  return { releaseReasons: releaseReasons(document), pauseLabel };
 }
 
 export interface WorkflowDocumentsShape {

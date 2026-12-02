@@ -3559,11 +3559,16 @@ describe("agent lease tools against the fake relay", () => {
               expect(
                 sandboxNotices.filter((text) => text.includes("Release the sandbox claim")),
               ).toHaveLength(1);
-              const release = { taskId, sandboxId, reason: "out_of_usage", freeToContinue: true };
+              const release = { taskId, sandboxId, reason: "out_of_usage" };
               expect(yield* call("banneret_lease_release", release)).toMatchObject({
                 code: "invalid_request",
               });
               const note = "Goal: limit requests. Done: pushed branch. Next: review tests.";
+              const writesBeforeRelease = [...tracker.writes];
+              expect(
+                yield* call("banneret_lease_release", { taskId, sandboxId, reason: "done", note }),
+              ).toMatchObject({ code: "invalid_request" });
+              expect(tracker.writes).toEqual(writesBeforeRelease);
               expect(
                 yield* call("banneret_lease_release", { ...release, sandboxId: "wrong", note }),
               ).toMatchObject({ reason: "refused" });

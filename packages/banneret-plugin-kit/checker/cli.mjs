@@ -14,7 +14,8 @@ import { check } from "./checks.mjs";
 
 const usage = `node banneret-plugin-check.mjs --manifest FILE [--json] [--task-id ID] [--workflow FILE] (--url URL | -- COMMAND [ARG ...])
 For tasks, set BANNERET_CHECK_TOKEN and BANNERET_CHECK_PEER_TOKEN to distinct test credentials.
---workflow takes the relay's workflow document (JSON); the release check then uses its first release reason.
+--workflow takes the relay's workflow document (JSON). The release check uses the first listed reason,
+or other with a note when the list is empty. With no list, it uses handing_over.
 HTTP sends a bearer token. Stdio supplies PLUGIN_TOKEN to each process.
 
 Provider profiles (experimental):

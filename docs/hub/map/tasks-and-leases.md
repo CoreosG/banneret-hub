@@ -251,12 +251,12 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   Blocked, Handing over, Out of usage, Wrong approach, Duplicate, Deprioritised.
 - "Free to continue" starts as the chosen reason's `freeToContinueDefault` says (shipped: on for Blocked, Handing
   over and Out of usage) [apps/web/src/banneret/lease.logic.ts:54-58]. An agent that leaves `freeToContinue` out
-  gets the same default [apps/server/src/banneret/agents/handlers.ts:990-999].
-- Wherever the Hub names a release reason (the Task tab, a free-to-continue card, a chat system line), a listed
-  reason shows its label exactly as given and an unlisted token shows in plain words (`waiting_on_vendor` reads
-  "Waiting on vendor") [apps/web/src/banneret/lease.logic.ts:31-33]. A chat line for a release reads
-  "<who> released the task: <label>."; text the releaser typed shows as written on its own line
-  [apps/web/src/banneret/chat/systemSentence.ts:41-47].
+  gets the same default. A sandbox release needs a note and the effective value must be true before any write
+  [apps/server/src/banneret/agents/handlers.ts:982-1000].
+- The Task tab and free-to-continue cards show a listed reason's label exactly as given and an unlisted token
+  in plain words (`waiting_on_vendor` reads "Waiting on vendor") [apps/web/src/banneret/lease.logic.ts:31-33].
+  A chat system line uses the configured label, or the shipped label for a known reason id. It shows any
+  other reason text as written on its own line [apps/web/src/banneret/chat/systemSentence.ts:41-47].
 - Free-to-continue cards sit first in Free with the releaser's name and reason. **Continue** shows the note before
   it takes the task [docs/banneret/enterprise.md:171-173], [apps/web/src/banneret/lease.logic.ts].
 - A hand-off release uses `handing_over` when the company lists it, and otherwise `other` with the words

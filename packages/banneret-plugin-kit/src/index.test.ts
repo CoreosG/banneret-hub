@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import task from "../../../docs/banneret/relay-v1/examples/task.json" with { type: "json" };
-import { capabilityTools, fakeHub, manifestSchema, tools } from "./index.ts";
+import { capabilityTools, fakeHub, manifestSchema, tools, workflowSchema } from "./index.ts";
 
 import { referenceSkills } from "./referenceSkills.fixture.ts";
 
@@ -76,6 +76,38 @@ describe("external plugin contract", () => {
     expect(capabilityTools.repoAccess.optional).toEqual(["repoaccess_grant", "repoaccess_revoke"]);
     expect(capabilityTools.search).toEqual({ required: ["search_query"], optional: [] });
   });
+  it.each([
+    ["x", true],
+    ["🧪".repeat(80), true],
+    ["🧪".repeat(81), false],
+    ["", false],
+    ["  ", false],
+    ["  Waiting on vendor  ", true],
+    ["a\nb", false],
+    ["a\rb", false],
+    ["a\u2028b", false],
+    ["a\u2029b", false],
+  ])("validates the release reason label %j", (label, valid) => {
+    const workflow = {
+      release: { reasons: [{ id: "waiting_on_vendor", label, freeToContinueDefault: true }] },
+    };
+    const result = workflowSchema.safeParse(workflow);
+    expect(result.success).toBe(valid);
+    if (result.success) expect(result.data).toEqual(workflow);
+  });
+
+  it("accepts a pause label of 50 code points", () => {
+    const workflow = { leases: { labels: { paused: ` ${"🧪".repeat(48)} ` } } };
+    expect(workflowSchema.parse(workflow)).toEqual(workflow);
+  });
+
+  it.each([".", "..", " .. ", "/", "on/hold", "x".repeat(51), "on\u2028hold"])(
+    "rejects an invalid pause label %j",
+    (paused) => {
+      expect(workflowSchema.safeParse({ leases: { labels: { paused } } }).success).toBe(false);
+    },
+  );
+
   it("discards attempted confirmation and resolution fields", () => {
     const proposal = {
       key: "deploy",

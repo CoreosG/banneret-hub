@@ -107,6 +107,7 @@ function fake(actor, state, broken) {
         // As a plugin built on the kit does: its schema decides which reasons a release may carry.
         if (!tools.tasks_release.input.safeParse(args).success) return failed;
         (state.reasons ??= new Set()).add(args.reason);
+        if (args.reason === "other" && !args.note?.trim()) return failed;
         return once(() => {
           if (state.holder !== actor) return "not_holder";
           delete state.holder;
@@ -148,23 +149,33 @@ test.each([
   if (broken) NodeAssert.ok(report.checks.at(-1).hint.includes(hint));
 });
 
-test("tasks provider releases with a reason the company's workflow document lists", async () => {
-  const state = {};
-  const workflow = {
-    release: {
-      reasons: [
-        { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
-      ],
+test.each([
+  ["absent", { release: {} }, "handing_over"],
+  ["empty", { release: { reasons: [] } }, "other"],
+  [
+    "configured",
+    {
+      release: {
+        reasons: [
+          { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
+        ],
+      },
     },
-  };
-  const report = await check(
-    { ...manifest, toolPrefix: "", capabilities: ["tasks"], atomicClaim: true },
-    fake("one", state),
-    { peer: fake("two", state), taskId: card.task.id, workflow },
-  );
-  NodeAssert.equal(report.passed, true, JSON.stringify(report));
-  NodeAssert.deepEqual([...state.reasons], ["waiting_on_vendor"]);
-});
+    "waiting_on_vendor",
+  ],
+])(
+  "tasks provider releases with the right reason when the list is %s",
+  async (_, workflow, reason) => {
+    const state = {};
+    const report = await check(
+      { ...manifest, toolPrefix: "", capabilities: ["tasks"], atomicClaim: true },
+      fake("one", state),
+      { peer: fake("two", state), taskId: card.task.id, workflow },
+    );
+    NodeAssert.equal(report.passed, true, JSON.stringify(report));
+    NodeAssert.deepEqual([...state.reasons], [reason]);
+  },
+);
 
 test("company capabilities need their required tool names, not the optional ones", async () => {
   const listing = (names) => ({

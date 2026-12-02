@@ -2,14 +2,14 @@
 // "System lines"). A line without the facts its sentence needs has no sentence, and the Hub shows the
 // relay's own text. So no sentence says less than that text.
 import {
-  isReleaseToken,
+  offeredReleaseReasons,
   type ChatAsk,
   type ChatMessage,
   type ChatSystemDetail,
   type Handoff,
 } from "@t3tools/contracts";
 import { countLabel } from "../countLabel";
-import { releaseReasonLabel, type ListedReasons } from "../lease.logic";
+import type { ListedReasons } from "../lease.logic";
 import {
   askEnding,
   askNoun,
@@ -35,14 +35,15 @@ const said = (text: string, reason?: string): SystemSentence =>
   reason ? { text, reason } : { text };
 
 /**
- * A release reason is what the releaser typed, or else a reason code. A code shows the company's label exactly
- * as its list gives it, or its own words when the list does not name it. Typed words show as written.
+ * The relay uses the same field for a reason id and free text. Treat only known ids as labels.
  */
 function released({ who, detail: { reason }, reasons }: Facts, plain: string) {
   if (!who || !reason) return undefined;
-  if (reason === "other") return said(`${who} released the task.`);
-  if (!isReleaseToken(reason)) return said(`${who} ${plain}`, reason);
-  const label = releaseReasonLabel(reason, reasons);
+  const entry =
+    reasons?.find(({ id }) => id === reason) ??
+    offeredReleaseReasons(undefined).find(({ id }) => id === reason);
+  if (!entry) return said(`${who} ${plain}`, reason);
+  const { label } = entry;
   return said(`${who} released the task: ${label}${/[.!?]$/.test(label) ? "" : "."}`);
 }
 

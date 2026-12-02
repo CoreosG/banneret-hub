@@ -98,7 +98,7 @@ describe("system lines", () => {
     });
   });
 
-  it("names a release reason by the company's label exactly as given, and an unlisted one readably", () => {
+  it("uses configured and shipped labels and leaves free text as written", () => {
     const reasons = [
       { id: "waiting_on_vendor", label: "QA rejected", freeToContinueDefault: false },
       { id: "done", label: "Shipped!", freeToContinueDefault: false },
@@ -113,8 +113,12 @@ describe("system lines", () => {
       text: "ada-example released the task: QA rejected.",
     });
     expect(line("done")).toEqual({ text: "ada-example released the task: Shipped!" });
-    expect(line("on_holiday")).toEqual({ text: "ada-example released the task: On holiday." });
-    expect(line("other")).toEqual({ text: "ada-example released the task." });
+    expect(line("out_of_usage")).toEqual({ text: "ada-example released the task: Out of usage." });
+    expect(line("on_holiday")).toEqual({
+      text: "ada-example released the task.",
+      reason: "on_holiday",
+    });
+    expect(line("other")).toEqual({ text: "ada-example released the task.", reason: "other" });
   });
 
   it("says how an ask ended with the ask card's words, naming its kind when it is on screen", () => {

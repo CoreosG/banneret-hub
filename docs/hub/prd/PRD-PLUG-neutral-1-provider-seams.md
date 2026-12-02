@@ -255,11 +255,12 @@ an external source can own today.
     "Until a relay serves a key, the Hub uses the defaults it ships". Rejected: always accepting `handing_over`,
     which would write a token the company does not offer.
 12. Agent decision (pending approval): a chat line for a release reads "<who> released the task: <label>." with
-    the list's label exactly as given; a token the list does not name shows in plain words, and typed text shows as
-    written. This replaces the Hub's own sentence per shipped reason. Basis: R6 and AC9 (labels as given).
+    the configured label for a listed id or the shipped label for a known id. Other reason text shows as written.
+    This replaces the Hub's own sentence per shipped reason. Basis: R6 and AC9 (labels as given).
 13. Agent decision (pending approval): the plugin kit accepts any token as a release reason except `lost_claim` and
     `take_failed`, and does not check it against a list, which a plugin does not have. The checker takes the
-    relay's workflow document with `--workflow FILE` and releases with its first listed reason. Basis: R6 and AC9.
+    relay's workflow document with `--workflow FILE` and releases with its first listed reason, `handing_over`
+    when the list is absent, or `other` with a note when the list is empty. Basis: R6 and AC9.
 
 ## Folds into
 

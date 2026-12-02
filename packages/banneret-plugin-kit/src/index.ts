@@ -50,18 +50,40 @@ export const ReleaseReason = OpenToken.refine(
   { message: "lost_claim and take_failed are not release reasons." },
 );
 
+const workflowLabel = (max: number) =>
+  z
+    .string()
+    .refine(
+      (label) =>
+        label.trim() !== "" && Array.from(label).length <= max && !/[\n\r\u2028\u2029]/.test(label),
+      { message: `Use a non-blank label on one line, up to ${max} characters.` },
+    );
+
+const pauseLabel = workflowLabel(50).refine(
+  (label) => {
+    const name = label.trim();
+    return name !== "." && name !== ".." && !name.includes("/");
+  },
+  { message: "A pause label cannot be a dot segment or contain a slash." },
+);
+
 /** One entry of the workflow document's `release.reasons`. `other` is always accepted and never listed. */
 export const ReleaseReasonEntry = z.object({
   id: ReleaseReason.refine((reason) => reason !== "other", {
     message: "other is never listed.",
   }),
-  label: z.string().min(1).max(80),
+  label: workflowLabel(80),
   freeToContinueDefault: z.boolean(),
 });
 
-/** The relay's workflow document, as far as task tools read it; other keys pass through. */
+/** The relay's workflow document, as far as it configures release reasons and the pause label. */
 export const workflowSchema = z.looseObject({
   release: z.looseObject({ reasons: z.array(ReleaseReasonEntry).max(32).optional() }).optional(),
+  leases: z
+    .looseObject({
+      labels: z.looseObject({ paused: pauseLabel.optional() }).optional(),
+    })
+    .optional(),
 });
 
 export const tools = {

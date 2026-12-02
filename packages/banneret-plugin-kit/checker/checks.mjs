@@ -104,9 +104,14 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
         "Supply --task-id and a second actor for the same unclaimed test task.",
       );
       const args = { taskId };
-      // A company's workflow document lists the reasons the Hub writes; release with the first of them.
-      const reason = workflow?.release?.reasons?.[0]?.id ?? "handing_over";
-      const release = { ...args, reason, freeToContinue: true };
+      const reasons = workflow?.release?.reasons;
+      const reason = reasons === undefined ? "handing_over" : (reasons[0]?.id ?? "other");
+      const release = {
+        ...args,
+        reason,
+        freeToContinue: true,
+        ...(reason === "other" && { note: "Releasing the test claim after the plugin check." }),
+      };
       const { boards } = await call("tasks_list_boards", {});
       let found = false;
       for (const { id } of boards) {

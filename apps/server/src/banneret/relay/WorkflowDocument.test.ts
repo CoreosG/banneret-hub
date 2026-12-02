@@ -18,6 +18,24 @@ describe("readWorkflow", () => {
     ).toEqual([vendor, qa]);
   });
 
+  it.each([
+    ["x", true],
+    ["🧪".repeat(80), true],
+    ["🧪".repeat(81), false],
+    ["", false],
+    ["  ", false],
+    ["  Waiting on vendor  ", true],
+    ["a\nb", false],
+    ["a\rb", false],
+    ["a\u2028b", false],
+    ["a\u2029b", false],
+  ])("validates the release reason label %j", (label, valid) => {
+    const entry = { ...vendor, label };
+    expect(readWorkflow({ workflow: { release: { reasons: [entry] } } }).releaseReasons).toEqual(
+      valid ? [entry] : [],
+    );
+  });
+
   it("leaves out broken, reserved and repeated entries, and stops at 32", () => {
     const reasons = [
       vendor,
@@ -51,12 +69,20 @@ describe("readWorkflow", () => {
     expect(
       readWorkflow({ workflow: { leases: { labels: { paused: "on-hold" } } } }).pauseLabel,
     ).toBe("on-hold");
+    const label = "🧪".repeat(48);
+    expect(
+      readWorkflow({ workflow: { leases: { labels: { paused: ` ${label} ` } } } }).pauseLabel,
+    ).toBe(label);
     expect(readWorkflow({ workflow: { leases: {} } }).pauseLabel).toBeNull();
     expect(
       readWorkflow({ workflow: { leases: { labels: { paused: " " } } } }).pauseLabel,
     ).toBeNull();
-    expect(
-      readWorkflow({ workflow: { leases: { labels: { paused: "x".repeat(51) } } } }).pauseLabel,
-    ).toBeNull();
   });
+
+  it.each([".", "..", " .. ", "/", "on/hold", "x".repeat(51), "on\u2028hold"])(
+    "ignores an invalid pause label %j",
+    (paused) => {
+      expect(readWorkflow({ workflow: { leases: { labels: { paused } } } }).pauseLabel).toBeNull();
+    },
+  );
 });

@@ -979,24 +979,26 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const { relay } = yield* requireRelay;
           const ref = yield* leaseRef(relay, taskId);
+          // The company's list says which reasons start free to continue, as in the release dialog.
+          const listed = offeredReleaseReasons((yield* feedState(relay))?.releaseReasons);
+          const effectiveFreeToContinue =
+            freeToContinue ??
+            listed.find((entry) => entry.id === reason)?.freeToContinueDefault ??
+            false;
           // LeaseService releases only a lease the tracker login holds, and that login must be the relay's
           // person: an agent never releases someone else's lease.
-          if (sandboxId !== undefined && (!note?.trim() || freeToContinue === false))
+          if (sandboxId !== undefined && (!note?.trim() || !effectiveFreeToContinue))
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message: "Save the hand-off note and leave the task free to continue.",
             });
-          // The company's list says which reasons start free to continue, as in the release dialog.
-          const listed = offeredReleaseReasons((yield* feedState(relay))?.releaseReasons);
           const released = yield* leases.release(
             {
               ...ref,
               reason,
               reasonText,
               note,
-              freeToContinue:
-                freeToContinue ??
-                listed.find((entry) => entry.id === reason)?.freeToContinueDefault === true,
+              freeToContinue: effectiveFreeToContinue,
               followUps,
             },
             sandboxId ? "sandbox-" + relayHash(sandboxId) : undefined,
