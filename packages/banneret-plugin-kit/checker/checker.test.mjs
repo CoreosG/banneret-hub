@@ -146,6 +146,46 @@ test.each([
   if (broken) NodeAssert.ok(report.checks.at(-1).hint.includes(hint));
 });
 
+test("company capabilities need their required tool names, not the optional ones", async () => {
+  const listing = (names) => ({
+    listTools: async () => ({ tools: names.map((name) => ({ name })) }),
+  });
+  const required = [
+    "changes_list_for_task",
+    "changes_read",
+    "changes_checks",
+    "changes_approval",
+    "changes_approvers",
+    "changes_request_review",
+    "identity_list_members",
+    "identity_is_member",
+    "identity_second_factor",
+    "repoaccess_list",
+    "repoaccess_can_read",
+  ].map((name) => "forge_" + name);
+  const company = {
+    ...manifest,
+    toolPrefix: "forge_",
+    capabilities: ["changes", "identity", "repoAccess"],
+  };
+  const report = await check(company, listing(required));
+  NodeAssert.deepEqual(report.checks[0], { name: "tools/list", status: "pass" });
+  NodeAssert.deepEqual(
+    report.checks.slice(1).map((c) => [c.name, c.status]),
+    [
+      ["changes", "skip"],
+      ["identity", "skip"],
+      ["repoAccess", "skip"],
+    ],
+  );
+  const short = await check(
+    company,
+    listing(required.filter((name) => name !== "forge_identity_second_factor")),
+  );
+  NodeAssert.equal(short.passed, false);
+  NodeAssert.match(short.checks[0].hint, /forge_identity_second_factor/);
+});
+
 test("the bundled checker prints a profile and checks a draft", async (t) => {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "banneret-profile-"));
   t.onTestFinished(() => NodeFSP.rm(dir, { recursive: true, force: true }));

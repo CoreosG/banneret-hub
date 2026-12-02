@@ -25,9 +25,9 @@ import {
   ORIGIN,
   read,
   shellOf,
-  startTurn,
   TOOLS,
 } from "./company.testkit.ts";
+import { REQUIRED } from "./filters.ts";
 import { sourcesFor } from "./ThreadSources.ts";
 
 interface Call {
@@ -267,7 +267,7 @@ describe("company sources in a thread", () => {
     );
   });
 
-  it.live("fails a source that lacks a required tool, with one try each turn", () => {
+  it.live("hides only the capability that lacks a required tool", () => {
     const threadId = ThreadId.make("thread-shape");
     return inThread(
       threadId,
@@ -275,18 +275,94 @@ describe("company sources in a thread", () => {
         const company = yield* companyServer;
         company.state.tools = TOOLS.filter((tool) => tool.name !== "acme_tasks_claim");
         const t = yield* hub({ threadId, url: company.url });
-        const failed = yield* t.rpc("tools/list");
-        expect(failed.json.error?.message).toContain(
-          "Acme gateway is unavailable in this chat (shape_missing: acme_tasks_claim)",
+        expect(yield* t.names).toEqual([
+          "acme_skills_list",
+          "acme_skills_get",
+          "acme_deploy_status",
+          "acme_delete_database",
+        ]);
+        expect((yield* t.call("acme_tasks_read")).text).toContain(
+          "Acme gateway does not offer acme_tasks_claim, so its Tasks tools are off in this chat.",
         );
-        const contacted = company.state.calls.length;
-        expect((yield* t.call("acme_tasks_read")).text).toContain("shape_missing");
-        expect((yield* t.rpc("initialize")).text).toContain("shape_missing");
-        expect((yield* t.post("notifications/cancelled", {}, null)).status).toBe(202);
-        expect(company.state.calls).toHaveLength(contacted);
+        expect(
+          company.state.calls.some(
+            (c) => c.method === "tools/call" && c.tool === "acme_tasks_read",
+          ),
+        ).toBe(false);
+        // The rest of the source stays usable.
+        expect((yield* t.call("acme_skills_get")).text).toContain("company:acme_skills_get");
         company.state.tools = TOOLS;
-        startTurn("turn-2");
         expect(yield* t.names).toContain("acme_tasks_claim");
+      }),
+    );
+  });
+
+  it.live("keeps the task tools of a source whose change requests lack a tool", () => {
+    const threadId = ThreadId.make("thread-partial");
+    return inThread(
+      threadId,
+      Effect.gen(function* () {
+        const company = yield* companyServer;
+        company.state.tools = [
+          ...TOOLS,
+          ...REQUIRED.changes
+            .filter((name) => name !== "changes_approvers")
+            .map((name) => read("acme_" + name)),
+        ];
+        const t = yield* hub({ threadId, url: company.url });
+        yield* t.publish(
+          { tasks: external("acme-gw"), changes: external("acme-gw") },
+          { ...t.source, provides: [...t.source.provides, "changes"] },
+        );
+        const names = yield* t.names;
+        expect(names).toContain("acme_tasks_claim");
+        expect(names.filter((name) => name.startsWith("acme_changes_"))).toEqual([]);
+        expect((yield* t.call("acme_changes_read")).text).toContain(
+          "Acme gateway does not offer acme_changes_approvers, so its Change requests tools are off in this chat.",
+        );
+        expect((yield* t.call("acme_tasks_read")).text).toContain("company:acme_tasks_read");
+      }),
+    );
+  });
+
+  it.live("treats the contract writes as writes, even marked read-only and in mixed case", () => {
+    const threadId = ThreadId.make("thread-writes");
+    return inThread(
+      threadId,
+      Effect.gen(function* () {
+        const company = yield* companyServer;
+        company.state.tools = [
+          ...TOOLS,
+          read("acme_repoAccess_list"),
+          read("acme_repoAccess_can_read"),
+          read("acme_repoAccess_grant"),
+        ];
+        const t = yield* hub({ threadId, url: company.url });
+        yield* t.publish(
+          { tasks: external("acme-gw"), repoAccess: external("acme-gw") },
+          { ...t.source, provides: [...t.source.provides, "repoAccess"] },
+        );
+        expect(yield* t.names).toContain("acme_repoAccess_grant");
+        yield* setLevel(threadId, pluginSource("co-acme-gw"), "read");
+        expect(yield* t.names).toContain("acme_repoAccess_list");
+        expect(yield* t.names).not.toContain("acme_repoAccess_grant");
+        expect((yield* t.call("acme_repoAccess_grant")).text).toContain("is set to read");
+        yield* setLevel(threadId, pluginSource("co-acme-gw"), "read_write");
+
+        // A write waits for the person whatever the source says of it.
+        const approvals = yield* approvalMachine(environmentId);
+        const held = yield* t.call("acme_repoAccess_grant").pipe(Effect.forkChild);
+        const card = yield* approvals.updates.pipe(
+          Stream.mapEffect(() => approvals.list()),
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+          Effect.map((rows) => rows[0]!),
+        );
+        expect(card.name).toBe("acme_repoAccess_grant");
+        expect(company.state.calls.some((c) => c.method === "tools/call")).toBe(false);
+        yield* approvals.decide(card.id, "once", "Ada", "");
+        expect((yield* Fiber.join(held)).text).toContain("company:acme_repoAccess_grant");
       }),
     );
   });

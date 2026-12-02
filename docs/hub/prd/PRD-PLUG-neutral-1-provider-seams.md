@@ -223,6 +223,23 @@ an external source can own today.
    `identity_second_factor`; `repoaccess_list`, `repoaccess_can_read`, and treats `repoaccess_grant` and
    `repoaccess_revoke` as optional. Basis: R2 and the existing `<prefix><capability>_<verb>` rule; tool names are
    lower case.
+7. Agent decision (pending approval): the input and output shapes of the thirteen tools of open point 6 are the
+   plugin kit's [packages/banneret-plugin-kit/src/company.ts; docs/banneret/plugins.md]. A change request is read
+   by an opaque `changeId`; a person by an opaque `personId`, shown with a display login of up to 100 characters
+   without spaces; a repository by its path, which allows nested groups; `changes_approval` returns the contract's
+   `PrApprovals` or null when the provider cannot measure it; `identity_second_factor` returns true, false or null;
+   long lists page with an optional `cursor`; writes take the optional `idempotencyKey` the task tools use. Basis:
+   R2's operation list, R3's plain data and opaque ids, and open point 4's nested paths. Rejected: reusing the
+   contract's `Login` pattern for display logins, which has GitHub's shape.
+8. Agent decision (pending approval): a source's `search_query` takes `{query}` of at most 256 characters and
+   returns `{data}`, the shape of the Hub's own knowledge search it replaces; the plugin kit publishes it as the one
+   required search tool. Basis: the existing required-tools rule and the built-in search tool's shape.
+9. Agent decision (pending approval): a source that lacks a required tool of a capability it owns loses only that
+   capability's tools in a thread; the rest of the source stays usable, and Take and Release stop only when tasks
+   is incomplete. The capability part of a tool name is read without regard to case, and `tasks_claim`,
+   `tasks_release`, `changes_request_review`, `repoaccess_grant` and `repoaccess_revoke` are always writes that
+   need approval. Basis: the relay contract's case rule and the per-capability source check. Rejected: failing the
+   whole source, which let one missing change-request tool stop Take and Release.
 
 ## Folds into
 

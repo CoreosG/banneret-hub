@@ -47,6 +47,23 @@ export const OwnCopy = Schema.Struct({
   off: Schema.Boolean,
 });
 export type OwnCopy = typeof OwnCopy.Type;
+/** The relay's last check of a company source. */
+export const SourceCheck = Schema.Struct({
+  state: Schema.Literals([
+    "unchecked",
+    "checking",
+    "ok",
+    "shape_missing",
+    "degraded",
+    "auth_failed",
+    "reachable",
+    "down",
+  ]),
+  checkedAt: Schema.optionalKey(Schema.String),
+  /** For `shape_missing`: the capabilities whose required tools the source lacks. */
+  incomplete: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type SourceCheck = typeof SourceCheck.Type;
 /** One company source and this machine's sign-in to it. No token is part of it. */
 export const SourceSignIn = Schema.Struct({
   relayOrigin: Schema.String,
@@ -63,6 +80,8 @@ export const SourceSignIn = Schema.Struct({
   authorizationUrl: Schema.optionalKey(Schema.String),
   /** Only in a thread's rows, and only when the person has such a copy. */
   ownCopy: Schema.optionalKey(OwnCopy),
+  /** Absent when the relay sent none this machine can read. */
+  check: Schema.optionalKey(SourceCheck),
 });
 export type SourceSignIn = typeof SourceSignIn.Type;
 const signInTarget = { relayOrigin: Schema.NonEmptyString, sourceId: Schema.NonEmptyString };

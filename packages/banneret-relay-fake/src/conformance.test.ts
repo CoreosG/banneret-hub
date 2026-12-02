@@ -14,7 +14,6 @@ import type {
 import {
   afterAll,
   beforeAll,
-  beforeEach,
   describe,
   expect,
   it,
@@ -41,25 +40,6 @@ import { listExamples, loadSpec, readExample } from "./spec.ts";
  */
 const external = process.env.BANNERET_RELAY_URL;
 const spec = loadSpec();
-
-/**
- * Cases whose payloads carry what the neutral-provider contract made required and a relay has not shipped yet: the
- * three new capability owners. Against BANNERET_RELAY_URL they are skipped. Remove the name when the relay ships
- * them.
- */
-const awaitingNeutralRelay = new Set([
-  "capabilities > names an owner for all nine capabilities and serves the workflow document to an enrolled caller only",
-]);
-
-beforeEach((context) => {
-  if (!external) return;
-  const path: string[] = [];
-  for (let node: { name: string; suite?: unknown } | undefined = context.task; node;) {
-    if (node.name) path.unshift(node.name);
-    node = node.suite as typeof node;
-  }
-  if (awaitingNeutralRelay.has(path.join(" > "))) context.skip();
-});
 
 /** The code host the fake's board lives on, as a review ask names it. */
 const CODE_HOST = { tracker: "github", host: "github.com" };
@@ -449,6 +429,70 @@ describe("capabilities", () => {
           workflow,
           sources: [{ check: { state: "unchecked" } }],
         });
+      } finally {
+        await relay.close();
+      }
+    },
+  );
+
+  it.skipIf(external)(
+    "publishes owners changed in config under a new capabilitiesVersion",
+    async () => {
+      const relay = await startFakeRelay({});
+      try {
+        const local = new RelayClient(relay.url);
+        const key = generateMachineKey();
+        const start = await local.send(key, "POST", "/relay/v1/enroll/start", {
+          body: { publicKey: key.publicKey, machine: machineFacts("env_" + randomText(12)) },
+        });
+        const { pairingId } = start.body as { pairingId: string };
+        const poll = await local.send(key, "POST", "/relay/v1/enroll/poll", {
+          body: { pairingId },
+        });
+        const { token, machineId } = poll.body as { token: string; machineId: string };
+        const read = () =>
+          local.send(key, "GET", "/relay/v1/capabilities", { token, device: machineId });
+        const before = await read();
+        const source = {
+          id: "forge",
+          title: "Forge",
+          url: "https://mcp.example.test/forge",
+          prefix: "forge_",
+          provides: ["changes", "identity", "repoAccess"] as const,
+          auth: { kind: "oauth" as const },
+          check: {
+            state: "shape_missing" as const,
+            checkedAt: "2026-12-01T10:00:00Z",
+            shape: {
+              changes: { required: "complete" as const, optional: [] },
+              identity: { required: ["identity_second_factor"], optional: [] },
+              repoAccess: { required: "complete" as const, optional: ["repoaccess_grant"] },
+            },
+          },
+        };
+        const owned = { owner: "external" as const, source: "forge" };
+        const owners = (before.body as { owners: RelayOwners }).owners;
+        const version = relay.setOwnership({
+          owners: { ...owners, changes: owned, identity: owned, repoAccess: owned },
+          sources: [source],
+        });
+        const after = await read();
+        expectSchema("Capabilities", after.body);
+        expect(after.headers.get("etag")).toBe(`"${version}"`);
+        expect(after.headers.get("etag")).not.toBe(before.headers.get("etag"));
+        expect(after.body).toMatchObject({
+          owners: { changes: owned, identity: owned, repoAccess: owned },
+          sources: [source],
+        });
+        // Chat and health routes are fixed at start, so their owners are too.
+        expect(() =>
+          relay.setOwnership({ owners: { ...owners, chat: { owner: "banneret" } } }),
+        ).toThrow("chat keeps the owner it started with");
+        expect(() =>
+          relay.setOwnership({
+            owners: { ...owners, changes: { owner: "external", source: "x" } },
+          }),
+        ).toThrow("x must declare");
       } finally {
         await relay.close();
       }

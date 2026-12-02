@@ -34,7 +34,10 @@ tailscale serve --https=8443 http://127.0.0.1:4100
 
 In tests, `startFakeRelay({ port: 0 })` (also `publicOrigin`) from `@t3tools/banneret-relay-fake` returns the same server with
 in-process helpers: `approve(confirmCode, person?)`, `refuse(confirmCode, reason)`, `seedNeeds`, `seedRepositories`,
-`bumpCapabilities`, `publishBundle` and `removeStaff`.
+`bumpCapabilities`, `setOwnership`, `publishBundle` and `removeStaff`. `setOwnership({owners, sources})` is a config
+change while the fake runs: it validates the new owners and sources as a start would, then changes the capabilities
+version and sends `capabilities.changed`. Chat and health keep the owners they started with, because their routes are
+fixed at start; a change to either is refused.
 
 The snapshot (README, "Snapshot") is built in memory. Files are stored once by the hash of their bytes, and each
 person has a list of heads. The fake rebuilds every existing head whenever facts, needs, repositories or machines
@@ -65,10 +68,6 @@ in test mode, set its origin:
 ```sh
 BANNERET_RELAY_URL=http://127.0.0.1:8080 vp test run --config ../../vite.config.ts --dir .
 ```
-
-A relay that has not yet shipped the fields the neutral-provider contract made required (a task ref's `host`, a review's
-`tracker` and `host`, the three new owners, the workflow document) skips the cases named in `awaitingNeutralRelay` in
-`conformance.test.ts`; remove a name from that set when the relay ships its fields.
 
 Use `POST /conformance/v1/pool/offer/expire` with `{sandboxId}` to expire an outstanding offer immediately.
 

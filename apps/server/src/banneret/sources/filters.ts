@@ -19,30 +19,57 @@ const CAPABILITIES: ReadonlyArray<RelayCapability> = [
 /** `memory_person_*` is the person's own button press. No agent gets it, whatever the prefix or owner. */
 export const isPersonTool = (name: string) => name.toLowerCase().includes("memory_person_");
 
-/** The capability a tool name belongs to. A `banneret_<capability>_` name counts, as the kit's memory tools do. */
-const capabilityOfTool = (name: string, prefix: string) => {
-  const bare = (prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name)
-    .toLowerCase()
-    .replace(/^banneret_/, "");
-  // Tool names are lower case, so `repoAccess` tools start with `repoaccess_`.
-  return CAPABILITIES.find((capability) => bare.startsWith(`${capability.toLowerCase()}_`));
+/**
+ * A tool name split at the source's prefix. `contract` is the name without the prefix, its capability part
+ * (and a `banneret_` before it) in lower case, so `forge_repoAccess_list` reads as `repoaccess_list`.
+ * Undefined when the name does not start with the prefix.
+ */
+const split = (name: string, prefix: string) => {
+  if (!name.startsWith(prefix)) return undefined;
+  const bare = name.slice(prefix.length);
+  const match = /^(banneret_)?([a-z]+)_/i.exec(bare);
+  const capability = match
+    ? CAPABILITIES.find((owned) => owned.toLowerCase() === match[2]!.toLowerCase())
+    : undefined;
+  return {
+    capability,
+    contract:
+      match && capability
+        ? `${match[1] ? "banneret_" : ""}${capability.toLowerCase()}${bare.slice(match[0].length - 1)}`
+        : bare,
+  };
 };
+
+/** The contract name of a source's tool (`tasks_read`), or undefined without the source's prefix. */
+export const contractName = (name: string, prefix: string) => split(name, prefix)?.contract;
+
+/** The capability a tool name belongs to. A `banneret_<capability>_` name counts, as the kit's memory tools do. */
+export const capabilityOfTool = (name: string, prefix: string) =>
+  (split(name, prefix) ?? split(name, ""))?.capability;
 
 /**
- * Whether a thread may see a source's tool. A tool of a capability the source provides but does not
- * own here is hidden. A tool of no capability passes through.
+ * Whether a thread may see a source's tool. A tool of a capability the source does not own here is
+ * hidden. A tool of no capability passes through.
  */
-export const offeredToThread = (
-  name: string,
-  source: Pick<CompanySource, "prefix" | "provides" | "owns">,
-) => {
+export const offeredToThread = (name: string, source: Pick<CompanySource, "prefix" | "owns">) => {
   if (isPersonTool(name)) return false;
   const capability = capabilityOfTool(name, source.prefix);
-  return !capability || !source.provides.includes(capability) || source.owns.includes(capability);
+  return !capability || source.owns.includes(capability);
 };
 
-// The names the plugin kit (docs/banneret/plugins.md) and the join file agree on. The relay's own source
-// check is the full one. Chat has no tool contract, and agents never call health.
+/** Contract tools that write, whatever a source says of them: each needs write access and approval. */
+const WRITES: ReadonlySet<string> = new Set([
+  "tasks_claim",
+  "tasks_release",
+  "repoaccess_grant",
+  "repoaccess_revoke",
+  "changes_request_review",
+]);
+export const isContractWrite = (name: string, prefix: string) =>
+  WRITES.has(contractName(name, prefix) ?? "");
+
+// The names the plugin kit (docs/banneret/plugins.md) and the relay's source check agree on. Chat has no
+// tool contract, and agents never call health.
 export const REQUIRED: Record<RelayCapability, ReadonlyArray<string>> = {
   tasks: ["tasks_list_boards", "tasks_list_tasks", "tasks_read", "tasks_claim", "tasks_release"],
   skills: ["skills_list", "skills_get"],
@@ -56,17 +83,38 @@ export const REQUIRED: Record<RelayCapability, ReadonlyArray<string>> = {
   chat: [],
   search: ["search_query"],
   health: [],
-  // The source check on the relay is the full one; the Hub fills these in with the tools it calls.
-  changes: [],
-  identity: [],
-  repoAccess: [],
+  changes: [
+    "changes_list_for_task",
+    "changes_read",
+    "changes_checks",
+    "changes_approval",
+    "changes_approvers",
+    "changes_request_review",
+  ],
+  identity: ["identity_list_members", "identity_is_member", "identity_second_factor"],
+  // `repoaccess_grant` and `repoaccess_revoke` are optional: not every provider can grant access.
+  repoAccess: ["repoaccess_list", "repoaccess_can_read"],
 };
 
-/** The required tools missing from a source's list, for the capabilities it owns here. */
+export type MissingTools = Partial<Record<RelayCapability, ReadonlyArray<string>>>;
+
+/**
+ * The required tools missing from a source's list, with its prefix, for each capability it owns here.
+ * A capability with every required tool is absent.
+ */
 export const missingTools = (
   source: Pick<CompanySource, "prefix" | "owns">,
-  listed: ReadonlySet<string>,
-) =>
-  source.owns.flatMap((capability) =>
-    REQUIRED[capability].map((tool) => source.prefix + tool).filter((name) => !listed.has(name)),
-  );
+  listed: Iterable<string>,
+): MissingTools => {
+  const have = new Set<string>();
+  for (const name of listed) {
+    const contract = contractName(name, source.prefix);
+    if (contract !== undefined) have.add(contract);
+  }
+  const missing: MissingTools = {};
+  for (const capability of source.owns) {
+    const lacking = REQUIRED[capability].filter((tool) => !have.has(tool));
+    if (lacking.length) missing[capability] = lacking.map((tool) => source.prefix + tool);
+  }
+  return missing;
+};

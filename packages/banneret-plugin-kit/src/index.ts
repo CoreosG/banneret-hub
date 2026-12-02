@@ -1,9 +1,24 @@
 import { z } from "zod";
 import { BoardCard, Id, TaskRead } from "./tasks.ts";
+import { companyTools } from "./company.ts";
 import { memoryTools } from "./memory.ts";
 
-const capability = z.enum(["tasks", "skills", "memory", "chat", "search", "health"]);
+const capability = z.enum([
+  "tasks",
+  "skills",
+  "memory",
+  "chat",
+  "search",
+  "health",
+  "changes",
+  "identity",
+  "repoAccess",
+]);
 const text = z.string().min(1);
+/**
+ * A plugin's manifest. All nine capabilities are valid for a company source a relay names. A Solo install
+ * takes only tasks, skills, memory, chat, search and health.
+ */
 export const manifestSchema = z
   .object({
     source: Id,
@@ -59,10 +74,78 @@ export const tools = {
   },
   skills_list: { input: z.object({}), output: z.object({ skills: z.array(skill) }) },
   skills_get: { input: z.object({ name }), output: skill.extend({ text }) },
+  // The shape of the Hub's own knowledge search, which a source's search replaces.
+  search_query: {
+    input: z.object({ query: text.max(256) }),
+    output: z.object({ data: z.string() }),
+  },
   ...memoryTools,
+  ...companyTools,
 } as const;
 
 type ToolName = keyof typeof tools;
+
+/**
+ * The tools of each capability with a tool contract. A provider must offer the required ones; the
+ * optional ones only where it can do what they do.
+ */
+export const capabilityTools = {
+  tasks: {
+    required: [
+      "tasks_list_boards",
+      "tasks_list_tasks",
+      "tasks_read",
+      "tasks_claim",
+      "tasks_release",
+    ],
+    optional: [],
+  },
+  skills: { required: ["skills_list", "skills_get"], optional: [] },
+  search: { required: ["search_query"], optional: [] },
+  memory: {
+    required: [
+      "banneret_memory_search",
+      "banneret_memory_read",
+      "banneret_memory_use",
+      "banneret_memory_propose",
+      "banneret_memory_flag",
+    ],
+    optional: [],
+  },
+  changes: {
+    required: [
+      "changes_list_for_task",
+      "changes_read",
+      "changes_checks",
+      "changes_approval",
+      "changes_approvers",
+      "changes_request_review",
+    ],
+    optional: [],
+  },
+  identity: {
+    required: ["identity_list_members", "identity_is_member", "identity_second_factor"],
+    optional: [],
+  },
+  repoAccess: {
+    required: ["repoaccess_list", "repoaccess_can_read"],
+    optional: ["repoaccess_grant", "repoaccess_revoke"],
+  },
+} as const satisfies Partial<
+  Record<
+    z.infer<typeof capability>,
+    { required: readonly ToolName[]; optional: readonly ToolName[] }
+  >
+>;
+
+const capabilityOf = (tool: ToolName) =>
+  (Object.keys(capabilityTools) as Array<keyof typeof capabilityTools>).find((owner) => {
+    const names: readonly string[] = [
+      ...capabilityTools[owner].required,
+      ...capabilityTools[owner].optional,
+    ];
+    return names.includes(tool);
+  });
 export type ToolInput<N extends ToolName> = z.infer<(typeof tools)[N]["input"]>;
 export type ToolOutput<N extends ToolName> = z.infer<(typeof tools)[N]["output"]>;
 
@@ -84,12 +167,9 @@ export function fakeHub(manifest: z.input<typeof manifestSchema>, transport: Tra
   const config = manifestSchema.parse(manifest);
   return {
     async call<N extends ToolName>(tool: N, input: ToolInput<N>): Promise<ToolOutput<N>> {
-      const owner = tool.startsWith("banneret_memory_")
-        ? "memory"
-        : tool.startsWith("skills_")
-          ? "skills"
-          : "tasks";
-      if (!config.capabilities.includes(owner)) throw new Error(`Missing capability: ${owner}`);
+      const owner = capabilityOf(tool);
+      if (!owner || !config.capabilities.includes(owner))
+        throw new Error(`Missing capability: ${owner ?? tool}`);
       const result = await transport.callTool(
         (config.toolPrefix ?? "") + tool,
         tools[tool].input.parse(input),

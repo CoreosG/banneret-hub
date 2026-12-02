@@ -145,8 +145,10 @@ The relay names its readers in the capabilities document as `adapters[] {role, k
 
 The contract's capabilities document names an owner for the three parts that have no seam on the relay yet:
 `changes`, `identity` and `repoAccess`, beside tasks. `banneret` means the relay's built-in adapter (GitHub), `off`
-hides the sections, `external` names a source. The contract also fixes the tools a source of each must offer
-([plugins and capabilities](plugins-and-capabilities.md)).
+hides the sections, `external` names a source. The contract fixes the tools a source of each must offer, and the
+plugin kit fixes their input and output shapes: plain data, opaque person ids, repository paths that allow nested
+groups, and approvals in the contract's `PrApprovals` shape or null when the provider cannot measure them
+([plugins and capabilities](plugins-and-capabilities.md); docs/banneret/plugins.md).
 
 | Part of the work record    | What the product needs                                               | Is a seam today                                                                                                                                                   | GitHub-literal today                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

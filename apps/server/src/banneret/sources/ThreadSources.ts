@@ -17,7 +17,7 @@ export type SourceState =
 export type SourceEvent =
   | { readonly type: "turn_changed" }
   | { readonly type: "credential"; readonly present: boolean }
-  | { readonly type: "listed"; readonly missing: ReadonlyArray<string> }
+  | { readonly type: "listed" }
   | { readonly type: "unauthorized" }
   | { readonly type: "unreachable" };
 
@@ -32,11 +32,9 @@ export function transition(from: SourceState, event: SourceEvent): SourceState {
       // A sign-in that goes away closes the source at once. One that arrives waits for the next turn.
       if (!event.present) return from.state === "failed" ? from : { state: "sign_in_needed" };
       return from.state === "configured" ? { state: "connecting" } : from;
+    // A capability that lacks a required tool is hidden on its own (proxyGate.ts); the source stays open.
     case "listed":
-      if (!open) return from;
-      return event.missing.length
-        ? { state: "failed", reason: `shape_missing: ${event.missing.join(", ")}` }
-        : { state: "connected" };
+      return open ? { state: "connected" } : from;
     case "unauthorized":
       return open ? { state: "sign_in_needed" } : from;
     case "unreachable":

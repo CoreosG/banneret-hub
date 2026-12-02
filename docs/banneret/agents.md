@@ -78,15 +78,15 @@ is never in the middle, and the thread's own Hub token is never sent on. Shared 
 - **Tool access and approvals** work as for any plugin. Set each source to None, Read or Read + write under
   **Tool access**. A write waits for your approval of that exact call. See
   [plugins](plugins.md#thread-tool-access).
-- **Names decide what shows.** A tool is named `<prefix><capability>_<verb>`. If a source provides a
-  capability but does not own it here, its tools for that capability are hidden. Other tools pass through. No
-  agent ever sees a `memory_person_*` tool.
+- **Names decide what shows.** A tool is named `<prefix><capability>_<verb>`, and the capability part is read
+  without regard to case. If a source does not own a capability here, its tools for that capability are hidden.
+  Tools of no capability pass through. No agent ever sees a `memory_person_*` tool.
 - **Required tools.** A source that owns a capability must list these, with its prefix. The names are the ones
   the [plugin kit](plugins.md#serve-mcp-calls) publishes. Tasks needs `tasks_list_boards`, `tasks_list_tasks`,
   `tasks_read`, `tasks_claim` and `tasks_release`. Skills needs `skills_list` and `skills_get`. Memory needs
   `banneret_memory_search`, `banneret_memory_read`, `banneret_memory_use`, `banneret_memory_propose` and
-  `banneret_memory_flag`. Search needs `search_query`, which the kit does not cover yet. If one is missing, the
-  whole source is unavailable and the message names the tool.
+  `banneret_memory_flag`. Search needs `search_query`. If one is missing, the Hub hides that capability's tools
+  and keeps the rest of the source. An agent that calls a hidden tool is told which tools the source lacks.
 - **Banneret's own switches do not apply.** The Banneret memory switch does not hide a company's memory, and the
   Hub adds no local skills to a company's skills.
 - **Your own sign-in.** A source that asks for one is used with your own account, once you
@@ -99,20 +99,19 @@ is never in the middle, and the thread's own Hub token is never sent on. Shared 
 
 The Hub keeps one state for each thread and source, in memory only.
 
-| State                   | Event                                                        | Next state               |
-| ----------------------- | ------------------------------------------------------------ | ------------------------ |
-| None                    | A request in a thread whose source owns something            | Configured               |
-| Configured              | The Hub has the sign-in it needs, or the source needs none   | Connecting               |
-| Configured              | A sign-in is needed and missing, expired or refused          | Sign-in needed           |
-| Connecting or connected | You sign out, or the sign-in goes away                       | Sign-in needed, at once  |
-| Connecting              | Tools listed, with every required tool                       | Connected                |
-| Connecting or connected | Tools listed, with a required tool missing                   | Failed (`shape_missing`) |
-| Connecting or connected | The server answers 401, or 403 to the first handshake        | Sign-in needed           |
-| Connecting              | The server cannot be reached, or takes more than 10 seconds  | Failed (`unreachable`)   |
-| Configured              | Your token has ended and the sign-in service does not answer | Failed (`unreachable`)   |
-| Any                     | A new turn, or a new address or owner for the source         | Configured               |
-| Any                     | The source owns nothing here any more                        | Gone                     |
-| Any                     | The Hub restarts                                             | None                     |
+| State                   | Event                                                        | Next state              |
+| ----------------------- | ------------------------------------------------------------ | ----------------------- |
+| None                    | A request in a thread whose source owns something            | Configured              |
+| Configured              | The Hub has the sign-in it needs, or the source needs none   | Connecting              |
+| Configured              | A sign-in is needed and missing, expired or refused          | Sign-in needed          |
+| Connecting or connected | You sign out, or the sign-in goes away                       | Sign-in needed, at once |
+| Connecting              | Tools listed                                                 | Connected               |
+| Connecting or connected | The server answers 401, or 403 to the first handshake        | Sign-in needed          |
+| Connecting              | The server cannot be reached, or takes more than 10 seconds  | Failed (`unreachable`)  |
+| Configured              | Your token has ended and the sign-in service does not answer | Failed (`unreachable`)  |
+| Any                     | A new turn, or a new address or owner for the source         | Configured              |
+| Any                     | The source owns nothing here any more                        | Gone                    |
+| Any                     | The Hub restarts                                             | None                    |
 
 In Sign-in needed and Failed, the Hub does not contact the server again in that turn. It answers with a message
 the agent can pass on to you. It never falls back to a Banneret tool. If you sign in during a turn, the next turn

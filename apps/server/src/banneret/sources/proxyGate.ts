@@ -1,6 +1,6 @@
 // Banneret Hub: how the plugin proxy talks to a company source. It drives the per-thread state
 // (ThreadSources.ts) from what the source answers, and bounds the calls a thread waits on at start.
-import type { ThreadId } from "@t3tools/contracts";
+import { capabilityName, type ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,8 +12,7 @@ import { catalog } from "../plugins/catalog.ts";
 import type { ListedTool } from "../plugins/levels.ts";
 import { forward } from "../plugins/transport.ts";
 import { readCapped } from "../relay/RelayClient.ts";
-import { missingTools } from "./filters.ts";
-import { claimVerb } from "./taskLink.ts";
+import { capabilityOfTool, isContractWrite, missingTools } from "./filters.ts";
 import { makeSourceStates, sourceNotice, type ThreadSource } from "./ThreadSources.ts";
 import { applyCredential, sourceAccess } from "./tokens.ts";
 
@@ -120,7 +119,10 @@ export const sourceGate = Effect.fn("BanneretSources.gate")(function* (
     message: message ?? unreachable().message,
   });
 
-  /** Every page of the source's tool list as one, checked for the tools its owned capabilities need. */
+  /**
+   * Every page of the source's tool list as one. A capability the source owns but lacks a required tool
+   * for is hidden; the rest of the source stays usable. `withheld` says why a hidden tool is not offered.
+   */
   const list = Effect.fn("BanneretSources.list")(
     function* (request: Request) {
       const tools: ListedTool[] = [];
@@ -140,10 +142,10 @@ export const sourceGate = Effect.fn("BanneretSources.gate")(function* (
         const read = yield* Effect.tryPromise({ try: () => catalog(response, id), catch: broke });
         if (!read.tools) return unlisted();
         const { nextCursor: _next, ...rest } = read.result;
-        // A claim or release is a write whatever the source says: it needs write access and approval.
+        // A contract write is a write whatever the source says: it needs write access and approval.
         tools.push(
           ...read.tools.map((tool) =>
-            claimVerb(tool.name, plugin.company)
+            isContractWrite(tool.name, plugin.company.prefix)
               ? {
                   ...tool,
                   annotations: { ...tool.annotations, readOnlyHint: false },
@@ -155,14 +157,31 @@ export const sourceGate = Effect.fn("BanneretSources.gate")(function* (
         cursor = read.cursor;
         if (!cursor) break;
       }
-      slot.apply({
-        type: "listed",
-        missing: missingTools(plugin.company, new Set(tools.map((tool) => tool.name))),
-      });
+      slot.apply({ type: "listed" });
       const notice = closed();
-      return notice
-        ? unlisted(notice)
-        : { tools, result: { ...result, tools }, message: undefined };
+      if (notice) return unlisted(notice);
+      const missing = missingTools(
+        plugin.company,
+        tools.map((tool) => tool.name),
+      );
+      const lacking = (name: string) => {
+        const capability = capabilityOfTool(name, plugin.company.prefix);
+        const names = capability && missing[capability];
+        return capability && names ? { capability, names } : undefined;
+      };
+      const offered = tools.filter((tool) => !lacking(tool.name));
+      const withheld = (name: string) => {
+        const gap = lacking(name);
+        return gap
+          ? `${title} does not offer ${gap.names.join(", ")}, so its ${capabilityName[gap.capability]} tools are off in this chat. Tell your person, and do not use another tool in their place.`
+          : undefined;
+      };
+      return {
+        tools: offered,
+        result: { ...result, tools: offered },
+        withheld,
+        message: undefined,
+      };
     },
     Effect.timeoutOrElse({
       duration: startupLeft,

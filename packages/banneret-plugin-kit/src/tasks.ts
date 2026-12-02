@@ -56,7 +56,7 @@ const LeaseLastRelease = z.object({
 
 const BoardAssignees = z.array(PersonRef).max(10);
 
-const PrApprovals = z.object({
+export const PrApprovals = z.object({
   required: z.int().min(0),
   have: z.int().min(0),
   stale: z.boolean(),

@@ -27,8 +27,12 @@ const signInPage = "https://id.example.test/authorize?state=" + "s".repeat(120);
 
 /** One row for each state a person can meet, with long text where a company can send it. */
 const EVERY_STATE: readonly SourceSignIn[] = [
-  row({ sourceId: "tracker", state: "signed_in" }),
-  row({ sourceId: "wiki", state: "signed_out" }),
+  row({ sourceId: "tracker", state: "signed_in", check: { state: "ok" } }),
+  row({
+    sourceId: "wiki",
+    state: "signed_out",
+    check: { state: "shape_missing", incomplete: ["changes", "repoAccess"] },
+  }),
   row({ sourceId: "memory", state: "expired", authorizationUrl: signInPage }),
   row({ sourceId: "search", state: "refused" }),
   row({
@@ -79,6 +83,16 @@ describe("company sign-ins", () => {
       .element(page.getByRole("link", { name: "Open sign-in page" }))
       .toHaveAttribute("href", signInPage);
     await expect.element(page.getByText(/Create a personal token/)).toBeVisible();
+    await expect.element(card("Acme tracker").getByText("Company check: working")).toBeVisible();
+    await expect
+      .element(
+        card("Acme wiki").getByText(
+          "Company check: some Change requests and Repository access tools are missing",
+        ),
+      )
+      .toBeVisible();
+    // A server the relay sent no readable check for says nothing about one.
+    expect(card("Acme vpn").element().querySelector("[data-slot=source-check]")).toBeNull();
     // A network identity has nothing to press.
     expect(card("Acme vpn").element().querySelector("button, input, a")).toBeNull();
     expect(card("Acme tracker").element().querySelector("input, a")).toBeNull();
@@ -140,6 +154,8 @@ describe("company sign-ins", () => {
 
   it("prompts in a thread only for servers that wait on the person", async () => {
     await using view = await render(<SignInPrompts rows={EVERY_STATE} act={vi.fn()} />);
+    // The company's check belongs in Settings, not in a prompt to sign in.
+    expect(view.container.querySelector("[data-slot=source-check]")).toBeNull();
     for (const name of ["wiki", "memory", "search", "jira"])
       await expect.element(card(`Acme ${name} needs your sign-in`)).toBeVisible();
     expect(view.container.querySelectorAll("section")).toHaveLength(4);
@@ -255,4 +271,65 @@ forEachViewport("the own copy notes wrap inside the thread", async (at) => {
     expect(box.right).toBeLessThanOrEqual(windowRect().right);
     expect(note.scrollWidth).toBeLessThanOrEqual(Math.ceil(box.width) + 1);
   }
+});
+
+/** One server for each company check state, with the longest text each can show. */
+const EVERY_CHECK: readonly SourceSignIn[] = (
+  [
+    ["unchecked", "not checked yet"],
+    ["checking", "checking now"],
+    ["ok", "working"],
+    ["shape_missing", "some Change requests, Identity and Repository access tools are missing"],
+    ["degraded", "slow to answer"],
+    ["auth_failed", "would not let the company check it"],
+    ["reachable", "answers, but asks for a sign-in before it shows its tools"],
+    ["down", "not reachable"],
+  ] as const
+).map(([state], index) =>
+  row({
+    sourceId: `server-${index}`,
+    title: `Acme platform engineering gateway number ${index} for every internal service`,
+    state: index % 2 ? "signed_in" : "signed_out",
+    check: {
+      state,
+      checkedAt: `2026-12-01T${String(10 + index).padStart(2, "0")}:00:00.000Z`,
+      ...(state === "shape_missing"
+        ? { incomplete: ["changes", "identity", "repoAccess", "future"] }
+        : {}),
+    },
+  }),
+);
+
+forEachViewport("the company check on each server wraps inside its card", async (at) => {
+  using _storage = keepBrowserStorage();
+  await using view = await render(
+    <main
+      data-testid="panel"
+      className="scrollbar-gutter-both h-dvh overflow-y-auto overflow-x-hidden bg-background p-4 text-foreground"
+    >
+      <div className="mx-auto w-full max-w-3xl">
+        <SignInSettingsList label="this machine" rows={EVERY_CHECK} act={vi.fn()} />
+      </div>
+    </main>,
+  );
+  await expect
+    .element(page.getByText(/Company check: some Change requests, Identity and Repository access/))
+    .toBeVisible();
+  await at.screenshot();
+  const panel = page.getByTestId("panel").element();
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+  const lines = view.container.querySelectorAll("[data-slot=source-check]");
+  expect(lines).toHaveLength(EVERY_CHECK.length);
+  for (const line of lines) {
+    line.scrollIntoView({ block: "center" });
+    const box = line.getBoundingClientRect();
+    expect(box.height).toBeGreaterThan(0);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(windowRect().right);
+    expect(line.scrollWidth).toBeLessThanOrEqual(Math.ceil(box.width) + 1);
+    // A check still running has no time yet.
+    if (line.textContent === "Company check: checking now") continue;
+    expect(line.textContent).toMatch(/^Company check: .+ · (\d+ (min|h|d) ago|just now)$/);
+  }
+  expect([...lines].map((line) => line.textContent)).toContain("Company check: checking now");
 });
