@@ -19,7 +19,10 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { selection } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy, move, plan } from "./ThreadMove.ts";
@@ -41,7 +44,7 @@ const shellOf = (projectId: ProjectId, root: string) =>
     title: projectId,
     workspaceRoot: root,
     deletedAt: null,
-  }) as OrchestrationProjectShell;
+  }) as unknown as OrchestrationProjectShell;
 
 interface Options {
   /** Threads that still have a run in progress. */
@@ -91,10 +94,14 @@ function world(options: Options = {}) {
       listShells: () => Effect.succeed(projects),
     }),
     Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
       ensureScratchProject: Effect.succeed({ projectId: scratch }),
       isScratchProject: (projectId) => Effect.succeed(projectId === scratch),
       folderForThread: ({ threadId }) => Effect.succeedSome(`/scratch/new-${threadId}`),
     }),
+    Layer.mock(ProviderRegistry)({}),
+    Layer.mock(ServerSettingsService)({}),
+    Layer.mock(ThreadLaunchService)({}),
     Layer.mock(ScheduledTaskService)({
       moveThreadTasks: (input) =>
         Effect.sync(() => void tasksMoved.push({ ...input, threadIds: [...input.threadIds] })),

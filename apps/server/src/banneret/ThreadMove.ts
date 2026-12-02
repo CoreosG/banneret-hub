@@ -147,13 +147,18 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (input: Threa
     projectId: here,
     scratch: target?.scratch ?? input.projectId === null,
   });
-  if ((yield* ownFolderReason(thread)) !== null) return { mode: "copy", endedRoles };
+  if ((yield* ownFolderReason(thread)) !== null)
+    return { mode: "copy", endedRoles } as ThreadMovePlan;
   const records = yield* (yield* ThreadManagementService)
     .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
     .pipe(Effect.mapError(failed("Could not read the thread.")));
   if (threadHasUnfinishedWork(records))
-    return { mode: "refused", reason: "Finish or stop the current turn first.", endedRoles };
-  return { mode: "move", endedRoles };
+    return {
+      mode: "refused",
+      reason: "Finish or stop the current turn first.",
+      endedRoles,
+    } as ThreadMovePlan;
+  return { mode: "move", endedRoles } as ThreadMovePlan;
 });
 
 /**

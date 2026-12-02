@@ -1,0 +1,55 @@
+// Banneret Hub: the agent tools for moving a thread and for orchestrator roles. They call the
+// same service methods the thread menu does (ThreadMove.ts, Orchestrator.ts), for any workspace,
+// Personal included. A thread's own tool access level decides whether it may use them.
+import {
+  OrchestratorDesignations,
+  OrchestratorMcpFailure,
+  ProjectId,
+  ThreadId,
+  ThreadMovePlan,
+  ThreadMoveResult,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { Tool } from "effect/ai";
+
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+
+const failure = OrchestratorMcpFailure;
+const dependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+];
+
+export const ThreadMoveTool = Tool.make("banneret_thread_move", {
+  description:
+    "Move a thread to another project, or copy it there. `plan` says which, and which orchestrator roles a move ends. `move` keeps the thread and its history. A thread with a worktree or files of its own is copied, not moved: `copy` starts a new thread from its conversation and leaves the original. `projectId` null is No project. Omit `threadId` for this thread.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["plan", "move", "copy"]),
+    projectId: Schema.NullOr(ProjectId),
+    threadId: Schema.optional(ThreadId),
+  }),
+  success: Schema.Union([ThreadMovePlan, ThreadMoveResult]),
+  failure,
+  failureMode: "return",
+  dependencies,
+});
+
+export const OrchestratorTool = Tool.make("banneret_orchestrator", {
+  description:
+    "Read or change who is your person's orchestrator. `workspace` is Personal or a company's name. `get` lists the main orchestrator and the project orchestrators. `set` designates `threadId` (this thread if omitted; null retires the slot) as main, or as the orchestrator of `projectId`. When the slot already holds another thread, `replace` must say settle or keep. A thread outside the workspace is moved into No project first, only with `moveIn` true.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["get", "set"]),
+    workspace: Schema.NonEmptyString,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(Schema.NullOr(ThreadId)),
+    replace: Schema.optional(Schema.Literals(["settle", "keep"])),
+    moveIn: Schema.optional(Schema.Boolean),
+  }),
+  success: OrchestratorDesignations,
+  failure,
+  failureMode: "return",
+  dependencies,
+});
+
+export const threadToolNames = [ThreadMoveTool.name, OrchestratorTool.name];

@@ -21,6 +21,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { OrchestratorTool, ThreadMoveTool } from "./threadTools.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -658,6 +659,8 @@ export const AgentToolkit = Toolkit.make(
         "Cancel your person's sandbox. First save the hand-off outside the sandbox and release its task with handing_over and freeToContinue true.",
     }),
   ),
+  writes(ThreadMoveTool),
+  writes(OrchestratorTool),
   BoardTool,
   NeedsTool,
   TaskTool,
