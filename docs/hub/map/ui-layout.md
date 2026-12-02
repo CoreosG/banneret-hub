@@ -92,7 +92,9 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - The sidebar button and its tooltip name the current workspace, including **Personal**. The narrow button
   shows the same name in its tooltip when the window leaves room only for the icon.
 - Closing the sidebar sheet dismisses its tooltips. When the right panel sheet reaches the macOS window
-  buttons, its tabs start to their right. Desktop header controls accept pointer input in the title bar.
+  buttons, its tabs start to their right. Drag regions leave pointer input available to buttons, inputs,
+  textareas, selects, links, summary elements, editable elements, elements with a tab index, and controls
+  with the tab, button or separator role.
   [apps/web/src/banneret/tabs/tabsFrame.css] [apps/web/src/components/ui/shared-tooltip.tsx]
 
 - A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:122-137].

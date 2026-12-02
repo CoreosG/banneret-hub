@@ -13,6 +13,7 @@ import { RELEASE_TOKEN } from "./leaseProtocol.ts";
 export const TASK_LEASE_WS_METHODS = {
   sandboxHandoff: "leases.sandboxHandoff",
   orchestrator: "leases.orchestrator",
+  orchestratorChanges: "leases.orchestratorChanges",
   check: "leases.check",
   take: "leases.take",
   release: "leases.release",
@@ -265,6 +266,12 @@ export const TASK_LEASE_RPCS = [
     success: OrchestratorDesignations,
     error: LeaseRpcError,
   }),
+  Rpc.make(TASK_LEASE_WS_METHODS.orchestratorChanges, {
+    stream: true,
+    payload: Schema.Struct({ relayOrigin: Schema.optional(Schema.NonEmptyString) }),
+    success: Schema.Int,
+    error: LeaseRpcError,
+  }),
   WsTaskLeaseCheckRpc,
   WsTaskLeaseTakeRpc,
   WsTaskLeaseReleaseRpc,
@@ -276,6 +283,7 @@ export const TASK_LEASE_RPCS = [
 export const TASK_LEASE_RPC_SCOPES = {
   [TASK_LEASE_WS_METHODS.sandboxHandoff]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.orchestrator]: AuthOrchestrationOperateScope,
+  [TASK_LEASE_WS_METHODS.orchestratorChanges]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.check]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.take]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.release]: AuthOrchestrationOperateScope,
@@ -286,6 +294,7 @@ export const TASK_LEASE_RPC_SCOPES = {
 export const TASK_LEASE_RPC_AGGREGATES = {
   [TASK_LEASE_WS_METHODS.sandboxHandoff]: "leases",
   [TASK_LEASE_WS_METHODS.orchestrator]: "leases",
+  [TASK_LEASE_WS_METHODS.orchestratorChanges]: "leases",
   [TASK_LEASE_WS_METHODS.check]: "leases",
   [TASK_LEASE_WS_METHODS.take]: "leases",
   [TASK_LEASE_WS_METHODS.release]: "leases",

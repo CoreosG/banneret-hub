@@ -9,8 +9,10 @@ import {
   ThreadMovePlan,
   ThreadMoveResult,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -61,5 +63,9 @@ export const isOrchestratorRead = (name: string, args: unknown) =>
 
 export const orchestratorReadTimeout = "3 seconds";
 export const orchestratorReadTimeoutMessage = "Could not read the orchestrator in time.";
+
+export const orchestratorReadAccess = Context.Reference<
+  Effect.Effect<boolean, McpSchema.InvalidParams>
+>("banneret/OrchestratorReadAccess", { defaultValue: () => Effect.succeed(false) });
 
 export const threadToolNames: ReadonlyArray<string> = [ThreadMoveTool.name, OrchestratorTool.name];

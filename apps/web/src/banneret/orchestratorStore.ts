@@ -1,4 +1,8 @@
-import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   TASK_LEASE_WS_METHODS,
   type OrchestratorSelection,
@@ -8,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { create } from "zustand";
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -60,10 +65,27 @@ export const useOrchestrators = create<{ byRelay: Record<string, OrchestratorDes
 const revisions = new Map<string, number>();
 /** The relay origin that stands for the Personal workspace, which has no relay. */
 export const PERSONAL_ORIGIN = "";
+const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "Local orchestrator designations",
+  tag: TASK_LEASE_WS_METHODS.orchestratorChanges,
+  idleTtlMs: 0,
+});
+export const orchestratorUpdates = {
+  subscribe: ({ environmentId, relayOrigin }: RelayTarget, refresh: () => void) =>
+    appAtomRegistry.subscribe(
+      changes({ environmentId, input: relayOrigin === PERSONAL_ORIGIN ? {} : { relayOrigin } }),
+      (result) => {
+        if (AsyncResult.isSuccess(result)) refresh();
+      },
+      { immediate: true },
+    ),
+};
+
 /** The call itself: the server's answer or its failure, with nothing shown. */
 export async function callOrchestrator(target: RelayTarget, input: OrchestratorSelection) {
   const key = relayKey(target);
-  const revision = revisions.get(key);
+  const revision = (revisions.get(key) ?? 0) + 1;
+  if (input.action === "get") revisions.set(key, revision);
   const { relayOrigin, ...rest } = input;
   const result = await runAtomCommand(appAtomRegistry, command, {
     environmentId: target.environmentId,
@@ -71,7 +93,7 @@ export async function callOrchestrator(target: RelayTarget, input: OrchestratorS
   });
   if (result._tag === "Success") {
     if (input.action !== "get" || revisions.get(key) === revision) {
-      revisions.set(key, (revisions.get(key) ?? 0) + 1);
+      if (input.action !== "get") revisions.set(key, (revisions.get(key) ?? 0) + 1);
       useOrchestrators.setState((s) => ({ byRelay: { ...s.byRelay, [key]: result.value } }));
     }
     return { ok: true as const, value: result.value };

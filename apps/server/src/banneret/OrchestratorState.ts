@@ -4,14 +4,18 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import type { ThreadId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
 
 /** One lock for every change to the designations file, and for every move that rewrites it. */
 export const designationLock = Semaphore.makeUnsafe(1);
+const changes = Effect.runSync(PubSub.sliding<{ file: string; workspaceId: string }>(64));
+let revision = 0;
 
 const fileSchema = Schema.fromJsonString(Schema.Record(Schema.String, OrchestratorDesignations));
 const decode = Schema.decodeEffect(fileSchema);
@@ -29,12 +33,29 @@ export const readDesignations = Effect.gen(function* () {
     ? yield* fs.readFileString(file).pipe(Effect.flatMap(decode))
     : {};
 });
-/**
- * Writes one workspace's designations and returns what the file now holds. The setup choice is
- * decided here, so every writer of `{ main, projects }` keeps it right: a main that was set and now
- * is not means the person is to be asked again ("deferred"); a main that is set clears the choice;
- * otherwise the choice stays unless the caller names one.
- */
+
+export const designationChanges = (workspaceId: string) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const { file } = yield* location;
+      const subscription = yield* PubSub.subscribe(changes);
+      return Stream.fromSubscription(subscription).pipe(
+        Stream.filter((change) => change.file === file && change.workspaceId === workspaceId),
+        Stream.prepend([null]),
+        Stream.map(() => ++revision),
+      );
+    }),
+  );
+
+/** A main clears the setup choice. Losing it reopens setup unless the caller supplies a choice. */
+export function designationView(
+  before: OrchestratorDesignations,
+  next: OrchestratorDesignations,
+): OrchestratorDesignations {
+  const choice =
+    next.main !== null ? undefined : (next.choice ?? (before.main ? "deferred" : before.choice));
+  return { main: next.main, projects: next.projects, ...(choice ? { choice } : {}) };
+}
 export const saveDesignations = Effect.fn(function* (
   workspaceId: string,
   next: OrchestratorDesignations,
@@ -42,17 +63,12 @@ export const saveDesignations = Effect.fn(function* (
   const all = yield* readDesignations;
   const { file, dir } = yield* location;
   const fs = yield* FileSystem.FileSystem;
-  const before = all[workspaceId];
-  const choice =
-    next.main !== null ? undefined : (next.choice ?? (before?.main ? "deferred" : before?.choice));
-  const saved: OrchestratorDesignations = {
-    main: next.main,
-    projects: next.projects,
-    ...(choice ? { choice } : {}),
-  };
+  const saved = designationView(all[workspaceId] ?? emptyDesignations, next);
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: saved }));
-  yield* fs.rename(file + ".new", file);
+  yield* fs
+    .rename(file + ".new", file)
+    .pipe(Effect.andThen(PubSub.publish(changes, { file, workspaceId })), Effect.uninterruptible);
   return saved;
 });
 

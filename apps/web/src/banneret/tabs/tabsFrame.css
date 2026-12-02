@@ -158,8 +158,10 @@ body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"]
 .drag-region
   :is(
     summary,
-    [contenteditable="true"],
-    [tabindex]:not([tabindex="-1"]),
+    [contenteditable=""],
+    [contenteditable="true" i],
+    [contenteditable="plaintext-only" i],
+    [tabindex],
     [role="tab"],
     [role="button"],
     [role="separator"]

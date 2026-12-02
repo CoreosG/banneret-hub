@@ -1032,6 +1032,9 @@ export const rpcHandlers = {
   ),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
     Orchestrator.selection(input),
+  [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
+    readonly relayOrigin?: string | undefined;
+  }) => Orchestrator.subscribeDesignations(input.relayOrigin),
   [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
     input: TaskLeaseRef,
   ) {

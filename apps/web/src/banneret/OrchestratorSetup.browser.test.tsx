@@ -25,7 +25,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { readProject, readThreadShells, useQuietThreadShell } from "../state/entities";
 
-import { act, render } from "../../test/render";
+import { render } from "../../test/render";
 import {
   Sidebar as SidebarFrame,
   SidebarGroup,
@@ -38,7 +38,7 @@ import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { memorySetting } from "./MemorySettings";
 import { OrchestratorSetupHost } from "./OrchestratorSetup";
 import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
-import { callOrchestrator, PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { orchestratorUpdates, PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { chatRpc } from "./chat/client";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
@@ -95,7 +95,12 @@ const empty: OrchestratorDesignations = { main: null, projects: {} };
 function machine() {
   const calls: Array<Record<string, unknown>> = [];
   const state = { slot: empty as OrchestratorDesignations, fail: null as TaskLeaseError | null };
+  const slots = new Map<string, OrchestratorDesignations>();
   const memory = { on: false, writes: [] as boolean[] };
+  vi.spyOn(orchestratorUpdates, "subscribe").mockImplementation((_target, refresh) => {
+    refresh();
+    return () => undefined;
+  });
   vi.mocked(runAtomCommand).mockImplementation((async (
     _registry: unknown,
     cmd: unknown,
@@ -110,7 +115,7 @@ function machine() {
     }
     if (cmd === toolLevelCommands.list) return ok([{ source: "banneret", level: "read_write" }]);
     const input = args.input;
-    if (input.action === "get") return ok(state.slot);
+    if (input.action === "get") return ok(slots.get(String(input.relayOrigin ?? "")) ?? state.slot);
     calls.push(input);
     if (state.fail) return AsyncResult.failure(Cause.fail(state.fail));
     if (input.action === "set" && input.threadId === null)
@@ -120,7 +125,12 @@ function machine() {
       state.slot = { main: null, projects: {}, choice: input.choice as "deferred" | "declined" };
     return ok(state.slot);
   }) as never);
-  return { calls, state, memory };
+  return {
+    calls,
+    state,
+    slots,
+    memory,
+  };
 }
 
 function app() {
@@ -157,6 +167,7 @@ const cleanUp = (): Disposable => ({
     routed.value = null;
     vi.mocked(readThreadShells).mockRestore();
     vi.mocked(readProject).mockRestore();
+    vi.mocked(orchestratorUpdates.subscribe).mockRestore();
   },
 });
 
@@ -585,7 +596,7 @@ forEachViewport("the setup card with a long workspace name and a two-line error"
   await at.screenshot();
 });
 
-it.each(["archive", "retire", "delete", "restart"] as const)(
+it.each(["archive", "delete", "remount"] as const)(
   "offers to set up Personal after %s",
   async (event) => {
     using _storage = keepBrowserStorage();
@@ -595,8 +606,8 @@ it.each(["archive", "retire", "delete", "restart"] as const)(
     const main = ThreadId.make("my-main");
     const shell = { title: "My main" } as NonNullable<ReturnType<typeof useQuietThreadShell>>;
     const key = relayKey(target);
-    server.state.slot = event === "restart" ? { ...empty, choice: "deferred" } : { ...empty, main };
-    if (event !== "restart") useOrchestrators.setState({ byRelay: { [key]: server.state.slot } });
+    server.state.slot = event === "remount" ? { ...empty, choice: "deferred" } : { ...empty, main };
+    useOrchestrators.setState({ byRelay: { [key]: { ...empty, main } } });
     vi.mocked(useQuietThreadShell).mockReturnValue(shell);
     try {
       const row = () => (
@@ -607,12 +618,8 @@ it.each(["archive", "retire", "delete", "restart"] as const)(
         </SidebarProvider>
       );
       await using screen = await render(row());
-      if (event !== "restart")
+      if (event !== "remount")
         await expect.element(page.getByRole("button", { name: "My main" })).toBeVisible();
-      if (event === "retire")
-        await act(async () => {
-          await callOrchestrator(target, { action: "set", relayOrigin: "", threadId: null });
-        });
       if (event === "archive" || event === "delete") {
         server.state.slot = { ...empty, choice: "deferred" };
         vi.mocked(useQuietThreadShell).mockReturnValue(
@@ -631,13 +638,17 @@ it.each(["archive", "retire", "delete", "restart"] as const)(
 forEachViewport("the main orchestrator row says what a click does", async (at) => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
-  machine();
+  const server = machine();
   // Three workspaces in one list: nothing asked yet, Deferred and Declined.
   const targets = ["", "https://a.example.com", "https://b.example.com"].map((relayOrigin) => ({
     environmentId: env,
     relayOrigin,
   }));
   const answers = [undefined, "deferred", "declined"] as const;
+  for (const [index, target] of targets.entries()) {
+    const choice = answers[index];
+    server.slots.set(target.relayOrigin, { ...empty, ...(choice ? { choice } : {}) });
+  }
   useOrchestrators.setState({
     byRelay: Object.fromEntries(
       targets.map((target, index) => [

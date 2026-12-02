@@ -19,8 +19,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -35,7 +38,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { clearThreadDesignations, selection } from "./Orchestrator.ts";
+import { clearThreadDesignations, selection, subscribeDesignations } from "./Orchestrator.ts";
 import { orchestratorHandler } from "./agents/threadHandlers.ts";
 import { levelFor, toolkitSource } from "./plugins/levels.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -400,6 +403,34 @@ it.effect("A choice does not touch project orchestrators, and a main is never as
         expect(refused.message).toBe("You already have a main orchestrator for Guild.");
         expect((yield* get(company)).main).toBe(mine);
       }),
+      dir,
+    );
+  });
+});
+
+it.effect("pushes a designation refresh after retirement and on a new subscription", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* selection({ ...company, action: "set", threadId: mine });
+          const changes = yield* Queue.unbounded<number>();
+          yield* subscribeDesignations(relayOrigin).pipe(
+            Stream.runForEach((revision) => Queue.offer(changes, revision)),
+            Effect.forkScoped,
+          );
+          const initial = yield* Queue.take(changes);
+          yield* selection({ ...company, action: "set", threadId: null });
+          const retired = yield* Queue.take(changes);
+          expect(retired).toBeGreaterThan(initial);
+          expect(yield* get(company)).toEqual({ ...empty, choice: "deferred" });
+
+          const reconnected = yield* Stream.runHead(subscribeDesignations(relayOrigin));
+          expect(Option.getOrThrow(reconnected)).toBeGreaterThan(retired);
+        }),
+      ),
       dir,
     );
   });

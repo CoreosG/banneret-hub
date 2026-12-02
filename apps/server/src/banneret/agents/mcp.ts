@@ -31,12 +31,7 @@ import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
-import {
-  OrchestratorTool,
-  orchestratorReadTimeout,
-  orchestratorReadTimeoutMessage,
-  threadToolNames,
-} from "./threadTools.ts";
+import { isOrchestratorRead, orchestratorReadAccess, threadToolNames } from "./threadTools.ts";
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 /** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
@@ -48,14 +43,14 @@ const levelAllows = (level: Parameters<typeof allows>[0], name: string, tool: To
       destructiveHint: Context.get(tool.annotations, Tool.Destructive),
     },
   });
-const toolkitLevels = McpServer.visibility(
+const toolkitLevels = Layer.unwrap(
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
     const activity = yield* PreviewAgentActivity;
     const services = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
     const tools = new Map(Object.entries(AgentToolkit.tools));
-    return ({ method, target }: McpServer.MiddlewareOptions) => {
-      const check = Effect.gen(function* () {
+    const check = Effect.fn("BanneretAgentMcp.checkAccess")(
+      function* ({ method, target }: McpServer.MiddlewareOptions) {
         const tool = tools.get(target);
         if (!tool) return true;
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -83,26 +78,30 @@ const toolkitLevels = McpServer.visibility(
         if (!(yield* activity.active(thread.threadId)))
           return yield* new McpSchema.InvalidParams({ message: parkedMessage });
         return true;
-      }).pipe(
-        Effect.mapError(
-          (e) =>
-            new McpSchema.InvalidParams({
-              message: invalidParams(e) ? e.message : "Cannot check thread tool access.",
-            }),
-        ),
-      );
-      return method === "tools/call" && target === OrchestratorTool.name
-        ? check.pipe(
-            Effect.timeoutOrElse({
-              duration: orchestratorReadTimeout,
-              orElse: () =>
-                Effect.fail(
-                  new McpSchema.InvalidParams({ message: orchestratorReadTimeoutMessage }),
-                ),
-            }),
-          )
-        : check;
-    };
+      },
+      Effect.mapError(
+        (e) =>
+          new McpSchema.InvalidParams({
+            message: invalidParams(e) ? e.message : "Cannot check thread tool access.",
+          }),
+      ),
+    );
+    const isRead = ({ method, target, payload }: McpServer.MiddlewareOptions) =>
+      method === "tools/call" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      "arguments" in payload &&
+      isOrchestratorRead(target, payload.arguments);
+    const visibility = McpServer.visibility((options) =>
+      isRead(options) ? Effect.succeed(true) : check(options),
+    );
+    // The read handler runs this check inside its deadline so a timeout can return a tool result.
+    const readAccess = McpServer.middleware((effect, options) =>
+      isRead(options)
+        ? Effect.provideService(effect, orchestratorReadAccess, check(options))
+        : effect,
+    );
+    return offeredOnly.combine(visibility).combine(readAccess).layer;
   }),
 );
 /**
@@ -401,6 +400,6 @@ export const layer = (
     joinResource,
     SandboxHandoff.lifecycle,
     relistOnOfferChange(options.relistEvery ?? "5 seconds"),
-  ).pipe(Layer.provide(offeredOnly.combine(toolkitLevels).layer), Layer.provide(AgentRelays.layer));
+  ).pipe(Layer.provide(toolkitLevels), Layer.provide(AgentRelays.layer));
 export { pluginRoute } from "../plugins/proxy.ts";
 export { withSkillResources } from "../skills/resources.ts";

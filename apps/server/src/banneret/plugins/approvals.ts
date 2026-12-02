@@ -31,6 +31,7 @@ import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
 import {
   isOrchestratorRead,
+  orchestratorReadAccess,
   orchestratorReadTimeout,
   orchestratorReadTimeoutMessage,
 } from "../agents/threadTools.ts";
@@ -105,7 +106,11 @@ export function holdWrite(options: Registration): Registration["handle"] {
   const normallyHeld = tool.name.startsWith("banneret_") && classify(tool) !== "read";
   return (args) => {
     if (isOrchestratorRead(tool.name, args))
-      return options.handle(args).pipe(
+      return Effect.flatMap(orchestratorReadAccess, (check) =>
+        Effect.flatMap(check, (allowed) =>
+          allowed ? options.handle(args) : Effect.fail(error("A Hub thread is required.")),
+        ),
+      ).pipe(
         Effect.timeoutOrElse({
           duration: orchestratorReadTimeout,
           orElse: () => Effect.succeed(resultError(orchestratorReadTimeoutMessage)),

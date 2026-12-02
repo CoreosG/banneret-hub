@@ -10,7 +10,7 @@ import { useQuietThreadShell } from "../state/entities";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { isInactiveDesignation } from "./OrchestratorMarker";
 import { openSetupFor } from "./OrchestratorSetup";
-import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
+import { orchestratorUpdates, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { scopeOf } from "./threadMenu";
 
 export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }) {
@@ -20,13 +20,20 @@ export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }
   const designations = useOrchestrators((state) => state.byRelay[relayKey(target)]);
   const main = designations?.main ?? null;
   const pinned = useQuietThreadShell(main ? { environmentId, threadId: main } : null);
-  const hasDesignations = designations !== undefined;
   const shellUnavailable = !pinned || isInactiveDesignation(pinned);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync the persisted slot on mount or after its cached thread becomes unavailable
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server invalidates the slot on mount, reconnect and designation changes
+  useEffect(
+    () =>
+      orchestratorUpdates.subscribe({ environmentId, relayOrigin }, () => {
+        void selectOrchestrator({ environmentId, relayOrigin }, { relayOrigin, action: "get" });
+      }),
+    [environmentId, relayOrigin],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recheck when the local shell becomes unavailable
   useEffect(() => {
-    if (!hasDesignations || (main !== null && shellUnavailable))
+    if (main !== null && shellUnavailable)
       void selectOrchestrator({ environmentId, relayOrigin }, { relayOrigin, action: "get" });
-  }, [environmentId, relayOrigin, hasDesignations, main, shellUnavailable]);
+  }, [environmentId, relayOrigin, main, shellUnavailable]);
 
   const setUp = main === null && designations?.choice !== undefined;
   const Icon = setUp ? CirclePlusIcon : UsersIcon;

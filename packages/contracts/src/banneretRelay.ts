@@ -1,5 +1,6 @@
 export type BanneretSubscriptionTag =
   | "banneretRelay.feed"
+  | "leases.orchestratorChanges"
   | "plugins.approvals"
   | "plugins.signIns";
 export {
