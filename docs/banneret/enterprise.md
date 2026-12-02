@@ -155,7 +155,7 @@ own branch protection, rulesets and CODEOWNERS.
 
 ### Take and release
 
-Choose **Take** from a board card or its Task tab. Any of your joined machines can claim, even without a checkout. The picker defaults to this machine. The selected machine uses its GitHub login to add a claim comment, assign you and label the issue `claimed`. The login must match your company identity and have triage access. The Hub waits about ten seconds and reads back the issue. The first valid claim wins. Edited claim and release comments do not count.
+Choose **Take** from a board card or its Task tab. Any of your joined machines can claim, even without a checkout. The picker defaults to this machine. The selected machine uses its own login on the task's tracker (GitHub or GitLab) to add a claim comment, assign you and label the issue `claimed`. The login must match your company identity and have triage access. Other trackers cannot say when a comment was edited, so they cannot be taken. The Hub waits about ten seconds and reads back the issue. The first valid claim wins. Edited claim and release comments do not count.
 
 For **A new sandbox**, Take opens a hand-off to your orchestrator before any claim. Open the thread for your place in line and pairing instructions. Your sandbox thread claims when the booking is running.
 
@@ -163,16 +163,16 @@ A successful Take sends the task to your orchestrator. Choose **Open** to follow
 
 Each machine remembers one main orchestrator per company and one project orchestrator per project in that company. The first time you open **Main orchestrator** in the sidebar with none set, a card asks you to set one up: choose the model, who can wake it, its tool access and memory, then **Create my main orchestrator**, or pick **Use an existing thread**, or say **Not now** or **I don't want one**. The row then reads **Set up orchestrator**, and a click reopens the card. Use the thread menu's **Orchestrator** submenu to designate a thread, change its setup, retire the main orchestrator, demote a project orchestrator, or choose a replacement. The company sidebar pins the main thread above Today and marks project orchestrators beside their titles.
 
-| State on the selected machine                  | Event                     | Result                                                                                                                            |
-| ---------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Any                                            | Set or clear a role       | Replace or remove that role in this machine's workspace file.                                                                     |
-| Matching project orchestrator                  | Take                      | Send the task and last hand-off to that project thread with `banneret_start_task`.                                                |
-| Main orchestrator only, or no matching project | Take                      | Send to the main thread with `banneret_route_task`.                                                                               |
-| Neither role can receive the task              | Take                      | Claim the task, make no thread, and say "Taken. No orchestrator to send it to." with **Set up orchestrator**.                     |
-| Any                                            | Just claim it             | Claim the issue and skip the message.                                                                                             |
-| Designated thread                              | Settle, archive or delete | Clear every role held by the thread on this machine.                                                                              |
-| Thread moved outside its workspace             | Next Take                 | Skip the invalid designation and use the next destination.                                                                        |
-| Restart                                        | Open workspace            | Read roles from local state and the lease from GitHub. Pending sends already accepted by the inbox follow normal thread delivery. |
+| State on the selected machine                  | Event                     | Result                                                                                                                                 |
+| ---------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Any                                            | Set or clear a role       | Replace or remove that role in this machine's workspace file.                                                                          |
+| Matching project orchestrator                  | Take                      | Send the task and last hand-off to that project thread with `banneret_start_task`.                                                     |
+| Main orchestrator only, or no matching project | Take                      | Send to the main thread with `banneret_route_task`.                                                                                    |
+| Neither role can receive the task              | Take                      | Claim the task, make no thread, and say "Taken. No orchestrator to send it to." with **Set up orchestrator**.                          |
+| Any                                            | Just claim it             | Claim the issue and skip the message.                                                                                                  |
+| Designated thread                              | Settle, archive or delete | Clear every role held by the thread on this machine.                                                                                   |
+| Thread moved outside its workspace             | Next Take                 | Skip the invalid designation and use the next destination.                                                                             |
+| Restart                                        | Open workspace            | Read roles from local state and the lease from the tracker. Pending sends already accepted by the inbox follow normal thread delivery. |
 
 **Release** asks for a reason and an optional note (Goal, Done, Next). Turn on **Free to continue** to leave the
 task for someone else. It is on by default for Blocked, Handing over and Out of usage. Such tasks sit at the top
@@ -470,7 +470,7 @@ and open a project to start a thread. Extend a running booking when the line is
 empty, or cancel it from the card. Push commits or copy files out before the
 booking ends. Cleanup deletes the sandbox's local work.
 
-With chat search enabled, press `/` and choose Search all messages to filter by channel, author, kind, linked task or date. Open a result to jump to the message. With posting enabled, choose Post to GitHub on a message, select the issue and confirm.
+With chat search enabled, press `/` and choose Search all messages to filter by channel, author, kind, linked task or date. Open a result to jump to the message. With posting enabled, choose Post to an issue on a message, select the issue and confirm.
 
 In Settings → Chat, **Use Banneret memory** adds shared Banneret notes to Hub
 chats on the selected machine. It defaults to off. Claude and Codex keep their

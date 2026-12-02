@@ -1,5 +1,5 @@
 import { feedRpc } from "./relayFeedStore";
-import { useGitHubLogin } from "./accountIdentity";
+import { useTrackerLogins } from "./accountIdentity";
 import appCss from "../index.css?inline";
 import {
   EnvironmentId,
@@ -45,7 +45,7 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 
 vi.mock("./accountIdentity", async (load) => ({
   ...(await load<typeof import("./accountIdentity")>()),
-  useGitHubLogin: vi.fn(() => null),
+  useTrackerLogins: vi.fn(() => []),
 }));
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
@@ -114,7 +114,7 @@ function setup(displayName = "Example Company") {
     dialog: null,
   });
   useEnrolmentStore.setState({ views: {}, machines: {}, missingStatusRpc: {} });
-  vi.mocked(useGitHubLogin).mockReturnValue(null);
+  vi.mocked(useTrackerLogins).mockReturnValue([]);
   state.openExternal.mockReset().mockResolvedValue(undefined);
   let stored: BanneretWorkspace[] = [];
   vi.spyOn(workspacesRpc, "list").mockImplementation(async () => ({ workspaces: stored }));
@@ -436,13 +436,13 @@ describe("EnterpriseWizard", () => {
     );
     expect(useWorkspacesStore.getState().activeId).toBe(WORKSPACE_ID);
 
-    vi.mocked(useGitHubLogin).mockReturnValue("tracker-example");
+    vi.mocked(useTrackerLogins).mockReturnValue([{ label: "GitLab", login: "tracker-example" }]);
     // The switcher row shows this machine's status.
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
     await expect
       .element(page.getByRole("menu").getByText("Signed in as ada-example · Founder"))
       .toBeVisible();
-    await expect.element(page.getByText("· GitHub: tracker-example")).toBeVisible();
+    await expect.element(page.getByText("· GitLab: tracker-example")).toBeVisible();
     await expect.element(page.getByRole("menuitem", { name: "Machines…" })).toBeVisible();
     await expect.element(page.getByRole("menuitem", { name: "Leave…" })).toBeVisible();
   });

@@ -1,34 +1,36 @@
 import { ChatPromotion, type ChannelAction, type ChannelResult } from "@t3tools/contracts";
-import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
+import {
+  asSignedIn,
+  type FindTracker,
+  isHostName,
+  isRepositoryPath,
+  TrackerSignInError,
+} from "../trackers.ts";
 
+const isSignInError = Schema.is(TrackerSignInError);
 const decode = Schema.decodeUnknownEffect(ChatPromotion);
 export const promote = Effect.fn("Chat.promote")(function (
   relay: Pick<RelayEnrolment, "status" | "signedChat">,
-  driver:
-    | {
-        pullRequests: Pick<
-          NonNullable<SourceControlDriverInstance["pullRequests"]>,
-          "withVerifiedCredential"
-        > | null;
-        issues?: Pick<NonNullable<SourceControlDriverInstance["issues"]>, "comment">;
-      }
-    | undefined,
+  find: FindTracker | undefined,
   action: Extract<ChannelAction, { kind: "promote" }>,
 ): Effect.Effect<ChannelResult> {
   return Effect.gen(function* () {
     const viewer = (yield* relay.status).me?.login;
-    const verify = driver?.pullRequests?.withVerifiedCredential;
+    const driver = find?.(action.tracker);
+    const name = driver?.name ?? action.tracker;
     const comment = driver?.issues?.comment;
-    if (!viewer || !verify || !comment) return yield* Effect.fail("Sign in to GitHub to post.");
+    if (!viewer) return yield* Effect.fail("Join the company on this machine to post.");
+    if (driver === undefined || !comment)
+      return yield* Effect.fail(`Posting to ${name} is not supported here.`);
     if (
-      !/^[\w.-]+\/[\w.-]+$/.test(action.scope) ||
+      !isRepositoryPath(action.scope) ||
       !/^[1-9]\d*$/.test(action.key) ||
-      !/^[a-z0-9.-]+$/i.test(action.host)
+      !isHostName(action.host)
     )
-      return yield* Effect.fail("Choose a GitHub issue.");
+      return yield* Effect.fail(`Choose a ${name} issue.`);
     const draft = yield* relay
       .signedChat("POST", "messages/" + action.id + "/promote")
       .pipe(Effect.flatMap((r) => decode(r.body)));
@@ -42,17 +44,17 @@ export const promote = Effect.fn("Chat.promote")(function (
       catch: () => "Cannot link to this Hub.",
     });
     const issue = { cwd: "/", host: action.host, scope: action.scope, key: action.key };
-    yield* verify({ ...issue, repository: issue.scope }, (identity) =>
+    yield* asSignedIn(driver, { host: issue.host, repository: issue.scope }, (login) =>
       Effect.gen(function* () {
-        if (identity.viewer.toLowerCase() !== viewer.toLowerCase())
-          return yield* Effect.fail("Your GitHub login must match your company login.");
+        if (login.toLowerCase() !== viewer.toLowerCase())
+          return yield* Effect.fail(`Your ${name} login must match your company login.`);
         yield* comment({
           ...issue,
           body: draft.text + "\n\n[View message in Banneret Hub](" + link + ")",
         });
       }),
-    );
-    return "https://" + issue.host + "/" + issue.scope + "/issues/" + issue.key;
+    ).pipe(Effect.catchIf(isSignInError, (error) => Effect.fail(error.message)));
+    return `Posted to ${name}`;
   }).pipe(
     Effect.match({
       onSuccess: (value) => ({ ok: true as const, value }),
@@ -61,7 +63,7 @@ export const promote = Effect.fn("Chat.promote")(function (
         message:
           typeof e === "string"
             ? e
-            : "Could not post to GitHub. Check the issue before trying again.",
+            : "Could not post to the tracker. Check the issue before trying again.",
       }),
     }),
   );

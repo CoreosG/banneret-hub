@@ -94,7 +94,6 @@ export function leaseRoute(input: LeaseRouteInput): LeaseRoute {
   const unjoined: string[] = [];
   for (const environment of input.environments) {
     if (!environment.issues) continue;
-    if (input.taskRef.tracker !== "github") continue;
     const { tracker, host, scope, key } = input.taskRef;
     const ref = {
       tracker: IssueTrackerKind.make(tracker),

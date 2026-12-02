@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 
 import { definition } from "../shared/definition.ts";
 
+import * as BanneretCommentEdits from "./banneretCommentEdits.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import * as GitLabIssueTracker from "./GitLabIssueTracker.ts";
@@ -20,6 +21,7 @@ const makeInstance = Effect.all({
   discovery: Effect.succeed(GitLabSourceControlProvider.discovery),
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
+  banneretCommentEdits: BanneretCommentEdits.make,
 });
 
 export const driver = defineSourceControlDriver({

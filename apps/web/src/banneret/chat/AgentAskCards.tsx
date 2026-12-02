@@ -1,6 +1,6 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { Button } from "../../components/ui/button";
-import { matchesReview, postsToGitHub } from "./reviewPr";
+import { matchesReview, postsReview } from "./reviewPr";
 import { askHome } from "./askHome";
 import { askEnding, stateLabels } from "./askEnding";
 import type { ReactNode } from "react";
@@ -136,7 +136,7 @@ export function AskCard({
             </small>
           ))}
           {ask.kind === "review" &&
-            postsToGitHub(ask.pr) &&
+            postsReview(ask.pr) &&
             viewer === ask.to.owner.login &&
             postReview &&
             !stale && (
@@ -144,12 +144,12 @@ export function AskCard({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={post === "Posting..." || post === "Posted to GitHub"}
+                disabled={post === "Posting..." || post?.startsWith("Posted to") === true}
                 onClick={async () => {
                   setPost("Posting...");
                   try {
-                    await postReview();
-                    setPost("Posted to GitHub");
+                    const posted = await postReview();
+                    setPost(typeof posted === "string" ? posted : "Posted to the tracker");
                   } catch (e) {
                     setPost(String(e));
                   }

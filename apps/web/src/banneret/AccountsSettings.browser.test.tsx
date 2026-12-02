@@ -16,7 +16,14 @@ vi.mock("../state/environments", async (load) => ({
 }));
 vi.mock("./accountIdentity", async (load) => ({
   ...(await load<typeof import("./accountIdentity")>()),
-  useGitHubLogin: (id: string) => ({ desk: "Ada", laptop: "bo" })[id as "desk" | "laptop"] ?? null,
+  useTrackerLogins: (id: string) =>
+    ({
+      desk: [{ label: "GitHub", login: "Ada" }],
+      laptop: [
+        { label: "GitHub", login: "bo" },
+        { label: "GitLab", login: "bo-lab" },
+      ],
+    })[id as "desk" | "laptop"] ?? [],
 }));
 
 it("shows each connected machine's accounts and its comparison with each relay", async () => {
@@ -51,9 +58,10 @@ it("shows each connected machine's accounts and its comparison with each relay",
     .mockResolvedValue({ ok: true, value: "ada@example.com" });
   await using screen = await render(<AccountsSettings machines={machines} />);
   await expect.element(screen.getByText("Tailscale: ada@example.com")).toBeVisible();
-  await expect.element(screen.getByText("GitHub account matches")).toBeVisible();
-  await expect.element(screen.getByText("GitHub account differs from relay")).toBeVisible();
-  await expect.element(screen.getByText("GitHub: Not available")).toBeVisible();
+  await expect.element(screen.getByText("Tracker account matches")).toBeVisible();
+  await expect.element(screen.getByText("Tracker accounts differ from relay")).toBeVisible();
+  await expect.element(screen.getByText("GitLab: bo-lab")).toBeVisible();
+  await expect.element(screen.getByText("Trackers: Not available")).toBeVisible();
   expect(tailscale.mock.calls).toEqual([["desk"]]);
 });
 

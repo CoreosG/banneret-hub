@@ -22,19 +22,19 @@ status stay on the tracker.
 
 ## Parts
 
-| Part                                           | Lives in                                                                                            | What it does                                                                                      | Source                                                                                                                                |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Lease protocol and fold                        | contracts package (shared by Hub, fake relay, fixtures); relay `claims` package (line-by-line port) | Parses comment line 1; folds comments, assignees and labels into a lease                          | [packages/contracts/src/leaseProtocol.ts:1-4], [relay internal/hub/claims/claims.go:1-5]                                              |
-| Fold fixtures                                  | fork docs                                                                                           | 30 cases every reader must pass                                                                   | [docs/banneret/relay-v1/fixtures/lease-fold/], [docs/banneret/relay-v1/README.md:589-595]                                             |
-| `LeaseService`                                 | app server                                                                                          | Writes take, release, finish and withdraw on the tracker; one operation per task in memory        | [apps/server/src/banneret/lease/LeaseService.ts:144-150]                                                                              |
-| `LeaseTracker`, `CommentEdits`                 | app server                                                                                          | Reads the issue, comments, edit times; writes comments, assignees, labels, the pause label on PRs | [apps/server/src/banneret/lease/LeaseTracker.ts:12-35], [apps/server/src/banneret/lease/LeaseService.ts:182-190]                      |
-| Provider leases                                | app server                                                                                          | Take and Release through a company plugin's `tasks_claim` / `tasks_release`                       | [apps/server/src/banneret/sources/providerLeases.ts:1-4]                                                                              |
-| Lease RPCs                                     | contracts + app server                                                                              | `leases.check`, `.take`, `.release`, `.finish`, `.withdraw`, `.orchestrator`, `.sandboxHandoff`   | [packages/contracts/src/taskLeases.ts:12-20], [apps/server/src/banneret/lease/LeaseService.ts:975-1029]                               |
-| Lease controls, release dialog, machine picker | web                                                                                                 | Buttons, release form, which machine writes                                                       | [apps/web/src/banneret/LeaseControls.tsx], [apps/web/src/banneret/lease.logic.ts], [apps/web/src/banneret/leaseRoute.logic.ts:82-141] |
-| Lease store                                    | web                                                                                                 | One in-memory entry per relay and task: checking, running, settled                                | [apps/web/src/banneret/leaseStore.ts:1-4, 148-150]                                                                                    |
-| Task tab and dialog                            | web                                                                                                 | Shows one task; dialog when no thread holds a right panel                                         | [apps/web/src/banneret/TaskPanel.tsx], [apps/web/src/banneret/TaskDialog.tsx:1-3], [apps/web/src/banneret/useOpenTask.ts:1-3]         |
-| Board lease and heartbeat cache                | relay                                                                                               | Ages leases, keeps heartbeats per task and holder                                                 | [relay internal/hub/enrolment/board.go:224-240, 278-359]                                                                              |
-| Agent lease tools                              | app server (MCP)                                                                                    | `banneret_lease_check/_take/_release/_withdraw`                                                   | [docs/banneret/agents.md:294-315]                                                                                                     |
+| Part                                           | Lives in                                                                                            | What it does                                                                                                                         | Source                                                                                                                                |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Lease protocol and fold                        | contracts package (shared by Hub, fake relay, fixtures); relay `claims` package (line-by-line port) | Parses comment line 1; folds comments, assignees and labels into a lease                                                             | [packages/contracts/src/leaseProtocol.ts:1-4], [relay internal/hub/claims/claims.go:1-5]                                              |
+| Fold fixtures                                  | fork docs                                                                                           | 30 cases every reader must pass                                                                                                      | [docs/banneret/relay-v1/fixtures/lease-fold/], [docs/banneret/relay-v1/README.md:589-595]                                             |
+| `LeaseService`                                 | app server                                                                                          | Writes take, release, finish and withdraw on the tracker; one operation per task in memory                                           | [apps/server/src/banneret/lease/LeaseService.ts:144-150]                                                                              |
+| `LeaseTracker`, `CommentEdits`                 | app server                                                                                          | Reads the issue, comments, edit times; writes comments, assignees, labels, the configured pause label on PRs, through the driver of the task's tracker | [apps/server/src/banneret/lease/LeaseTracker.ts], [apps/server/src/banneret/lease/LeaseService.ts:182-190]                            |
+| Provider leases                                | app server                                                                                          | Take and Release through a company plugin's `tasks_claim` / `tasks_release`                                                          | [apps/server/src/banneret/sources/providerLeases.ts:1-4]                                                                              |
+| Lease RPCs                                     | contracts + app server                                                                              | `leases.check`, `.take`, `.release`, `.finish`, `.withdraw`, `.orchestrator`, `.sandboxHandoff`                                      | [packages/contracts/src/taskLeases.ts:12-20], [apps/server/src/banneret/lease/LeaseService.ts:975-1029]                               |
+| Lease controls, release dialog, machine picker | web                                                                                                 | Buttons, release form, which machine writes                                                                                          | [apps/web/src/banneret/LeaseControls.tsx], [apps/web/src/banneret/lease.logic.ts], [apps/web/src/banneret/leaseRoute.logic.ts:82-141] |
+| Lease store                                    | web                                                                                                 | One in-memory entry per relay and task: checking, running, settled                                                                   | [apps/web/src/banneret/leaseStore.ts:1-4, 148-150]                                                                                    |
+| Task tab and dialog                            | web                                                                                                 | Shows one task; dialog when no thread holds a right panel                                                                            | [apps/web/src/banneret/TaskPanel.tsx], [apps/web/src/banneret/TaskDialog.tsx:1-3], [apps/web/src/banneret/useOpenTask.ts:1-3]         |
+| Board lease and heartbeat cache                | relay                                                                                               | Ages leases, keeps heartbeats per task and holder                                                                                    | [relay internal/hub/enrolment/board.go:224-240, 278-359]                                                                              |
+| Agent lease tools                              | app server (MCP)                                                                                    | `banneret_lease_check/_take/_release/_withdraw`                                                                                      | [docs/banneret/agents.md:294-315]                                                                                                     |
 
 ## Behaviour
 
@@ -95,10 +95,22 @@ Only line 1 of a comment counts, trimmed. The separator is `·` with one space o
 - A `claim:` or `release:` comment edited after it was created counts for nothing
   [relay internal/hub/claims/claims.go:310-313]. The Hub reads edit times separately and fails the read if a lease
   comment changed while it was read [apps/server/src/banneret/lease/LeaseService.ts:181-206].
+- Edit times come from the tracker driver's `banneretCommentEdits` hook [apps/server/src/banneret/lease/CommentEdits.ts].
+
+  | Tracker     | Edit time read                                                                                                  | Source                                                              |
+  | ----------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+  | GitHub      | REST `created_at` and `updated_at` of each issue comment                                                        | [packages/source-control-github/src/server/banneretCommentEdits.ts] |
+  | GitLab      | GraphQL `createdAt` and `lastEditedAt` of each note, 50 notes per request; any `lastEditedAt` reads as an edit  | [packages/source-control-gitlab/src/server/banneretCommentEdits.ts] |
+  | Every other | none: the lease read fails with "<tracker> cannot say when comments were edited, so its leases cannot be read." | [apps/server/src/banneret/lease/CommentEdits.ts]                    |
+
+  So GitHub and GitLab carry leases. Forgejo, Bitbucket, Azure DevOps, Linear and any tracker without the hook are
+  refused before any write. Agent decision, pending approval: fail closed rather than read a comment without an edit
+  time as unedited. Basis: the rule above; reading it as unedited would let an edited claim count.
 
 ### The fold
 
-Comments are read in `createdAt` order, then comment id (numeric when both are digits; on GitHub the REST id)
+Comments are read in `createdAt` order, then comment id (numeric when both are digits; on GitHub the REST id, on
+GitLab the note id)
 [relay internal/hub/claims/claims.go:236-270]. Rules [docs/banneret/relay-v1/README.md:542-554]:
 
 1. A claim stands until its author withdraws it or a counted release ends it. A second claim by a standing
@@ -294,7 +306,7 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - An agent's claim names the session: `claim: <login>/<provider>-<start of thread id>`
   [docs/banneret/agents.md:312-313]. A successful agent take links the thread to the task
   [apps/server/src/banneret/agents/handlers.ts:930-937].
-- `banneret_lease_check` reads the tracker: one call per lease comment. Agents call it once before a take or
+- `banneret_lease_check` reads the tracker, including the edit time of every lease comment. Agents call it once before a take or
   release, and after a resume [docs/banneret/agents.md:314-315].
 - Lease writes are `banneret_*` write tools, so they follow the thread's tool level and exact-call approvals
   ([safety](safety.md)).
@@ -390,8 +402,8 @@ Take flow (built-in):
   relay labels no pull request until the relay serves `leases.labels.paused` → PRD-PLUG-neutral-1-provider-seams R7.
 - Take at a company tracker claims only (no orchestrator hand-off) and is on the Task tab only →
   [PRD-TASK-take-from-any-machine](../prd/PRD-TASK-take-from-any-machine.md).
-- The built-in lease protocol and the machine picker run only on `github` refs, though the tracker seam declares
-  comment, label and assign capabilities → PRD-PLUG-neutral-1-provider-seams.
+- The relay's own lease fold reads only GitHub comments, so a claim on a GitLab issue shows on the Hub but not on
+  the relay's board until a tasks adapter for GitLab exists → PRD-PLUG-neutral-1-provider-seams R3, R4.
 - The shipped relay sends no `host` on a task ref, so a board, map or task read from it holds no card this Hub can
   show, take or release: a ref without a host is dropped, and the card with it →
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md).

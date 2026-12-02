@@ -107,11 +107,11 @@ const taskKey = (ref: TaskLeaseRef) =>
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
- * On GitHub the comment url ends in `#issuecomment-<databaseId>`: the numeric id every reader of the protocol
- * breaks a same-second tie with. Other trackers keep their own id.
+ * The numeric comment id every reader of the protocol breaks a same-second tie with: on GitHub the
+ * `#issuecomment-<databaseId>` of the url, on GitLab the `#note_<id>` (or the note id itself).
  */
 const protocolCommentId = (comment: IssueComment): string =>
-  /#issuecomment-(\d+)$/.exec(comment.url ?? "")?.[1] ?? comment.id;
+  /#(?:issuecomment-|note_)(\d+)$/.exec(comment.url ?? "")?.[1] ?? comment.id;
 
 interface Snapshot {
   readonly detail: Effect.Success<ReturnType<LeaseTracker.LeaseTracker["Service"]["detail"]>>;
@@ -200,7 +200,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     for (const comment of comments) {
       const id = protocolCommentId(comment);
       let updatedAt = comment.createdAt;
-      if (edits !== null && isLeaseLine.has(comment)) {
+      if (isLeaseLine.has(comment)) {
         const times = edits.get(id);
         // Dropping the comment could make a held task read as free, so the read fails instead.
         if (times === undefined) {
@@ -258,7 +258,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       return {
         ...base,
         availability: "no-permission",
-        unavailableDetail: `Signed in as ${viewer}. You need triage access on ${detail.scope} to take tasks there. Ask a founder.`,
+        unavailableDetail: `Signed in as ${viewer}. You need triage access on ${detail.scope} to take tasks there. Ask someone who can grant it.`,
       } satisfies Snapshot;
     }
     return { ...base, availability: "available" } satisfies Snapshot;

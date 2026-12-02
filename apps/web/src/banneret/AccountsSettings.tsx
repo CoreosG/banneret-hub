@@ -6,7 +6,7 @@ import { useSearchableSetting } from "../components/settings/settingsSearch";
 import { SettingsSection, SettingsSearchTarget } from "../components/settings/settingsLayout";
 import { Button } from "../components/ui/button";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { accountMatch, useGitHubLogin } from "./accountIdentity";
+import { accountMatch, useTrackerLogins } from "./accountIdentity";
 import { enrolmentRpc, useEnrolmentViews } from "./enrolmentStore";
 import { openWorkspaceDialog } from "./workspacesStore";
 
@@ -42,7 +42,7 @@ function MachineAccounts({
   first: boolean;
 }) {
   const setting = useSearchableSetting();
-  const login = useGitHubLogin(environmentId);
+  const logins = useTrackerLogins(environmentId);
   const views = useEnrolmentViews(environmentId);
   return (
     <div className="space-y-1 border-b px-4 py-3 text-sm last:border-0">
@@ -50,14 +50,20 @@ function MachineAccounts({
         {label}
         {local && " (this machine)"}
       </h3>
-      <SettingsSearchTarget {...(first && setting("account-github"))}>
-        GitHub: {login ?? "Not available"}
+      <SettingsSearchTarget {...(first && setting("account-tracker"))}>
+        {logins.length === 0
+          ? "Trackers: Not available"
+          : logins.map((entry) => (
+              <p key={entry.label}>
+                {entry.label}: {entry.login}
+              </p>
+            ))}
       </SettingsSearchTarget>
       {local && <TailscaleLogin environmentId={environmentId} />}
       <SettingsSearchTarget {...(first && setting("account-relay"))}>
         {!views.length && <p>Relay: Not available</p>}
         {views.map((view) => {
-          const match = accountMatch(login, view.me?.login);
+          const match = accountMatch(logins, view.me?.login);
           return (
             <div key={view.relayOrigin} className="mt-2">
               <p>
@@ -73,8 +79,8 @@ function MachineAccounts({
                 {match === null
                   ? "Account match unavailable"
                   : match
-                    ? "GitHub account matches"
-                    : "GitHub account differs from relay"}
+                    ? "Tracker account matches"
+                    : "Tracker accounts differ from relay"}
               </p>
               <Button
                 variant="link"
@@ -125,7 +131,7 @@ export function AccountsSettings({
         />
       ))}
       <a className="block px-4 py-2 text-sm underline" href="/settings/source-control">
-        GitHub sign-in settings
+        Tracker sign-in settings
       </a>
     </SettingsSection>
   );

@@ -1,15 +1,23 @@
 import type { AskPr, BanneretBoardPr } from "@t3tools/contracts";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
-/** Where a board pull request lives, as a review ask names it. Only GitHub links are read for now. */
+/** Where a board pull request lives, as a review ask names it, read from its URL by the host's own rules. */
 export function reviewPullRequest(pr: BanneretBoardPr) {
-  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/i.exec(pr.url);
-  return match && Number(match[2]) === pr.number
-    ? { tracker: "github", host: "github.com", repo: match[1]! }
+  const parsed = sourceControlClients.parseChangeRequestUrl(pr.url);
+  return parsed && parsed.link.number === pr.number
+    ? {
+        tracker: String(parsed.definition.kind),
+        host: parsed.link.host.toLowerCase(),
+        repo: parsed.link.repository,
+      }
     : undefined;
 }
-/** The one code host the Hub posts a review to, and checks one out from, for now. The ask's host is another agent's word. */
-export const postsToGitHub = (pr: AskPr | undefined) =>
-  pr !== undefined && pr.tracker === "github" && pr.host.toLowerCase() === "github.com";
+/**
+ * A review the Hub can offer to post: one on a tracker it knows. The ask's host is another agent's word, so the
+ * server posts only through the person's own login on that host.
+ */
+export const postsReview = (pr: AskPr | undefined) =>
+  pr !== undefined && sourceControlClients.find(pr.tracker as never) !== undefined;
 export function matchesReview(pr: BanneretBoardPr, ask: AskPr | undefined) {
   const where = reviewPullRequest(pr);
   return (

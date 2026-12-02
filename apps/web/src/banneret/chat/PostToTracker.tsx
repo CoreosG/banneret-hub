@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { allBoardCards } from "@t3tools/contracts";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
+import { trackerName } from "../task.logic";
 import { chatRpc } from "./client";
 
 // The picker lives in the message menu. Only submit writes. Remount starts idle.
@@ -8,7 +9,7 @@ type State =
   | { kind: "idle" | "choosing" | "posting" }
   | { kind: "failed"; message: string }
   | { kind: "posted"; url: string };
-export function PostToGitHub({
+export function PostToTracker({
   enterprise,
   id,
   linked,
@@ -19,16 +20,14 @@ export function PostToGitHub({
 }) {
   const [state, set] = useState<State>({ kind: "idle" });
   if (state.kind === "idle")
-    return <button onClick={() => set({ kind: "choosing" })}>Post to GitHub</button>;
+    return <button onClick={() => set({ kind: "choosing" })}>Post to an issue</button>;
   if (state.kind === "posted")
     return (
       <a href={state.url} target="_blank" rel="noreferrer">
         Posted to {new URL(state.url).pathname}
       </a>
     );
-  const tasks = allBoardCards(enterprise.feed.board?.value)
-    .map((c) => c.task)
-    .filter((t) => t.ref.tracker === "github");
+  const tasks = allBoardCards(enterprise.feed.board?.value).map((c) => c.task);
   return (
     <form
       className="flex flex-wrap gap-2"
@@ -43,14 +42,15 @@ export function PostToGitHub({
           const url = await chatRpc.run(enterprise.target, {
             kind: "promote",
             id,
+            tracker: task.ref.tracker,
             scope: task.ref.scope,
             key: task.ref.key,
             host: task.ref.host,
             hubOrigin: location.origin,
           });
           set(
-            typeof url === "string" && url.startsWith("https://")
-              ? { kind: "posted", url }
+            typeof url === "string" && task.ref.url.startsWith("https://")
+              ? { kind: "posted", url: task.ref.url }
               : { kind: "failed", message: "Check the issue for your comment." },
           );
         } catch (error) {
@@ -58,9 +58,9 @@ export function PostToGitHub({
         }
       }}
     >
-      {tasks.length === 0 && <span>No GitHub issues on the board.</span>}
+      {tasks.length === 0 && <span>No issues on the board.</span>}
       <label>
-        GitHub issue{" "}
+        Issue{" "}
         <select
           required
           name="task"
@@ -70,7 +70,7 @@ export function PostToGitHub({
           <option value="">Choose an issue</option>
           {tasks.map((t) => (
             <option key={t.id} value={t.id}>
-              {t.ref.scope}#{t.ref.key} · {t.title}
+              {trackerName(t.ref.tracker)} · {t.ref.scope}#{t.ref.key} · {t.title}
             </option>
           ))}
         </select>

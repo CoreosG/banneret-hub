@@ -7,9 +7,11 @@ providers instances.
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. The Hub side of R6 and R7 is built: the Hub reads `release.reasons` and
-`leases.labels.paused` from the workflow document, and the plugin kit carries the release reason as an open token.
-The relay still serves only the shipped reasons and no `leases` key.
+Approved PRD · 2026-12-01. Partly built. R5 and criterion 7 are built and folded into
+[map/providers.md](../map/providers.md), [map/tasks-and-leases.md](../map/tasks-and-leases.md) and
+[map/asks-handoffs-reviews.md](../map/asks-handoffs-reviews.md).
+The Hub also reads `release.reasons` and `leases.labels.paused` for R6 and R7.
+The plugin kit carries the release reason as an open token. The relay still serves only the shipped reasons and no `leases` key.
 
 ## Current behaviour
 
@@ -22,28 +24,25 @@ What is a seam already:
 
 What is GitHub-literal or company-literal (plugins and providers area):
 
-| Where                                                                                                                                     | What                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| relay `internal/hub/config/config.go:88-196`                                                                                              | No `owners` or `sources` key; unknown keys are refused, so the shipped relay cannot name an external owner          |
-| relay `cmd/hub/main.go:543-547`                                                                                                           | Adapters are a fixed list: `work_tracker: github`, `staff_directory: github`, `knowledge: markdown`                 |
-| relay `internal/hub/source/github/poll_work.go:249, 574`                                                                                  | The work reader works only for one hard-coded organisation name                                                     |
-| relay `internal/hub/source/github/work_batch.go:22, 74`                                                                                   | The same organisation name is written into GraphQL and REST paths                                                   |
-| relay `internal/hub/source/github/collector.go:29`                                                                                        | Default config hard-codes one organisation, three repository names, a delivery repository and 3000 included minutes |
-| relay `internal/hub/github/purpose.go:41, 62, 66`                                                                                         | Purpose client refuses any organisation but the hard-coded one; one more repository name is special-cased           |
-| relay `internal/hub/policy/policy.go:53-54`, `reads.go:30-32`                                                                             | `WorkRepo` is a fixed list of three repository names; knowledge reads are fixed to one of them                      |
-| relay `cmd/hub/phase3_gateway.go:24-29`; `internal/hub/gateway/*`                                                                         | Unserved `/mcp` gateway, wired to `policy.WorkRepo`                                                                 |
-| relay `internal/hub/relayviews/board.go:192, 198`                                                                                         | Board cards always `Tracker: "github"`, `https://github.com/` links                                                 |
-| relay `internal/hub/relayviews/stageplan.go:56`                                                                                           | Stage-plan tasks on another tracker are dropped                                                                     |
-| relay `internal/hub/store/durable.go:212`                                                                                                 | Staff keyed by `github_id`; the role column accepts only two fixed role names                                       |
-| relay `cmd/hub/repoaccess.go:13-40`                                                                                                       | Repository access is GitHub's permission per person                                                                 |
-| relay `internal/hub/contract/relay-v1/sources.go:89-104`                                                                                  | Tools mapped to capabilities by name prefix                                                                         |
-| relay contract `README.md:823-858`                                                                                                        | Approval facts defined as GitHub branch protection, rulesets, CODEOWNERS                                            |
-| relay contract `README.md:1926`                                                                                                           | A sentence about one company's configuration inside the product contract                                            |
-| fork `apps/server/src/banneret/lease/LeaseTracker.ts:20-29, 71-72, 108-112`                                                               | Only the `github` driver; `paused` label                                                                            |
-| fork `lease/CommentEdits.ts:47`; `relay/RelayFeed.ts:1820`; `chat/PostReview.ts:53`; `chat/Promote.ts:48`; `chat/ReviewCheckout.ts:33-34` | `github` driver or `github.com` host by name                                                                        |
-| fork `apps/web/src/banneret/accountIdentity.ts:12`; `leaseRoute.logic.ts:97`                                                              | `github` auth and tracker only                                                                                      |
-| fork `packages/banneret-plugin-kit/src/index.ts:43-52`                                                                                    | Release reasons are a closed list in the plugin contract                                                            |
-| fork `docs/banneret/enterprise.md:388-406`                                                                                                | Says adapters are chosen in config and messages are not an adapter                                                  |
+| Where                                                             | What                                                                                                                |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| relay `internal/hub/config/config.go:88-196`                      | No `owners` or `sources` key; unknown keys are refused, so the shipped relay cannot name an external owner          |
+| relay `cmd/hub/main.go:543-547`                                   | Adapters are a fixed list: `work_tracker: github`, `staff_directory: github`, `knowledge: markdown`                 |
+| relay `internal/hub/source/github/poll_work.go:249, 574`          | The work reader works only for one hard-coded organisation name                                                     |
+| relay `internal/hub/source/github/work_batch.go:22, 74`           | The same organisation name is written into GraphQL and REST paths                                                   |
+| relay `internal/hub/source/github/collector.go:29`                | Default config hard-codes one organisation, three repository names, a delivery repository and 3000 included minutes |
+| relay `internal/hub/github/purpose.go:41, 62, 66`                 | Purpose client refuses any organisation but the hard-coded one; one more repository name is special-cased           |
+| relay `internal/hub/policy/policy.go:53-54`, `reads.go:30-32`     | `WorkRepo` is a fixed list of three repository names; knowledge reads are fixed to one of them                      |
+| relay `cmd/hub/phase3_gateway.go:24-29`; `internal/hub/gateway/*` | Unserved `/mcp` gateway, wired to `policy.WorkRepo`                                                                 |
+| relay `internal/hub/relayviews/board.go:192, 198`                 | Board cards always `Tracker: "github"`, `https://github.com/` links                                                 |
+| relay `internal/hub/relayviews/stageplan.go:56`                   | Stage-plan tasks on another tracker are dropped                                                                     |
+| relay `internal/hub/store/durable.go:212`                         | Staff keyed by `github_id`; the role column accepts only two fixed role names                                       |
+| relay `cmd/hub/repoaccess.go:13-40`                               | Repository access is GitHub's permission per person                                                                 |
+| relay `internal/hub/contract/relay-v1/sources.go:89-104`          | Tools mapped to capabilities by name prefix                                                                         |
+| relay contract `README.md:823-858`                                | Approval facts defined as GitHub branch protection, rulesets, CODEOWNERS                                            |
+| relay contract `README.md:1926`                                   | A sentence about one company's configuration inside the product contract                                            |
+| fork `packages/banneret-plugin-kit/src/index.ts:43-52`            | Release reasons are a closed list in the plugin contract                                                            |
+| fork `docs/banneret/enterprise.md:388-406`                        | Says adapters are chosen in config and messages are not an adapter                                                  |
 
 Join approval checks the `relay.admin` permission, with a fresh sign-in, through `RequireFounderFresh`
 [relay internal/hub/enrolment/server.go:232-233; internal/hub/auth/member.go:17-28; internal/hub/auth/boundary.go:69-70;
@@ -85,10 +84,8 @@ source's MCP tools with a read-only service identity for relay reads), or `off`.
 included, takes `banneret`, `external:<source>` or `off`. A missing adapter hides its sections. With identity
 `off`, the relay signs no one in by itself, and its sign-in pages say that identity is switched off.
 
-**R5. Driver selection in the Hub.** Every Hub path that reads or writes a task, change request, review or
-account picks the source-control or issue-tracker driver from the task ref's `tracker` and `host`, or from the
-project's repository host. No path finds a driver by the literal `github`. Buttons and messages name the tracker
-the driver reports. When no driver can serve a ref, the message names the tracker and the missing sign-in.
+**R5. Driver selection in the Hub.** Built; folded into [map/providers.md](../map/providers.md) ("Selection in the
+Hub's Banneret code").
 
 **R6. Release reasons as configuration.** The plugin contract carries the release reason as an open token. The
 relay serves the company's list of `{id, label, freeToContinueDefault}` in the workflow document (R7). The Hub
@@ -170,8 +167,8 @@ an external source can own today.
    `internal/hub` and `cmd/hub` with the list in criterion 4, and fails on a planted literal.
 6. With the Founder role template renamed and given the same permissions, every power it held still
    works. A role without `enrolment.approve` cannot approve a new person.
-7. A Hub thread linked to a GitLab issue can Take and Release it through the GitLab driver with the person's own
-   `glab` login, and Post review goes to GitLab.
+7. Built: Take, Release and Post review through the GitLab driver with the person's own `glab` login
+   [apps/server/src/banneret/lease/LeaseService.gitlab.test.ts].
 8. A relay whose workflow document has no `board.stuck` key shows no stuck items; with the default
    configuration it shows today's stuck items.
 9. The plugin checker accepts a release reason `waiting_on_vendor` when the workflow document lists it.
@@ -261,6 +258,20 @@ an external source can own today.
     `take_failed`, and does not check it against a list, which a plugin does not have. The checker takes the
     relay's workflow document with `--workflow FILE` and releases with its first listed reason, `handing_over`
     when the list is absent, or `other` with a note when the list is empty. Basis: R6 and AC9.
+
+14. Agent decision (pending approval): a driver without a bound-credential hook (GitLab) proves the person's login
+    with one request and writes with the next, so a login changed on the same machine between the two would write
+    as that account. Basis: the window is the person's own machine and hands; the binding hook would cost about
+    fifteen upstream lines. Rejected: adding `withVerifiedCredential` to the GitLab driver.
+15. Agent decision (pending approval): every tracker whose driver has no `banneretCommentEdits` hook fails a lease
+    read, so only GitHub and GitLab carry leases. GitLab's hook reads GraphQL `lastEditedAt`, and any value reads as
+    an edit. Basis: an edited `claim:` or `release:` counts for nothing; reading a comment without an edit time as
+    unedited would let an edited claim count. Rejected: REST `updated_at`, which also moves for changes that are not
+    edits; a second, fork-owned `glab api` reader.
+16. Agent decision (pending approval): a review's checkout, head check and Post review use only the driver of the
+    ask's tracker and only a host the person has a login on with it, proven by asking that driver for the login.
+    A host with no login gets that one check, which carries no credential. Basis: the ask's host is another agent's
+    word; the drivers pick credentials per host. Rejected: serving only one fixed host.
 
 ## Folds into
 

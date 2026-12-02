@@ -955,6 +955,8 @@ export const ChatAction = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("promote"),
     id: Id,
+    /** The task ref's tracker; the Hub posts through that tracker's driver. */
+    tracker: Schema.String,
     scope: Schema.String,
     key: Schema.String,
     host: Schema.String,

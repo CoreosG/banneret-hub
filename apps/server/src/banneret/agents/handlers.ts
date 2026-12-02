@@ -1,4 +1,5 @@
-import { currentReviewHead } from "../chat/ReviewCheckout.ts";
+import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
+import { Trackers } from "../trackers.ts";
 import { answerInboxAsks } from "../chat/Deliveries.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
 import {
@@ -605,13 +606,19 @@ const make = Effect.gen(function* () {
         const receipt = yield* runReceipt(threads, run, handle).pipe(
           Effect.mapError(() => invalid("Cannot read this turn's usage.")),
         );
+        const reviewed = review?.pr;
         const headMoved =
-          review?.pr &&
-          review.pr.headSha !==
-            (yield* Effect.tryPromise({
-              try: () => currentReviewHead(review.pr!),
-              catch: () => invalid("Cannot verify the pull request head."),
-            }));
+          reviewed &&
+          reviewed.headSha !==
+            (yield* reviewSource(yield* Trackers, reviewed).pipe(
+              Effect.mapError(() => invalid("Cannot verify the pull request head.")),
+              Effect.flatMap((source) =>
+                Effect.tryPromise({
+                  try: () => currentReviewHead(source),
+                  catch: () => invalid("Cannot verify the pull request head."),
+                }),
+              ),
+            ));
         const reason = headMoved
           ? "head_moved"
           : capReached(receipt, reviewCaps ?? (yield* client.policy));

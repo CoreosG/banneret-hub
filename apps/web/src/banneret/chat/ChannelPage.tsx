@@ -42,7 +42,7 @@ import {
 } from "./client";
 import { ChannelSettings } from "./ChannelSettings";
 import { chatHref } from "./ChannelRows";
-import { PostToGitHub } from "./PostToGitHub";
+import { PostToTracker } from "./PostToTracker";
 import { OwnedElsewhere } from "../OwnedElsewhere";
 import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
@@ -858,7 +858,7 @@ function Timeline({
                           </button>
                         )}
                         {!m.deleted && enterprise.feed.chatFlags?.includes("promote") && (
-                          <PostToGitHub
+                          <PostToTracker
                             enterprise={enterprise}
                             id={m.id}
                             linked={

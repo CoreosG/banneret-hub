@@ -1,5 +1,7 @@
 import { vi } from "vite-plus/test";
 import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
+import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import { type FindTracker, Trackers } from "../trackers.ts";
 import { pushedCheckout } from "../chat/pushedCheckout.testkit.ts";
 import { CHANNELS_READ, handleId } from "../chat/AgentChat.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
@@ -1734,7 +1736,7 @@ describe("join file", () => {
 
   it("tells a model how to write the pull request of a review ask", () => {
     const tool = AgentToolkit.tools.banneret_agent_ask;
-    expect(tool.description).toContain("github.com, no scheme");
+    expect(tool.description).toContain("gitlab.com, no scheme");
     const accepts = (pr: Partial<typeof askPr>) =>
       decodeAskParameters({
         to: "ada/builder",
@@ -1785,6 +1787,23 @@ describe("join file", () => {
   );
 });
 
+/** Review checkouts: GitHub, with the person signed in on every host. Nothing is fetched (the checkout is spied). */
+const reviewTrackers: FindTracker = (tracker) =>
+  tracker === "github"
+    ? {
+        tracker,
+        name: "GitHub",
+        headRef: (number) => `refs/pull/${number}/head`,
+        commentEdits: undefined,
+        pullRequests: null,
+        issues: { getViewer: () => Effect.succeed("ada-example") } as unknown as IssueTrackerApi,
+      }
+    : undefined;
+const reviewSourceOf = (pr: { readonly repo: string; readonly number: number }) => ({
+  remote: `https://github.com/${pr.repo}.git`,
+  ref: `refs/pull/${pr.number}/head`,
+});
+
 // A real relay (the fake) for the board and the person; the tracker is the in-memory one LeaseService's tests
 // use. Nothing here reaches a real tracker.
 describe("agent lease tools against the fake relay", () => {
@@ -1833,6 +1852,7 @@ describe("agent lease tools against the fake relay", () => {
         ),
       ),
       Layer.provideMerge(localLayer(baseDir)),
+      Layer.provideMerge(Layer.succeed(Trackers, reviewTrackers)),
     );
 
   const invocation = Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -2234,7 +2254,7 @@ describe("agent lease tools against the fake relay", () => {
                   ),
               };
               yield* deliveries.reconcile(withUnreadable);
-              expect(checkout).toHaveBeenCalledWith(pr);
+              expect(checkout).toHaveBeenCalledWith(reviewSourceOf(pr), pr.headSha);
               const threadId = send.mock.calls[0]?.[0].threadId;
               expect(threadId).toBeDefined();
               expect(threadId).not.toBe(COMPANY_THREAD);
@@ -3144,7 +3164,7 @@ describe("agent lease tools against the fake relay", () => {
             const atCheckout = yield* request("checkout");
             const queuedBehind = yield* askSelf(String(root.messageId), "Which file?", "behind");
             yield* deliveries.reconcile(device);
-            expect(checkout).toHaveBeenCalledWith(pr);
+            expect(checkout).toHaveBeenCalledWith(reviewSourceOf(pr), pr.headSha);
             // Reporting the move must not stop the rest of this delivery pass.
             expect(sent.map((s) => answeringAsk(s.messageId!))).toEqual([queuedBehind]);
             expect(yield* askStates(device)).toMatchObject({
@@ -3187,7 +3207,7 @@ describe("agent lease tools against the fake relay", () => {
               `POST asks/${atAnswer}/answer as agent`,
             ]);
             expect(failure).toMatchObject({ message: "The head moved. Request another review." });
-            expect(currentHead).toHaveBeenCalledWith(pr);
+            expect(currentHead).toHaveBeenCalledWith(reviewSourceOf(pr));
             expect(yield* askStates(device)).toMatchObject({
               [atAnswer]: "unanswered:head_moved",
             });
