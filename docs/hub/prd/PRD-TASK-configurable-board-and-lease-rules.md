@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built. In the Hub, R6, the release label of R7, and R12 for reasons, presets and
+the release label are built: they come from the relay's workflow document. The claim label is still `claimed`.
 
 ## Current behaviour
 
@@ -15,13 +16,12 @@ Approved PRD · 2026-12-01. Partly built.
   [relay internal/hub/enrolment/board.go:141-171], [relay internal/hub/relayviews/board.go:316-321].
 - Stuck thresholds (1 h, 12 h, 30 min), the rule list and its order are code; `dev_red` reads the branch `dev`
   [relay internal/hub/source/github/rules.go:5-9], [relay internal/hub/source/github/poll_checks.go:23].
-- The eight release reasons are a closed list in the Hub, the agent tool, the RPC schema and the plugin contract
-  [packages/contracts/src/leaseProtocol.ts:7-16], [packages/contracts/src/taskLeases.ts:142],
-  [docs/banneret/plugins.md:103].
-- "Free to continue" starts on for three reasons, in two places [apps/web/src/banneret/lease.logic.ts:41-43],
-  [apps/server/src/banneret/agents/handlers.ts:67-68].
-- The `claimed` label is a constant; every release adds `paused` to open draft PRs and fails as incomplete if it
-  cannot [packages/contracts/src/leaseProtocol.ts:62], [apps/server/src/banneret/lease/LeaseService.ts:396-430].
+- The Hub offers the workflow document's `release.reasons` with their labels and free-to-continue presets, and the
+  shipped list without it; the relay's shipped document lists the shipped seven
+  [packages/contracts/src/leaseProtocol.ts:20-34], [apps/web/src/banneret/lease.logic.ts:25-58].
+- The `claimed` label is a constant. A release adds the document's `leases.labels.paused` to open draft PRs, and
+  none without it; the relay serves no `leases` key [packages/contracts/src/leaseProtocol.ts],
+  [apps/server/src/banneret/lease/LeaseService.ts:405-411].
 - The branch link `work/<n>-<slug>` and the `delivery:` PR keyword are code
   [relay internal/hub/relayviews/board.go:48], [relay internal/hub/source/github/poll_work.go:545-560].
 - "Checked" requires the role id that holds sign-off today, a merge first and green checks, as a fixed rule; the live board never

@@ -104,7 +104,9 @@ function fake(actor, state, broken) {
         });
       }
       if (name === "tasks_release") {
-        if (args.reason !== "handing_over") return failed;
+        // As a plugin built on the kit does: its schema decides which reasons a release may carry.
+        if (!tools.tasks_release.input.safeParse(args).success) return failed;
+        (state.reasons ??= new Set()).add(args.reason);
         return once(() => {
           if (state.holder !== actor) return "not_holder";
           delete state.holder;
@@ -144,6 +146,24 @@ test.each([
   );
   NodeAssert.equal(report.passed, !broken, JSON.stringify(report));
   if (broken) NodeAssert.ok(report.checks.at(-1).hint.includes(hint));
+});
+
+test("tasks provider releases with a reason the company's workflow document lists", async () => {
+  const state = {};
+  const workflow = {
+    release: {
+      reasons: [
+        { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
+      ],
+    },
+  };
+  const report = await check(
+    { ...manifest, toolPrefix: "", capabilities: ["tasks"], atomicClaim: true },
+    fake("one", state),
+    { peer: fake("two", state), taskId: card.task.id, workflow },
+  );
+  NodeAssert.equal(report.passed, true, JSON.stringify(report));
+  NodeAssert.deepEqual([...state.reasons], ["waiting_on_vendor"]);
 });
 
 test("company capabilities need their required tool names, not the optional ones", async () => {

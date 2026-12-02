@@ -480,7 +480,7 @@ it("says each system line from its detail and keeps the relay's words on it", as
   await using screen = await render(<RouterProvider router={setup.router} />, { router: false });
   await showSystemLines(setup, screen);
   const released = screen.getByRole("button", {
-    name: "ada-example released the task after running out of usage.",
+    name: "ada-example released the task: Out of usage.",
   });
   await expect
     .element(released)

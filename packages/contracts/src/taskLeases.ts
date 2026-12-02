@@ -8,7 +8,7 @@ import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "./
 import { ProjectId, ThreadId } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { IssueRef } from "./issue.ts";
-import { LEASE_RELEASE_REASONS } from "./leaseProtocol.ts";
+import { RELEASE_TOKEN } from "./leaseProtocol.ts";
 
 export const TASK_LEASE_WS_METHODS = {
   sandboxHandoff: "leases.sandboxHandoff",
@@ -155,7 +155,8 @@ export type TaskLeaseTakeInput = typeof TaskLeaseTakeInput.Type;
 
 export const TaskLeaseReleaseInput = Schema.Struct({
   ...TaskLeaseRef.fields,
-  reason: Schema.Literals(LEASE_RELEASE_REASONS),
+  /** A token on the company's list (the workflow document's `release.reasons`), or `other`. */
+  reason: Schema.String.check(Schema.isPattern(RELEASE_TOKEN)),
   /** Required for `other`. One line, at most 200 characters. */
   reasonText: Schema.optional(Schema.String),
   freeToContinue: Schema.Boolean,

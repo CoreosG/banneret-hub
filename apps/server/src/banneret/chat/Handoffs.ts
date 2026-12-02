@@ -6,6 +6,7 @@ import {
   type ChannelAction,
   type ChannelResult,
   type Handoff,
+  offeredReleaseReasons,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -15,6 +16,11 @@ import { LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
 import { isNoModel, isNoOrchestrator, sendTask } from "../Orchestrator.ts";
 import type { RelayEnrolment as FullEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
+import {
+  NO_WORKFLOW_DOCUMENTS,
+  WorkflowDocuments,
+  type WorkflowDocumentsShape,
+} from "../relay/WorkflowDocument.ts";
 import { invalid } from "./AgentChat.ts";
 import { verifyPushedWork } from "./pushedWork.ts";
 import { handoffNote } from "./handoffNote.ts";
@@ -70,8 +76,11 @@ export const makeHandoffs = Effect.gen(function* () {
   const leases = yield* LeaseService;
   const projects = yield* ProjectService;
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof sendTask>>>();
-  return handoffsForMachine(leases, projects, (input, task) =>
-    sendTask(input, task).pipe(Effect.provideContext(context)),
+  return handoffsForMachine(
+    leases,
+    projects,
+    (input, task) => sendTask(input, task).pipe(Effect.provideContext(context)),
+    yield* WorkflowDocuments,
   );
 });
 
@@ -82,6 +91,7 @@ export function handoffsForMachine(
     input: Parameters<typeof sendTask>[0],
     task: Parameters<typeof sendTask>[1],
   ) => Effect.Effect<unknown, { message: string }>,
+  workflows: WorkflowDocumentsShape = NO_WORKFLOW_DOCUMENTS,
 ) {
   const lock = Semaphore.makeUnsafe(1);
   const advance = Effect.fn("Handoffs.advance")(function* (
@@ -103,10 +113,13 @@ export function handoffsForMachine(
       current.actions.release &&
       current.lease?.holder.toLowerCase() === h.from.login.toLowerCase()
     ) {
+      // A company whose list leaves out `handing_over` still gets a release it offers: `other`, in words.
+      const listed = offeredReleaseReasons(workflows.get(ref.relayOrigin)?.releaseReasons);
+      const handingOver = listed.some((reason) => reason.id === "handing_over");
       yield* leases.release({
         ...ref,
-        reason: "handing_over",
-        reasonText: "to @" + h.to.login,
+        reason: handingOver ? "handing_over" : "other",
+        reasonText: (handingOver ? "to @" : "Handing over to @") + h.to.login,
         freeToContinue: true,
         note: yield* handoffNote(h.note),
       });

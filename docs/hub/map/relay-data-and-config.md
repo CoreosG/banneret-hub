@@ -137,6 +137,28 @@ admission watch re-reads [cmd/hub/main.go:371-382].
 Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people`, `--domains`
 (default `/etc/hub/domains.json`), `--github-api` [cmd/hub/main.go:106-111].
 
+### Workflow document: what the Hub reads
+
+The relay serves the company's workflow document inline in the joined capabilities response
+([plugins-and-capabilities.md](plugins-and-capabilities.md)). The Hub keeps the last one read per relay, in memory
+only, and replaces it on every capabilities read; leaving the relay clears it. Take, Release, the agent tools and
+the join page read that copy [apps/server/src/banneret/relay/WorkflowDocument.ts:55-95],
+[apps/server/src/banneret/relay/RelayFeed.ts:899]. A key that is absent or malformed has no rule.
+
+| Key                    | Shape                                  | Limits the Hub applies                                                                                                                                                                                 | When absent                                      |
+| ---------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| `release.reasons`      | `[{id, label, freeToContinueDefault}]` | at most 32; `id` an open token, never `other`, `lost_claim` or `take_failed`; first of a repeated id wins; label 1–80 characters on one line, shown exactly as given; a broken entry alone is left out | the Hub's shipped list (7 reasons)               |
+| `leases.labels.paused` | string                                 | 1–50 characters on one line, trimmed                                                                                                                                                                   | no pause label: a release labels no pull request |
+
+| State          | Event                             | Next                        | Persists |
+| -------------- | --------------------------------- | --------------------------- | -------- |
+| unread         | capabilities read                 | read                        | no       |
+| read           | capabilities read again           | read (new copy)             | no       |
+| read or unread | relay left, or another machine id | unread                      | no       |
+| read           | Hub restart                       | unread until the first read | no       |
+
+While unread, the Hub offers the shipped reasons and adds no pause label.
+
 ## Interactions
 
 - `hub staff add` creates the store and its first person [staffcmd/run.go:55-67].
@@ -169,7 +191,8 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
   stored ask as it stored it, so this Hub leaves it out of the page that holds it; a map item built from a plan task
   without a `host` has no `host` on its ref, so this Hub drops it.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
-- `hub.json` has no `owners`, `sources` or workflow document keys and no admission settings. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
+- `hub.json` has no `owners`, `sources` or workflow document keys and no admission settings; the relay serves only the
+  shipped `release.reasons` and no `leases` key, so a Hub on it adds no pause label. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
 - `watchdogRepo` is required and must be one of `repos`, although no shipped command runs the `watchdog` package
   ([relay.md](relay.md) Known gaps). That package refuses any value other than one hard-coded repository name that belongs to a single company, and always labels issues `hub-down` [watchdog/watchdog.go:37-39;

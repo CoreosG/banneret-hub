@@ -1697,6 +1697,27 @@ describe("join file", () => {
     expect(all).not.toMatch(/—/);
   });
 
+  it("names the company's release reasons, and the shipped ones without a list", () => {
+    expect(joinText({ company: "Example Company", login: "ada-example" })).toContain(
+      "Call banneret_lease_release with done, blocked, handing_over, out_of_usage, wrong_approach, duplicate, deprioritised or other (with reasonText), and a short note.",
+    );
+    const company = joinText({
+      company: "Example Company",
+      login: "ada-example",
+      releaseReasons: [
+        { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
+        { id: "handing_over", label: "Passing it on", freeToContinueDefault: true },
+      ],
+    });
+    expect(company).toContain(
+      "Call banneret_lease_release with waiting_on_vendor, handing_over or other (with reasonText), and a short note.",
+    );
+    expect(company).toContain("Use handing_over with freeToContinue true");
+    expect(
+      joinText({ company: "Example Company", login: "ada-example", releaseReasons: [] }),
+    ).toContain("Use the reason that fits with freeToContinue true");
+  });
+
   it("names only the chat tools the thread is offered, and drops the chat part with none", () => {
     const page = (offered: ReadonlyArray<string>) =>
       joinText({ company: "Example Company", login: "ada-example", offered: new Set(offered) });

@@ -528,7 +528,11 @@ function Timeline({
   /** A system line in plain words, when it carries the facts for them. */
   const sentence = (m: ChatMessage) =>
     m.kind === "system"
-      ? systemSentence(m, loaded.find((a) => a.ask && a.ask.id === m.detail?.askId)?.ask?.kind)
+      ? systemSentence(
+          m,
+          loaded.find((a) => a.ask && a.ask.id === m.detail?.askId)?.ask?.kind,
+          enterprise.feed.releaseReasons,
+        )
       : undefined;
   const items = loaded.filter((m) => {
     if (!query) return true;

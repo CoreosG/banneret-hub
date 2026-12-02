@@ -1,0 +1,62 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import { NO_WORKFLOW, readWorkflow } from "./WorkflowDocument.ts";
+
+const vendor = { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true };
+
+describe("readWorkflow", () => {
+  it("reads nothing from capabilities without a document", () => {
+    expect(readWorkflow({ displayName: "Acme" })).toEqual(NO_WORKFLOW);
+    expect(readWorkflow({ workflow: {} })).toEqual(NO_WORKFLOW);
+    expect(readWorkflow(null)).toEqual(NO_WORKFLOW);
+  });
+
+  it("keeps the company's reasons in order, with labels exactly as given", () => {
+    const qa = { id: "qa_rejected", label: "QA rejected", freeToContinueDefault: false };
+    expect(
+      readWorkflow({ workflow: { release: { reasons: [vendor, qa] } } }).releaseReasons,
+    ).toEqual([vendor, qa]);
+  });
+
+  it("leaves out broken, reserved and repeated entries, and stops at 32", () => {
+    const reasons = [
+      vendor,
+      { ...vendor, label: "Again" },
+      { id: "other", label: "Other", freeToContinueDefault: false },
+      { id: "take_failed", label: "Take failed", freeToContinueDefault: false },
+      { id: "Vacation", label: "Vacation", freeToContinueDefault: false },
+      { id: "empty", label: "  ", freeToContinueDefault: false },
+      { id: "long", label: "x".repeat(81), freeToContinueDefault: false },
+      { id: "two_lines", label: "a\nb", freeToContinueDefault: false },
+      { id: "no_default", label: "No default" },
+      ...Array.from({ length: 40 }, (_, i) => ({
+        id: `r${i}`,
+        label: `R ${i}`,
+        freeToContinueDefault: false,
+      })),
+    ];
+    const read = readWorkflow({ workflow: { release: { reasons } } }).releaseReasons ?? [];
+    expect(read.slice(0, 2)).toEqual([
+      vendor,
+      { id: "no_default", label: "No default", freeToContinueDefault: false },
+    ]);
+    expect(read).toHaveLength(32);
+  });
+
+  it("treats an empty list as the company offering only other", () => {
+    expect(readWorkflow({ workflow: { release: { reasons: [] } } }).releaseReasons).toEqual([]);
+  });
+
+  it("reads the pause label from leases, and none when the key is absent", () => {
+    expect(
+      readWorkflow({ workflow: { leases: { labels: { paused: "on-hold" } } } }).pauseLabel,
+    ).toBe("on-hold");
+    expect(readWorkflow({ workflow: { leases: {} } }).pauseLabel).toBeNull();
+    expect(
+      readWorkflow({ workflow: { leases: { labels: { paused: " " } } } }).pauseLabel,
+    ).toBeNull();
+    expect(
+      readWorkflow({ workflow: { leases: { labels: { paused: "x".repeat(51) } } } }).pauseLabel,
+    ).toBeNull();
+  });
+});

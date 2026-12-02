@@ -7,7 +7,7 @@ import {
   ChatCard,
   AskPr,
   ChatDeliveries,
-  LEASE_RELEASE_REASONS,
+  RELEASE_TOKEN,
   PoolResources,
   SandboxReceipt,
   SandboxAction,
@@ -289,7 +289,7 @@ const LeaseTakeTool = writes(
 const LeaseReleaseTool = writes(
   Tool.make("banneret_lease_release", {
     description:
-      "Release a task your person holds when you stop, for any reason, with a reason and a short note. Set freeToContinue so someone else picks it up, with Goal, Done and Next in the note; it defaults to true for blocked, handing_over and out_of_usage. Call again to finish a release that stopped half way.",
+      "Release a task your person holds when you stop, for any reason, with a reason and a short note. Set freeToContinue so someone else picks it up, with Goal, Done and Next in the note; each reason has its own default. Call again to finish a release that stopped half way.",
     parameters: Schema.Struct({
       taskId: TaskId,
       sandboxId: Schema.optional(
@@ -298,7 +298,10 @@ const LeaseReleaseTool = writes(
             "Booking ID when handing over a sandbox claim. Protects later claims on the same task.",
         }),
       ),
-      reason: Schema.Literals(LEASE_RELEASE_REASONS),
+      reason: Schema.String.check(Schema.isPattern(RELEASE_TOKEN)).annotate({
+        description:
+          "A reason id from the list in banneret://join, or other with reasonText. Another id is refused with the list.",
+      }),
       reasonText: Schema.optional(
         Schema.String.annotate({
           description: "One line, at most 200 characters. Required for other.",

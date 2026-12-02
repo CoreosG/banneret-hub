@@ -54,6 +54,7 @@ import {
 import type { RelayTarget } from "./enrolmentStore";
 import { FeedStatus } from "./FeedParts";
 import { rememberFilters } from "./filterMemory";
+import { useReleaseReasons } from "./relayFeedStore";
 import { freeToContinueFirst, freeToContinueLine, isFreeToContinue } from "./lease.logic";
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
@@ -159,6 +160,7 @@ function BoardCard(props: {
       </span>
     );
   const continues = props.leases && isFreeToContinue(card) ? card.lastRelease : undefined;
+  const reasons = useReleaseReasons(props.target);
   // Without leases the relay says nothing about claims, so "not claimed" would be a guess.
   const unclaimed = props.leases ? unclaimedAssignees(card) : [];
   const assigned =
@@ -197,7 +199,7 @@ function BoardCard(props: {
                 className={CHIP}
                 {...toneProps("ok", "tint", "edge", "fg")}
               >
-                {freeToContinueLine(continues)}
+                {freeToContinueLine(continues, reasons)}
               </span>
             )
           ) : (

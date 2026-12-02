@@ -567,7 +567,7 @@ describe("Take", () => {
 });
 
 describe("Release", () => {
-  async function openRelease() {
+  async function openRelease(releaseReasons?: BanneretFeedState["releaseReasons"]) {
     const harness = setup();
     harness.rpc.check.mockResolvedValue(ok(heldByMe));
     const shown = card({
@@ -582,7 +582,7 @@ describe("Release", () => {
       },
     });
     const task = await openTask(shown);
-    await harness.emit(feed([shown]));
+    await harness.emit({ ...feed([shown]), ...(releaseReasons && { releaseReasons }) });
     await userEvent.click(button("Release…"));
     await expect.element(page.getByRole("dialog", { name: "Release task" })).toBeVisible();
     return { ...harness, task };
@@ -614,6 +614,27 @@ describe("Release", () => {
     await userEvent.click(radio("Done"));
     await userEvent.click(toggle());
     await expect.element(toggle()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("offers the company's reasons with their labels exactly as given, then Other", async () => {
+    const { rpc, task } = await openRelease([
+      { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
+      { id: "qa_rejected", label: "QA rejected", freeToContinueDefault: false },
+    ]);
+    await using _task = task;
+    rpc.release.mockResolvedValue(result("released", leaseStatus()));
+    const radios = page.getByRole("dialog", { name: "Release task" }).getByRole("radio");
+    await expect.element(radios.nth(0)).toHaveAccessibleName("Waiting on vendor");
+    await expect.element(radios.nth(1)).toHaveAccessibleName("QA rejected");
+    await expect.element(radios.nth(2)).toHaveAccessibleName("Other");
+    expect(radios.elements()).toHaveLength(3);
+    await userEvent.click(radio("Waiting on vendor"));
+    await expect.element(toggle()).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(release());
+    expect(rpc.release).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ reason: "waiting_on_vendor", freeToContinue: true }),
+    );
   });
 
   it("caps Other's text at 200 characters and sends it with the reason", async () => {

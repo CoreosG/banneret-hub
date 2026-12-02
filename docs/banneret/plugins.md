@@ -102,7 +102,7 @@ Keep task IDs stable across boards. Map tracker records to the relay's board car
 
 The Hub also calls `tasks_claim` and `tasks_release` when a person presses Take or Release. An `other` release then also carries `reasonText`, and the same words start the `note`. To match a task to the relay's board, `tasks_read` and `tasks_list_tasks` must return the same `ref` the board shows.
 
-Claim for the authenticated actor. A repeated claim by the current holder succeeds. A competing holder gets a conflict. Release only the caller's own claim. Use one of `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised` or `other` for the reason. For example, release with `{"taskId":"T42","reason":"handing_over","freeToContinue":true,"note":"Tests pass. Next: review the diff."}`.
+Claim for the authenticated actor. A repeated claim by the current holder succeeds. A competing holder gets a conflict. Release only the caller's own claim. The reason is a token: a lower-case letter, then up to 31 lower-case letters, digits or `_`. Accept any token, because the company's list lives in the relay's workflow document (`release.reasons`) and can change; the Hub sends only a listed reason or `other`. Without a company list the Hub's reasons are `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. To check your server with a company's list, pass its workflow document to the checker with `--workflow FILE`. For example, release with `{"taskId":"T42","reason":"handing_over","freeToContinue":true,"note":"Tests pass. Next: review the diff."}`.
 
 ### Repeated claims and releases
 

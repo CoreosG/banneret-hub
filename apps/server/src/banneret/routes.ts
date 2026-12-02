@@ -3,6 +3,7 @@ import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretFacts from "./relay/Facts.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
+import * as WorkflowDocument from "./relay/WorkflowDocument.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
@@ -17,6 +18,8 @@ export const files = Layer.merge(
 export const services = Orchestrator.lifecycle.pipe(
   Layer.provideMerge(BanneretRelayFeed.layer),
   Layer.provideMerge(LeaseService.layer),
+  // Below both: the feed writes each relay's workflow document, take and release read it.
+  Layer.provideMerge(WorkflowDocument.layer),
   Layer.provideMerge(BanneretEnrolment.layer.pipe(Layer.provide(BanneretFacts.layer))),
   Layer.provideMerge(WorktreeJanitor.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
 );

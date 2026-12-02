@@ -17,6 +17,7 @@ import {
   newTracker,
   OTHER,
   ref,
+  SHIPPED_WORKFLOW,
 } from "./leaseTracker.testkit.ts";
 
 const failureOf = <A>(effect: Effect.Effect<A, TaskLeaseError>) =>
@@ -420,6 +421,71 @@ describe("LeaseService release", () => {
       const released = yield* service.release({ ...ref, reason: "done", freeToContinue: false });
       expect(released.outcome).toBe("released");
       expect(released.status.busy).toBe(false);
+    }),
+  );
+
+  it.effect("accepts a reason the company's workflow document lists, and only those", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const vendor = {
+        releaseReasons: [
+          { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
+        ],
+        pauseLabel: "paused",
+      };
+      const shipped = held();
+      expect(
+        yield* failureOf(
+          (yield* leases(shipped)).release({
+            ...ref,
+            reason: "waiting_on_vendor",
+            freeToContinue: true,
+          }),
+        ),
+      ).toEqual({
+        reason: "invalid",
+        detail:
+          '"waiting_on_vendor" is not a release reason here. Use one of: done, blocked, handing_over, out_of_usage, wrong_approach, duplicate, deprioritised, other.',
+      });
+      expect(shipped.writes).toEqual([]);
+
+      const company = held();
+      const service = yield* leases(company, enrolledAs(ME), 0, vendor);
+      expect(
+        (yield* failureOf(service.release({ ...ref, reason: "done", freeToContinue: false })))
+          .detail,
+      ).toBe('"done" is not a release reason here. Use one of: waiting_on_vendor, other.');
+      const released = yield* service.release({
+        ...ref,
+        reason: "waiting_on_vendor",
+        freeToContinue: true,
+      });
+      expect(released.outcome).toBe("released");
+      expect(company.comments.at(-1)?.body).toBe("release: waiting_on_vendor · free to continue");
+    }),
+  );
+
+  it.effect("puts the document's pause label on the draft, and none without one", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const onHold = held();
+      const service = yield* leases(onHold, enrolledAs(ME), 0, {
+        ...SHIPPED_WORKFLOW,
+        pauseLabel: "on-hold",
+      });
+      expect(
+        (yield* service.release({ ...ref, reason: "done", freeToContinue: false })).outcome,
+      ).toBe("released");
+      expect(onHold.prs[0]?.labels).toEqual(["on-hold"]);
+      expect((yield* service.take({ ...ref })).outcome).toBe("taken");
+      expect(onHold.prs[0]?.labels).toEqual([]);
+
+      const unread = held();
+      const plain = yield* leases(unread, enrolledAs(ME), 0, null);
+      const released = yield* plain.release({ ...ref, reason: "done", freeToContinue: false });
+      expect(released.outcome).toBe("released");
+      expect(unread.prs[0]?.labels).toEqual([]);
+      expect(unread.writes.some((write) => write.includes("paused"))).toBe(false);
     }),
   );
 

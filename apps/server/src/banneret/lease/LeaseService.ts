@@ -26,6 +26,7 @@ import {
   formatWithdrawLine,
   checkReleaseComment,
   LEASE_LABEL_CLAIMED,
+  offeredReleaseReasons,
   parseLeaseLine,
   type IssueComment,
   IssueOperationError,
@@ -55,6 +56,7 @@ import * as ProviderLeases from "../sources/providerLeases.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
+import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 
 /** How long a take waits before reading back who claimed first. */
 const READ_BACK_DELAY = Duration.seconds(10);
@@ -145,12 +147,17 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
   const issues = yield* LeaseTracker.LeaseTracker;
   const enrolment = yield* BanneretEnrolment.BanneretEnrolment;
   const commentEdits = yield* CommentEdits.CommentEdits;
+  const workflowDocuments = yield* WorkflowDocuments;
   const readBackDelay = options.readBackDelay ?? READ_BACK_DELAY;
   // The one operation running per task. In memory only; a restart forgets it, and the tracker keeps the truth.
   const operations = new Map<string, string>();
 
   const failed = (error: unknown) =>
     new TaskLeaseError({ reason: "failed", detail: describeError(error) });
+
+  /** The company's workflow document for the task's relay; null before its capabilities are read. */
+  const workflowOf = (ref: TaskLeaseRef) =>
+    Effect.sync(() => workflowDocuments.get(ref.relayOrigin));
 
   const read = Effect.fn("LeaseService.read")(function* (ref: TaskLeaseRef) {
     const { relayOrigin } = ref;
@@ -392,12 +399,21 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       labels: withLabel(current.labels, LEASE_LABEL_CLAIMED),
     })).pipe(Effect.retry({ times: UPDATE_ATTEMPTS - 1 }));
 
-  /** The tracker side of a release, after its comment: unassign, unlabel, pause the draft. */
-  const setPaused = Effect.fn(function* (ref: TaskLeaseRef, viewer: string, applied: boolean) {
+  /**
+   * The tracker side of a release, after its comment: put the company's pause label on open draft pull requests,
+   * or take it off open ones on a take. Without `leases.labels.paused` there is no pause label.
+   */
+  const setPaused = Effect.fn(function* (
+    ref: TaskLeaseRef,
+    viewer: string,
+    applied: boolean,
+    label: string | null,
+  ) {
+    if (label === null) return;
     const detail = yield* issues.detail(ref);
     for (const pr of detail.linkedPullRequests) {
       if (pr.state === "open" && (!applied || pr.isDraft))
-        yield* issues.pausePullRequest(ref, pr.repository, pr.number, viewer, applied);
+        yield* issues.pausePullRequest(ref, pr.repository, pr.number, viewer, applied, label);
     }
   });
 
@@ -419,19 +435,20 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         `The release comment is posted, but unassigning failed: ${unassigned} Finish retries it.`,
       );
     }
-    const paused = yield* attempt(setPaused(ref, viewer, true));
+    const label = (yield* workflowOf(ref))?.pauseLabel ?? null;
+    const paused = yield* attempt(setPaused(ref, viewer, true, label));
     if (paused !== null) {
       return yield* result(
         ref,
         "incomplete",
-        `Released, but adding paused to the draft pull request failed: ${paused} Finish retries it.`,
+        `Released, but adding ${label} to the draft pull request failed: ${paused} Finish retries it.`,
         true,
       );
     }
     return yield* result(ref, "released");
   });
 
-  /** Complete a take the viewer holds: assignee, `claimed`, and no `paused` on open pull requests. */
+  /** Complete a take the viewer holds: assignee, `claimed`, and no pause label on open pull requests. */
   const settleTake = Effect.fn("LeaseService.settleTake")(function* (
     ref: TaskLeaseRef,
     viewer: string,
@@ -440,12 +457,13 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     if (assigned !== null) {
       return yield* result(ref, "incomplete", `Assigning you failed: ${assigned}`);
     }
-    const unpaused = yield* attempt(setPaused(ref, viewer, false));
+    const label = (yield* workflowOf(ref))?.pauseLabel ?? null;
+    const unpaused = yield* attempt(setPaused(ref, viewer, false, label));
     if (unpaused !== null) {
       return yield* result(
         ref,
         "taken",
-        `Taken, but removing paused from the pull request failed: ${unpaused} Finish retries it.`,
+        `Taken, but removing ${label} from the pull request failed: ${unpaused} Finish retries it.`,
         true,
       );
     }
@@ -601,7 +619,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       ref,
       "release",
       Effect.gen(function* () {
-        const invalid = checkReleaseComment(written);
+        const document = yield* workflowOf(ref);
+        const invalid = checkReleaseComment(
+          written,
+          offeredReleaseReasons(document?.releaseReasons),
+        );
         if (invalid !== null)
           return yield* new TaskLeaseError({ reason: "invalid", detail: invalid });
         const before = yield* read(ref);

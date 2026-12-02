@@ -1,8 +1,15 @@
 // Banneret Hub: a relay system line in plain words, built from its `detail` (docs/banneret/relay-v1,
 // "System lines"). A line without the facts its sentence needs has no sentence, and the Hub shows the
 // relay's own text. So no sentence says less than that text.
-import type { ChatAsk, ChatMessage, ChatSystemDetail, Handoff } from "@t3tools/contracts";
+import {
+  isReleaseToken,
+  type ChatAsk,
+  type ChatMessage,
+  type ChatSystemDetail,
+  type Handoff,
+} from "@t3tools/contracts";
 import { countLabel } from "../countLabel";
+import { releaseReasonLabel, type ListedReasons } from "../lease.logic";
 import {
   askEnding,
   askNoun,
@@ -20,28 +27,23 @@ type Facts = {
   /** The actor's login, or an agent's chat name. */
   readonly who: string | undefined;
   readonly kind: ChatAsk["kind"] | undefined;
+  /** The company's release reasons (workflow document); absent means the shipped list. */
+  readonly reasons: ListedReasons;
 };
 
 const said = (text: string, reason?: string): SystemSentence =>
   reason ? { text, reason } : { text };
 
-const releases: Readonly<Record<string, string>> = {
-  done: "released the task as done.",
-  blocked: "released the task because it is blocked.",
-  handing_over: "released the task for someone else to continue.",
-  out_of_usage: "released the task after running out of usage.",
-  wrong_approach: "released the task because the approach was wrong.",
-  duplicate: "released the task as a duplicate.",
-  deprioritised: "released the task because it is no longer a priority.",
-  other: "released the task.",
-};
-
-/** A release reason is what the releaser typed, or else one of the codes above. */
-function released({ who, detail: { reason } }: Facts, plain: string) {
+/**
+ * A release reason is what the releaser typed, or else a reason code. A code shows the company's label exactly
+ * as its list gives it, or its own words when the list does not name it. Typed words show as written.
+ */
+function released({ who, detail: { reason }, reasons }: Facts, plain: string) {
   if (!who || !reason) return undefined;
-  return Object.hasOwn(releases, reason)
-    ? said(`${who} ${releases[reason]}`)
-    : said(`${who} ${plain}`, reason);
+  if (reason === "other") return said(`${who} released the task.`);
+  if (!isReleaseToken(reason)) return said(`${who} ${plain}`, reason);
+  const label = releaseReasonLabel(reason, reasons);
+  return said(`${who} released the task: ${label}${/[.!?]$/.test(label) ? "" : "."}`);
 }
 
 const isAskState = (state: string): state is ChatAsk["state"] => Object.hasOwn(stateLabels, state);
@@ -140,10 +142,11 @@ const events: Readonly<Record<string, (facts: Facts) => SystemSentence | undefin
 export function systemSentence(
   line: Pick<ChatMessage, "systemEvent" | "detail">,
   kind?: ChatAsk["kind"],
+  reasons?: ListedReasons,
 ): SystemSentence | undefined {
   const { systemEvent: event, detail } = line;
   if (!detail || !event || !Object.hasOwn(events, event)) return undefined;
   const { actor } = detail;
   const who = actor && ("login" in actor ? actor.login : actor.handle);
-  return events[event]!({ detail, who, kind });
+  return events[event]!({ detail, who, kind, reasons });
 }

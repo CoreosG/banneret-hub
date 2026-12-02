@@ -34,13 +34,14 @@ import {
   noteBytes,
   OTHER_TEXT_MAX,
   otherTextLength,
-  RELEASE_REASON_OPTIONS,
   releaseFormProblem,
+  releaseReasonOptions,
+  type ListedReasons,
   releaseInput,
   type ReleaseForm,
 } from "./lease.logic";
 import { MachineResources, usePoolResources } from "./ui/MachineResources";
-import { useEnvironmentFeed } from "./relayFeedStore";
+import { useEnvironmentFeed, useReleaseReasons } from "./relayFeedStore";
 import { useEnrolmentStore, type RelayTarget, relayKey } from "./enrolmentStore";
 import "./lease.css";
 import { chooseLeaseMachine } from "./leaseMachineStore";
@@ -655,10 +656,12 @@ function Counter(props: { readonly used: number; readonly max: number; readonly 
 
 function ReleaseFormBody(props: {
   readonly form: ReleaseForm;
+  readonly reasons: ListedReasons;
   readonly onChange: (form: ReleaseForm) => void;
 }) {
   const id = useId();
   const { form } = props;
+  const options = releaseReasonOptions(props.reasons);
   const set = (patch: Partial<ReleaseForm>) => props.onChange({ ...form, ...patch });
   return (
     <div className="flex flex-col gap-4">
@@ -668,11 +671,11 @@ function ReleaseFormBody(props: {
           aria-label="Reason"
           value={form.reason ?? ""}
           onValueChange={(value) => {
-            const option = RELEASE_REASON_OPTIONS.find((candidate) => candidate.id === value);
-            if (option !== undefined) props.onChange(chooseReason(form, option.id));
+            const option = options.find((candidate) => candidate.id === value);
+            if (option !== undefined) props.onChange(chooseReason(form, option));
           }}
         >
-          {RELEASE_REASON_OPTIONS.map((option) => (
+          {options.map((option) => (
             <label key={option.id} className="flex items-center gap-2 text-sm">
               <Radio value={option.id} />
               {option.label}
@@ -749,11 +752,12 @@ function ReleaseDialog() {
   const target = useReleaseDialogStore((state) => state.target)!;
   const entry = useLeaseEntry(target.relay, target.taskId);
   const [form, setForm] = useState<ReleaseForm>(emptyReleaseForm);
+  const reasons = useReleaseReasons(target.relay);
   const [machine, setMachine] = useState<LeaseMachine>(target.chosen);
   const pick = !target.held && target.machines.length > 1;
   const [failure, setFailure] = useState<string | null>(null);
   const running = entry?.phase.kind === "running";
-  const problem = releaseFormProblem(form);
+  const problem = releaseFormProblem(form, reasons);
   const send = async () => {
     if (form.reason === null || problem !== null) return;
     setFailure(null);
@@ -793,7 +797,7 @@ function ReleaseDialog() {
               Releases on {machine.label}.
             </p>
           )}
-          <ReleaseFormBody form={form} onChange={setForm} />
+          <ReleaseFormBody form={form} reasons={reasons} onChange={setForm} />
           {failure === null ? null : (
             <p role="alert" className="mt-3 text-xs" {...toneProps("error", "fg")}>
               {failure}

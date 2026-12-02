@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BoardCard, Id, TaskRead } from "./tasks.ts";
+import { BoardCard, Id, OpenToken, TaskRead } from "./tasks.ts";
 import { companyTools } from "./company.ts";
 import { memoryTools } from "./memory.ts";
 
@@ -41,6 +41,29 @@ const byTask = z.object({ taskId: Id });
 // A repeat with the same key is the same call: same result, no new effect. docs/banneret/plugins.md, Tasks.
 const taskWrite = byTask.extend({ idempotencyKey: text.max(128).optional() });
 
+/**
+ * A release reason: any token, because the company's list (the relay's workflow document) can change after a
+ * release was written. `lost_claim` and `take_failed` are the Hub's own withdrawals, never a release.
+ */
+export const ReleaseReason = OpenToken.refine(
+  (reason) => reason !== "lost_claim" && reason !== "take_failed",
+  { message: "lost_claim and take_failed are not release reasons." },
+);
+
+/** One entry of the workflow document's `release.reasons`. `other` is always accepted and never listed. */
+export const ReleaseReasonEntry = z.object({
+  id: ReleaseReason.refine((reason) => reason !== "other", {
+    message: "other is never listed.",
+  }),
+  label: z.string().min(1).max(80),
+  freeToContinueDefault: z.boolean(),
+});
+
+/** The relay's workflow document, as far as task tools read it; other keys pass through. */
+export const workflowSchema = z.looseObject({
+  release: z.looseObject({ reasons: z.array(ReleaseReasonEntry).max(32).optional() }).optional(),
+});
+
 export const tools = {
   tasks_list_boards: {
     input: z.object({}),
@@ -57,16 +80,7 @@ export const tools = {
   },
   tasks_release: {
     input: taskWrite.extend({
-      reason: z.enum([
-        "done",
-        "blocked",
-        "handing_over",
-        "out_of_usage",
-        "wrong_approach",
-        "duplicate",
-        "deprioritised",
-        "other",
-      ]),
+      reason: ReleaseReason,
       note: text.max(2048).optional(),
       freeToContinue: z.boolean(),
     }),

@@ -33,7 +33,12 @@ import { Button } from "../components/ui/button";
 import { useRightPanelStore } from "../rightPanelStore";
 import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
 import { taskRef } from "./board.logic";
-import { lastReleaseView, releaseReasonLine, type LastReleaseView } from "./lease.logic";
+import {
+  lastReleaseView,
+  releaseReasonLine,
+  type LastReleaseView,
+  type ListedReasons,
+} from "./lease.logic";
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem, type LeaseRoute } from "./leaseRoute.logic";
@@ -164,13 +169,16 @@ function checkedValue(props: {
   );
 }
 
-function LastReleaseValue(props: { readonly release: LastReleaseView }) {
+function LastReleaseValue(props: {
+  readonly release: LastReleaseView;
+  readonly reasons: ListedReasons;
+}) {
   const { release } = props;
   return (
     <span className="flex min-w-0 flex-col gap-1.5" data-testid="task-last-release">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-medium">{release.by}</span>
-        <span>{releaseReasonLine(release)}</span>
+        <span>{releaseReasonLine(release, props.reasons)}</span>
         {release.freeToContinue ? (
           <span className={CHIP} {...toneProps("ok", "tint", "edge", "fg")}>
             Free to continue
@@ -230,6 +238,7 @@ function taskFacts(
     readonly lease: LeaseEntry | undefined;
     /** Opens a map item's neighbourhood; null when the relay offers none. */
     readonly showOnMap: ((itemId: string) => void) | null;
+    readonly reasons: ListedReasons;
   },
 ): ReadonlyArray<Fact> {
   const { card, mapItem, map, relayTask } = view;
@@ -264,7 +273,7 @@ function taskFacts(
               </span>
             ),
           lastRelease: claimed?.lastRelease ? (
-            <LastReleaseValue release={claimed.lastRelease} />
+            <LastReleaseValue release={claimed.lastRelease} reasons={options.reasons} />
           ) : undefined,
         };
   const dates: ReadonlyArray<Fact> = [
@@ -404,7 +413,7 @@ function taskFacts(
       value: sourceFacts ? (
         sourceFacts.lastRelease
       ) : !options.leases ? null : release === null ? undefined : (
-        <LastReleaseValue release={release} />
+        <LastReleaseValue release={release} reasons={options.reasons} />
       ),
     },
   ];
@@ -715,6 +724,7 @@ function TaskPanelBody(props: {
     signOff: enrolment?.me?.permissions.includes("relay.admin") ?? false,
     lease,
     showOnMap,
+    reasons: feed.releaseReasons,
   });
   return (
     <div

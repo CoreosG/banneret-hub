@@ -28,6 +28,7 @@ import { JOIN_URI, type JoinAgent, joinText, skillRules } from "./join.ts";
 import { threadChat } from "../chat/AgentChat.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 import { threadToolNames } from "./threadTools.ts";
@@ -171,6 +172,7 @@ const joinResource = Layer.effectDiscard(
     const tools = new Map(Object.entries(AgentToolkit.tools));
     const relays = yield* AgentRelays.BanneretAgentRelays;
     const enrolment = yield* BanneretEnrolment;
+    const workflowDocuments = yield* WorkflowDocuments;
     const providers = yield* Effect.serviceOption(ProviderRegistry);
     const levelContext = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
     /** The agent's handle, registered first if needed, and its channels. Never fails. */
@@ -301,6 +303,7 @@ const joinResource = Layer.effectDiscard(
         return [
           relay &&
             joinText({
+              releaseReasons: workflowDocuments.get(relay.relayOrigin)?.releaseReasons,
               agent,
               company: relay.company,
               login: relay.me.login,

@@ -111,17 +111,17 @@ and bound to teams per project [docs/user/source-control.md:83].
 
 **Selection in the Hub's Banneret code.** Every Banneret path picks the `github` driver by name:
 
-| Path                                            | What it does                                                                             | Source                                                          |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Lease tracker                                   | Built from the `github` driver only; refuses a task whose `tracker` is not `github`      | [apps/server/src/banneret/lease/LeaseTracker.ts:20-29, 108-112] |
-| Release puts `paused` on the draft pull request | GitHub label                                                                             | [apps/server/src/banneret/lease/LeaseTracker.ts:71-72]          |
-| Claim comment edits                             | `GITHUB = "github"`                                                                      | [apps/server/src/banneret/lease/CommentEdits.ts:47]             |
-| Relay feed hand-offs                            | `github` driver instance                                                                 | [apps/server/src/banneret/relay/RelayFeed.ts:1837]              |
-| Post a review                                   | Posts to `github.com` only; refuses an ask naming another `tracker` or host              | [apps/server/src/banneret/chat/PostReview.ts]                   |
-| Promote a message                               | "Your GitHub login must match your company login."                                       | [apps/server/src/banneret/chat/Promote.ts:48]                   |
-| Review checkout                                 | clone URL `https://github.com/<repo>.git`; refuses an ask naming another tracker or host | [apps/server/src/banneret/chat/ReviewCheckout.ts]               |
-| Account identity in the web app                 | the `github` auth only                                                                   | [apps/web/src/banneret/accountIdentity.ts:12-13]                |
-| Lease route on the web                          | skips refs whose tracker is not `github`                                                 | [apps/web/src/banneret/leaseRoute.logic.ts:97]                  |
+| Path                                                   | What it does                                                                             | Source                                                          |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Lease tracker                                          | Built from the `github` driver only; refuses a task whose `tracker` is not `github`      | [apps/server/src/banneret/lease/LeaseTracker.ts:20-29, 108-112] |
+| Release puts the pause label on the draft pull request | GitHub label named by the workflow document's `leases.labels.paused`; none without it    | [apps/server/src/banneret/lease/LeaseTracker.ts:71-73]          |
+| Claim comment edits                                    | `GITHUB = "github"`                                                                      | [apps/server/src/banneret/lease/CommentEdits.ts:47]             |
+| Relay feed hand-offs                                   | `github` driver instance                                                                 | [apps/server/src/banneret/relay/RelayFeed.ts:1837]              |
+| Post a review                                          | Posts to `github.com` only; refuses an ask naming another `tracker` or host              | [apps/server/src/banneret/chat/PostReview.ts]                   |
+| Promote a message                                      | "Your GitHub login must match your company login."                                       | [apps/server/src/banneret/chat/Promote.ts:48]                   |
+| Review checkout                                        | clone URL `https://github.com/<repo>.git`; refuses an ask naming another tracker or host | [apps/server/src/banneret/chat/ReviewCheckout.ts]               |
+| Account identity in the web app                        | the `github` auth only                                                                   | [apps/web/src/banneret/accountIdentity.ts:12-13]                |
+| Lease route on the web                                 | skips refs whose tracker is not `github`                                                 | [apps/web/src/banneret/leaseRoute.logic.ts:97]                  |
 
 A task reference and a review ask's pull request both carry the tracker and the host, always: the Hub never
 fills in `github.com`. A pull request path may have nested groups (`group/subgroup/project`).

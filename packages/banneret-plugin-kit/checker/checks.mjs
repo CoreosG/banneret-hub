@@ -20,7 +20,7 @@ async function discover(list, field) {
   return entries;
 }
 
-export async function check(manifest, client, { peer, taskId } = {}) {
+export async function check(manifest, client, { peer, taskId, workflow } = {}) {
   const checks = [];
   const prefix = manifest.toolPrefix ?? "";
   async function run(name, fn) {
@@ -104,7 +104,9 @@ export async function check(manifest, client, { peer, taskId } = {}) {
         "Supply --task-id and a second actor for the same unclaimed test task.",
       );
       const args = { taskId };
-      const release = { ...args, reason: "handing_over", freeToContinue: true };
+      // A company's workflow document lists the reasons the Hub writes; release with the first of them.
+      const reason = workflow?.release?.reasons?.[0]?.id ?? "handing_over";
+      const release = { ...args, reason, freeToContinue: true };
       const { boards } = await call("tasks_list_boards", {});
       let found = false;
       for (const { id } of boards) {
@@ -121,7 +123,7 @@ export async function check(manifest, client, { peer, taskId } = {}) {
       await expectError("tasks_read", missing);
       await expectError("tasks_claim", missing);
       await expectError("tasks_release", { ...release, ...missing });
-      await expectError("tasks_release", { ...release, reason: "invalid" });
+      await expectError("tasks_release", { ...release, reason: "Not a token" });
       const actors = [client, peer];
       try {
         const claim = (actor) => call("tasks_claim", args, actor);

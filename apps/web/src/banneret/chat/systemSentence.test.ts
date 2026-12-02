@@ -19,11 +19,8 @@ describe("system lines", () => {
         { text: "ada-example started the discussion for “Resume uploads after a reconnect”." },
       ],
       ["lease_taken", { text: "ada-example took the task." }],
-      ["lease_released", { text: "ada-example released the task after running out of usage." }],
-      [
-        "lease_handed_over",
-        { text: "ada-example released the task for someone else to continue." },
-      ],
+      ["lease_released", { text: "ada-example released the task: Out of usage." }],
+      ["lease_handed_over", { text: "ada-example released the task: Handing over." }],
       ["member_joined", { text: "ada-example joined the channel." }],
       [
         "outside_access_closed",
@@ -99,6 +96,25 @@ describe("system lines", () => {
       text: "ada-example released the task.",
       reason: "toString",
     });
+  });
+
+  it("names a release reason by the company's label exactly as given, and an unlisted one readably", () => {
+    const reasons = [
+      { id: "waiting_on_vendor", label: "QA rejected", freeToContinueDefault: false },
+      { id: "done", label: "Shipped!", freeToContinueDefault: false },
+    ];
+    const line = (reason: string) =>
+      systemSentence(
+        { systemEvent: "lease_released", detail: { actor: ada, reason } },
+        undefined,
+        reasons,
+      );
+    expect(line("waiting_on_vendor")).toEqual({
+      text: "ada-example released the task: QA rejected.",
+    });
+    expect(line("done")).toEqual({ text: "ada-example released the task: Shipped!" });
+    expect(line("on_holiday")).toEqual({ text: "ada-example released the task: On holiday." });
+    expect(line("other")).toEqual({ text: "ada-example released the task." });
   });
 
   it("says how an ask ended with the ask card's words, naming its kind when it is on screen", () => {
