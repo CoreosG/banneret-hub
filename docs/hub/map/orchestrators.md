@@ -452,6 +452,9 @@ Besides "Moving a thread", what ships:
   [apps/web/src/hooks/useHandleNewThread.ts:179-200]
   [apps/web/src/lib/seedDraftModelSelection.ts:23-37] [apps/web/src/components/ChatView.tsx:852-862] →
   [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md) R1.
+- A hand-off that is accepted by rule takes the task in the background. With no orchestrator the task stays claimed
+  and the Hub only logs it; the person sees the **Set up orchestrator** notice from **Take now** on the hand-off card
+  and from a sandbox request, not from the background take → no PRD.
 - Designation is per machine. A person with three machines can have three main orchestrators in one company; the
   relay does not hold the person's designation → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md).
 - A move lands in the project's root even when the project's settings ask for a worktree for new threads

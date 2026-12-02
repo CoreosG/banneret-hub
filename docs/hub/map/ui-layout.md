@@ -50,7 +50,10 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   the pinned list, which scrolls. The thread list keeps at least 9.5 rem, four one-line rows, whatever the company
   rows and pins want; a window too short for that scrolls the company group instead
   [apps/web/src/banneret/chat/chat.css:240-244].
-- **Company rows, in order:** Main orchestrator (not for outside collaborators), Today, Needs you with its count,
+- **Personal's row:** Personal shows one row above its projects, the main orchestrator
+  [apps/web/src/banneret/PersonalRows.tsx]; a named Solo workspace shows none.
+- **Company rows, in order:** Main orchestrator (not for outside collaborators; it reads **Set up orchestrator**,
+  quiet, after "Not now" or "I don't want one"), Today, Needs you with its count,
   Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in

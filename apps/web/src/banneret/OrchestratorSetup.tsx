@@ -106,7 +106,7 @@ function SetupRow(props: {
   readonly id: string;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 border-t px-1 py-3 first:border-t-0">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 border-t px-1 py-2 first:border-t-0">
       <label htmlFor={props.id} className="min-w-0 font-medium text-sm">
         {props.title}
       </label>
@@ -340,6 +340,13 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
             </DialogHeader>
             <DialogPanel>
               <div className="grid gap-3">
+                {error ? (
+                  <p role="alert" className="text-destructive-foreground text-sm">
+                    <span className="font-medium">Could not make this an orchestrator. </span>
+                    {error}
+                  </p>
+                ) : null}
+
                 {unjoined ? (
                   <QuietLine
                     fact="Could not make this an orchestrator."
@@ -450,7 +457,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                               .
                             </>
                           ) : (
-                            "Banneret memory, for this whole machine. Your agents' own memory and files are not touched."
+                            "Banneret memory for this whole machine. Your agents' own memory is not touched."
                           )
                         }
                         control={
@@ -482,20 +489,22 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                     {here ? (
                       <div className="grid gap-1 rounded-lg border px-3 py-2 text-xs">
                         <p className="font-medium text-sm">Also check: Project orchestrator</p>
-                        <p className="text-muted-foreground">
-                          Each project can have its own orchestrator.
-                        </p>
-                        <Button
-                          size="xs"
-                          variant="link"
-                          className="min-w-0"
-                          onClick={() => {
-                            setProject({ id: here.id, title: here.title });
-                            setView("pick");
-                          }}
-                        >
-                          <span className="truncate">Designate one for {here.title}</span>
-                        </Button>
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                          <p className="min-w-0 text-muted-foreground">
+                            Each project can have its own orchestrator.
+                          </p>
+                          <Button
+                            size="xs"
+                            variant="link"
+                            className="min-w-0 shrink"
+                            onClick={() => {
+                              setProject({ id: here.id, title: here.title });
+                              setView("pick");
+                            }}
+                          >
+                            <span className="truncate">Designate one for {here.title}</span>
+                          </Button>
+                        </div>
                       </div>
                     ) : null}
                     {noModel ? (
@@ -511,12 +520,6 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                           </Button>
                         }
                       />
-                    ) : null}
-                    {error ? (
-                      <p role="alert" className="text-destructive-foreground text-sm">
-                        <span className="font-medium">Could not make this an orchestrator. </span>
-                        {error}
-                      </p>
                     ) : null}
                   </>
                 )}

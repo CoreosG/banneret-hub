@@ -317,7 +317,9 @@ export const designateMain = (scope: Scope, candidate: ScopedThreadRef, projectI
   designate({
     scope,
     candidate,
-    holder: null,
+    holder: projectId
+      ? (designationsOf(scope).projects[projectId] ?? null)
+      : designationsOf(scope).main,
     ...(projectId ? { projectId } : {}),
     workspaces: currentWorkspaces(),
   });

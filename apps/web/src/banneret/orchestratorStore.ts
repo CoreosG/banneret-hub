@@ -14,6 +14,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { showNoModelToast } from "./noModel";
+import { showNoOrchestratorToast } from "./orchestratorSetupStore";
 
 const isTaskLeaseError = Schema.is(TaskLeaseError);
 function showFailure(title: string, cause: Cause.Cause<unknown>, environmentId: EnvironmentId) {
@@ -40,7 +41,10 @@ export async function sandboxHandoff(target: RelayTarget, taskId: string, reques
     input: { relayOrigin: target.relayOrigin, taskId, requestId },
   });
   if (result._tag === "Success") return result.value;
-  showFailure("Could not send sandbox request", result.cause, target.environmentId);
+  const error = Cause.squash(result.cause);
+  if (isTaskLeaseError(error) && error.reason === "no_orchestrator")
+    showNoOrchestratorToast(target);
+  else showFailure("Could not send sandbox request", result.cause, target.environmentId);
   return null;
 }
 
