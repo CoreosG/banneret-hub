@@ -164,6 +164,8 @@ export interface EnvironmentFeed {
   /** False until the relay's capabilities have been read; sections then show until they are. */
   readonly dashboards?: BanneretFeedState["dashboards"];
   readonly leaseClocks?: BanneretFeedState["leaseClocks"];
+  /** The workflow document's release reasons; absent means the shipped list. */
+  readonly releaseReasons?: BanneretFeedState["releaseReasons"];
   readonly sectionsKnown: boolean;
   readonly sections: ReadonlyArray<string>;
   /** What Banneret does not own at this company; absent for a relay without `owners`. */
@@ -241,6 +243,13 @@ const update = (target: RelayTarget, patch: Partial<EnvironmentFeed>) =>
 export function useEnvironmentFeed(target: RelayTarget | null): EnvironmentFeed {
   return useRelayFeedStore((state) =>
     target === null ? EMPTY_FEED : (state.feeds[relayKey(target)] ?? EMPTY_FEED),
+  );
+}
+
+/** The relay's release reasons alone, for views that show reason labels. */
+export function useReleaseReasons(target: RelayTarget | null): EnvironmentFeed["releaseReasons"] {
+  return useRelayFeedStore((state) =>
+    target === null ? undefined : state.feeds[relayKey(target)]?.releaseReasons,
   );
 }
 
@@ -438,6 +447,11 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     elsewhere: state.elsewhere,
     dashboards: state.dashboards,
     leaseClocks: state.leaseClocks,
+    // The same array while the list is unchanged, so what reads only the reasons does not re-render.
+    releaseReasons:
+      JSON.stringify(before?.releaseReasons) === JSON.stringify(state.releaseReasons)
+        ? before?.releaseReasons
+        : state.releaseReasons,
     needsCount: state.needsCount,
     board: state.board,
     map: state.map,

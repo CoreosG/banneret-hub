@@ -8,12 +8,14 @@ import * as NodeCrypto from "node:crypto";
 import {
   allBoardCards,
   checkReleaseComment,
+  offeredReleaseReasons,
   TaskLeaseError,
   type TaskLeaseRef,
   type TaskLeaseReleaseInput,
   type TaskLeaseResult,
   type TaskLeaseStatus,
 } from "@t3tools/contracts";
+import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -262,7 +264,8 @@ export const release = Effect.fn("BanneretProviderLeases.release")(function* (
 ) {
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
-  const invalid = checkReleaseComment(input);
+  const listed = (yield* WorkflowDocuments).get(input.relayOrigin)?.releaseReasons;
+  const invalid = checkReleaseComment(input, offeredReleaseReasons(listed));
   if (invalid !== null) return yield* new TaskLeaseError({ reason: "invalid", detail: invalid });
   // The contract has one note. An Other reason's words and any follow-ups go in it, so nothing is lost.
   const reasonText = input.reason === "other" ? input.reasonText?.trim() : undefined;

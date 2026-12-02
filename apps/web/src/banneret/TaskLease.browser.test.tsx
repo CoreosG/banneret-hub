@@ -38,9 +38,11 @@ import { singleBoard } from "./boards.testkit";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
   expectClickable,
+  expectInside,
   expectNoPageScroll,
   expectUnclipped,
   forEachViewport,
+  windowRect,
 } from "./test/viewports";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -567,7 +569,7 @@ describe("Take", () => {
 });
 
 describe("Release", () => {
-  async function openRelease() {
+  async function openRelease(releaseReasons?: BanneretFeedState["releaseReasons"]) {
     const harness = setup();
     harness.rpc.check.mockResolvedValue(ok(heldByMe));
     const shown = card({
@@ -582,7 +584,7 @@ describe("Release", () => {
       },
     });
     const task = await openTask(shown);
-    await harness.emit(feed([shown]));
+    await harness.emit({ ...feed([shown]), ...(releaseReasons && { releaseReasons }) });
     await userEvent.click(button("Release…"));
     await expect.element(page.getByRole("dialog", { name: "Release task" })).toBeVisible();
     return { ...harness, task };
@@ -614,6 +616,27 @@ describe("Release", () => {
     await userEvent.click(radio("Done"));
     await userEvent.click(toggle());
     await expect.element(toggle()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("offers the company's reasons with their labels exactly as given, then Other", async () => {
+    const { rpc, task } = await openRelease([
+      { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true },
+      { id: "qa_rejected", label: "QA rejected", freeToContinueDefault: false },
+    ]);
+    await using _task = task;
+    rpc.release.mockResolvedValue(result("released", leaseStatus()));
+    const radios = page.getByRole("dialog", { name: "Release task" }).getByRole("radio");
+    await expect.element(radios.nth(0)).toHaveAccessibleName("Waiting on vendor");
+    await expect.element(radios.nth(1)).toHaveAccessibleName("QA rejected");
+    await expect.element(radios.nth(2)).toHaveAccessibleName("Other");
+    expect(radios.elements()).toHaveLength(3);
+    await userEvent.click(radio("Waiting on vendor"));
+    await expect.element(toggle()).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(release());
+    expect(rpc.release).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ reason: "waiting_on_vendor", freeToContinue: true }),
+    );
   });
 
   it("caps Other's text at 200 characters and sends it with the reason", async () => {
@@ -690,6 +713,57 @@ describe("Release", () => {
       .toHaveTextContent(
         "This device may not change tasks on this server. Ask its owner for operate access.",
       );
+  });
+
+  forEachViewport("a company's 32 release reasons with 80-character labels", async (at) => {
+    using _storage = keepBrowserStorage();
+    const harness = setup();
+    harness.rpc.check.mockResolvedValue(ok(heldByMe));
+    const shown = card({
+      column: "taken",
+      lease: {
+        holder: { login: ME },
+        state: "active",
+        since: ago(MINUTE),
+        lastSignalAt: ago(MINUTE),
+        staleAt: ago(-6 * 60 * MINUTE),
+        expiresAt: ago(-24 * 60 * MINUTE),
+      },
+    });
+    const releaseReasons = Array.from({ length: 32 }, (_, i) => ({
+      id: `reason_${i}`,
+      label: `${i + 1}. Waiting on the vendor's security review of the signed release candidate`
+        .padEnd(80, ".")
+        .slice(0, 80),
+      freeToContinueDefault: i % 2 === 0,
+    }));
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    try {
+      await using _screen = await render(
+        <div style={{ height: "100vh" }}>
+          <TaskPanel surface={taskSurface(RELAY, shown.task)} threadRef={null} />
+          <ReleaseDialogHost />
+        </div>,
+      );
+      await harness.emit({ ...feed([shown]), releaseReasons });
+      await userEvent.click(button("Release…"));
+      const dialog = page.getByTestId("release-dialog");
+      await expect.element(dialog).toBeVisible();
+      const radios = dialog.getByRole("radio");
+      expect(radios.elements()).toHaveLength(33);
+      await userEvent.click(radios.nth(31));
+      expectInside(dialog.element(), windowRect(), "the release dialog");
+      for (const name of ["Cancel", "Release"]) expectClickable(button(name).element(), name);
+      const last = dialog.getByText(releaseReasons[31]!.label, { exact: true }).element();
+      last.scrollIntoView({ block: "nearest" });
+      expectUnclipped(last, "the last reason", "x");
+      expectNoPageScroll();
+      await at.screenshot();
+    } finally {
+      style.remove();
+    }
   });
 });
 

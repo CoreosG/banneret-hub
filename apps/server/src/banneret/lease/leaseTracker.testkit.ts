@@ -22,6 +22,7 @@ import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueT
 import { LeaseTracker, repositoryTracker } from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
+import { WorkflowDocuments, type WorkflowDocument } from "../relay/WorkflowDocument.ts";
 import * as LeaseService from "./LeaseService.ts";
 
 // An in-memory issue behind the issue and pull request services: the boundary LeaseService writes through.
@@ -299,10 +300,18 @@ export const enrolledAs = (login: string, role = "staff") =>
       }),
   });
 
+/** The relay's shipped workflow document as far as take and release read it: the shipped reasons, `paused`. */
+export const SHIPPED_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: "paused" };
+
+/** The document every relay origin reads, or none at all. */
+const workflowLayer = (document: WorkflowDocument | null) =>
+  Layer.succeed(WorkflowDocuments, { get: () => document, set: () => {} });
+
 export const leases = (
   tracker: FakeTracker,
   enrolment: Layer.Layer<never> = enrolledAs(ME),
   readBackDelay: Duration.Input = 0,
+  workflow: WorkflowDocument | null = SHIPPED_WORKFLOW,
 ) =>
   Effect.service(LeaseService.LeaseService).pipe(
     Effect.provide(
@@ -312,6 +321,7 @@ export const leases = (
             leaseTrackerLayer(tracker),
             Layer.succeed(CommentEdits.CommentEdits, commentEdits(tracker)),
             enrolment,
+            workflowLayer(workflow),
           ),
         ),
       ),

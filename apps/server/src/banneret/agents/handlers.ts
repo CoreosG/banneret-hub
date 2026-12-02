@@ -34,6 +34,7 @@ import {
   type IssueRef,
   OrchestratorMcpFailure,
   IssueTrackerKind,
+  offeredReleaseReasons,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -65,8 +66,6 @@ const maskTokens = (value: string) =>
   );
 
 const DEFAULT_BOARD_LIMIT = 50;
-/** The release reasons that leave a task free to continue unless the agent says otherwise, as in the dialog. */
-const FREE_TO_CONTINUE_BY_DEFAULT = new Set(["blocked", "handing_over", "out_of_usage"]);
 
 /**
  * Needs kinds whose titles are fixed words or board content. The relay reads Needs only as the person, so
@@ -980,18 +979,18 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const { relay } = yield* requireRelay;
           const ref = yield* leaseRef(relay, taskId);
+          // The company's list says which reasons start free to continue, as in the release dialog.
+          const listed = offeredReleaseReasons((yield* feedState(relay))?.releaseReasons);
+          const effectiveFreeToContinue =
+            freeToContinue ??
+            listed.find((entry) => entry.id === reason)?.freeToContinueDefault ??
+            false;
           // LeaseService releases only a lease the tracker login holds, and that login must be the relay's
           // person: an agent never releases someone else's lease.
-          if (
-            sandboxId !== undefined &&
-            (!note?.trim() ||
-              (reason !== "out_of_usage" && reason !== "handing_over") ||
-              freeToContinue === false)
-          )
+          if (sandboxId !== undefined && (!note?.trim() || !effectiveFreeToContinue))
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
-              message:
-                "Save the hand-off note, choose handing_over or out_of_usage and leave the task free to continue.",
+              message: "Save the hand-off note and leave the task free to continue.",
             });
           const released = yield* leases.release(
             {
@@ -999,7 +998,7 @@ const make = Effect.gen(function* () {
               reason,
               reasonText,
               note,
-              freeToContinue: freeToContinue ?? FREE_TO_CONTINUE_BY_DEFAULT.has(reason),
+              freeToContinue: effectiveFreeToContinue,
               followUps,
             },
             sandboxId ? "sandbox-" + relayHash(sandboxId) : undefined,

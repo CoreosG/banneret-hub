@@ -3,26 +3,37 @@
 // assignees and labels into who holds it. Pure and dependency free: the Hub server, the fake relay and the
 // fold fixtures in docs/banneret/relay-v1/fixtures/lease-fold/ all run this one copy.
 
+/** One reason a person may pick when releasing a task (relay-v1 `ReleaseReasonEntry`). */
+export interface LeaseReasonEntry {
+  readonly id: string;
+  /** Shown exactly as given. */
+  readonly label: string;
+  /** Whether the release form starts with "free to continue" on. */
+  readonly freeToContinueDefault: boolean;
+}
+
 /**
- * The reasons the Hub offers a person when it releases a task, until it reads the company's list from the
- * workflow document. A release reason is an open token: the fold reads any token written on line 1, and
- * line 1 text that is not a token reads as `other`.
+ * The reasons the Hub offers until it reads `release.reasons` from the relay's workflow document. A release
+ * reason is an open token: the fold reads any token written on line 1, and line 1 text that is not a token
+ * reads as `other`. `other` is never listed and always accepted.
  */
-export const LEASE_RELEASE_REASONS = [
-  "done",
-  "blocked",
-  "handing_over",
-  "out_of_usage",
-  "wrong_approach",
-  "duplicate",
-  "deprioritised",
-  "other",
-] as const;
-/** What the Hub offers today; a release read from a tracker carries any token (`LeaseRelease.reason`). */
-export type LeaseReleaseReason = (typeof LEASE_RELEASE_REASONS)[number];
+const SHIPPED_RELEASE_REASONS: ReadonlyArray<LeaseReasonEntry> = [
+  { id: "done", label: "Done", freeToContinueDefault: false },
+  { id: "blocked", label: "Blocked", freeToContinueDefault: true },
+  { id: "handing_over", label: "Handing over", freeToContinueDefault: true },
+  { id: "out_of_usage", label: "Out of usage", freeToContinueDefault: true },
+  { id: "wrong_approach", label: "Wrong approach", freeToContinueDefault: false },
+  { id: "duplicate", label: "Duplicate", freeToContinueDefault: false },
+  { id: "deprioritised", label: "Deprioritised", freeToContinueDefault: false },
+];
+
+/** The company's list when its workflow document has one, else the shipped list. */
+export const offeredReleaseReasons = (
+  listed: ReadonlyArray<LeaseReasonEntry> | null | undefined,
+): ReadonlyArray<LeaseReasonEntry> => listed ?? SHIPPED_RELEASE_REASONS;
 
 /** The shape of an open token (relay-v1 `OpenToken`): a lower-case letter, then up to 31 of `a-z0-9_`. */
-const RELEASE_TOKEN = /^[a-z][a-z0-9_]{0,31}$/;
+export const RELEASE_TOKEN = /^[a-z][a-z0-9_]{0,31}$/;
 
 /**
  * Written only by the Hub itself, never offered to a person. In a comment they withdraw the author's own claim;
@@ -167,7 +178,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/;
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const isReleaseToken = (value: string) => RELEASE_TOKEN.test(value);
+export const isReleaseToken = (value: string) => RELEASE_TOKEN.test(value);
 const isSystemReason = (value: string): value is LeaseSystemReason =>
   (LEASE_SYSTEM_REASONS as ReadonlyArray<string>).includes(value);
 
@@ -255,10 +266,22 @@ export interface ReleaseCommentInput {
   readonly followUps?: ReadonlyArray<string> | undefined;
 }
 
-/** Why a release comment cannot be written as asked, or null when it can. */
-export const checkReleaseComment = (input: ReleaseCommentInput): string | null => {
+/**
+ * Why a release comment cannot be written as asked, or null when it can. With `offered`, the reason must be
+ * on that list or `other`; without it, any token reads back, which is all the comment itself needs.
+ */
+export const checkReleaseComment = (
+  input: ReleaseCommentInput,
+  offered?: ReadonlyArray<Pick<LeaseReasonEntry, "id">>,
+): string | null => {
   if (!isReleaseToken(input.reason) || isSystemReason(input.reason))
     return `"${input.reason}" is not a release reason.`;
+  if (
+    offered !== undefined &&
+    input.reason !== "other" &&
+    !offered.some((entry) => entry.id === input.reason)
+  )
+    return `"${input.reason}" is not a release reason here. Use one of: ${[...offered.map((entry) => entry.id), "other"].join(", ")}.`;
   const text = input.reasonText?.trim() ?? "";
   if (input.reason === "other" && text === "") return "Say why when the reason is Other.";
   if (/[\r\n]/.test(text)) return "The reason text must be one line.";

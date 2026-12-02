@@ -7,7 +7,9 @@ providers instances.
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built. The Hub side of R6 and R7 is built: the Hub reads `release.reasons` and
+`leases.labels.paused` from the workflow document, and the plugin kit carries the release reason as an open token.
+The relay still serves only the shipped reasons and no `leases` key.
 
 ## Current behaviour
 
@@ -240,6 +242,25 @@ an external source can own today.
    `tasks_release`, `changes_request_review`, `repoaccess_grant` and `repoaccess_revoke` are always writes that
    need approval. Basis: the relay contract's case rule and the per-capability source check. Rejected: failing the
    whole source, which let one missing change-request tool stop Take and Release.
+10. Agent decision (pending approval): the pause label is `leases.labels.paused` in the workflow document, a label
+    name of 1 to 50 characters. Without it, a release labels no pull request and a take removes none. The claim
+    label stays `claimed`, because the relay's fold reads the same constant. Basis: R7 (`leases` holds label names),
+    PRD-TASK-configurable-board-and-lease-rules R7, and the rule that an absent key has no rule. Rejected: a
+    configurable claim label in the Hub alone, which would make the Hub's fold and the relay's disagree.
+11. Agent decision (pending approval): the Hub offers and writes only a reason on the company's list or `other`, and
+    its server refuses any other token with the list in the message. Without `release.reasons`, and before a
+    relay's capabilities are read, it uses the shipped list; an empty list leaves only `other`. A hand-off release
+    uses `handing_over` when the list has it and otherwise `other` with the words "Handing over to @<login>". A
+    sandbox release still needs a note and free to continue, but any listed reason. Basis: R6 and the contract's
+    "Until a relay serves a key, the Hub uses the defaults it ships". Rejected: always accepting `handing_over`,
+    which would write a token the company does not offer.
+12. Agent decision (pending approval): a chat line for a release reads "<who> released the task: <label>." with
+    the configured label for a listed id or the shipped label for a known id. Other reason text shows as written.
+    This replaces the Hub's own sentence per shipped reason. Basis: R6 and AC9 (labels as given).
+13. Agent decision (pending approval): the plugin kit accepts any token as a release reason except `lost_claim` and
+    `take_failed`, and does not check it against a list, which a plugin does not have. The checker takes the
+    relay's workflow document with `--workflow FILE` and releases with its first listed reason, `handing_over`
+    when the list is absent, or `other` with a note when the list is empty. Basis: R6 and AC9.
 
 ## Folds into
 

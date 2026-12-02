@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BoardCard, Id, TaskRead } from "./tasks.ts";
+import { BoardCard, Id, OpenToken, TaskRead } from "./tasks.ts";
 import { companyTools } from "./company.ts";
 import { memoryTools } from "./memory.ts";
 
@@ -41,6 +41,51 @@ const byTask = z.object({ taskId: Id });
 // A repeat with the same key is the same call: same result, no new effect. docs/banneret/plugins.md, Tasks.
 const taskWrite = byTask.extend({ idempotencyKey: text.max(128).optional() });
 
+/**
+ * A release reason: any token, because the company's list (the relay's workflow document) can change after a
+ * release was written. `lost_claim` and `take_failed` are the Hub's own withdrawals, never a release.
+ */
+export const ReleaseReason = OpenToken.refine(
+  (reason) => reason !== "lost_claim" && reason !== "take_failed",
+  { message: "lost_claim and take_failed are not release reasons." },
+);
+
+const workflowLabel = (max: number) =>
+  z
+    .string()
+    .refine(
+      (label) =>
+        label.trim() !== "" && Array.from(label).length <= max && !/[\n\r\u2028\u2029]/.test(label),
+      { message: `Use a non-blank label on one line, up to ${max} characters.` },
+    );
+
+const pauseLabel = workflowLabel(50).refine(
+  (label) => {
+    const name = label.trim();
+    return name !== "." && name !== ".." && !name.includes("/");
+  },
+  { message: "A pause label cannot be a dot segment or contain a slash." },
+);
+
+/** One entry of the workflow document's `release.reasons`. `other` is always accepted and never listed. */
+export const ReleaseReasonEntry = z.object({
+  id: ReleaseReason.refine((reason) => reason !== "other", {
+    message: "other is never listed.",
+  }),
+  label: workflowLabel(80),
+  freeToContinueDefault: z.boolean(),
+});
+
+/** The relay's workflow document, as far as it configures release reasons and the pause label. */
+export const workflowSchema = z.looseObject({
+  release: z.looseObject({ reasons: z.array(ReleaseReasonEntry).max(32).optional() }).optional(),
+  leases: z
+    .looseObject({
+      labels: z.looseObject({ paused: pauseLabel.optional() }).optional(),
+    })
+    .optional(),
+});
+
 export const tools = {
   tasks_list_boards: {
     input: z.object({}),
@@ -57,16 +102,7 @@ export const tools = {
   },
   tasks_release: {
     input: taskWrite.extend({
-      reason: z.enum([
-        "done",
-        "blocked",
-        "handing_over",
-        "out_of_usage",
-        "wrong_approach",
-        "duplicate",
-        "deprioritised",
-        "other",
-      ]),
+      reason: ReleaseReason,
       note: text.max(2048).optional(),
       freeToContinue: z.boolean(),
     }),

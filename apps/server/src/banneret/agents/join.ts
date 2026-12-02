@@ -1,7 +1,12 @@
 // Banneret Hub: the join file (docs/banneret/agents.md). One line goes in a repository's agent instructions;
 // it sends the agent to the MCP resource below, which says who owns what at the company it works for.
 
-import { BANNERET_CHAT_TOOLS, type ElsewhereOwners } from "@t3tools/contracts";
+import {
+  BANNERET_CHAT_TOOLS,
+  type ElsewhereOwners,
+  type LeaseReasonEntry,
+  offeredReleaseReasons,
+} from "@t3tools/contracts";
 
 export const JOIN_URI = "banneret://join";
 
@@ -32,6 +37,8 @@ interface JoinInput {
   readonly agent?: JoinAgent | undefined;
   /** By source id, the company servers this chat has under another name than `co-<source>`. */
   readonly renamed?: ReadonlyMap<string, string> | undefined;
+  /** The company's release reasons (workflow document); absent means the shipped list. */
+  readonly releaseReasons?: ReadonlyArray<LeaseReasonEntry> | null | undefined;
 }
 
 const serverName = (input: JoinInput, source: string) =>
@@ -157,24 +164,28 @@ const channelRules = (input: JoinInput) => {
     .join(" ");
 };
 
-const leaseRules = (input: JoinInput) =>
-  [
+const leaseRules = (input: JoinInput) => {
+  const reasons = offeredReleaseReasons(input.releaseReasons).map((reason) => reason.id);
+  // The shipped hand-over reasons, where the company still offers them.
+  const handOver = ["out_of_usage", "handing_over"].filter((id) => reasons.includes(id));
+  return [
     `Check before you start. Find work with banneret_board (column free, or mine) or banneret_needs, and read a task with banneret_task. banneret_team shows what every person's agents work on now, so you can avoid doubling up. Call banneret_lease_check once on the task you pick.`,
     `Tell ${input.login} first. Say which task you are about to take before you take it, unless ${input.login} already told you to work on it.`,
     `Take before you edit. Call banneret_lease_take and change nothing for the task until the outcome is taken. If someone else holds it, pick another task.`,
-    `Release with a reason when you stop, for any reason. Call banneret_lease_release with done, blocked, handing_over, out_of_usage, wrong_approach, duplicate, deprioritised or other (with reasonText), and a short note.`,
+    `Release with a reason when you stop, for any reason. Call banneret_lease_release with ${[...reasons, "other (with reasonText)"].join(", ").replace(/, (?=[^,]*$)/, " or ")}, and a short note.`,
     // Handing a task over is a chat tool.
     ...(input.offered?.has("banneret_handoff_offer")
       ? [
           `To hand your task to a named person, push the branch and call banneret_handoff_offer with the branch, full head SHA, recipient and a Goal, Done, Next note. Keep the lease until the recipient accepts.`,
         ]
       : []),
-    `Leave it free to continue when anyone can finish it. Release before your usage runs out, not after: a stopped agent cannot call any tool. Use out_of_usage or handing_over with freeToContinue true, and put Goal, Done and Next in the note.`,
+    `Leave it free to continue when anyone can finish it. Release before your usage runs out, not after: a stopped agent cannot call any tool. Use ${handOver.length ? handOver.join(" or ") : "the reason that fits"} with freeToContinue true, and put Goal, Done and Next in the note.`,
     `Finish what stopped half way. Call banneret_lease_take again to finish your take, or banneret_lease_release again to finish your release. banneret_lease_withdraw undoes your own take.`,
     dataRule(input),
   ]
     .map((rule, index) => `${index + 1}. ${rule}`)
     .join("\n");
+};
 
 /** The page an agent reads from the join resource, built from who owns each capability. */
 export const joinText = (input: JoinInput): string => {

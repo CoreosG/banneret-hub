@@ -5,45 +5,35 @@ import {
   checkReleaseComment,
   LEASE_NOTE_MAX_BYTES,
   LEASE_REASON_TEXT_MAX,
+  offeredReleaseReasons,
   utf8Length,
   type BanneretBoardCard,
   type BanneretLastRelease,
-  type LeaseReleaseReason,
+  type LeaseReasonEntry,
   type TaskLeaseResult,
   type TaskLeaseStatus,
 } from "@t3tools/contracts";
 
 import { humanizeWord } from "./ui/status";
 
-/** The reasons a person picks, in the dialog's order. */
-export const RELEASE_REASON_OPTIONS: ReadonlyArray<{
-  readonly id: LeaseReleaseReason;
-  readonly label: string;
-}> = [
-  { id: "done", label: "Done" },
-  { id: "blocked", label: "Blocked" },
-  { id: "handing_over", label: "Handing over" },
-  { id: "out_of_usage", label: "Out of usage" },
-  { id: "wrong_approach", label: "Wrong approach" },
-  { id: "duplicate", label: "Duplicate" },
-  { id: "deprioritised", label: "Deprioritised" },
-  { id: "other", label: "Other" },
+/** The relay's `release.reasons`, as the feed carries it; absent means the shipped list. */
+export type ListedReasons = ReadonlyArray<LeaseReasonEntry> | null | undefined;
+
+const OTHER: LeaseReasonEntry = { id: "other", label: "Other", freeToContinueDefault: false };
+
+/** The reasons a person picks, in the company's order, then Other. */
+export const releaseReasonOptions = (listed: ListedReasons): ReadonlyArray<LeaseReasonEntry> => [
+  ...offeredReleaseReasons(listed),
+  OTHER,
 ];
 
-const REASON_LABELS = new Map<string, string>(
-  RELEASE_REASON_OPTIONS.map((option) => [option.id, option.label]),
-);
-
-/** An unknown reason from the relay keeps its own words. */
-const releaseReasonLabel = (reason: string): string =>
-  REASON_LABELS.get(reason) ?? humanizeWord(reason);
-
-/** "Free to continue" starts on for reasons that leave work someone else can pick up. */
-const freeToContinueByDefault = (reason: LeaseReleaseReason): boolean =>
-  reason === "handing_over" || reason === "out_of_usage" || reason === "blocked";
+/** The company's label exactly as given; a token it does not list keeps its own words, readably. */
+export const releaseReasonLabel = (reason: string, listed: ListedReasons): string =>
+  releaseReasonOptions(listed).find((option) => option.id === reason)?.label ??
+  humanizeWord(reason);
 
 export interface ReleaseForm {
-  readonly reason: LeaseReleaseReason | null;
+  readonly reason: string | null;
   readonly otherText: string;
   readonly goal: string;
   readonly done: string;
@@ -61,10 +51,10 @@ export const emptyReleaseForm: ReleaseForm = {
 };
 
 /** Choosing a reason resets the toggle to that reason's default. */
-export const chooseReason = (form: ReleaseForm, reason: LeaseReleaseReason): ReleaseForm => ({
+export const chooseReason = (form: ReleaseForm, reason: LeaseReasonEntry): ReleaseForm => ({
   ...form,
-  reason,
-  freeToContinue: freeToContinueByDefault(reason),
+  reason: reason.id,
+  freeToContinue: reason.freeToContinueDefault,
 });
 
 /** Plain lines, no markup: the relay and the Hub show the note as written. */
@@ -86,19 +76,22 @@ export const NOTE_MAX_BYTES = LEASE_NOTE_MAX_BYTES;
 export const OTHER_TEXT_MAX = LEASE_REASON_TEXT_MAX;
 
 /** Why the form cannot be sent yet, or null. The server checks the same rules again. */
-export function releaseFormProblem(form: ReleaseForm): string | null {
+export function releaseFormProblem(form: ReleaseForm, listed: ListedReasons): string | null {
   if (form.reason === null) return "Pick a reason.";
   const note = releaseNote(form);
-  return checkReleaseComment({
-    reason: form.reason,
-    reasonText: form.reason === "other" ? form.otherText : undefined,
-    freeToContinue: form.freeToContinue,
-    note: note === "" ? undefined : note,
-  });
+  return checkReleaseComment(
+    {
+      reason: form.reason,
+      reasonText: form.reason === "other" ? form.otherText : undefined,
+      freeToContinue: form.freeToContinue,
+      note: note === "" ? undefined : note,
+    },
+    offeredReleaseReasons(listed),
+  );
 }
 
 /** The release call's input, without the issue reference. */
-export function releaseInput(form: ReleaseForm & { readonly reason: LeaseReleaseReason }) {
+export function releaseInput(form: ReleaseForm & { readonly reason: string }) {
   const note = releaseNote(form);
   const text = form.otherText.trim();
   return {
@@ -129,18 +122,21 @@ export function lastReleaseView(
 }
 
 /** "Out of usage", or "Other: not needed after the redesign". */
-export function releaseReasonLine(release: Pick<LastReleaseView, "reason" | "reasonText">): string {
-  const label = releaseReasonLabel(release.reason);
+export function releaseReasonLine(
+  release: Pick<LastReleaseView, "reason" | "reasonText">,
+  listed: ListedReasons,
+): string {
+  const label = releaseReasonLabel(release.reason, listed);
   return release.reasonText === undefined ? label : `${label}: ${release.reasonText}`;
 }
 
 /** "Free to continue · from ada · Out of usage" for a card the last holder left for others. */
-export function freeToContinueLine(release: BanneretLastRelease): string {
+export function freeToContinueLine(release: BanneretLastRelease, listed: ListedReasons): string {
   const from = release.by.login.trim();
   return [
     "Free to continue",
     ...(from === "" ? [] : [`from ${from}`]),
-    releaseReasonLabel(release.reason),
+    releaseReasonLabel(release.reason, listed),
   ].join(" · ");
 }
 

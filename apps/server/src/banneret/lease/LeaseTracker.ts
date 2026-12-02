@@ -51,6 +51,7 @@ export function repositoryTracker(
       number: number,
       viewer: string,
       applied: boolean,
+      label: string,
     ) {
       const pr = { cwd: "/", host: ref.host, repository, number };
       const setLabels = prs?.setLabels;
@@ -68,8 +69,10 @@ export function repositoryTracker(
             });
           const current = yield* prs.getChangeRequest(pr);
           if (current.state !== "open" || (applied && !current.isDraft)) return;
-          if (current.labels.some((label) => label.name.toLowerCase() === "paused") !== applied)
-            yield* setLabels({ ...pr, labels: ["paused"], applied });
+          const has = current.labels.some(
+            (name) => name.name.toLowerCase() === label.toLowerCase(),
+          );
+          if (has !== applied) yield* setLabels({ ...pr, labels: [label], applied });
         }),
       );
     }),

@@ -673,6 +673,19 @@ export const BanneretFeedState = Schema.Struct({
   leaseClocks: Schema.optional(
     Schema.Struct({ staleSeconds: Schema.Number, expirySeconds: Schema.Number }),
   ),
+  /**
+   * The workflow document's `release.reasons`, in display order; absent when the relay lists none (the Hub then
+   * offers `SHIPPED_RELEASE_REASONS`) or before capabilities are read.
+   */
+  releaseReasons: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        label: Schema.String,
+        freeToContinueDefault: Schema.Boolean,
+      }),
+    ),
+  ),
   /** The section kinds the relay advertises, less those of capabilities Banneret does not own. */
   sections: Schema.Array(Schema.String),
   /** What Banneret does not own; absent for a relay without `owners` or before it is read. */

@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import type { LeaseReasonEntry } from "./leaseProtocol.ts";
+
 export type RelayCapability =
   | "tasks"
   | "skills"
@@ -50,11 +52,7 @@ export interface RelaySource {
 }
 
 /** One reason a person may pick when releasing a task (relay-v1 `ReleaseReasonEntry`). */
-export interface RelayReleaseReason {
-  id: string;
-  label: string;
-  freeToContinueDefault: boolean;
-}
+export type RelayReleaseReason = LeaseReasonEntry;
 
 /**
  * The company's workflow document (relay-v1 `Workflow`). Only `release.reasons` is specified by the contract;

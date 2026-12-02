@@ -293,7 +293,8 @@ Rules:
 - **Versionless by shape.** Both sides ignore unknown fields, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md:69].
 - Outputs go in MCP `structuredContent`; failures are MCP tool errors [docs/banneret/plugins.md:67].
 - **`idempotencyKey`**: 1–128 characters, optional. A repeat with the same key, caller and tool is the same call. Servers remember each successful output for at least 10 minutes; the Hub reuses a key for up to 10 minutes [docs/banneret/plugins.md:105-127; apps/server/src/banneret/sources/providerLeases.ts:119].
-- Release reasons are a fixed list in the kit: `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate`, `deprioritised`, `other` [packages/banneret-plugin-kit/src/index.ts:43-52]. On the wire and in the lease comment a reason is an open token (see [tasks and leases](tasks-and-leases.md)). See Known gaps.
+- A release reason is an open token in the kit, as on the wire and in the lease comment; only the Hub's own withdrawals `lost_claim` and `take_failed` are refused [packages/banneret-plugin-kit/src/index.ts:48-51]. The company's list is the workflow document's `release.reasons`, which the Hub checks before it calls `tasks_release` (see [tasks and leases](tasks-and-leases.md)). The kit publishes the document's release reasons and pause label as `workflowSchema` [packages/banneret-plugin-kit/src/index.ts:78-86].
+- The checker reads the relay's workflow document as JSON with `--workflow FILE`. Its release case uses the first listed reason. It uses `handing_over` when the list is absent and `other` with a note when the list is empty. It always expects a tool error for a reason that is not a token [packages/banneret-plugin-kit/checker/checks.mjs:108-115], [packages/banneret-plugin-kit/checker/cli.mjs].
 - A task ref a source returns always carries its `host`.
 
 Idempotency key states (server side):
@@ -357,7 +358,8 @@ the product: see Known gaps.
 
 **Capabilities read.** `GET /relay/v1/capabilities` (signed, joined) may carry `owners` and `sources` and always
 carries `workflow`, the company's workflow document: it holds the company's release reasons and the policy
-values each area owns, and an absent key means the mechanism has no rule. A change to any of them bumps
+values each area owns, and an absent key means the mechanism has no rule. The Hub reads `release.reasons` and
+`leases.labels.paused` from it ([relay data and configuration](relay-data-and-config.md#workflow-document-what-the-hub-reads)). A change to any of them bumps
 `capabilitiesVersion`; the Hub rereads on `capabilities.changed` or when a heartbeat shows a new version
 [docs/banneret/relay-v1/README.md:905-907, 1975-1976; docs/banneret/agents.md:331-333]. Running threads get
 `notifications/tools/list_changed` within about 5 seconds [docs/banneret/agents.md:335-339].
@@ -415,7 +417,6 @@ the thread [docs/banneret/agents.md:264-286].
 - The join text names no owner of changes, identity or repoAccess, and the Hub has no tool of its own for them; agents find the source's tools only in the `co-<source>` server's list. → same PRD R2.
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
-- The Hub reads no workflow document yet, and offers the shipped list of release reasons. → same PRD R6, R7 (the list becomes company configuration; the kit carries an open token).
 - Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
 - The contract text names one company's own configuration. → same PRD R9.
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).

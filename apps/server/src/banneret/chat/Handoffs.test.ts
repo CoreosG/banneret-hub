@@ -312,3 +312,82 @@ it.effect("keeps the no_model code when a taken hand-off has no model to continu
     });
   }),
 );
+
+it.effect("releases a hand-off as other when the company's list leaves out handing_over", () =>
+  Effect.gen(function* () {
+    const tracker = newTracker();
+    const workflow = {
+      releaseReasons: [{ id: "done", label: "Done", freeToContinueDefault: false }],
+      pauseLabel: null,
+    };
+    const give = yield* leases(tracker, enrolledAs(ME), 0, workflow);
+    yield* give.take(ref);
+    const projects = { listShells: () => Effect.succeed([]) };
+    const giver = handoffsForMachine(give, projects, () => Effect.void, {
+      get: () => workflow,
+      set: () => {},
+    });
+    const h: Handoff = {
+      id: "h1",
+      fromMachineId: "desk",
+      taskId: "t1",
+      from: { id: ME, login: ME },
+      to: { id: OTHER, login: OTHER },
+      receipts: [],
+      note: { goal: "Limit invites", done: "Test", next: "Review" },
+      state: "accepted",
+      step: "waiting_release",
+      machineId: "desk",
+      createdAt: "today",
+      expiresAt: "tomorrow",
+    };
+    const giverDevice = {
+      origin: ref.relayOrigin,
+      status: Effect.succeed<BanneretEnrolmentView>({
+        state: "configured",
+        workspaceId: "company",
+        relayOrigin: ref.relayOrigin,
+        machineId: "desk",
+        me: {
+          id: ME,
+          login: ME,
+          admission: "member",
+          permissions: [],
+          role: { id: "staff", name: "Staff" },
+        },
+      }),
+      signedChat: () =>
+        Effect.succeed({
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: { items: [h], nextCursor: null },
+        }),
+    };
+    const read = () =>
+      Effect.succeed<BanneretTaskRead>({
+        joined: true,
+        fetchedAt: null,
+        value: {
+          task: {
+            id: "t1",
+            title: "Invites",
+            openedAt: "today",
+            closedAt: null,
+            ref: { ...ref, url: "https://github.com/example-org/example-app/issues/7" },
+          },
+          kind: "issue",
+          column: "free",
+          status: "planned",
+          statusWhy: "Open",
+          prs: [],
+          assignees: [],
+          restsOn: [],
+        },
+      });
+    yield* giver.act(giverDevice, read, { kind: "advanceHandoff", id: h.id }, false);
+    expect(tracker.comments.at(-1)?.body).toMatch(
+      new RegExp(`^release: other · Handing over to @${OTHER} · free to continue\n`),
+    );
+  }),
+);

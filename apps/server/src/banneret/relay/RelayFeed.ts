@@ -56,6 +56,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { makeHandoffs } from "../chat/Handoffs.ts";
+import {
+  NO_WORKFLOW_DOCUMENTS,
+  readWorkflow,
+  WorkflowDocuments,
+  type WorkflowDocument,
+  type WorkflowDocumentsShape,
+} from "./WorkflowDocument.ts";
 import { makeDeliveries } from "../chat/Deliveries.ts";
 import { postReview } from "../chat/PostReview.ts";
 import { promote } from "../chat/Promote.ts";
@@ -630,6 +637,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   agents?: Effect.Success<typeof makeDeliveries>,
   github?: SourceControlDriverInstance,
   handoffs?: Effect.Success<typeof makeHandoffs>,
+  workflowDocuments: WorkflowDocumentsShape = NO_WORKFLOW_DOCUMENTS,
 ) {
   const files =
     yield* Effect.context<
@@ -657,6 +665,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
   let elsewhere: ElsewhereOwners | null = null;
   let ownership: SavedOwnership | null = null;
+  // Read with the capabilities and shared with the lease code; never saved, so until capabilities are
+  // read again the shipped reasons apply and a release adds no pause label.
+  let workflow: WorkflowDocument | null = null;
+  const setWorkflow = (next: WorkflowDocument | null) => {
+    workflow = next;
+    workflowDocuments.set(enrolment.origin, next);
+  };
   const savedLock = yield* Semaphore.make(1);
   // Writes whatever is current when its turn comes, so two reads finishing out of order cannot leave
   // the older one on disk.
@@ -729,6 +744,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     sectionsKnown,
     sections,
     ...(elsewhere && { elsewhere }),
+    ...(workflow?.releaseReasons && { releaseReasons: workflow.releaseReasons }),
     needsCount,
     ...(sections.includes("chat")
       ? {
@@ -880,6 +896,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         Effect.suspend(() => {
           if (!stillJoined(key)) return Effect.void;
           elsewhere = elsewhereOwners(reply.body);
+          setWorkflow(readWorkflow(reply.body));
           ownership = elsewhere && {
             key,
             owners: elsewhere,
@@ -1575,6 +1592,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         mcpTools = [];
         elsewhere = null;
         ownership = null;
+        setWorkflow(null);
         needsCount = null;
         today = null;
         needsFirst = null;
@@ -1734,6 +1752,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
   const enrolment = yield* BanneretEnrolment;
   const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
   const layerScope = yield* Effect.scope;
+  const workflowDocuments = yield* WorkflowDocuments;
   // A feed added by a request still saves its owners with the layer's own services.
   const files =
     yield* Effect.context<
@@ -1758,6 +1777,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
           agents,
           github,
           handoffs,
+          workflowDocuments,
         ).pipe(Effect.provideContext(files));
         feeds.set(relay.origin, added);
         return added;
@@ -1822,6 +1842,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(relayOrigin), (feed) =>
         feed === undefined ? Effect.succeed(null) : feed.elsewhere,
       ),
+
     events: (relayOrigin) =>
       Stream.unwrap(
         Effect.map(feedFor(relayOrigin), (feed) =>
