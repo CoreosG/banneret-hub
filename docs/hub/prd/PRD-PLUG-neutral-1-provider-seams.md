@@ -11,44 +11,25 @@ Approved PRD · 2026-12-01. Partly built. R5 and criterion 7 are built and folde
 [map/providers.md](../map/providers.md), [map/tasks-and-leases.md](../map/tasks-and-leases.md) and
 [map/asks-handoffs-reviews.md](../map/asks-handoffs-reviews.md).
 The Hub also reads `release.reasons` and `leases.labels.paused` for R6 and R7.
-The plugin kit carries the release reason as an open token. The relay still serves only the shipped reasons and no `leases` key.
+The plugin kit carries the release reason as an open token. The reference relay serves the shipped
+reasons and pause label.
 
 The relay contract and fake relay define the nine R8 flags in the [roles map](../map/roles-and-permissions.md#named-permissions).
-Moving the external relay's guards to the named flags remains part of R8 and criterion 6.
+The reference relay uses named permissions internally. Its public role contract has yet to expose the flags.
+
+Banneret Hub ships the neutral [R9 template pack](../../banneret/template-pack/README.md). Loading and applying
+the complete workflow template in the reference relay remains open. R10 is folded into the
+[enterprise guide](../../banneret/enterprise.md#adapters), [plugin guide](../../banneret/plugins.md)
+and map pages below.
 
 ## Current behaviour
 
-What is a seam already:
-
-- Capability owners (`banneret`, `external`, `off`) exist in the contract, the fake relay and the Hub [docs/banneret/relay-v1/README.md:1934-1971; apps/server/src/banneret/sources/ownership.ts].
-- A company's own tasks server can own tasks with `leases: provider` [docs/banneret/agents.md:226-262].
-- Task refs, people and projects are opaque on the wire [docs/banneret/relay-v1/README.md:915-920].
-- Upstream T3 has neutral `IssueTrackerApi` and `PullRequestProviderApi` interfaces with eight host drivers and Linear [packages/source-control-core/src/server/IssueTracker.ts; apps/server/src/sourceControl/sourceControlDefinitions.ts:15-24].
-
-Provider gaps in the plugins and providers area
-
-| Where                                                             | What                                                                                                       |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| relay `internal/hub/config/config.go:88-196`                      | No `owners` or `sources` key; unknown keys are refused, so the shipped relay cannot name an external owner |
-| relay `cmd/hub/main.go:543-547`                                   | Adapters are a fixed list: `work_tracker: github`, `staff_directory: github`, `knowledge: markdown`        |
-| relay `cmd/hub/phase3_gateway.go:24-29`; `internal/hub/gateway/*` | Unserved `/mcp` gateway, wired to `policy.WorkRepo`                                                        |
-| relay `internal/hub/relayviews/board.go:192, 198`                 | Board cards always `Tracker: "github"`, `https://github.com/` links                                        |
-| relay `internal/hub/relayviews/stageplan.go:56`                   | Stage-plan tasks on another tracker are dropped                                                            |
-| relay `internal/hub/store/durable.go:212`                         | Staff keyed by `github_id`; the role column accepts only two fixed role names                              |
-| relay `cmd/hub/repoaccess.go:13-40`                               | Repository access is GitHub's permission per person                                                        |
-| relay `internal/hub/contract/relay-v1/sources.go:89-104`          | Tools mapped to capabilities by name prefix                                                                |
-| relay contract `README.md:823-858`                                | Approval facts defined as GitHub branch protection, rulesets, CODEOWNERS                                   |
-| fork `packages/banneret-plugin-kit/src/index.ts:43-52`            | Release reasons are a closed list in the plugin contract                                                   |
-| fork `docs/banneret/enterprise.md:388-406`                        | Says adapters are chosen in config and messages are not an adapter                                         |
-
-Join approval checks the `relay.admin` permission, with a fresh sign-in, through `RequireFounderFresh`
-[relay internal/hub/enrolment/server.go:232-233; internal/hub/auth/member.go:17-28; internal/hub/auth/boundary.go:69-70;
-internal/hub/store/durable.go:311]: a permission, but not one named for approval.
-
-Checks of a fixed role name instead of a permission, in the relay (the other areas list the rest): a release by
-that role freeing another's lease
-[relay internal/hub/claims/claims.go:340], pool controls [relay internal/hub/enrolment/pool.go:87;
-internal/hub/enrolment/needs.go:165], critical alarms [relay internal/hub/enrolment/needs.go:267].
+The [providers map](../map/providers.md#the-work-record-on-the-relay) and
+[capability owners map](../map/plugins-and-capabilities.md#the-nine-capabilities-and-their-owners)
+describe the built-in adapters and the external owners the reference relay accepts.
+The [roles map](../map/roles-and-permissions.md#named-permissions) describes the named permissions.
+The reference relay keeps the same-owner review check and the seven-day approval wait in code
+[relay internal/hub/chat/reviews.go:178; relay internal/hub/store/relay.go:30,360].
 
 ## Requirements
 
@@ -269,7 +250,7 @@ an external source can own today.
 ## Folds into
 
 `map/providers.md` (work record table), `map/plugins-and-capabilities.md` (owners), `map/relay.md` (config),
-`map/roles-and-permissions.md` (permissions).
+`map/roles-and-permissions.md` (permissions), and `map/relay-data-and-config.md` (template defaults).
 
 ## Sources
 

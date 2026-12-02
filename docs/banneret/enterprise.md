@@ -265,8 +265,8 @@ Opening a task shows its status, who holds it, when it opened and closed, every 
 checks, its stage on the Map, its preview when there is one, who checked it, what it rests on, and the last
 release with its note. The stage and each item it rests on open that item's neighbourhood on the Map. Below that is the work tracker's own issue thread and composer.
 
-**Edits there are made on GitHub as you.** (It says the tracker's name, which is GitHub by default.) They use
-your own login, and the board's rules for claims and sign-off still apply. If none of your projects here is on
+**Edits there use your own login on the task's tracker.** The board's rules for claims and sign-off still
+apply. If none of your projects here is on
 that tracker, the tab shows one row that links to the issue instead.
 
 ### The open tabs bar
@@ -404,26 +404,35 @@ model.
 
 ## Adapters
 
-The relay reads company data through **adapters**: the work tracker, the knowledge source, the staff
-directory and health checks. Adapters are compiled into the relay and chosen in its one config file.
+The relay publishes capability owners and sources in the joined machine's capabilities response.
+`owners` uses objects with `owner: banneret`, `owner: external` and a source ID, or `owner: off`.
+An external owner must name a source that provides that capability. The Hub exposes source tools through the source's MCP server.
+For tools with a recognized capability prefix, the source must own that capability. The relay publishes
+its source checks with the source entries. See [plugin setup](plugins.md#declare-what-you-provide).
 
-| Adapter         | Default                                               |
-| --------------- | ----------------------------------------------------- |
-| Work tracker    | GitHub issues and pull requests, with leases (claims) |
-| Staff directory | Members of your GitHub org                            |
-| Knowledge       | A Git repository or folder of Markdown files          |
-| Health          | Off until the operator configures sources             |
+| Capability                   | Built-in provider                                                                       | External ownership                                                                                                                         |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tasks`                      | GitHub issues, boards and leases                                                        | The reference relay can read plugin boards and the Hub uses the source's claim and release tools.                                          |
+| `changes`                    | GitHub pull requests, checks and approval facts                                         | The reference relay can read checks and other change-request facts from a plugin.                                                          |
+| `identity`                   | GitHub membership and identity                                                          | The Hub can route directory tools from a source advertised by a compatible relay. The reference relay requires its built-in owner.         |
+| `repoAccess`                 | GitHub repository access                                                                | The Hub can route repository-access tools from a source advertised by a compatible relay. The reference relay requires its built-in owner. |
+| `skills`, `memory`, `search` | Hub skills, memory and knowledge search backed by the relay's Markdown knowledge source | The Hub can route the source's tools for each owned capability.                                                                            |
+| `chat`, `health`             | Relay chat and health views, when enabled                                               | External ownership hides the built-in tools and sections for that capability. The plugin kit defines no tool contract for these two.       |
 
-- **GitHub is the default for everyone.** To use something else, set that adapter to `none` or to another
-  adapter in the config. To add an adapter, write one against the relay's adapter interfaces and build the
-  relay with it.
-- Adapter interfaces pass plain data and opaque ids. GitHub-specific types stay inside the GitHub adapters.
-- Messages (channels and direct messages) are not an adapter. They always live in the relay's database.
-- Banneret's own configuration is a preset that adds only its specifics: repositories, domains and health
-  sources.
+For relay reads, `adapters.tasks` and `adapters.changes` follow their capability owners by default.
+An external adapter uses the named source's configured service reader. A relay with tasks switched
+off serves no task sections. The [default template pack](template-pack/README.md) contains neutral
+configuration values and keeps opt-in features off.
 
-In the Task tab, the issue thread and composer are the work tracker's own panel. Edits there are made on
-the tracker (GitHub by default) as you; the board's rules for claims and sign-off still apply.
+The Hub selects the driver from the task or review reference's tracker and host. **Take**, **Release**
+and **Post as review** work with GitHub and GitLab using your own local tracker login. A source that owns tasks uses its own lease tools
+when the relay advertises `leases: provider`.
+
+Named permissions apply to individual operations. For example, `leases.releaseOthers` lets a holder
+release another person's lease, and `pool.manage` lets a holder manage the pool without granting pool
+browsing. On a relay that advertises `me.namedPermissions`, the Hub reads the caller's grants from
+`me.permissions`. The [roles map](../hub/map/roles-and-permissions.md#named-permissions) lists all nine
+keys and the defaults.
 
 **No UI code plugins.** Banneret Hub loads no third-party code into the app. A relay extends the app only
 through:

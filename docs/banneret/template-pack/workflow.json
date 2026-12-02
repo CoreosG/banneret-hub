@@ -1,0 +1,33 @@
+{
+  "board": {
+    "stuck": { "foldAfterSeconds": 604800 }
+  },
+  "leases": {
+    "staleSeconds": 21600,
+    "expirySeconds": 86400,
+    "settleSeconds": 60,
+    "labels": { "claimed": "claimed", "paused": "paused" },
+    "assigneeCountsAsHold": false
+  },
+  "release": {
+    "reasons": [
+      { "id": "done", "label": "Done", "freeToContinueDefault": false },
+      { "id": "blocked", "label": "Blocked", "freeToContinueDefault": true },
+      { "id": "handing_over", "label": "Handing over", "freeToContinueDefault": true },
+      { "id": "out_of_usage", "label": "Out of usage", "freeToContinueDefault": true },
+      { "id": "wrong_approach", "label": "Wrong approach", "freeToContinueDefault": false },
+      { "id": "duplicate", "label": "Duplicate", "freeToContinueDefault": false },
+      { "id": "deprioritised", "label": "Deprioritised", "freeToContinueDefault": false }
+    ]
+  },
+  "chat": {
+    "reviews": { "sameOwner": "refuse" },
+    "asks": { "expireAfter": "7d" },
+    "handoffs": { "expireAfter": "24h", "stallAfter": "30m" }
+  },
+  "admission": {
+    "approval": "required",
+    "approver": "enrolment.approve",
+    "approvalWait": "7d"
+  }
+}

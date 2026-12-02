@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
+import { offeredReleaseReasons } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { keyFromSeed, signingInput, verify } from "./signing.ts";
@@ -30,6 +31,39 @@ const readmeVectors = NodeFS.readFileSync(`${specDirectory}README.md`, "utf8")
       ? [{ input: JSON.parse(match[1]) as string, signature: match[2] }]
       : [];
   });
+
+describe("default company template pack", () => {
+  const readTemplate = (name: string) =>
+    JSON.parse(
+      NodeFS.readFileSync(
+        new URL(`../../../docs/banneret/template-pack/${name}`, import.meta.url),
+        "utf8",
+      ),
+    );
+
+  it("uses the relay workflow shape and the Hub's shipped release reasons", () => {
+    const workflow = readTemplate("workflow.json");
+    expect(spec.check("Workflow", workflow)).toBeNull();
+    expect(workflow.release.reasons).toEqual(offeredReleaseReasons(null));
+    expect(workflow.chat.reviews.sameOwner).toBe("refuse");
+    expect(workflow.chat.agents ?? {}).not.toHaveProperty("wakeDefault");
+    expect(workflow.admission).toEqual({
+      approval: "required",
+      approver: "enrolment.approve",
+      approvalWait: "7d",
+    });
+  });
+
+  it("ships with chat, office features, health, outside access and pool off", () => {
+    expect(readTemplate("relay-defaults.json")).toMatchObject({
+      chat: { enabled: false },
+      teamFeatures: [],
+      healthSources: [],
+      access: { outsideCollaborators: [] },
+      pool: null,
+    });
+  });
+});
 
 describe("relay v1 contract", () => {
   it("keeps snapshot person and working-row schemas free of activity timestamps", () => {
