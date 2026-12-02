@@ -125,6 +125,9 @@ it("shows the reviewed commit and findings and posts only on a person's click at
   await userEvent.hover(sha);
   await expect.element(page.getByText(headSha, { exact: true })).toBeVisible();
   await userEvent.unhover(sha);
+  // A screen's queries use the position of its container in <body>. The tooltip's portal sits
+  // after this card until it closes, so wait for it to go before rendering the next cards.
+  await expect.element(page.getByText(headSha, { exact: true })).not.toBeInTheDocument();
   if (import.meta.env.VITE_H4_SCREENSHOTS)
     await page.screenshot({ path: import.meta.env.VITE_H4_SCREENSHOTS + "/card-after.png" });
   expect(postReview).not.toHaveBeenCalled();
