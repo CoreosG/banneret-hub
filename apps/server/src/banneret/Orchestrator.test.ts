@@ -94,12 +94,12 @@ it.effect(
         isScratchProject: (id) => Effect.succeed(id === scratch),
       }),
       Layer.mock(ScheduledTaskService)({}),
-      Layer.mock(ProviderRegistry)({ getProviders: Effect.sync(() => providers) }),
+      Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed(providers) }),
       Layer.mock(ServerSettingsService)({
-        getSettings: Effect.sync(() => ({
+        getSettings: Effect.succeed({
           ...DEFAULT_SERVER_SETTINGS,
           defaultModelSelection: savedDefault,
-        })),
+        }),
       }),
       Layer.mock(ThreadLaunchService)({
         launch: (input) =>

@@ -64,7 +64,7 @@ const provider = (instanceId: string, status: "ready" | "error" = "ready") =>
         isDefault: true,
       },
     ],
-  }) as ServerProvider;
+  }) as unknown as ServerProvider;
 
 /** A machine with one folder of state, a company, and whatever threads and providers the case sets. */
 function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } = {}) {
