@@ -235,17 +235,18 @@ The ask states, waking and hand-off rules are in [asks-handoffs-reviews.md](asks
 Pause holds new automatic work. Turns that are already running can finish. A manual turn or task run can start
 during any pause. A work item already dispatched to the thread queue keeps its place.
 
-- **Solo:** the machine saves the switch in SQLite and reads it after restart.
-- **Personal in a company:** the relay saves `agentsPaused` in the pause resource for the person. The Hub reads it on startup,
+- **Personal and Solo:** the machine saves the switch in SQLite and reads it after restart. Personal controls
+  use the machine switch even with linked environments or an enrolled company on that machine.
+- **A person in a company workspace:** the relay saves `agentsPaused` in the pause resource for the person. The Hub reads it on startup,
   after reconnect and when `chat.pause.changed` arrives. A personal pause from any joined relay holds automatic
-  starts on the machine. To change it from a machine joined to several companies, the caller names the relay.
+  starts on the machine. To read or change the company workspace’s personal pause, the caller names the relay.
   The relay shows the pause on the person's agent handles.
 - **Company:** the relay saves its own switch and returns `companyPaused` in `GET /chat/pause`. It applies
   to deliveries and automatic hand-offs from that relay. Only a member with `relay.admin` can set or clear it.
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
-  and company pause through separate atomic PUTs. A relay without this capability shows an unsupported message.
-- A failed pause read holds automatic starts and shows the relay the machine is waiting for. A credential-store
+  and company pause through separate atomic PUTs. A company workspace whose relay lacks this capability shows an unsupported message.
+- A failed pause read holds automatic starts and shows the relay the machine is waiting for in company view. A credential-store
   read error keeps the configured join and retries. An unreadable saved join or a configured join missing its
   key or token holds automatic starts through pairing and restart and directs the person to repair it in
   Workspaces. The hold clears when the replacement join verifies the relay's pause state or the person

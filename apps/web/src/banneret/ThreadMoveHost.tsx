@@ -13,8 +13,9 @@ import {
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "../state/environments";
-import { refreshDesignations } from "./threadMenu";
+import { linkedMoveMachineNames, refreshDesignations } from "./threadMenu";
 import {
   answerQuestion,
   closeQuestion,
@@ -38,7 +39,13 @@ export function ThreadMoveHost() {
   }, [navigate]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the command palette builds its menu from the designations this window has read
   useEffect(() => {
-    for (const environmentId of connected) void refreshDesignations(environmentId);
+    const unmount = connected.map((environmentId) => {
+      void refreshDesignations(environmentId);
+      return appAtomRegistry.mount(linkedMoveMachineNames(environmentId));
+    });
+    return () => {
+      for (const close of unmount) close();
+    };
   }, [connected]);
   return <QuestionDialog />;
 }

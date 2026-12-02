@@ -11,6 +11,7 @@ import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
 vi.mock("../state/environments", () => ({ readEnvironment: () => ({ label: "Workshop" }) }));
+vi.mock("../state/peerLinks", () => ({ peerLinkEnvironment: {} }));
 vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
 
 const env = "local" as EnvironmentId;
@@ -97,11 +98,11 @@ describe("the thread menu's Banneret items", () => {
       "No project",
       "Personal",
       "My app",
-      'Project "No project"',
+      "No project (project)",
       "Company",
       "Company app",
     ]);
-    expect(find(moveTo.children!, 'Project "No project"')).toMatchObject({
+    expect(find(moveTo.children!, "No project (project)")).toMatchObject({
       detail: "/me/previous-scratch",
     });
     expect(find(moveTo.children!, "My app")).toMatchObject({ disabled: true, checked: true });
@@ -110,7 +111,7 @@ describe("the thread menu's Banneret items", () => {
 
   it.each([
     ["No project", null, 'Move "Notes" to No project?'],
-    ['Project "No project"', "former-scratch", 'Move "Notes" to Project "No project"?'],
+    ["No project (project)", "former-scratch", 'Move "Notes" to No project (project)?'],
   ])(
     "selects %s and names the destination in the confirmation",
     async (label, projectId, title) => {

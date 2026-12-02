@@ -22,20 +22,25 @@ const change = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 type Entry = { status?: PauseStatus; busy?: boolean; error?: string; stop?: PauseStatus["stop"] };
 export const usePause = create<Record<string, Entry>>(() => ({}));
-function update(id: EnvironmentId, patch: Entry) {
-  usePause.setState((state) => ({ [id]: { ...state[id], ...patch } }));
+export const pauseKey = (id: EnvironmentId, origin?: string) =>
+  origin === undefined ? id : `${id}\n${origin}`;
+
+function update(key: string, patch: Entry) {
+  usePause.setState((state) => ({ [key]: { ...state[key], ...patch } }));
 }
+
 export async function changePause(id: EnvironmentId, input: PauseAction) {
-  if (usePause.getState()[id]?.busy) return;
-  update(id, { busy: true, error: "", stop: undefined });
+  const key = pauseKey(id, input.relayOrigin);
+  if (usePause.getState()[key]?.busy) return;
+  update(key, { busy: true, error: "", stop: undefined });
   try {
     const result = await runAtomCommand(appAtomRegistry, change, { environmentId: id, input });
     if (result._tag !== "Success") throw new Error();
-    update(id, { status: result.value, stop: result.value.stop });
+    update(key, { status: result.value, stop: result.value.stop });
   } catch {
-    update(id, { error: "Could not change pause on this machine." });
+    update(key, { error: "Could not change pause on this machine." });
   } finally {
-    update(id, { busy: false });
+    update(key, { busy: false });
   }
 }
 const unsupported = "This company's relay doesn't support pause yet";
@@ -43,8 +48,10 @@ const unsupported = "This company's relay doesn't support pause yet";
 function useSelectedRelay() {
   const workspaces = useWorkspaces();
   const active = useWorkspacesStore((state) => state.activeId);
-  return workspaces.find((workspace) => workspace.id === effectiveWorkspaceId(active, workspaces))
-    ?.relay?.origin;
+  return workspaces.find(
+    (workspace) =>
+      workspace.kind === "enterprise" && workspace.id === effectiveWorkspaceId(active, workspaces),
+  )?.relay?.origin;
 }
 
 export function PauseBanner({
@@ -126,7 +133,8 @@ function MachineBanner({
   label: string;
   selected?: string;
 }) {
-  const entry = usePause((s) => s[id]);
+  const key = pauseKey(id, selected);
+  const entry = usePause((s) => s[key]);
   const allowed = useAtomValue(read.permissionAtom(id));
   const writable = useAtomValue(change.permissionAtom(id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
@@ -135,18 +143,18 @@ function MachineBanner({
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      const before = usePause.getState()[id];
+      const before = usePause.getState()[key];
       const result = await runAtomCommand(appAtomRegistry, read, {
         environmentId: id,
-        input: {},
+        input: selected === undefined ? {} : { relayOrigin: selected },
       }).catch(() => null);
       if (
         current &&
         !before?.busy &&
-        before === usePause.getState()[id] &&
+        before === usePause.getState()[key] &&
         result?._tag === "Success"
       )
-        update(id, { status: result.value });
+        update(key, { status: result.value });
       if (current) timer = setTimeout(() => void refresh(), 3000);
     }
     void refresh();
@@ -154,21 +162,14 @@ function MachineBanner({
       current = false;
       clearTimeout(timer);
     };
-  }, [id, allowed]);
+  }, [id, allowed, key, selected]);
   const status = entry?.status;
-  const pausedTarget =
-    status?.targets?.find((target) => target.relayOrigin === selected && target.paused) ??
-    status?.targets?.find((target) => target.paused);
-  const selectedTarget = status?.targets?.find((target) => target.relayOrigin === selected);
-  const waitingTarget = status?.targets?.find((target) => target.waiting);
-  const origin =
-    pausedTarget?.relayOrigin ?? selectedTarget?.relayOrigin ?? waitingTarget?.relayOrigin;
   return (
     <>
       {status && (status.paused || status.waiting) && allowed && (
         <PauseBanner
           status={status}
-          {...(origin && { origin })}
+          {...(selected && { origin: selected })}
           label={label}
           disabled={!writable || !!entry?.busy}
           onAction={(action) => void changePause(id, action)}
@@ -225,40 +226,24 @@ export function PauseControls({
   id: EnvironmentId;
   size?: "xs" | "default";
 }) {
-  const entry = usePause((s) => s[id]);
+  const selected = useSelectedRelay();
+  const entry = usePause((s) => s[pauseKey(id, selected)]);
   const writable = useAtomValue(change.permissionAtom(id));
   // Stop all interrupts every running turn, so one click away from a chat asks first.
-  const [confirming, setConfirming] = useState(false);
-  const selected = useSelectedRelay();
-  const [picked, setPicked] = useState("");
-  const targets = entry?.status?.targets ?? [];
-  const selectedTarget = targets.find((target) => target.relayOrigin === selected);
-  const target =
-    selectedTarget ??
-    (targets.length === 1 ? targets[0] : targets.find((target) => target.relayOrigin === picked));
-  const scope = target ? { relayOrigin: target.relayOrigin } : {};
-  const localResume = entry?.status?.localPaused && (!target?.paused || target.supported !== true);
-  const paused = target?.paused || entry?.status?.localPaused || (!target && entry?.status?.paused);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+  const key = pauseKey(id, selected);
+  const confirming = confirmingKey === key;
+  const target = entry?.status?.targets?.find((candidate) => candidate.relayOrigin === selected);
+  const scope = selected === undefined ? {} : { relayOrigin: selected };
+  const localResume =
+    selected !== undefined && entry?.status?.localPaused && target?.paused !== true;
+  const paused = entry?.status?.paused === true;
   const disabled = !writable || !!entry?.busy;
   const unavailable = target?.supported === false;
   const canChange =
-    !!entry?.status && (targets.length === 0 || target?.supported === true) && !target?.waiting;
+    !!entry?.status && (selected === undefined || (target?.supported === true && !target.waiting));
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {targets.length > 1 && !selectedTarget && (
-        <select
-          aria-label="Company for personal pause"
-          value={picked}
-          onChange={(event) => setPicked(event.target.value)}
-        >
-          <option value="">Choose a company</option>
-          {targets.map(({ relayOrigin, name }) => (
-            <option key={relayOrigin} value={relayOrigin}>
-              {name}
-            </option>
-          ))}
-        </select>
-      )}
       {unavailable && <span>{unsupported}</span>}
       <Button
         variant="outline"
@@ -285,13 +270,13 @@ export function PauseControls({
             size={size}
             disabled={disabled}
             onClick={() => {
-              setConfirming(false);
+              setConfirmingKey(null);
               void changePause(id, { kind: "stopAll", ...scope });
             }}
           >
             Stop everything
           </Button>
-          <Button variant="ghost" size={size} onClick={() => setConfirming(false)}>
+          <Button variant="ghost" size={size} onClick={() => setConfirmingKey(null)}>
             Cancel
           </Button>
         </div>
@@ -300,7 +285,7 @@ export function PauseControls({
           variant="outline"
           size={size}
           disabled={disabled}
-          onClick={() => setConfirming(true)}
+          onClick={() => setConfirmingKey(key)}
         >
           Stop all
         </Button>

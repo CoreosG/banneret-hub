@@ -15,7 +15,8 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
    that person has joined to the same relay applies it to automatic work, as the machine pause does today.
 2. **R2. Relay is the record in a company workspace.** In an Enterprise workspace, the relay stores the
    personal pause. Each Hub reads it before admitting automatic work and on pause invalidation.
-3. **R3. Solo keeps the local switch.** A machine with no relay keeps today's per-machine switch.
+3. **R3. Personal and Solo keep the local switch.** These workspaces use the machine switch whether or
+   not the machine has links or is enrolled in a company.
 4. **R4. Visible to colleagues.** While a person is paused, their handles show `paused` to everyone who can see
    them. This needs no new relay field.
 5. **R5. Company pause control.** A person whose role has `relay.admin` sees **Pause agents for the company** in
@@ -38,7 +39,8 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
    chat mention to any agent lands in its inbox without waking it.
 5. A person without `relay.admin` sees no company pause control, and a direct call returns 403
    `role_permission_missing`.
-6. A Solo machine with no relay pauses and resumes exactly as today.
+6. In Personal and Solo, Pause and Resume work through the machine switch. Joining a company or linking a
+   machine keeps these controls local. The unsupported-relay message appears only in the affected company.
 7. A restart of any machine reads the relay value and keeps the pause.
 
 ## Mechanism vs default
@@ -61,7 +63,7 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
 Signed capabilities advertise the optional pause resource with `pauseResource: true`. The Hub uses
 `GET /chat/pause` and separate atomic writes at `PUT /chat/pause/personal` and
 `PUT /chat/pause/company`. The published ChatSettings GET/PUT shape remains fixed. Pause actions
-require advertised support, and controls explain when it is absent. This prevents a pause action
+in a company workspace require advertised support. The company controls explain when it is absent. This prevents a pause action
 from overwriting a concurrent change to chat permissions.
 
 An unreadable saved join or a failed pause read holds automatic work until recovery. The Hub

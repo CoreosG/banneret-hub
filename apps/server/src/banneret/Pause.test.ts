@@ -136,13 +136,16 @@ it.effect("uses relay state across two machines and keeps each held queue local"
     const b = machines[1]!;
     yield* Effect.gen(function* () {
       const service = yield* makePause(() => Effect.succeed(origin));
-      expect(yield* service.change({ kind: "pause" })).toMatchObject({ paused: true, held: 2 });
+      expect(yield* service.change({ kind: "pause", relayOrigin: origin })).toMatchObject({
+        paused: true,
+        held: 2,
+      });
       expect(yield* (yield* makePauseStore).paused).toBe(false);
     }).pipe(Effect.provide(a));
     yield* Effect.gen(function* () {
       const service = yield* makePause(() => Effect.succeed(origin));
       const store = yield* makePauseStore;
-      expect(yield* service.status()).toMatchObject({
+      expect(yield* service.status(origin)).toMatchObject({
         paused: true,
         held: 2,
         company: { name: "Example Company", canChange: false },
@@ -154,13 +157,16 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       expect(
         yield* store.whenRunning(Effect.succeed("started"), Effect.succeed("paused"), relay),
       ).toBe("paused");
-      expect(yield* service.change({ kind: "resume" })).toMatchObject({ paused: false, held: 0 });
+      expect(yield* service.change({ kind: "resume", relayOrigin: origin })).toMatchObject({
+        paused: false,
+        held: 0,
+      });
     }).pipe(Effect.provide(b));
     yield* Effect.gen(function* () {
       const service = yield* makePause(() => Effect.succeed(origin));
       const store = yield* makePauseStore;
       const threads = yield* ThreadManagementService;
-      expect(yield* service.status()).toMatchObject({ paused: false, held: 2 });
+      expect(yield* service.status(origin)).toMatchObject({ paused: false, held: 2 });
       yield* admission(store.drain(threads, () => Effect.succeed(origin)));
       yield* admission(store.drain(threads, () => Effect.succeed(origin)));
       expect(sent).toEqual(["b:first", "b:second", "a:first", "a:second"]);
@@ -297,14 +303,14 @@ it.effect("reports recovery and relay outages while preserving independent stop 
       yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('a','first','running',1)`;
       const service = yield* makePause();
       const store = yield* makePauseStore;
-      expect(yield* service.status()).toMatchObject({
+      expect(yield* service.status(origin)).toMatchObject({
         waiting: expect.stringContaining("Repair the join"),
       });
       online = true;
       expect(yield* store.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(false);
       unreadable = [];
       online = false;
-      expect(yield* service.status()).toMatchObject({
+      expect(yield* service.status(origin)).toMatchObject({
         paused: false,
         waiting: expect.stringContaining(origin),
         running: [{ runId: "first" }],
@@ -317,7 +323,7 @@ it.effect("reports recovery and relay outages while preserving independent stop 
       expect(stopped).not.toHaveProperty("stop.interruptionError");
       expect(interruptions).toBe(1);
       online = true;
-      expect(yield* service.status()).not.toHaveProperty("waiting");
+      expect(yield* service.status(origin)).not.toHaveProperty("waiting");
       expect(yield* service.change({ kind: "resumeLocal" })).toMatchObject({ paused: false });
       expect(calls).toContain("PUT pause/personal");
       expect(calls).not.toContain("PUT me/settings");
@@ -356,7 +362,22 @@ it.effect("refuses pause writes when the relay does not advertise the resource",
     } as unknown as RelayEnrolment;
     yield* Effect.gen(function* () {
       const service = yield* makePause();
-      expect(yield* service.status()).toMatchObject({
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+      expect(yield* service.status()).toMatchObject({ paused: false, targets: [] });
+      expect(yield* service.change({ kind: "pause" })).toMatchObject({
+        paused: true,
+        localPaused: true,
+        targets: [],
+      });
+      expect(yield* service.change({ kind: "resume" })).toMatchObject({
+        paused: false,
+        localPaused: false,
+        targets: [],
+      });
+      expect(requests).toEqual([]);
+      expect(yield* service.status(origin)).toMatchObject({
         targets: [{ relayOrigin: origin, supported: false }],
       });
       expect(

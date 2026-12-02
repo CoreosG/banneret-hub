@@ -28,6 +28,9 @@ and disabled reasons, is folded into “Moving a thread” on that page. Cross-m
 
 ## Agent decisions (pending approval)
 
+- **A project named No project is shown as No project (project).** Its path also appears in the
+  picker, so the machine's No project and an ordinary project with that name are easy to tell apart.
+
 - **The copy rule covers a thread's own folder only.** Uncommitted changes in a project's shared root belong to
   every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
   Basis: a thread working in the shared root has nothing of its own to lose; the rule exists so a move never
