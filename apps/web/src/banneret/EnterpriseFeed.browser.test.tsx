@@ -22,6 +22,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import relayDefaultsJson from "../../../../docs/banneret/template-pack/relay-defaults.json?raw";
 import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { useThreadShell } from "../state/entities";
@@ -282,34 +283,9 @@ async function prepareScreen(
 
 const sidebar = () => page.getByRole("navigation", { name: "Sidebar" });
 
-forEachViewport("Today lays out its two columns", async (at) => {
-  using stack = new DisposableStack();
-  await prepareScreen(stack, null);
-  const { emit } = setup();
-  const router = createFeedRouter("/today");
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await emit(snapshot(["today", "needs", "health"], 4));
-  await expect.element(screen.getByText("Queue over capacity")).toBeVisible();
-  const main = document.querySelector('[role="main"]')!;
-  const content = main.querySelector('[data-layout="page"]')!;
-  expectCentred(content, main, "Today");
-  expect(content.getBoundingClientRect().width).toBeLessThanOrEqual(1200);
-  const grid = content.querySelector('[data-layout="today-columns"]')!;
-  const [first, second] = [...grid.children];
-  expectNoOverlap({ "the first column": first!, "the second column": second! });
-  const [left, right] = [first!.getBoundingClientRect(), second!.getBoundingClientRect()];
-  // Two columns side by side on a desktop; stacked, never squeezed, in a narrow window.
-  if (at.width >= 1920) expect(right.top).toBe(left.top);
-  else expect(right.top).toBeGreaterThanOrEqual(left.bottom);
-  for (const section of [...first!.children, ...second!.children]) {
-    expectUnclipped(section, `section ${section.textContent?.slice(0, 30)}`, "x");
-  }
-  expectReadableLines(content, "Today");
-  await at.screenshot();
-});
-
 /** Today's relative times and the Stuck cutoff read the clock, so these cases pin it. */
 const PINNED_NOW = Date.parse("2026-12-01T12:00:00.000Z");
+const relayDefaults = JSON.parse(relayDefaultsJson) as { readonly stuckFoldSeconds: number };
 function pinClock(stack: DisposableStack) {
   vi.setSystemTime(PINNED_NOW);
   stack.defer(() => vi.useRealTimers());
@@ -421,7 +397,7 @@ function todayWithGaps(now: number): BanneretFeedToday {
     },
     stuck: {
       ...block,
-      foldAfterSeconds: 7 * 24 * 3600,
+      foldAfterSeconds: relayDefaults.stuckFoldSeconds,
       items: [
         {
           rules: ["check_failed"],
@@ -489,65 +465,6 @@ function todayWithGaps(now: number): BanneretFeedToday {
   };
 }
 
-forEachViewport("Today shows its data in plain words", async (at) => {
-  using stack = new DisposableStack();
-  await prepareScreen(stack, null);
-  pinClock(stack);
-  const { server, emit } = setup();
-  server.today = {
-    joined: true,
-    fetchedAt: "2026-11-26T10:00:00.000Z",
-    value: todayWithGaps(PINNED_NOW),
-  };
-  const router = createFeedRouter("/today");
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await emit({ ...snapshot(["today", "needs", "health"], 4), board: TWO_BOARDS });
-  await expect.element(screen.getByText("Queue is long")).toBeVisible();
-  const rows = [...screen.getByRole("list", { name: "Working now items" }).element().children];
-  expect(rows.map((row) => row.querySelector("span.truncate")?.textContent)).toEqual([
-    "Ship resumable uploads",
-    "Resumable uploads review",
-    "Agent session on Bo desktop",
-  ]);
-  for (const row of rows) expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
-  const main = document.querySelector('[role="main"]')!;
-  expect(main.textContent).not.toMatch(
-    /master|github_checks|host_snapshot|alerts_hook|github_billing|· relay/,
-  );
-  await expect.element(screen.getByRole("button", { name: "3 older items" })).toBeVisible();
-  for (const section of main.querySelectorAll("section")) {
-    expectUnclipped(section, `section ${section.getAttribute("aria-label")}`, "x");
-  }
-  expectReadableLines(main.querySelector('[data-layout="page"]')!, "Today");
-  await at.screenshot();
-});
-
-forEachViewport("Today's Stuck opens its older items and narrows to a board", async (at) => {
-  using stack = new DisposableStack();
-  await prepareScreen(stack, null);
-  pinClock(stack);
-  const { server, emit } = setup();
-  const today = todayWithGaps(PINNED_NOW);
-  server.today = {
-    joined: true,
-    fetchedAt: "2026-11-26T10:00:00.000Z",
-    // Nobody is working: the block collapses to one quiet line.
-    value: { ...today, working: { ...today.working, items: [] } },
-  };
-  const router = createFeedRouter("/today");
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await emit({ ...snapshot(["today", "needs", "health"], 4), board: TWO_BOARDS });
-  await expect.element(screen.getByText("No agent is working right now.")).toBeVisible();
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Board" }), "Product");
-  await userEvent.click(screen.getByRole("button", { name: "1 older item" }));
-  const stuck = screen.getByRole("region", { name: "Stuck" });
-  await expect.element(stuck.getByText("Migrate the sessions table")).toBeVisible();
-  await expect.element(stuck.getByRole("button", { name: "Hide older items" })).toBeVisible();
-  expectUnclipped(stuck.element(), "section Stuck", "x");
-  expectClickable(screen.getByRole("combobox", { name: "Board" }).element(), "the board filter");
-  await at.screenshot();
-});
-
 /** Chat items as a relay serves them: neutral titles, and a question's text only in its ask. */
 const CHAT_NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
   item("c1", "chat_ask", "Question from ada-example/release-builder", {
@@ -575,36 +492,6 @@ const CHAT_NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
     chatRead: { conversationId: "c_2", seq: 1 },
   }),
 ];
-
-forEachViewport("Needs you shows chat items with neutral titles", async (at) => {
-  using stack = new DisposableStack();
-  await prepareScreen(stack, null);
-  const { server, emit } = setup();
-  server.needs = {
-    joined: true,
-    fetchedAt: "2026-11-26T10:00:00.000Z",
-    value: { items: CHAT_NEEDS, nextCursor: null },
-  };
-  const router = createFeedRouter("/needs");
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await emit({ ...snapshot(["today", "needs"]), chatFlags: ["asks"] });
-  // The title says who asks; the question itself comes from the ask.
-  await expect.element(screen.getByText("Question from ada-example/release-builder")).toBeVisible();
-  await expect
-    .element(screen.getByText("Should I ship the release now", { exact: false }))
-    .toBeVisible();
-  const rows = [...screen.getByRole("list", { name: "Needs you items" }).element().children];
-  expect(rows).toHaveLength(3);
-  for (const row of rows) {
-    expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
-    await expect
-      .element(page.elementLocator(row).getByRole("button", { name: "Open conversation" }))
-      .toBeVisible();
-  }
-  const content = document.querySelector('[role="main"] [data-layout="page"]')!;
-  expectCentred(content, document.querySelector('[role="main"]')!, "Needs you");
-  await at.screenshot();
-});
 
 /** Review and hand-off items as a relay serves them: neutral titles, the text in `ask` or `goal`. */
 const WORK_NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
@@ -636,46 +523,6 @@ const WORK_NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
     goal: "Finish the search filters",
   }),
 ];
-
-for (const [screenName, path] of [
-  ["Today", "/today"],
-  ["Needs you", "/needs"],
-] as const) {
-  forEachViewport(`${screenName} shows a review's question and a hand-off's goal`, async (at) => {
-    using stack = new DisposableStack();
-    await prepareScreen(stack, null);
-    const { server, emit } = setup();
-    server.needs = {
-      joined: true,
-      fetchedAt: "2026-11-26T10:00:00.000Z",
-      value: { items: WORK_NEEDS, nextCursor: null },
-    };
-    server.today = {
-      joined: true,
-      fetchedAt: "2026-11-26T10:00:00.000Z",
-      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: WORK_NEEDS } },
-    };
-    const router = createFeedRouter(path);
-    await using screen = await render(<RouterProvider router={router} />, { router: false });
-    // No ask or hand-off cards on this relay, so each row shows the detail from its own fields.
-    await emit({ ...snapshot(["today", "needs"]), chatFlags: [] });
-    for (const entry of WORK_NEEDS) {
-      await expect.element(screen.getByText(entry.title)).toBeVisible();
-      await expect
-        .element(screen.getByText(entry.ask?.question ?? entry.goal!, { exact: true }))
-        .toBeVisible();
-    }
-    await expect.element(screen.getByText("Review request ·", { exact: false })).toBeVisible();
-    const rows = [...screen.getByRole("list", { name: "Needs you items" }).element().children];
-    expect(rows).toHaveLength(3);
-    for (const row of rows) {
-      expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
-      // A review that waits for its owner has no answer form here.
-      expect(row.querySelector("form")).toBeNull();
-    }
-    await at.screenshot();
-  });
-}
 
 describe("Enterprise Today and Needs you", () => {
   it("presents live chat notices through the desktop renderer", async () => {
@@ -1079,40 +926,50 @@ describe("Enterprise Today and Needs you", () => {
     ).not.toBeNull();
   });
 
-  it("folds stuck items older than the relay's cutoff into one line that opens in place", async () => {
+  it("folds stuck items older than seven days with the shipped relay configuration", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
     pinClock(stack);
     const { server, emit } = setup();
+    const today = todayWithGaps(PINNED_NOW);
+    const [first, ...older] = today.stuck.items;
+    const atCutoff = { ...first!, since: daysAgo(PINNED_NOW, 7) };
+    const justOlder = {
+      ...atCutoff,
+      since: new Date(Date.parse(atCutoff.since) - 1000).toISOString(),
+      task: { title: "Repair the export job" },
+    };
+    const stuckAtBoundary = { ...today.stuck, items: [atCutoff, justOlder, ...older] };
     server.today = {
       joined: true,
       fetchedAt: "2026-11-26T10:00:00.000Z",
-      value: todayWithGaps(PINNED_NOW),
+      value: { ...today, stuck: stuckAtBoundary },
     };
     const router = createFeedRouter("/today");
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     await emit(snapshot(["today", "needs", "health"]));
-    const fold = screen.getByRole("button", { name: "3 older items" });
+    const fold = screen.getByRole("button", { name: "4 older items" });
     await expect.element(fold).toBeVisible();
     const stuck = () => screen.getByRole("region", { name: "Stuck" }).element().textContent ?? "";
     expect(stuck()).toContain("Fix upload retries");
-    expect(stuck()).not.toContain("Migrate the sessions table");
+    expect(stuck()).not.toContain("Repair the export job");
     await userEvent.click(fold);
+    expect(stuck()).toContain("Repair the export job");
     expect(stuck()).toContain("Migrate the sessions table");
     expect(stuck()).toContain("Rename the channels");
     await userEvent.click(screen.getByRole("button", { name: "Hide older items" }));
     expect(stuck()).not.toContain("Migrate the sessions table");
 
     // The cutoff is the relay's setting: without one, every item is listed.
-    const today = todayWithGaps(PINNED_NOW);
-    const { foldAfterSeconds: _cutoff, ...uncut } = today.stuck;
+    const { foldAfterSeconds: _cutoff, ...uncut } = stuckAtBoundary;
     server.today = {
       joined: true,
       fetchedAt: "2026-11-26T10:00:00.000Z",
       value: { ...today, stuck: uncut },
     };
     await emit(snapshot(["today", "needs", "health"], null, 2));
-    await vi.waitFor(() => expect(stuck()).toContain("Migrate the sessions table"));
+    await vi.waitFor(() => expect(stuck()).toContain("Repair the export job"));
+    expect(stuck()).toContain("Migrate the sessions table");
     expect(screen.getByRole("button", { name: /older item/ }).elements()).toHaveLength(0);
   });
 
@@ -1200,3 +1057,159 @@ describe("Enterprise Today and Needs you", () => {
     await expect.element(page.getByText("Should invites expire?")).toBeVisible();
   });
 });
+
+forEachViewport("Today lays out its two columns", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  const { emit } = setup();
+  const router = createFeedRouter("/today");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit(snapshot(["today", "needs", "health"], 4));
+  await expect.element(screen.getByText("Queue over capacity")).toBeVisible();
+  const main = document.querySelector('[role="main"]')!;
+  const content = main.querySelector('[data-layout="page"]')!;
+  expectCentred(content, main, "Today");
+  expect(content.getBoundingClientRect().width).toBeLessThanOrEqual(1200);
+  const grid = content.querySelector('[data-layout="today-columns"]')!;
+  const [first, second] = [...grid.children];
+  expectNoOverlap({ "the first column": first!, "the second column": second! });
+  const [left, right] = [first!.getBoundingClientRect(), second!.getBoundingClientRect()];
+  // Two columns side by side on a desktop; stacked, never squeezed, in a narrow window.
+  if (at.width >= 1920) expect(right.top).toBe(left.top);
+  else expect(right.top).toBeGreaterThanOrEqual(left.bottom);
+  for (const section of [...first!.children, ...second!.children]) {
+    expectUnclipped(section, `section ${section.textContent?.slice(0, 30)}`, "x");
+  }
+  expectReadableLines(content, "Today");
+  await at.screenshot();
+});
+
+forEachViewport("Today shows its data in plain words", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  pinClock(stack);
+  const { server, emit } = setup();
+  server.today = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    value: todayWithGaps(PINNED_NOW),
+  };
+  const router = createFeedRouter("/today");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit({ ...snapshot(["today", "needs", "health"], 4), board: TWO_BOARDS });
+  await expect.element(screen.getByText("Queue is long")).toBeVisible();
+  const rows = [...screen.getByRole("list", { name: "Working now items" }).element().children];
+  expect(rows.map((row) => row.querySelector("span.truncate")?.textContent)).toEqual([
+    "Ship resumable uploads",
+    "Resumable uploads review",
+    "Agent session on Bo desktop",
+  ]);
+  for (const row of rows) expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
+  const main = document.querySelector('[role="main"]')!;
+  expect(main.textContent).not.toMatch(
+    /master|github_checks|host_snapshot|alerts_hook|github_billing|· relay/,
+  );
+  await expect.element(screen.getByRole("button", { name: "3 older items" })).toBeVisible();
+  screen.getByRole("region", { name: "Stuck" }).element().scrollIntoView({ block: "nearest" });
+  for (const section of main.querySelectorAll("section")) {
+    expectUnclipped(section, `section ${section.getAttribute("aria-label")}`, "x");
+  }
+  expectReadableLines(main.querySelector('[data-layout="page"]')!, "Today");
+  await at.screenshot();
+});
+
+forEachViewport("Today's Stuck opens its older items and narrows to a board", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  pinClock(stack);
+  const { server, emit } = setup();
+  const today = todayWithGaps(PINNED_NOW);
+  server.today = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    // Nobody is working: the block collapses to one quiet line.
+    value: { ...today, working: { ...today.working, items: [] } },
+  };
+  const router = createFeedRouter("/today");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit({ ...snapshot(["today", "needs", "health"], 4), board: TWO_BOARDS });
+  await expect.element(screen.getByText("No agent is working right now.")).toBeVisible();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Board" }), "Product");
+  await userEvent.click(screen.getByRole("button", { name: "1 older item" }));
+  const stuck = screen.getByRole("region", { name: "Stuck" });
+  await expect.element(stuck.getByText("Migrate the sessions table")).toBeVisible();
+  await expect.element(stuck.getByRole("button", { name: "Hide older items" })).toBeVisible();
+  expectUnclipped(stuck.element(), "section Stuck", "x");
+  expectClickable(screen.getByRole("combobox", { name: "Board" }).element(), "the board filter");
+  await at.screenshot();
+});
+
+forEachViewport("Needs you shows chat items with neutral titles", async (at) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack, null);
+  const { server, emit } = setup();
+  server.needs = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    value: { items: CHAT_NEEDS, nextCursor: null },
+  };
+  const router = createFeedRouter("/needs");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit({ ...snapshot(["today", "needs"]), chatFlags: ["asks"] });
+  // The title says who asks; the question itself comes from the ask.
+  await expect.element(screen.getByText("Question from ada-example/release-builder")).toBeVisible();
+  await expect
+    .element(screen.getByText("Should I ship the release now", { exact: false }))
+    .toBeVisible();
+  const rows = [...screen.getByRole("list", { name: "Needs you items" }).element().children];
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
+    await expect
+      .element(page.elementLocator(row).getByRole("button", { name: "Open conversation" }))
+      .toBeVisible();
+  }
+  const content = document.querySelector('[role="main"] [data-layout="page"]')!;
+  expectCentred(content, document.querySelector('[role="main"]')!, "Needs you");
+  await at.screenshot();
+});
+
+for (const [screenName, path] of [
+  ["Today", "/today"],
+  ["Needs you", "/needs"],
+] as const) {
+  forEachViewport(`${screenName} shows a review's question and a hand-off's goal`, async (at) => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack, null);
+    const { server, emit } = setup();
+    server.needs = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: { items: WORK_NEEDS, nextCursor: null },
+    };
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: WORK_NEEDS } },
+    };
+    const router = createFeedRouter(path);
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    // No ask or hand-off cards on this relay, so each row shows the detail from its own fields.
+    await emit({ ...snapshot(["today", "needs"]), chatFlags: [] });
+    for (const entry of WORK_NEEDS) {
+      await expect.element(screen.getByText(entry.title)).toBeVisible();
+      await expect
+        .element(screen.getByText(entry.ask?.question ?? entry.goal!, { exact: true }))
+        .toBeVisible();
+    }
+    await expect.element(screen.getByText("Review request ·", { exact: false })).toBeVisible();
+    const rows = [...screen.getByRole("list", { name: "Needs you items" }).element().children];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expectUnclipped(row, `row ${row.textContent?.slice(0, 30)}`, "x");
+      // A review that waits for its owner has no answer form here.
+      expect(row.querySelector("form")).toBeNull();
+    }
+    await at.screenshot();
+  });
+}

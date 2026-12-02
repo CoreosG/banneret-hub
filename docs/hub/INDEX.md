@@ -248,7 +248,6 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-TASK-project-board-source](prd/PRD-TASK-project-board-source.md)                             | Tracker boards as a board source (GitHub Projects)                                      |
 | [PRD-TASK-take-from-any-machine](prd/PRD-TASK-take-from-any-machine.md)                           | Take from any machine, by button, agent or orchestrator                                 |
 | [PRD-UI-team-and-office-redesign](prd/PRD-UI-team-and-office-redesign.md)                         | Team page and office redesign                                                           |
-| [PRD-UI-today-data-gaps](prd/PRD-UI-today-data-gaps.md)                                           | Today shows the right data in plain words                                               |
 | [PRD-UI-ux-guide](prd/PRD-UI-ux-guide.md)                                                         | The Hub UX guide, the hub-ux skill, mockups first and design review                     |
 
 ## Citations

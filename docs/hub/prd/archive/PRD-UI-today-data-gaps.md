@@ -1,14 +1,14 @@
 # PRD-UI: Today shows the right data in plain words
 
-## Status
+- **Status:** shipped
+- **Folded into:** [Today, Needs you and Feed](../../map/today-and-needs-you.md)
 
-Approved PRD · 2026-12-01. Partly built: Working now, `since` and source names are in the map; the stuck cutoff's
-shipped default is not.
+Approved PRD · 2026-12-01.
 
-## Current behaviour (the known gap)
+## Behaviour before implementation
 
 The relay sends the stuck cutoff `foldAfterSeconds` when its configuration sets `stuckFoldSeconds`
-([map/today-and-needs-you.md](../map/today-and-needs-you.md)). No relay configuration ships with it set, so Stuck lists
+([map/today-and-needs-you.md](../../map/today-and-needs-you.md)). No relay configuration ships with it set, so Stuck lists
 every item up to 20, whatever its age.
 
 ## Requirements
@@ -30,7 +30,7 @@ every item up to 20, whatever its age.
 ## Out of scope
 
 - Which health lines the relay emits on its own (the fixed host and GitHub lines): PRD-PLUG-neutral-1-provider-seams.
-- Which stuck rules exist and their timers: TASK, [PRD-TASK-configurable-board-and-lease-rules](PRD-TASK-configurable-board-and-lease-rules.md).
+- Which stuck rules exist and their timers: TASK, [PRD-TASK-configurable-board-and-lease-rules](../PRD-TASK-configurable-board-and-lease-rules.md).
 
 ## Settled points
 
@@ -50,10 +50,6 @@ every item up to 20, whatever its age.
 ## Open points
 
 None.
-
-## Folds into
-
-[map/today-and-needs-you.md](../map/today-and-needs-you.md).
 
 ## Sources
 

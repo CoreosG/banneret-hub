@@ -13,6 +13,8 @@ The intended owners of chat and health are built-in. The fragment leaves those o
 reference relay rejects built-in chat ownership with chat disabled and built-in health ownership with an empty
 health source list. The empty `teamFeatures` list leaves presence, status, sharing and meeting links off.
 Usage sharing and its display stay off. Memory copies and built-in memory mode remain personal opt-ins.
+The fragment sets `stuckFoldSeconds` to 604800 (seven days). Set a different number of seconds to change
+when Today folds older stuck items, or remove the key from the relay configuration to leave every item visible.
 
 The Hub's existing [shipped skills](../../../apps/server/src/banneret/skills/defaults) and
 [agent instructions](../../../apps/server/src/banneret/agents/join.ts) stay in their runtime sources. The

@@ -9,6 +9,7 @@
   "chat": { "enabled": false },
   "teamFeatures": [],
   "healthSources": [],
+  "stuckFoldSeconds": 604800,
   "access": { "outsideCollaborators": [] },
   "pool": null
 }
