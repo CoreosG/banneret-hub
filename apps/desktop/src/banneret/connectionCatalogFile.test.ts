@@ -10,6 +10,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "../app/DesktopConnectionCatalogStore.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 import * as CatalogFile from "./connectionCatalogFile.ts";
 
 // A safeStorage that fails loudly: on macOS nothing may call it, because that is what asks for the keychain.
@@ -23,6 +24,7 @@ const layerSafeStorageThatMustNotBeUsed = Layer.succeed(ElectronSafeStorage.Elec
 
 const layerFor = (baseDir: string) =>
   CatalogFile.layer.pipe(
+    Layer.provideMerge(DesktopSavedEnvironments.layer),
     Layer.provideMerge(
       Layer.mergeAll(
         DesktopEnvironment.layer({

@@ -12,7 +12,6 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
 import * as DesktopConnectionCatalogStore from "../app/DesktopConnectionCatalogStore.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 
 const CATALOG_FILE_MODE = 0o600;
 
@@ -93,12 +92,10 @@ const fileLayer = Layer.effect(
   makeFileCatalogStore,
 );
 
-/** macOS keeps the catalog in a file; every other platform keeps upstream's safeStorage store. */
+/** macOS keeps the catalog in a file; every other platform keeps upstream's store, which `main.ts` supplies with its saved environments. */
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    return environment.platform === "darwin"
-      ? fileLayer
-      : DesktopConnectionCatalogStore.layer.pipe(Layer.provide(DesktopSavedEnvironments.layer));
+    return environment.platform === "darwin" ? fileLayer : DesktopConnectionCatalogStore.layer;
   }),
 );
