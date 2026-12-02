@@ -3553,6 +3553,97 @@ describe("agent lease tools against the fake relay", () => {
       ),
   );
 
+  it.live("shows owners changed in relay config within one heartbeat, with the stream down", () =>
+    withFake((fake, relay) =>
+      onHub(
+        newTracker(),
+        Effect.gen(function* () {
+          yield* joinWithBoard(fake, relay);
+          const feed = yield* RelayFeed.BanneretRelayFeed;
+          yield* feedState(relay.origin);
+          // Only the heartbeat can say the document changed: the stream stays down.
+          relay.intercept = (request) =>
+            request.url.startsWith("/relay/v1/events") ? { status: 503 } : undefined;
+          yield* Effect.promise(() => relay.close());
+          yield* Effect.promise(() => relay.reopen());
+          const from = relay.requests.length;
+          const forge = { owner: "external", source: "forge" } as const;
+          fake.setOwnership({
+            owners: {
+              tasks: { owner: "banneret", leases: "banneret" },
+              skills: { owner: "banneret" },
+              memory: { owner: "banneret" },
+              search: { owner: "banneret" },
+              chat: { owner: "off" },
+              health: { owner: "off" },
+              changes: forge,
+              identity: forge,
+              repoAccess: forge,
+            },
+            sources: [
+              {
+                id: "forge",
+                title: "Forge",
+                url: "https://mcp.example.test/forge",
+                prefix: "forge_",
+                provides: ["changes", "identity", "repoAccess"],
+                auth: { kind: "oauth" },
+                check: {
+                  state: "shape_missing",
+                  checkedAt: "2026-12-01T10:00:00Z",
+                  shape: {
+                    changes: { required: "complete", optional: [] },
+                    identity: { required: ["identity_second_factor"], optional: [] },
+                  },
+                },
+              },
+            ],
+          });
+          const named = { owner: "external", source: "forge", title: "Forge", prefix: "forge_" };
+          yield* feed.events(relay.origin).pipe(
+            Stream.filter((state) => state.elsewhere?.repoAccess !== undefined),
+            Stream.runHead,
+            Effect.timeoutOrElse({
+              duration: 5000,
+              orElse: () => Effect.die(new Error("the new owners never reached the feed")),
+            }),
+          );
+          expect(yield* feed.elsewhere(relay.origin)).toEqual({
+            chat: { owner: "off" },
+            health: { owner: "off" },
+            changes: named,
+            identity: named,
+            repoAccess: named,
+          });
+          const since = relay.requests.slice(from);
+          const reread = since.findIndex((request) =>
+            request.url.startsWith("/relay/v1/capabilities"),
+          );
+          expect(reread).toBeGreaterThanOrEqual(0);
+          // One heartbeat answer: the first after the change, or one already on its way.
+          expect(
+            since.slice(0, reread).filter((request) => request.url === "/relay/v1/facts").length,
+          ).toBeLessThanOrEqual(1);
+          expect((yield* readSavedOwnership(relay.origin))?.sources).toEqual([
+            {
+              id: "forge",
+              title: "Forge",
+              url: "https://mcp.example.test/forge",
+              prefix: "forge_",
+              provides: ["changes", "identity", "repoAccess"],
+              auth: "oauth",
+              check: {
+                state: "shape_missing",
+                checkedAt: "2026-12-01T10:00:00Z",
+                incomplete: ["identity"],
+              },
+            },
+          ]);
+        }),
+      ),
+    ),
+  );
+
   const jiraOwners = (tasks: "external" | "off"): FakeRelayOptions => ({
     owners: {
       tasks:

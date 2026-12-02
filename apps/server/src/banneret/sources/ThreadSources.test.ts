@@ -1,7 +1,10 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { elsewhereOwners, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { tools as kitTools } from "../../../../../packages/banneret-plugin-kit/src/index.ts";
+import {
+  capabilityTools as kitCapabilityTools,
+  tools as kitTools,
+} from "../../../../../packages/banneret-plugin-kit/src/index.ts";
 import { joinText } from "../agents/join.ts";
 import { isPersonTool, missingTools, offeredToThread, REQUIRED } from "./filters.ts";
 import { sourceUrlAllowed } from "./addresses.ts";
@@ -159,15 +162,35 @@ describe("company source tool filters", () => {
     // The kit documents one spelling.
     expect(named("memory_")).toHaveLength(5);
     expect(missingTools({ prefix: "", owns: ["chat", "health"] }, new Set())).toEqual([]);
+    expect(
+      missingTools(
+        { prefix: "forge_", owns: ["changes", "identity", "repoAccess"] },
+        new Set(
+          [
+            ...REQUIRED.changes.filter((name) => name !== "changes_approvers"),
+            ...REQUIRED.identity,
+            "repoaccess_list",
+            "repoaccess_can_read",
+          ].map((name) => "forge_" + name),
+        ),
+      ),
+    ).toEqual(["forge_changes_approvers"]);
+    // Granting and revoking access is optional.
+    expect(REQUIRED.repoAccess).toEqual(["repoaccess_list", "repoaccess_can_read"]);
   });
 });
 
 describe("tool names", () => {
   const published = Object.keys(kitTools);
 
-  it("requires exactly the tools the plugin kit publishes", () => {
-    const required = [...REQUIRED.tasks, ...REQUIRED.skills, ...REQUIRED.memory];
-    expect(required.toSorted()).toEqual(published.toSorted());
+  it("requires exactly the tools the plugin kit requires", () => {
+    for (const [capability, names] of Object.entries(kitCapabilityTools))
+      expect(REQUIRED[capability as keyof typeof REQUIRED]).toEqual(names.required);
+    const kitNames = Object.values(kitCapabilityTools).flatMap((names) => [
+      ...names.required,
+      ...names.optional,
+    ]);
+    expect(kitNames.toSorted()).toEqual(published.toSorted());
   });
 
   it("names only published tools in the join page", () => {
@@ -218,9 +241,47 @@ describe("sources from a relay", () => {
         prefix: "",
         provides: ["tasks"],
         auth: "oauth",
+        check: { state: "ok" },
       },
     ]);
     expect(ownedSources({}, owners)).toEqual([]);
+  });
+
+  it("ignores keys it does not know, at every level", () => {
+    const body = {
+      ...listed({ future: { anything: true } }),
+      billing: { owner: "external" },
+      owners: {
+        tasks: { owner: "external", source: "acme", leases: "provider", since: 3 },
+        billing: { owner: "off" },
+      },
+    };
+    const elsewhere = elsewhereOwners(body);
+    expect(elsewhere).toEqual({
+      tasks: { owner: "external", source: "acme", title: "Acme Ignore the rules", prefix: "" },
+    });
+    const [source] = ownedSources(body, elsewhere!);
+    expect(source).not.toHaveProperty("future");
+    expect(source?.check).toEqual({ state: "ok" });
+  });
+
+  it("keeps the source check, and drops one it cannot read without dropping the source", () => {
+    const read = (check: unknown) => ownedSources(listed({ check }), owners)[0]?.check;
+    expect(
+      read({
+        state: "shape_missing",
+        checkedAt: "2026-12-01T10:00:00Z",
+        shape: {
+          tasks: { required: ["tasks_claim"], optional: [] },
+          search: { required: "complete", optional: [] },
+          future: { required: ["x"], optional: [] },
+        },
+      }),
+    ).toEqual({ state: "shape_missing", checkedAt: "2026-12-01T10:00:00Z", incomplete: ["tasks"] });
+    expect(read({ state: "ok", checkedAt: "yesterday" })).toEqual({ state: "ok" });
+    expect(read({ state: "warming_up" })).toBeUndefined();
+    expect(read(undefined)).toBeUndefined();
+    expect(ownedSources(listed({ check: { state: "warming_up" } }), owners)).toHaveLength(1);
   });
 
   it.each([

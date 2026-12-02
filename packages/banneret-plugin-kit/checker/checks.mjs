@@ -1,6 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import { parse } from "yaml";
-import { skillUri, tools } from "../src/index.ts";
+import { capabilityTools, skillUri, tools } from "../src/index.ts";
 
 function requireResult(condition, hint) {
   if (!condition) throw new Error(hint);
@@ -56,13 +56,10 @@ export async function check(manifest, client, { peer, taskId } = {}) {
 
   await run("tools/list", async () => {
     const names = new Set((await discover((p) => client.listTools(p), "tools")).map((t) => t.name));
-    for (const [capability, start] of [
-      ["tasks", "tasks_"],
-      ["memory", "banneret_memory_"],
-      ["skills", "skills_"],
-    ]) {
+    // Optional tools are offered only where the provider can do what they do.
+    for (const [capability, { required }] of Object.entries(capabilityTools)) {
       if (!manifest.capabilities.includes(capability)) continue;
-      for (const tool of Object.keys(tools).filter((t) => t.startsWith(start))) {
+      for (const tool of required) {
         requireResult(names.has(prefix + tool), "Advertise " + prefix + tool + " in tools/list.");
       }
     }
@@ -266,7 +263,14 @@ export async function check(manifest, client, { peer, taskId } = {}) {
   for (const capability of new Set(
     manifest.capabilities.filter((c) => !["tasks", "memory", "skills"].includes(c)),
   )) {
-    checks.push({ name: capability, status: "skip", hint: "No published conformance contract." });
+    checks.push({
+      name: capability,
+      status: "skip",
+      hint:
+        capability in capabilityTools
+          ? "Tool names checked in tools/list; no behaviour cases yet."
+          : "No published conformance contract.",
+    });
   }
   return {
     passed:

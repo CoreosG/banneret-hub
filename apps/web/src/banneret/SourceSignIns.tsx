@@ -6,7 +6,15 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, SignInAction, SourceSignIn, ThreadId } from "@t3tools/contracts";
+import {
+  capabilityName,
+  type EnvironmentId,
+  type RelayCapability,
+  type SignInAction,
+  type SourceCheck,
+  type SourceSignIn,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
@@ -19,6 +27,7 @@ import { Input } from "../components/ui/input";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { RelativeTime } from "./ui/RelativeTime";
 
 const feed = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "Company sign-ins",
@@ -47,6 +56,52 @@ const explain = ({ state, title }: SourceSignIn) =>
     expired: "Your sign-in ended or was withdrawn. Sign in again.",
     refused: `${title} refused your sign-in. Try again, or ask your company's admin.`,
   })[state];
+
+const capabilityList = (ids: readonly string[]) => {
+  const names = ids.flatMap((id) =>
+    id in capabilityName ? [capabilityName[id as RelayCapability]] : [],
+  );
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : (names[0] ?? "");
+};
+
+/** The relay's last check of the server, in the person's words. */
+const CHECKS: Record<SourceCheck["state"], { text: (check: SourceCheck) => string; tone: string }> =
+  {
+    unchecked: { text: () => "not checked yet", tone: "text-muted-foreground" },
+    checking: { text: () => "checking now", tone: "text-muted-foreground" },
+    ok: { text: () => "working", tone: "text-success" },
+    shape_missing: {
+      text: ({ incomplete }) => {
+        const names = capabilityList(incomplete ?? []);
+        return names ? `some ${names} tools are missing` : "some tools are missing";
+      },
+      tone: "text-warning",
+    },
+    degraded: { text: () => "slow to answer", tone: "text-warning" },
+    auth_failed: { text: () => "refused the company's own check", tone: "text-destructive" },
+    reachable: {
+      text: () => "answers, but asks for a sign-in before it shows its tools",
+      tone: "text-muted-foreground",
+    },
+    down: { text: () => "not reachable", tone: "text-destructive" },
+  };
+
+function CheckLine({ check }: { check: SourceCheck }) {
+  const { text, tone } = CHECKS[check.state];
+  return (
+    <p data-slot="source-check" className={cn("min-w-0 break-words text-xs", tone)}>
+      Company check: {text(check)}
+      {check.checkedAt && (
+        <>
+          {" · "}
+          <RelativeTime at={check.checkedAt} />
+        </>
+      )}
+    </p>
+  );
+}
 
 const needsPerson = (row: SourceSignIn) => row.state !== "network" && row.state !== "signed_in";
 
@@ -105,6 +160,7 @@ function SignInCard({
           {row.company}, {row.address}.
         </span>
       </p>
+      {!heading && row.check && <CheckLine check={row.check} />}
       <fieldset disabled={busy} className="grid min-w-0 gap-2">
         {row.state === "signed_in" && row.auth !== "none" && (
           <Button

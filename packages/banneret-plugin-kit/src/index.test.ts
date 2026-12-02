@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import task from "../../../docs/banneret/relay-v1/examples/task.json" with { type: "json" };
-import { fakeHub, manifestSchema, tools } from "./index.ts";
+import { capabilityTools, fakeHub, manifestSchema, tools } from "./index.ts";
 
 import { referenceSkills } from "./referenceSkills.fixture.ts";
 
@@ -32,6 +32,48 @@ describe("external plugin contract", () => {
     expect(tools.tasks_read.output.safeParse({ ...task, assignees: ["ada"] }).success).toBe(false);
     const { preview: _preview, checked: _checked, ...card } = task;
     expect(tools.tasks_list_tasks.output.parse({ tasks: [card] })).toEqual({ tasks: [card] });
+  });
+  it("routes the company capabilities' tools by capability, prefix included", async () => {
+    const called: string[] = [];
+    const transport = {
+      async callTool(name: string) {
+        called.push(name);
+        return name.endsWith("changes_approval")
+          ? { structuredContent: { approvals: null } }
+          : { structuredContent: { repositories: [], extra: 1 } };
+      },
+      async readResource() {
+        return { contents: [] };
+      },
+    };
+    const hub = fakeHub(
+      { ...config, capabilities: ["changes", "repoAccess"], toolPrefix: "forge_" },
+      transport,
+    );
+    expect(await hub.call("changes_approval", { changeId: "cr-1" })).toEqual({ approvals: null });
+    expect(await hub.call("repoaccess_list", {})).toEqual({ repositories: [] });
+    await expect(hub.call("identity_is_member", { personId: "p1" })).rejects.toThrow(
+      "Missing capability: identity",
+    );
+    expect(called).toEqual(["forge_changes_approval", "forge_repoaccess_list"]);
+    expect(manifestSchema.safeParse({ ...config, capabilities: ["repoaccess"] }).success).toBe(
+      false,
+    );
+  });
+  it("names repositories by path, nested groups included", () => {
+    const can = tools.repoaccess_can_read.input;
+    for (const repository of ["acme/app", "group/subgroup/project"])
+      expect(can.safeParse({ personId: "p1", repository }).success).toBe(true);
+    for (const repository of ["app", "acme/../app", "acme/app/", "https://x/acme/app"])
+      expect(can.safeParse({ personId: "p1", repository }).success).toBe(false);
+  });
+  it("lists every published tool under exactly one capability", () => {
+    const listed = Object.values(capabilityTools).flatMap((names) => [
+      ...names.required,
+      ...names.optional,
+    ]);
+    expect(listed.toSorted()).toEqual(Object.keys(tools).toSorted());
+    expect(capabilityTools.repoAccess.optional).toEqual(["repoaccess_grant", "repoaccess_revoke"]);
   });
   it("discards attempted confirmation and resolution fields", () => {
     const proposal = {

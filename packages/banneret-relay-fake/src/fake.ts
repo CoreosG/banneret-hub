@@ -878,6 +878,11 @@ export interface FakeRelay {
   readonly seedRepositories: (count: number) => void;
   /** Changes the capabilities document and sends `capabilities.changed`. */
   readonly bumpCapabilities: () => string;
+  /**
+   * A config change of owners and sources while running: validated as at start, then the capabilities
+   * document changes. Chat and health keep their owners, since their routes are fixed at start.
+   */
+  readonly setOwnership: (next: Pick<FakeRelayOptions, "owners" | "sources">) => string;
   readonly publishBundle: (bundleSha: string) => void;
   /** Removes a person: their machines are revoked and `staff.removed` goes to everyone. */
   readonly removeStaff: (login: string) => void;
@@ -888,7 +893,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
   if (options.pool && spec.check("PoolConfig", options.pool))
     throw new Error("Invalid pool configuration.");
-  const owners: RelayOwners = options.owners ?? {
+  let owners: RelayOwners = options.owners ?? {
     tasks: { owner: "banneret", leases: "banneret" },
     skills: { owner: "banneret" },
     memory: { owner: "banneret" },
@@ -900,16 +905,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     repoAccess: { owner: "banneret" },
   };
   // A source that has not been checked yet says so, as a relay does before its first check.
-  const pluginSources = (options.sources ?? []).map((source) => ({
-    ...source,
-    check: source.check ?? { state: "unchecked" as const },
-  }));
+  const checkedSources = (sources: FakeRelayOptions["sources"]) =>
+    (sources ?? []).map((source) => ({
+      ...source,
+      check: source.check ?? { state: "unchecked" as const },
+    }));
+  const ownershipProblem = (next: RelayOwners, sources: ReturnType<typeof checkedSources>) =>
+    spec.check("CapabilityOwners", next) ??
+    sources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
+    ownershipError({ owners: next, sources });
+  let pluginSources = checkedSources(options.sources);
   const workflow: RelayWorkflow = options.workflow ?? DEFAULT_WORKFLOW;
-  const invalid =
-    spec.check("CapabilityOwners", owners) ??
-    spec.check("Workflow", workflow) ??
-    pluginSources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
-    ownershipError({ owners, sources: pluginSources });
+  const invalid = spec.check("Workflow", workflow) ?? ownershipProblem(owners, pluginSources);
   if (invalid) throw new Error(invalid);
   const chatEnabled = owners.chat.owner === "banneret";
   const chatConfig = chatEnabled && typeof options.chat === "object" ? options.chat : undefined;
@@ -2644,6 +2651,20 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       null,
     );
     return capabilitiesVersion();
+  };
+
+  const setOwnership = (next: Pick<FakeRelayOptions, "owners" | "sources">) => {
+    const nextOwners = next.owners ?? owners;
+    const nextSources = next.sources ? checkedSources(next.sources) : pluginSources;
+    const problem =
+      ownershipProblem(nextOwners, nextSources) ??
+      (["chat", "health"] as const)
+        .filter((fixed) => JSON.stringify(nextOwners[fixed]) !== JSON.stringify(owners[fixed]))
+        .map((fixed) => `${fixed} keeps the owner it started with.`)[0];
+    if (problem) throw new Error(`Invalid ownership change: ${problem}`);
+    owners = nextOwners;
+    pluginSources = nextSources;
+    return bumpCapabilities();
   };
 
   const publishBundle = (bundleSha: string) =>
@@ -7474,6 +7495,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     seedNeeds,
     seedRepositories,
     bumpCapabilities,
+    setOwnership,
     publishBundle,
     removeStaff,
   };

@@ -34,7 +34,10 @@ tailscale serve --https=8443 http://127.0.0.1:4100
 
 In tests, `startFakeRelay({ port: 0 })` (also `publicOrigin`) from `@t3tools/banneret-relay-fake` returns the same server with
 in-process helpers: `approve(confirmCode, person?)`, `refuse(confirmCode, reason)`, `seedNeeds`, `seedRepositories`,
-`bumpCapabilities`, `publishBundle` and `removeStaff`.
+`bumpCapabilities`, `setOwnership`, `publishBundle` and `removeStaff`. `setOwnership({owners, sources})` is a config
+change while the fake runs: it validates the new owners and sources as a start would, then changes the capabilities
+version and sends `capabilities.changed`. Chat and health keep the owners they started with, because their routes are
+fixed at start; a change to either is refused.
 
 The snapshot (README, "Snapshot") is built in memory. Files are stored once by the hash of their bytes, and each
 person has a list of heads. The fake rebuilds every existing head whenever facts, needs, repositories or machines

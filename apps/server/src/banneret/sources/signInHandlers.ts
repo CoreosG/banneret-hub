@@ -42,7 +42,7 @@ const row = Effect.fn("BanneretSignIn.row")(function* (
   threadId: ThreadId | undefined,
 ) {
   const { relayOrigin, company: published } = source;
-  const { id, title, url, auth, help } = published;
+  const { id, title, url, auth, help, check } = published;
   const now = yield* Clock.currentTimeMillis;
   const state =
     auth === "none"
@@ -63,6 +63,7 @@ const row = Effect.fn("BanneretSignIn.row")(function* (
     ...(help ? { help } : {}),
     ...(authorizationUrl ? { authorizationUrl } : {}),
     ...(ownCopy ? { ownCopy } : {}),
+    ...(check ? { check } : {}),
   } satisfies SourceSignIn;
 });
 

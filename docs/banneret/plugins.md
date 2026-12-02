@@ -158,7 +158,34 @@ A source can also provide `changes` (change requests, checks and approvals), `id
 | `identity`   | `identity_list_members`, `identity_is_member`, `identity_second_factor`                                                      | none                                    |
 | `repoAccess` | `repoaccess_list`, `repoaccess_can_read`                                                                                     | `repoaccess_grant`, `repoaccess_revoke` |
 
-The plugin kit does not validate these tools, and the Hub offers agents none of them.
+A person is `{id, login}`: `id` is your stable id for the person (1 to 64 of `A-Z a-z 0-9 _ -`), and `login` is
+their display name, without spaces. A repository is its path on your host, two or more `/`-separated segments,
+so `group/subgroup/project` is valid. A list that can be long takes an optional `cursor` and returns
+`nextCursor` while more remain. The kit validates every shape below.
+
+| Tool                     | Arguments                                 | Successful output                                                              |
+| ------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------ |
+| `changes_list_for_task`  | `{taskId}`                                | `{changes: [{id, url, title, state}]}`, at most 20                             |
+| `changes_read`           | `{changeId}`                              | `{id, url, title, state, draft, author, base, head, mergeable}`                |
+| `changes_checks`         | `{changeId}`                              | `{state}`, the check state of the head                                         |
+| `changes_approval`       | `{changeId}`                              | `{approvals}`: the relay's `PrApprovals`, or null when you cannot measure them |
+| `changes_approvers`      | `{changeId}`                              | `{approvers: [person]}`, who may approve                                       |
+| `changes_request_review` | `{changeId, personId, idempotencyKey?}`   | `{status: "requested" \| "not_eligible"}`                                      |
+| `identity_list_members`  | `{cursor?}`                               | `{members: [person], nextCursor?}`                                             |
+| `identity_is_member`     | `{personId}`                              | `{member: boolean}`                                                            |
+| `identity_second_factor` | `{personId}`                              | `{enabled}`: true, false, or null when you cannot say                          |
+| `repoaccess_list`        | `{cursor?}`                               | `{repositories: [{path, url}], nextCursor?}`                                   |
+| `repoaccess_can_read`    | `{personId, repository}`                  | `{canRead: boolean}`                                                           |
+| `repoaccess_grant`       | `{personId, repository, idempotencyKey?}` | `{status: "granted"}`                                                          |
+| `repoaccess_revoke`      | `{personId, repository, idempotencyKey?}` | `{status: "revoked"}`                                                          |
+
+`state` values are lower-case tokens such as `open`, `merged` or `closed` for a change request and `passing`,
+`failing` or `pending` for checks. `author` and `mergeable` are null when you cannot say. Offer
+`repoaccess_grant` and `repoaccess_revoke` only if your host can grant outside access; leave them out otherwise.
+A refused grant or revoke is a tool error. An `idempotencyKey` works as it does for tasks.
+
+The Hub has no tools of its own for these capabilities. When your source owns one, a person's agents reach your
+tools through the `co-<source>` server, and the Hub hides them when the capability is owned elsewhere.
 
 ## Test your server
 
@@ -198,7 +225,9 @@ Use a disposable workspace. For skills, seed at least one entry. The checker com
 
 For tasks, seed an unclaimed task visible to two distinct actors and pass its ID with `--task-id T42`. Set `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN` to their credentials. HTTP uses bearer authentication. For stdio the checker starts one process per actor with its credential in `PLUGIN_TOKEN`. Both processes must share the same test store. If your server needs additional environment configuration, launch it through a wrapper. The checker exercises discovery, reads, tool errors, holder retries, repeated idempotency keys and release permissions. It repeats keys one call after another, so test a repeat that arrives during the first call yourself. It sends concurrent claims when the manifest declares atomic claims.
 
-A failing check prints a hint and exits with status 1. Use `--json` for a report with a `passed` boolean and individual check statuses. Capabilities without a published contract show as skipped. A pass requires at least one tested provider contract.
+For changes, identity and repository access the checker looks only for the required tool names in `tools/list`; it has no behaviour cases for them yet, so each shows as skipped. Optional tools may be absent.
+
+A failing check prints a hint and exits with status 1. Use `--json` for a report with a `passed` boolean and individual check statuses. Capabilities without a published contract show as skipped. A pass requires at least one tested provider contract, so a plugin that provides only changes, identity or repository access cannot pass yet.
 
 ## Before launch
 

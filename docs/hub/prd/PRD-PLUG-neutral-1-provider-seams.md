@@ -7,7 +7,9 @@ providers instances.
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built: the contract, the fake relay, and the Hub half of R1 and R2 (owners
+of the nine capabilities, the required tools of the three new ones, the source check on the Company servers card,
+and the plugin kit's tools and checker). Criterion 2 holds on the Hub side against the fake relay.
 
 ## Current behaviour
 
@@ -223,6 +225,14 @@ an external source can own today.
    `identity_second_factor`; `repoaccess_list`, `repoaccess_can_read`, and treats `repoaccess_grant` and
    `repoaccess_revoke` as optional. Basis: R2 and the existing `<prefix><capability>_<verb>` rule; tool names are
    lower case.
+7. Agent decision (pending approval): the input and output shapes of the thirteen tools of open point 6 are the
+   plugin kit's [packages/banneret-plugin-kit/src/company.ts; docs/banneret/plugins.md]. A change request is read
+   by an opaque `changeId`; a person by an opaque `personId`, shown with a display login of up to 100 characters
+   without spaces; a repository by its path, which allows nested groups; `changes_approval` returns the contract's
+   `PrApprovals` or null when the provider cannot measure it; `identity_second_factor` returns true, false or null;
+   long lists page with an optional `cursor`; writes take the optional `idempotencyKey` the task tools use. Basis:
+   R2's operation list, R3's plain data and opaque ids, and open point 4's nested paths. Rejected: reusing the
+   contract's `Login` pattern for display logins, which has GitHub's shape.
 
 ## Folds into
 

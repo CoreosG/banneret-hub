@@ -26,6 +26,25 @@ const Capability = Schema.Literals([
 const isCapability = Schema.is(Capability);
 const AuthKind = Schema.Literals(["none", "oauth", "bearer_per_person"]);
 const isAuthKind = Schema.is(AuthKind);
+const CheckState = Schema.Literals([
+  "unchecked",
+  "checking",
+  "ok",
+  "shape_missing",
+  "degraded",
+  "auth_failed",
+  "reachable",
+  "down",
+]);
+const isCheckState = Schema.is(CheckState);
+
+/** The relay's last check of a source, as the person sees it. */
+const SavedCheck = Schema.Struct({
+  state: CheckState,
+  checkedAt: Schema.optionalKey(Schema.String),
+  /** For `shape_missing`: the capabilities whose required tools the source lacks. */
+  incomplete: Schema.optionalKey(Schema.Array(Capability)),
+});
 
 /** A company source as the Hub keeps it. Nothing in it is secret. */
 const SavedSource = Schema.Struct({
@@ -38,6 +57,8 @@ const SavedSource = Schema.Struct({
   auth: AuthKind,
   /** Where a person gets a token, for `bearer_per_person`. */
   help: Schema.optionalKey(Schema.String),
+  /** Absent when the relay sent a check this Hub cannot read. */
+  check: Schema.optionalKey(SavedCheck),
 });
 export type SavedSource = typeof SavedSource.Type;
 
@@ -78,11 +99,28 @@ const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =
 const oneLine = (value: unknown, max: number) =>
   typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 
+/** A check this Hub cannot read is left out rather than failing the source or the saved file. */
+const savedCheck = (value: unknown): typeof SavedCheck.Type | undefined => {
+  const check = record(value);
+  if (!isCheckState(check?.state)) return undefined;
+  const checkedAt = typeof check.checkedAt === "string" ? check.checkedAt : "";
+  const shape = record(check.shape) ?? {};
+  const incomplete = Object.keys(shape).filter(
+    (capability) => isCapability(capability) && Array.isArray(record(shape[capability])?.required),
+  ) as RelayCapability[];
+  return {
+    state: check.state,
+    ...(checkedAt && !Number.isNaN(Date.parse(checkedAt)) ? { checkedAt } : {}),
+    ...(check.state === "shape_missing" && incomplete.length ? { incomplete } : {}),
+  };
+};
+
 const savedSource = (value: unknown): SavedSource | undefined => {
   const source = record(value);
   const auth = record(source?.auth)?.kind;
   const help = record(source?.auth)?.help;
   const { id, title, url, prefix } = source ?? {};
+  const check = savedCheck(source?.check);
   if (typeof id !== "string" || !SOURCE_ID.test(id) || !isAuthKind(auth)) return undefined;
   if (typeof url !== "string" || url.length > 2048 || !sourceUrlAllowed(url)) return undefined;
   return {
@@ -94,6 +132,7 @@ const savedSource = (value: unknown): SavedSource | undefined => {
     provides: Array.isArray(source?.provides) ? source.provides.filter(isCapability) : [],
     auth,
     ...(auth === "bearer_per_person" && oneLine(help, 300) ? { help: oneLine(help, 300) } : {}),
+    ...(check ? { check } : {}),
   };
 };
 

@@ -161,7 +161,8 @@ export function elsewhereOwners(capabilities: unknown): ElsewhereOwners | null {
   return result;
 }
 
-const capabilityName: Record<RelayCapability, string> = {
+/** A capability in the words a person reads. */
+export const capabilityName: Record<RelayCapability, string> = {
   tasks: "Tasks",
   skills: "Skills",
   memory: "Memory",

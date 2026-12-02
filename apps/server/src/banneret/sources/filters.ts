@@ -41,8 +41,8 @@ export const offeredToThread = (
   return !capability || !source.provides.includes(capability) || source.owns.includes(capability);
 };
 
-// The names the plugin kit (docs/banneret/plugins.md) and the join file agree on. The relay's own source
-// check is the full one. Chat has no tool contract, and agents never call health.
+// The names the plugin kit (docs/banneret/plugins.md) and the relay's source check agree on. Chat has no
+// tool contract, and agents never call health.
 export const REQUIRED: Record<RelayCapability, ReadonlyArray<string>> = {
   tasks: ["tasks_list_boards", "tasks_list_tasks", "tasks_read", "tasks_claim", "tasks_release"],
   skills: ["skills_list", "skills_get"],
@@ -56,10 +56,17 @@ export const REQUIRED: Record<RelayCapability, ReadonlyArray<string>> = {
   chat: [],
   search: ["search_query"],
   health: [],
-  // The source check on the relay is the full one; the Hub fills these in with the tools it calls.
-  changes: [],
-  identity: [],
-  repoAccess: [],
+  changes: [
+    "changes_list_for_task",
+    "changes_read",
+    "changes_checks",
+    "changes_approval",
+    "changes_approvers",
+    "changes_request_review",
+  ],
+  identity: ["identity_list_members", "identity_is_member", "identity_second_factor"],
+  // `repoaccess_grant` and `repoaccess_revoke` are optional: not every provider can grant access.
+  repoAccess: ["repoaccess_list", "repoaccess_can_read"],
 };
 
 /** The required tools missing from a source's list, for the capabilities it owns here. */
