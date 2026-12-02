@@ -85,6 +85,7 @@ export const McpSessionRegistry = Effect.gen(function* () {
         return {
           // A company source keeps the `co-<source>` name the join file and task linking use.
           name: company ? manifest.source : "banneret-plugin-" + manifest.source,
+          isCompanySource: company !== undefined,
           claude: standsFor({ type: "http" as const, url, headers }),
           codex: standsFor({ url, http_headers: headers }),
         };
@@ -95,6 +96,11 @@ export const McpSessionRegistry = Effect.gen(function* () {
           soloPlugins: {
             pluginClaude: Object.fromEntries(servers.map((s) => [s.name, s.claude])),
             pluginCodex: Object.fromEntries(servers.map((s) => ["mcp_servers." + s.name, s.codex])),
+            pluginCursor: Object.fromEntries(
+              servers
+                .filter((server) => !server.isCompanySource)
+                .map((server) => [server.name, server.claude]),
+            ),
           },
         },
       };

@@ -127,6 +127,7 @@ const mcpKeys = (config: Record<string, unknown>) =>
 
 /** The provider layers the server really runs, so the guard has to be wired into them. */
 const providers = Infrastructure.layer.pipe(
+  Layer.provideMerge(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(PortScanner.layerTest),
   Layer.provide(
@@ -200,10 +201,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     });
 
     const run = <A, E, R>(body: Effect.Effect<A, E, R>) =>
-      inThread(
-        threadId,
-        body.pipe(Effect.provide(Layer.mergeAll(providers, McpProviderSessions.layer))),
-      );
+      inThread(threadId, body.pipe(Effect.provide(providers)));
 
     it.live("switches the person's copies off for that session, on start and on resume", () =>
       run(

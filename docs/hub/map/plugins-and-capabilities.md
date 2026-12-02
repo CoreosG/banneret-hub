@@ -346,9 +346,11 @@ see [safety](safety.md). The relay never sees an agent's call to a company sourc
 - Load code into the app or the relay. The app is extended only by the capabilities document, data-only cards
   inside fixed sections, agent tools over MCP, and links out [docs/banneret/enterprise.md:417-423].
 - See a person's credential in its manifest or tool arguments [docs/banneret/plugins.md:61].
-- Reach agents of providers other than Claude and Codex: plugin and source servers are added to Claude and Codex
-  sessions only [apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2930;
-  apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:1734]. See [providers](providers.md).
+- Reach agents on a driver without the matching integration. In Cursor the Hub adds Solo plugin servers at
+  agent open and supplies them again for each turn. The server name is `banneret-plugin-<source>`, and
+  calls use the same thread credential, Hub tool levels and approvals as other drivers.
+  [apps/server/src/banneret/plugins/session.ts; apps/server/src/banneret/plugins/cursor.ts].
+  See [providers](providers.md).
 
 ## Interactions
 
@@ -420,7 +422,7 @@ Product code and documentation use no company-specific names. Providers and host
 - Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
-- Plugin and source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- Company source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions
 

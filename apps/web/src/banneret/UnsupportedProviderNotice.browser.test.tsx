@@ -47,6 +47,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
           driver: ProviderDriverKind.make("kiro"),
           enabled: true,
         },
+        [ProviderInstanceId.make("cursor-work")]: {
+          driver: ProviderDriverKind.make("cursor"),
+          enabled: true,
+        },
         [ProviderInstanceId.make("grok")]: {
           driver: ProviderDriverKind.make("grok"),
           enabled: true,
@@ -74,6 +78,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
 });
 
+const cursor = threadWithHistory("cursor", 0, {
+  instanceId: ProviderInstanceId.make("cursor-work"),
+  model: "cursor-model",
+});
 const kiroSelection = { instanceId: ProviderInstanceId.make("kiro-work"), model: "kiro-model" };
 const kiro = threadWithHistory("kiro", 0, kiroSelection);
 const otherKiro = threadWithHistory("other-kiro", 0, kiroSelection);
@@ -125,11 +133,12 @@ function setup(resources: DisposableStack) {
     models: [{ slug, name, isCustom: false, capabilities: null }],
   });
   resources.use(
-    installFakeEnvironment([kiro, otherKiro, storageFailureKiro, startedKiro, codex], {
+    installFakeEnvironment([kiro, otherKiro, storageFailureKiro, startedKiro, codex, cursor], {
       acceptCommands: true,
       providers: [
         CODEX_PROVIDER,
         provider("kiro-work", "kiro", "kiro-model", "Kiro model"),
+        provider("cursor-work", "cursor", "cursor-model", "Cursor model"),
         provider("grok", "grok", "grok-model", "Grok model"),
       ],
     }),
@@ -208,7 +217,7 @@ it("shows the notice on an unstarted company thread and copies a prompt for the 
   ).toBe('["kiro"]');
   await started.router.navigate({ href: url(codex) });
   await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
-  await expect.element(copy()).not.toBeInTheDocument();
+  await expect.element(copy("Codex")).not.toBeInTheDocument();
   await started.router.navigate({ href: url(otherKiro) });
   await expect.element(title("Kiro")).toBeVisible();
   await started.router.navigate({ href: url(startedKiro) });
@@ -268,6 +277,19 @@ it("shows the notice for the handoff destination on a started thread", async () 
   await page.getByRole("option", { name: /Grok model/ }).click();
   await expect.element(page.getByRole("button", { name: "Grok model", exact: true })).toBeVisible();
   await expect.element(title("Grok")).toBeVisible();
+});
+
+it("shows missing features for a provider with partial integration", async () => {
+  using resources = new DisposableStack();
+  setup(resources);
+  await using _app = (await start(cursor)).app;
+  await expect
+    .element(page.getByRole("button", { name: "Cursor model", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText("Cursor has limited Hub support", { exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByText("Company servers", { exact: true })).toBeVisible();
 });
 
 forEachViewport("unsupported provider notice", async (at) => {

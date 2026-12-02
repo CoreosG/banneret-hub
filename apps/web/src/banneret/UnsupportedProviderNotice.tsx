@@ -2,6 +2,7 @@ import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contra
 import * as Schema from "effect/Schema";
 import { InfoIcon } from "lucide-react";
 import { create } from "zustand";
+import { providerIntegration } from "../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 
 import { resolveComposerProviderSelection } from "../components/ChatView.logic";
 import type { ChatComposerProps } from "../components/chat/ChatComposer";
@@ -14,15 +15,6 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import type { ProviderInstanceEntry } from "../providerInstances";
-
-// The provider-adapters PRD defines this list until the integration registry is available.
-const supportedDrivers: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "cursor",
-  "opencode",
-  "antigravity",
-]);
 
 const DismissedDrivers = Schema.Array(Schema.String);
 const noDismissals: ReadonlyArray<string> = [];
@@ -125,8 +117,9 @@ export function useProviderNotices(
   const notices = new Map<ProviderDriverKind, ComposerBannerStackItem>();
   for (const provider of targets) {
     const driver = provider.driverKind;
+    const integration = providerIntegration(driver);
     if (
-      supportedDrivers.has(driver) ||
+      integration === "supported" ||
       (!multipleModelSelections && driver === previousDriver) ||
       inMemoryDismissals.includes(driver) ||
       storedDismissals.includes(driver) ||
@@ -139,7 +132,10 @@ export function useProviderNotices(
       id: `banneret-unsupported-provider-${driver}`,
       variant: "info",
       icon: <InfoIcon />,
-      title: `${label} isn’t integrated with Banneret Hub`,
+      title:
+        integration === "partial"
+          ? `${label} has limited Hub support`
+          : `${label} isn’t integrated with Banneret Hub`,
       children: (
         <ComposerBanner.Body className="pb-2 pe-2 text-muted-foreground">
           <p>Unavailable in this thread</p>

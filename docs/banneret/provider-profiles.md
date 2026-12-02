@@ -4,7 +4,7 @@ A provider profile describes one coding agent: which instruction files it reads,
 
 Profiles are experimental. The shape may change in any release. They are not part of the plugin manifest contract in [Write a Banneret plugin](plugins.md).
 
-The Hub uses profiles for one thing so far, the provider switch notice below. It writes no files from them. This page describes the data and the checks it must pass.
+The Hub uses profiles for the provider switch notice below. The profile registry also tells the composer which providers have a partial integration. Profiles write no files. This page describes the data and the checks it must pass.
 
 ## The switch notice
 
@@ -27,10 +27,11 @@ The package `@t3tools/banneret-plugin-kit` exports the profile code as `@t3tools
 | The shape, with each part explained | [schema.ts](../../packages/banneret-plugin-kit/src/providerProfile/schema.ts)                        |
 | Claude Code, driver `claudeAgent`   | [claudeAgent.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/claudeAgent.json) |
 | Codex, driver `codex`               | [codex.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/codex.json)             |
+| Cursor, driver `cursor`             | [cursor.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/cursor.json)           |
 | The profile with nothing known      | [unknown.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/unknown.json)         |
 | The two fixed file trees            | [trees.ts](../../packages/banneret-plugin-kit/src/providerProfile/trees.ts)                          |
 
-The Hub itself imports only [builtIn.ts](../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts), the list of built-in profiles as plain data. The validator uses zod, which the Hub's single-executable server cannot load. A new built-in profile goes in that list, and the kit's tests check it.
+The Hub itself imports only [builtIn.ts](../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts), the list of built-in profiles as plain data. The validator uses zod, which the Hub's single-executable server cannot load. A new built-in profile goes in that registry with its integration status. The kit's tests check the profile.
 
 `providerProfile(driverId)` returns the built-in profile for a driver. Any other driver gets the unknown profile under its own id. It never gets another provider's facts.
 

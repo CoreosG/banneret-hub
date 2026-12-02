@@ -191,6 +191,13 @@ it.live(
       if (!templateManifest) expect(headers).toEqual([""]);
       const { config } = yield* issue;
       expect(config.soloPlugins?.pluginClaude).toHaveProperty("banneret-plugin-starter");
+      expect(config.soloPlugins?.pluginCursor).toEqual({
+        "banneret-plugin-starter": {
+          type: "http",
+          url: new URL("/banneret/plugins/starter", config.endpoint).href,
+          headers: { Authorization: config.authorizationHeader },
+        },
+      });
       expect(Object.keys(config.soloPlugins?.pluginCodex ?? {})).toEqual([
         "mcp_servers.banneret-plugin-starter",
       ]);
@@ -200,7 +207,7 @@ it.live(
         disableListenLog: true,
       }).pipe(Layer.build);
       const http = yield* HttpClient.HttpClient;
-      const server = config.soloPlugins?.pluginClaude?.["banneret-plugin-starter"];
+      const server = config.soloPlugins?.pluginCursor?.["banneret-plugin-starter"];
       if (!server) throw new Error("Missing session plugin");
       const send = (
         token: string,
