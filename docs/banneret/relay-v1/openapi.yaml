@@ -942,6 +942,7 @@ paths:
       tags:
       - chat
       operationId: getChatSettings
+      description: Relays that offer company pause readback serve these settings even when chat delivery is off.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -953,7 +954,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ChatSettings'
+                $ref: '#/components/schemas/ChatSettingsView'
         default:
           $ref: '#/components/responses/Error'
     put:
@@ -970,7 +971,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatSettings'
+              $ref: '#/components/schemas/ChatSettingsView'
       responses:
         '200':
           description: Chat Settings.
@@ -978,6 +979,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatSettings'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags:
+      - chat
+      operationId: patchChatSettings
+      description: >
+        Optional. Relays that return companyPaused from GET support this method. Atomically update either
+        the caller's personal pause or their other chat settings, preserving the omitted setting group.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatSettingsPatch'
+      responses:
+        '200':
+          description: The caller's chat settings after the update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatSettingsView'
         default:
           $ref: '#/components/responses/Error'
   /chat/conversations/{id}/messages:
@@ -2701,7 +2729,7 @@ paths:
         over the smaller of the last 1000 events and the last 24 hours. When the relay no longer holds every event
         after that id, or does not know the id, it sends one `reset` event instead of a replay, then continues live; on `reset` the client refetches
         `GET /today`, `GET /needs` and `GET /capabilities`. A comment line (`:`) is sent every 25 seconds. Only `mention`, `team.changed` and `chat.changed` may carry content. Chat events omit the id and bypass replay.
-        On reconnect read /chat/changes and /chat/deliveries. The stream is closed when the machine is
+        On reconnect read /chat/changes, /chat/deliveries and /chat/me/settings. The stream is closed when the machine is
         revoked or its person is removed.
       parameters:
         - $ref: "#/components/parameters/Device"
@@ -2716,6 +2744,7 @@ paths:
         chat.changed: { $ref: "#/components/schemas/ChatChangedEvent" }
         roles.changed: {$ref: "#/components/schemas/RolesChangedEvent"}
         chat.delivery: { $ref: "#/components/schemas/ChatDeliveryEvent" }
+        chat.pause.changed: { $ref: "#/components/schemas/ChatPauseChangedEvent" }
         needs.changed: { $ref: "#/components/schemas/NeedsChangedEvent" }
         mention: { $ref: "#/components/schemas/MentionEvent" }
         bundle.changed: { $ref: "#/components/schemas/BundleChangedEvent" }
@@ -5434,6 +5463,11 @@ components:
         archived:
           type: boolean
       minProperties: 1
+    ChatPauseChangedEvent:
+      type: object
+      additionalProperties: false
+      maxProperties: 0
+      description: Live invalidation for the affected machines. Read GET /chat/me/settings.
     ChatSettings:
       type: object
       additionalProperties: false
@@ -5451,6 +5485,44 @@ components:
           $ref: '#/components/schemas/AgentAskPolicy'
         agentsPaused:
           type: boolean
+    ChatSettingsView:
+      type: object
+      additionalProperties: false
+      required:
+      - agentWakeDefault
+      - agentsReadMyDms
+      - agentAsks
+      - agentsPaused
+      properties:
+        agentWakeDefault:
+          $ref: '#/components/schemas/ChatWake'
+        agentsReadMyDms:
+          type: boolean
+        agentAsks:
+          $ref: '#/components/schemas/AgentAskPolicy'
+        agentsPaused:
+          type: boolean
+        companyPaused:
+          type: boolean
+          description: Read-only. A relay ignores this field when a client echoes it in a PUT. Present when the relay supports the company pause read and chat.pause.changed.
+    ChatSettingsPatch:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [agentsPaused]
+        properties:
+          agentsPaused:
+            type: boolean
+      - type: object
+        additionalProperties: false
+        required: [agentWakeDefault, agentsReadMyDms, agentAsks]
+        properties:
+          agentWakeDefault:
+            $ref: '#/components/schemas/ChatWake'
+          agentsReadMyDms:
+            type: boolean
+          agentAsks:
+            $ref: '#/components/schemas/AgentAskPolicy'
     ChatNotifications:
       type: object
       additionalProperties: false

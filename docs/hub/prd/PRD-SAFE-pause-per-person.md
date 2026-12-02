@@ -2,20 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built. The Hub service and relay-v1 contract cover pause admission and
+resume. Company UI and deployment of the relay contract are pending.
 
 ## Current behaviour
 
-- The Hub's **Pause new work** is one switch per machine: a single row in `banneret_pause` on that machine
-  [apps/server/src/banneret/PauseStore.ts:18, 24-36]. The UI says `on this machine`
-  [apps/web/src/banneret/Pause.tsx:34, 185]. A person with three machines pauses three times.
-- The Hub never tells the relay. Colleagues therefore never see a Hub pause on that person's agents.
-- The relay already has a personal pause, `agentsPaused` in chat settings, shown on every handle as `paused`
-  [relay internal/hub/chat/asks.go:182-187; relay-v1/README.md:1554]. No Hub control sets it: Settings → Chat
-  writes the settings back unchanged [apps/web/src/banneret/chat/AgentSettings.tsx:63, 150].
-- The relay's company pause (`PUT /chat/agents/pause`, `relay.admin` only) has no Hub control
-  [relay chat/asks.go:189-203; enrolment/chat_asks.go:36-38].
-- The Hub cannot see the company pause [relay-v1/README.md:1550].
+The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service and which controls use it.
 
 ## Requirements
 

@@ -39,7 +39,7 @@ limits and the secret scans are in [safety-limits.md](safety-limits.md).
 | Pause                               | app server `Pause.ts`, `PauseStore.ts`, `agents/pause.ts`                                         | The per-machine switch, the held-message queue, Stop and Stop all                                              |
 | Needs guard and answer mask         | app server `agents/handlers.ts:60-100, 587-588`                                                   | Filters what `banneret_needs` returns to agents; masks tokens in ask answers                                   |
 | Header controls                     | web `ThreadToolLevels.tsx`, `Pause.tsx`, `CallApprovals.tsx`, `chat/AgentSettings.tsx:349-366`    | **Tool access** popover, **Pause new work** / **Stop all**, approval cards                                     |
-| Personal and company wake pause     | relay `internal/hub/chat/asks.go:182-219`, `enrolment/chat_asks.go:36-38`                         | `agentsPaused` per person; company pause by `relay.admin`                                                      |
+| Personal and company wake pause     | Relay-v1 chat settings and pause endpoints                                                        | Personal `agentsPaused`, optional `companyPaused`, and `chat.pause.changed`                                    |
 | Relay limits                        | relay `internal/hub/chat/store.go:291-307`, `chat/handles.go:315-350`, `chat/asks.go:77-103`      | Posting rates, hop cap, pair budget, ask limits                                                                |
 | Permission modes and managed policy | T3 Code (upstream); docs `docs/user/permission-modes.md`, `docs/user/managed-policy.md`           | The CLI's approval mode per thread; machine-wide caps                                                          |
 
@@ -226,62 +226,46 @@ The ask states, waking and hand-off rules are in [asks-handoffs-reviews.md](asks
 
 ### Pause and Stop all
 
-**Pause** is one saved switch per machine. While on, no automatic work starts on that machine. Running turns go on
-until they finish or are stopped [apps/server/src/banneret/PauseStore.ts:8-11; docs/banneret/agents.md:480-492].
-An Enterprise workspace uses the same per-machine pause; the design in
-[PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md) is a per-person pause that colleagues can see
-(see Known gaps).
+Pause holds new automatic work. Turns that are already running can finish. A manual turn or task run can start
+during any pause. A work item already dispatched to the thread queue keeps its place.
 
-| Work                                                   | While paused                                                                       | Source                                                 |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Chat delivery (mention, DM, follow, answer)            | Stored in the held queue, not sent to the thread                                   | [chat/Deliveries.ts:388-406]                           |
-| Ask delivery that wakes                                | Not started; the delivery stays claimed and is not consumed                        | [chat/Deliveries.ts:367-386]                           |
-| Ask read from an inbox                                 | Ended as unanswered, reason `paused`                                               | [chat/Deliveries.ts:203-210]                           |
-| Scheduled task                                         | Not started (reports nothing started); a webhook trigger fails with the skip error | [PauseStore.ts:91-108]                                 |
-| Workflow webhook                                       | Refused with `Automatic work is paused.`                                           | [PauseStore.ts:88-90; workflows/WorkflowEngine.ts:648] |
-| Weekly workflow review                                 | Skipped                                                                            | [memory/workflowHandlers.ts:137-145]                   |
-| A turn the person starts by hand, or a manual task run | Runs                                                                               | [PauseStore.ts:91-100; docs/banneret/agents.md:492]    |
-| Auto-accepted hand-off                                 | Not accepted while the person's relay pause is on                                  | [chat/Handoffs.ts:161]                                 |
+- **Solo:** the machine saves the switch in SQLite and reads it after restart.
+- **Personal in a company:** the relay saves `agentsPaused` for the person. The Hub reads it on startup,
+  after reconnect and when `chat.pause.changed` arrives. A personal pause from any joined relay holds automatic
+  starts on the machine. To change it from a machine joined to several companies, the caller names the relay.
+  The relay shows the pause on the person's agent handles.
+- **Company:** the relay saves its own switch and returns `companyPaused` with the person's settings. It applies
+  to deliveries and automatic hand-offs from that relay. Only a member with `relay.admin` can set or clear it.
+  The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
+- A failed settings read holds automatic starts until the Hub can verify the switch. Pause events carry an empty
+  invalidation and no person activity or presence data.
 
-**Controls** [apps/web/src/banneret/Pause.tsx:157-212; workspacePaletteItems.tsx:94-104]:
+| Work                                               | While paused                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| New relay chat wake                                | The relay keeps it inbox-only. A wake the Hub has already claimed can enter the local held queue                                       |
+| Waking ask                                         | The Hub starts no answer and leaves a claimed delivery for the relay to retry                                                          |
+| Ask read from an inbox                             | Ends as unanswered with reason `paused`                                                                                                |
+| Scheduled task, workflow trigger, or weekly review | Personal or local pause holds the start. A scheduled webhook returns a skip and a workflow webhook returns `Automatic work is paused.` |
+| Automatic hand-off                                 | Personal, local or originating company pause holds auto-acceptance and advancement                                                     |
 
-- **Pause new work** / **Resume** in the thread header and in Settings under Automatic work.
-- **Pause everything** / **Resume automatic work** in the command palette (the current machine).
-- **Stop all**, which asks to confirm: `Pause new work and interrupt every running turn on this machine?`
-- **Stop** beside one running turn in the paused banner.
-- `banneret_pause`: an agent tool that only turns the pause on. Only a local orchestrator thread may call it,
-  otherwise `capability_denied`: `Only a local orchestrator can pause this machine.`
-  [agents/handlers.ts:364-383; agents/pause.ts:6-13]. It is itself held for approval like any built-in write.
+| State or event                                    | Result                                                                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Solo running → Pause                              | Save the local switch                                                                                                                  |
+| Enterprise running → Pause                        | Set `agentsPaused` on the selected relay                                                                                               |
+| Either → Stop / Stop all                          | Set the applicable personal or local pause. Interrupt the selected run or all active runs on this machine                              |
+| Personal or local paused → Resume                 | Clear the applicable switch. A resume also clears any prior local pause on that machine. Drain eligible held messages in arrival order |
+| Company running / paused → Company pause / resume | Change the switch at the relay. The relay invalidates all enrolled machines. Personal switches still apply                             |
+| Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                       |
+| Held dispatch fails                               | Keep that message for retry. A failed Solo resume restores the local pause. A relay resume leaves the relay switch cleared             |
 
-**State table** (persistent: table `banneret_pause` with one row when paused; queue `banneret_held` with id,
-thread, project, body and whether the person wrote it [PauseStore.ts:18-23]; in memory: an admission semaphore
-that lets starts run together and makes a switch change wait for them [PauseStore.ts:12-15]):
+The existing SQLite held queue uses stable command ids and removes a row only after a dispatch or receipt.
+Rows for deleted, archived or moved threads are discarded. A blocked company queue retains its order while
+eligible deliveries from other companies drain. The Hub retries a nonempty held queue every 30 seconds.
 
-| From    | Event           | To                                                                                                                                                                                                                         |
-| ------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| running | Pause           | paused                                                                                                                                                                                                                     |
-| either  | Stop all        | paused; an interrupt is requested for every active run on the machine, side chats included                                                                                                                                 |
-| paused  | Stop (one turn) | paused; an interrupt is requested for that run                                                                                                                                                                             |
-| paused  | Resume          | running; held messages are sent in arrival order. A message is skipped if its thread is deleted, archived or in another project, or if its command already has a receipt. If sending fails, the switch goes back to paused |
-| either  | Restart         | the saved switch. If not paused, held messages are sent at start-up                                                                                                                                                        |
-
-Sources: [apps/server/src/banneret/Pause.ts:26-54; PauseStore.ts:32-78; chat/Deliveries.ts:250-256].
-Held messages keep stable command ids, so a crash before removal does not send twice [PauseStore.ts:10, 57-76].
-A claimed ask delivery that the Hub skipped returns to pending on the relay after 10 minutes and is claimed
-again on the next drain [relay internal/hub/chat/deliveries.go:293].
-
-**Relay pauses.** The relay has two further pauses that act on its side of delivery
-[relay internal/hub/chat/asks.go:182-219; docs/banneret/relay-v1/README.md:1112, 1539, 1554]:
-
-- **Personal:** `agentsPaused` in the person's chat settings. Every handle shows it as `paused`. New waking
-  deliveries are written inbox-only, and waiting ones become inbox-only. Ending it restores no wake. An ask to
-  a paused owner's agent is refused with `agent_ask_paused`.
-- **Company:** `PUT /chat/agents/pause` with `{paused}`. Only a person whose role has `relay.admin`, and who is not
-  an outside collaborator, may set it. It does the same for every handle.
-
-The Hub reads `agentsPaused` and treats it like its own pause for answer turns and hand-off auto-accept
-[chat/Deliveries.ts:206-210; chat/Handoffs.ts:161]. The Hub cannot see the company pause
-[relay-v1/README.md:1550]. See Known gaps: no Hub control sets either relay pause.
+The thread header, Automatic work settings and command palette use the machine's pause RPCs. The
+`banneret_pause` tool uses the same service for a local company orchestrator and goes through exact-call
+approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
+check. Stop and Stop all affect only that machine's running turns.
 
 ### Read guards
 
@@ -349,15 +333,16 @@ relay-v1/examples/facts-request.json].
 
 ## Interactions
 
-| Call or event                                      | Side                   | Purpose                                                                                                                                                                   |
-| -------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| RPC `plugins.levels`, `plugins.setLevel`           | web → app server       | read and set levels                                                                                                                                                       |
-| RPC `plugins.approvals` (stream), `plugins.decide` | web → app server       | approval cards and decisions; `choice` is `once`, `always` or `refuse`                                                                                                    |
-| RPC `banneretPause.status`, `banneretPause.change` | web → app server       | `PauseAction` `pause`, `resume`, `stopAll`, or `stop` with thread and run; returns `PauseStatus {paused, held, running[]}` [packages/contracts/src/banneretPause.ts:6-25] |
-| `POST /banneret/plugins/:source`                   | agent CLI → app server | MCP proxy; needs a bearer session token and no `Origin` header, else 403 or 401 [plugins/proxy.ts:44-47]                                                                  |
-| `GET/PUT /chat/me/settings`                        | app server → relay     | `ChatSettings {agentWakeDefault, agentsReadMyDms, agentAsks, agentsPaused}` [packages/contracts/src/banneretChat.ts:595-600]                                              |
-| `PUT /chat/agents/pause`                           | client → relay         | company pause, `AgentPause {paused}` [relay-v1/openapi.yaml:1624-1647]                                                                                                    |
-| `POST /chat/asks/{id}/answer`                      | app server → relay     | the answer, or `{none, reason, receipt}`                                                                                                                                  |
+| Call or event                                      | Side                   | Purpose                                                                                                                                                                       |
+| -------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RPC `plugins.levels`, `plugins.setLevel`           | web → app server       | read and set levels                                                                                                                                                           |
+| RPC `plugins.approvals` (stream), `plugins.decide` | web → app server       | approval cards and decisions; `choice` is `once`, `always` or `refuse`                                                                                                        |
+| RPC `banneretPause.status`, `banneretPause.change` | web → app server       | `PauseAction` `pause`, `resume`, `stopAll`, `stop` with thread and run. Status includes personal pause, held count, running turns and the selected company pause when offered |
+| RPC `server.banneretCompanyPause`                  | web → app server       | Set company pause on the named relay. The client needs environment maintenance access and the relay requires `relay.admin`                                                    |
+| `POST /banneret/plugins/:source`                   | agent CLI → app server | MCP proxy; needs a bearer session token and no `Origin` header, else 403 or 401 [plugins/proxy.ts:44-47]                                                                      |
+| `GET/PATCH /chat/me/settings`                      | app server → relay     | Personal pause read and write, optional company pause read, and independent chat settings updates                                                                             |
+| `PUT /chat/agents/pause`                           | client → relay         | company pause, `AgentPause {paused}` [relay-v1/openapi.yaml:1624-1647]                                                                                                        |
+| `POST /chat/asks/{id}/answer`                      | app server → relay     | the answer, or `{none, reason, receipt}`                                                                                                                                      |
 
 **Flow: an agent's write through a plugin.**
 
@@ -370,33 +355,34 @@ relay-v1/examples/facts-request.json].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                          | Kind             | Shipped value                                                                 | Where it is set                                                                      | Source                                                                 |
-| -------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| Tool level per thread and source                         | default          | `read_write`                                                                  | **Tool access** popover; `tool-levels.json`                                          | [plugins/levels.ts:25-26]                                              |
-| Read/write/sensitive classification                      | mechanism        | the table above                                                               | code                                                                                 | [plugins/levels.ts:48-73]                                              |
-| Hub writes wait for an exact-call approval               | safety           | on for every write                                                            | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
-| Always allow, non-sensitive, in turns the person started | safety           | on                                                                            | code                                                                                 | [plugins/approvals.ts:339]                                             |
-| Unanswered approval expiry                               | mechanism        | 24 hours, or when the turn ends                                               | code                                                                                 | [plugins/approvalStore.ts:50-54]                                       |
-| Refusal needs a reason                                   | mechanism        | on                                                                            | code                                                                                 | [plugins/approvalStore.ts:126]                                         |
-| Answer turns read-only and supervised                    | safety           | on                                                                            | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
-| Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                         | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
-| Pause scope                                              | mechanism        | one switch per machine                                                        | code                                                                                 | [PauseStore.ts:18]                                                     |
-| Pause at install                                         | default          | off                                                                           | code                                                                                 | [PauseStore.ts:24-27]                                                  |
-| Personal relay pause                                     | mechanism        | off                                                                           | `PUT /chat/me/settings`                                                              | [relay-v1/examples/chat-settings.json]                                 |
-| Company relay pause                                      | mechanism        | off; needs `relay.admin`                                                      | `PUT /chat/agents/pause`                                                             | [relay chat/asks.go:190-192]                                           |
-| Needs guard for agents                                   | safety           | nine kinds shown                                                              | code                                                                                 | [agents/handlers.ts:76-86]                                             |
-| Permission mode for new threads                          | default          | Full access                                                                   | Settings → Threads; project; managed policy                                          | [docs/user/permission-modes.md:5]                                      |
-| Maximum permission mode                                  | safety (company) | none                                                                          | managed policy `limits.maxRuntimeMode`                                               | [docs/user/managed-policy.md:97-99]                                    |
-| Agent asks, reviews, hand-offs                           | mechanism        | off                                                                           | `hub.json` `chat.agentAsks.enabled`, `chat.reviews.enabled`, `chat.handoffs.enabled` | [relay config/config.go:106-123]                                       |
-| Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                      | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
-| Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
+| Setting or rule                                          | Kind             | Shipped value                                                                           | Where it is set                                                                      | Source                                                                 |
+| -------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Tool level per thread and source                         | default          | `read_write`                                                                            | **Tool access** popover; `tool-levels.json`                                          | [plugins/levels.ts:25-26]                                              |
+| Read/write/sensitive classification                      | mechanism        | the table above                                                                         | code                                                                                 | [plugins/levels.ts:48-73]                                              |
+| Hub writes wait for an exact-call approval               | safety           | on for every write                                                                      | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
+| Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts:339]                                             |
+| Unanswered approval expiry                               | mechanism        | 24 hours, or when the turn ends                                                         | code                                                                                 | [plugins/approvalStore.ts:50-54]                                       |
+| Refusal needs a reason                                   | mechanism        | on                                                                                      | code                                                                                 | [plugins/approvalStore.ts:126]                                         |
+| Answer turns read-only and supervised                    | safety           | on                                                                                      | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
+| Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
+| Pause scope                                              | mechanism        | Solo switch per machine, personal switch per person and relay, company switch per relay | SQLite and relay settings                                                            | [PauseStore.ts](../../../apps/server/src/banneret/PauseStore.ts)       |
+| Pause at install                                         | default          | off                                                                                     | code                                                                                 | [PauseStore.ts:24-27]                                                  |
+| Personal relay pause                                     | mechanism        | off                                                                                     | `PUT /chat/me/settings`                                                              | [relay-v1/examples/chat-settings.json]                                 |
+| Company relay pause                                      | mechanism        | off; needs `relay.admin`                                                                | `PUT /chat/agents/pause`                                                             | [relay chat/asks.go:190-192]                                           |
+| Needs guard for agents                                   | safety           | nine kinds shown                                                                        | code                                                                                 | [agents/handlers.ts:76-86]                                             |
+| Permission mode for new threads                          | default          | Full access                                                                             | Settings → Threads; project; managed policy                                          | [docs/user/permission-modes.md:5]                                      |
+| Maximum permission mode                                  | safety (company) | none                                                                                    | managed policy `limits.maxRuntimeMode`                                               | [docs/user/managed-policy.md:97-99]                                    |
+| Agent asks, reviews, hand-offs                           | mechanism        | off                                                                                     | `hub.json` `chat.agentAsks.enabled`, `chat.reviews.enabled`, `chat.handoffs.enabled` | [relay config/config.go:106-123]                                       |
+| Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
+| Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
 
 ## Known gaps
 
 - Safety limits a company cannot loosen (post rates, hop cap, sizes, channel caps, read-only answer turns):
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
-- Pause is per machine; no Hub control sets the personal or company relay pause, so colleagues never see a
-  Hub pause: [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
+- The company banner and settings control are missing. The existing controls do not select a company on a
+  machine joined to several: [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md). Company pause
+  readback and change events depend on the relay implementing the additive contract.
 - Approval requests are limited to one role id, stored only on GitHub and absent from relay-v1 Needs:
   [PRD-SAFE-approvals-by-named-permission](../prd/PRD-SAFE-approvals-by-named-permission.md).
 - No secret scan on chat; three drifting pattern lists:

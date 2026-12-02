@@ -12,6 +12,7 @@ export const rpcAggregates = {
   ...BANNERET_RELAY_RPC_AGGREGATES,
   "banneretPause.status": "orchestration",
   "banneretPause.change": "orchestration",
+  "server.banneretCompanyPause": "banneret-relay",
   "server.banneretWorktreeNeeds": "vcs",
   "server.banneretWorktreeResolve": "vcs",
   "server.banneretWorktreeDisk": "vcs",

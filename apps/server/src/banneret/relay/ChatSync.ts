@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 import { RelayCallError } from "./RelayClient.ts";
 import type { RelayEnrolment } from "./Enrolment.ts";
+import { patchRelaySettings } from "../RelayPause.ts";
 import { readChanges } from "../chat/lenient.ts";
 
 export const chatUnavailable: ChannelResult = {
@@ -26,7 +27,18 @@ export function channelAction(
       message: CHAT_SEARCH_TOO_LONG,
       code: "search_query_too_long",
     });
-  return callChannel(action, call).pipe(
+  const request =
+    action.kind === "setDmSettings"
+      ? patchRelaySettings(
+          { signedChat: call },
+          {
+            agentWakeDefault: action.settings.agentWakeDefault,
+            agentsReadMyDms: action.settings.agentsReadMyDms,
+            agentAsks: action.settings.agentAsks,
+          },
+        )
+      : callChannel(action, call);
+  return request.pipe(
     Effect.match({
       onSuccess: (r) => ({ ok: true as const, value: r.body }),
       onFailure: (e) => ({ ok: false as const, message: e.message, code: e.code }),

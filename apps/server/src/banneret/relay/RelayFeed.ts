@@ -8,6 +8,7 @@
 // when capabilities advertise the snapshot and its section; older feed and graveyard pages, and one
 // task for the Task tab, are read on request.
 import {
+  CHAT_PAUSE_CHANGED_EVENT,
   BANNERET_RELAY_FEED_WS_METHODS,
   ChatNotice,
   ChatAsk,
@@ -997,9 +998,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     yield* publishSnapshot;
   });
 
-  const syncAgents = Effect.suspend(() =>
-    agents && joined && chatFlags.includes("agents") ? agents.reconcile(enrolment) : Effect.void,
-  );
+  const syncAgents = Effect.suspend(() => {
+    if (!agents || !joined) return Effect.void;
+    return chatFlags.includes("agents") ? agents.reconcile(enrolment) : agents.drainHeld;
+  });
   const handleMessage = Effect.fn("BanneretRelayFeed.handleMessage")(function* (
     key: string,
     message: SseMessage,
@@ -1009,6 +1011,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const data = parseData(message.data);
     switch (message.event) {
       // Live eligible create -> one transient notice; subscribe, reconnect, restart -> snapshot without notices.
+      case CHAT_PAUSE_CHANGED_EVENT:
+        yield* syncAgents;
+        chatRevision++;
+        yield* publishSnapshot;
+        return;
       case "chat.delivery":
         yield* syncAgents;
         return;

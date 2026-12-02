@@ -506,6 +506,8 @@ export const ChatDeliveryEvent = Schema.Struct({
 });
 export type ChatDeliveryEvent = typeof ChatDeliveryEvent.Type;
 
+export const CHAT_PAUSE_CHANGED_EVENT = "chat.pause.changed";
+
 export const ChatChanges = Schema.Struct({
   items: Schema.Array(ChatChange),
   nextSeq: Schema.Int,
@@ -668,6 +670,22 @@ export const ChatSettings = Schema.Struct({
   agentsPaused: Schema.Boolean,
 });
 export type ChatSettings = typeof ChatSettings.Type;
+
+export const ChatSettingsView = Schema.Struct({
+  ...ChatSettings.fields,
+  companyPaused: Schema.optionalKey(Schema.Boolean),
+});
+export type ChatSettingsView = typeof ChatSettingsView.Type;
+
+export const ChatSettingsPatch = Schema.Union([
+  Schema.Struct({ agentsPaused: Schema.Boolean }),
+  Schema.Struct({
+    agentWakeDefault: ChatWake,
+    agentsReadMyDms: Schema.Boolean,
+    agentAsks: AgentAskPolicy,
+  }),
+]);
+export type ChatSettingsPatch = typeof ChatSettingsPatch.Type;
 
 export const ChatNotifications = Schema.Struct({
   notify: Schema.Literals(["all", "mentions", "nothing"]),

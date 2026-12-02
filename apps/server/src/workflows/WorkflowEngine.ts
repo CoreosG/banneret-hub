@@ -846,8 +846,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
     yield* store.mailExpire;
-    yield* pause.whenRunning(fireSchedules, Effect.void);
-    yield* pause.whenRunning(fireOpened, Effect.void);
+    yield* pause.workflowSweep(latestDefinitions, Effect.andThen(fireSchedules, fireOpened));
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.

@@ -1,4 +1,5 @@
 import {
+  AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationReadScope,
@@ -22,6 +23,7 @@ export const banneretRpcScopes = {
   ...BANNERET_RELAY_RPC_SCOPES,
   "banneretPause.status": AuthOrchestrationReadScope,
   "banneretPause.change": AuthOrchestrationOperateScope,
+  "server.banneretCompanyPause": AuthEnvironmentMaintainScope,
   "server.banneretWorktreeNeeds": AuthOrchestrationReadScope,
   // As strict as storage cleanup's "Delete now": it removes worktrees and branches.
   "server.banneretWorktreeResolve": AuthSettingsWriteScope,

@@ -4,7 +4,7 @@ import { approvalLifecycle } from "../plugins/approvals.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { levelFor, toolkitSource, parkedMessage, allows, denied } from "../plugins/levels.ts";
-import { mayPause } from "./pause.ts";
+import { pauseRelayOrigin } from "./pause.ts";
 import { defaults, skillCatalog } from "../skills/catalog.ts";
 import * as Schema from "effect/Schema";
 import { BANNERET_CHAT_TOOLS } from "@t3tools/contracts";
@@ -105,8 +105,9 @@ const offeredOnly = McpServer.visibility(
         // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
         if (threadToolNames.includes(target)) return true;
         if (target === "banneret_pause")
-          return yield* mayPause(thread.threadId, caller.environmentId).pipe(
+          return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
             Effect.provideContext(memoryContext),
+            Effect.map((origin) => origin !== undefined),
           );
         const serves = (capability: "memory" | "skills" | "search") =>
           hubServes(thread.threadId, caller.environmentId, capability).pipe(

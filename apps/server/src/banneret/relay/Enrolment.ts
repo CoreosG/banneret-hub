@@ -79,6 +79,7 @@ import { PersistenceDecodeError } from "../../persistence/Errors.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
+import * as Facts from "./Facts.ts";
 import { BanneretFacts, factsRequestBody } from "./Facts.ts";
 import { projectKeyFromRemote } from "./projectKey.ts";
 import {
@@ -1919,7 +1920,7 @@ function isEnrolled(state: Persisted): state is Enrolled {
 export const layerWith = (options: Partial<EnrolmentOptions>) =>
   Layer.effect(BanneretEnrolment, make(options));
 
-export const layer = layerWith({});
+export const layer = layerWith({}).pipe(Layer.provide(Facts.layer));
 
 /** Handlers for the `banneretRelay.*` RPCs, spread into the WebSocket handler group. */
 export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (input: {

@@ -3,14 +3,13 @@ import * as Effect from "effect/Effect";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspace } from "../plugins/workspace.ts";
 
-export const mayPause = Effect.fn("BanneretPause.mayPause")(
+export const pauseRelayOrigin = Effect.fn("BanneretPause.relayOrigin")(
   function* (id: ThreadId, environment: EnvironmentId) {
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(id, []);
     if (thread.deletedAt || thread.archivedAt || thread.linkOrigin || thread.guestShare)
-      return false;
-    // Pausing is a company control: a Personal orchestrator has no company to pause.
+      return undefined;
     const workspace = yield* threadWorkspace(id, thread.projectId, environment);
-    return workspace?.owner !== undefined && workspace.orchestrator;
+    return workspace?.orchestrator ? workspace.owner?.relay?.origin : undefined;
   },
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed(() => undefined),
 );

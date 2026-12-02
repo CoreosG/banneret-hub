@@ -294,6 +294,7 @@ const EVENT_SCHEMAS: Record<string, string> = {
   "team.rooms_changed": "TeamRoomsChangedEvent",
   "chat.changed": "ChatChangedEvent",
   "chat.delivery": "ChatDeliveryEvent",
+  "chat.pause.changed": "ChatPauseChangedEvent",
   "needs.changed": "NeedsChangedEvent",
   mention: "MentionEvent",
   "bundle.changed": "BundleChangedEvent",
@@ -311,6 +312,81 @@ const nextEvent = async (reader: SseReader) => {
   expectSchema(EVENT_SCHEMAS[event.event] ?? "unknown event", event.data);
   return event;
 };
+
+it.skipIf(external)(
+  "sends pause invalidations to the affected machines and keeps settings changes separate",
+  async () => {
+    const first = await enrol();
+    const second = await enrol({ login: first.login });
+    const teammate = await enrol({ role: "staff" });
+    const path = "/relay/v1/chat/";
+    const read = (device: Enrolled) => call(device, "GET", path + "me/settings");
+    const personal = (device: Enrolled, agentsPaused: boolean) =>
+      call(device, "PATCH", path + "me/settings", { agentsPaused });
+    const company = (device: Enrolled, paused: boolean) =>
+      call(device, "PUT", path + "agents/pause", { paused });
+    const a = await openEvents(first);
+    const b = await openEvents(second);
+    const other = await openEvents(teammate);
+    const invalidation = async (reader: SseReader) => {
+      for (;;) {
+        const event = await nextEvent(reader);
+        if (event.event === "chat.pause.changed") {
+          expect(event.data).toEqual({});
+          return;
+        }
+      }
+    };
+
+    try {
+      expect((await read(second)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: false,
+      });
+      expect((await personal(first, true)).status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b)]);
+      expect((await read(second)).body).toMatchObject({ agentsPaused: true, companyPaused: false });
+      expect((await read(teammate)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: false,
+      });
+      const settings = readExample("chat-settings.json") as {
+        agentAsks: unknown;
+      };
+      expect(
+        (
+          await call(second, "PATCH", path + "me/settings", {
+            agentWakeDefault: "owner",
+            agentsReadMyDms: false,
+            agentAsks: settings.agentAsks,
+          })
+        ).body,
+      ).toMatchObject({ agentWakeDefault: "owner", agentsPaused: true, companyPaused: false });
+      expect((await personal(second, false)).body).toMatchObject({
+        agentWakeDefault: "owner",
+        agentsPaused: false,
+      });
+      await Promise.all([invalidation(a), invalidation(b)]);
+      expectError(await company(teammate, true), 403, "role_permission_missing");
+      expect((await company(first, true)).status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b), invalidation(other)]);
+      expect((await read(second)).body).toMatchObject({ agentsPaused: false, companyPaused: true });
+      expect((await read(teammate)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: true,
+      });
+      expect((await company(first, false)).status).toBe(200);
+      await Promise.all([invalidation(a), invalidation(b), invalidation(other)]);
+      expect((await read(teammate)).body).toMatchObject({
+        agentsPaused: false,
+        companyPaused: false,
+      });
+    } finally {
+      await company(first, false);
+      await Promise.all([a.cancel(), b.cancel(), other.cancel()]);
+    }
+  },
+);
 
 describe("capabilities", () => {
   it("decodes the enrolled response served before capability ownership", () => {

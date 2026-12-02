@@ -16,7 +16,11 @@ import {
   type LeaseFoldResult,
 } from "@t3tools/contracts/leaseProtocol";
 
-import type { TeamPresenceEdit, TeamPresenceValues } from "@t3tools/contracts";
+import {
+  CHAT_PAUSE_CHANGED_EVENT,
+  type TeamPresenceEdit,
+  type TeamPresenceValues,
+} from "@t3tools/contracts";
 import type {
   RelayOwners,
   RelayOwnershipFields,
@@ -4377,7 +4381,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
 
     if (route.startsWith("/chat/")) {
-      if (!chatEnabled) throw new RelayError("not_found", "Chat is disabled.");
+      if (!chatEnabled && route !== "/chat/me/settings" && route !== "/chat/agents/pause")
+        throw new RelayError("not_found", "Chat is disabled.");
       sweepWork();
       settleRequests();
       const { person } = caller;
@@ -4428,16 +4433,25 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const { offset, limit } = pageParams(query);
         return page(rows, offset, limit);
       };
+      const pauseChanged = (personId?: string) => {
+        for (const stream of streams) {
+          if (personId === undefined || stream.personId === personId)
+            stream.response.write(`event: ${CHAT_PAUSE_CHANGED_EVENT}\ndata: {}\n\n`);
+        }
+      };
       if (resource === "agents" && id === "pause" && method === "PUT") {
         if (reader) throw new RelayError("forbidden", "Only an administrator can pause wakes.");
-        if (!has(person, "relay.admin"))
+        if (outside(person.id) || !has(person, "relay.admin"))
           throw new RelayError("role_permission_missing", "Requires relay.admin.", {
             account: account(person),
             rule: "relay.admin",
           });
         const value = parseJson(body, "AgentPause") as { paused: boolean };
-        companyPaused = value.paused;
-        holdQueued();
+        if (companyPaused !== value.paused) {
+          companyPaused = value.paused;
+          holdQueued();
+          pauseChanged();
+        }
         return send("AgentPause", value);
       }
       const messageMentions = (text: string, card?: ChatMessage["card"]) => {
@@ -4868,7 +4882,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (method === "GET" && !id)
           return send(
             "ChatHandles",
-            paged([...handles.values()].map((h) => h.view).filter(handleVisible)),
+            paged(
+              [...handles.values()]
+                .map((h) => ({ ...h.view, paused: held(h.view.owner.id) }))
+                .filter(handleVisible),
+            ),
           );
         if (method === "DELETE" && id && !action) {
           const handle = owned(id);
@@ -4912,7 +4930,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             machine: { id: data.machineId, label: caller.machine.facts.label },
             provider: data.provider,
             reachable: true,
-            paused: paused.has(person.id),
+            paused: held(person.id),
             wake: data.wake ?? existing?.view.wake ?? wakeDefaults.get(person.id) ?? "everyone",
           };
           if ([...handles.values()].some((h) => h.view.id !== id && label(h.view) === label(view)))
@@ -5601,14 +5619,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             owner: personRef(person),
           });
         };
+        const currentSettings = () => ({
+          agentAsks: policyFor(person.id),
+          agentsPaused: paused.has(person.id),
+          agentWakeDefault: wakeDefaults.get(person.id) ?? "everyone",
+          agentsReadMyDms: ownersAllowingDmReads.has(person.id),
+        });
         if (method === "GET")
-          return send("ChatSettings", {
-            agentAsks: policyFor(person.id),
-            agentsPaused: paused.has(person.id),
-            agentWakeDefault: wakeDefaults.get(person.id) ?? "everyone",
-            agentsReadMyDms: ownersAllowingDmReads.has(person.id),
-          });
-        if (method === "PUT") {
+          return send("ChatSettingsView", { ...currentSettings(), companyPaused });
+        if (method === "PUT" || method === "PATCH") {
           let raw: Partial<ChatSettings>;
           try {
             raw = JSON.parse(body.toString());
@@ -5627,7 +5646,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             )
           )
             badSource();
-          const settings = parseJson(body, "ChatSettings") as ChatSettings;
+          const { companyPaused: _ignored, ...patch } = parseJson(
+            body,
+            method === "PUT" ? "ChatSettingsView" : "ChatSettingsPatch",
+          ) as Partial<ChatSettings> & { companyPaused?: boolean };
+          const before = currentSettings();
+          const settings = { ...before, ...patch };
           // Only a new source is checked: a stored one that has since gone must not block a save.
           const sourceOf = ({ from }: AgentAskPolicy["auto"][number]) =>
             "person" in from
@@ -5668,7 +5692,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   conversationId: c.id,
                 });
           }
-          return send("ChatSettings", settings);
+          if (settings.agentsPaused !== before.agentsPaused) pauseChanged(person.id);
+          return method === "PUT"
+            ? send("ChatSettings", settings)
+            : send("ChatSettingsView", { ...settings, companyPaused });
         }
       }
       if (resource === "changes" && method === "GET" && !id) {
