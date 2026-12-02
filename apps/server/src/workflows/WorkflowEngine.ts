@@ -413,7 +413,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           if (DateTime.isLessThan(now, dueAt)) continue;
           if (!isMissedFixedTimeRun(trigger.schedule, dueAt, now)) {
             // The key is the time it was due, so a crash before the next line starts no second run.
-            const started = yield* admitRun(start)(
+            const started = yield* admitRun(null, start)(
               definition.name,
               { scheduledAt: due },
               { idempotencyKey: `trigger:${id}:${due}` },
@@ -466,6 +466,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const at = DateTime.toEpochMillis(now);
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
+        const startForProject = admitRun(trigger.project, start);
         const found =
           trigger.kind === "issues"
             ? forge.issues.list({
@@ -509,7 +510,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                   !turnedDown.has(key) &&
                   (yield* store.runByKey(definition.name, key)) === undefined
                 ) {
-                  yield* admitRun(start)(definition.name, entry, { idempotencyKey: key }).pipe(
+                  yield* startForProject(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
                       noteFor(

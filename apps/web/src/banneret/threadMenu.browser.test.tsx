@@ -58,7 +58,7 @@ const projects = [
 ];
 const moreProjects = [
   project("named-scratch", "No project", "/work/notes"),
-  project("legacy", "No project", "/Users/test-user/.t3/scratch"),
+  project("legacy", "No project", "/Users/test-user/.t3/scratch", { legacyScratch: true }),
   project("report", "Weekly report", "/home/tester/very-long-workspace-folder/nested/report"),
   project("garden", "Garden plans", "D:\\Users\\Tester\\garden"),
   project("billing", "Billing tools", "/work/billing"),
@@ -328,7 +328,7 @@ it("lists and searches linked machines without an open client connection", async
   }
 });
 
-it("checks the canonical No project for a thread saved under the retired scratch path", async () => {
+it("checks the canonical No project for a thread with the server’s legacy scratch flag", async () => {
   using _storage = keepBrowserStorage();
   using _menu = showMenu({ many: true, legacy: true });
   await moveTo().click();

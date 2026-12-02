@@ -226,9 +226,11 @@ project or **No project** row is checked and disabled. Projects on another machi
 machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
 on the thread's machine.
 
-The Hub puts saved threads from the retired scratch root under its own **No project**. It changes their saved
-project and working folder. Files in the retired root stay in place. The retired scratch root is reserved and
-cannot be added as a project. [apps/server/src/banneret/scratchRepair.ts]
+The server marks a project with `legacyScratch` when its resolved folder equals the resolved
+`.t3/scratch` under that server account's home. The comparison uses exact paths. The sidebar and
+**Move to…** include it in the machine's **No project** row with the current scratch project.
+Classification leaves thread, folder and scheduled task bindings in place.
+An explicit move follows the same rules as other moves. [apps/server/src/banneret/legacyScratch.ts]
 
 An ordinary project named No project appears as **No project (project)** in the picker and in the confirmation.
 A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates

@@ -128,7 +128,11 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
       action.kind === "resumeLocal" ||
       (action.kind === "resume" && action.relayOrigin === undefined)
     ) {
-      yield* store.set(false);
+      const wasPaused = yield* store.paused;
+      yield* store.set(false).pipe(
+        Effect.andThen(drain),
+        Effect.onError(() => store.set(wasPaused)),
+      );
       return yield* status();
     }
     const stopping = action.kind === "stop" || action.kind === "stopAll";

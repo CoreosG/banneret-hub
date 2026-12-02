@@ -6,7 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  ThreadManagementService,
+  ThreadManagementThreadNotFoundError,
+} from "../orchestration-v2/ThreadManagementService.ts";
 import { makePause } from "./Pause.ts";
 import { admission, chatDeliveryKey, makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
@@ -62,6 +65,7 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       },
     };
     let agentsPaused = false;
+    let failDispatch = false;
     const signedChat: RelayEnrolment["signedChat"] = (method, path, body) =>
       Effect.suspend(() => {
         if (path === "pause/company")
@@ -113,7 +117,10 @@ it.effect("uses relay state across two machines and keeps each held queue local"
               Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
             >),
           sendToThread: (input) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              if (failDispatch) {
+                return yield* new ThreadManagementThreadNotFoundError({ threadId, projectId });
+              }
               sent.push(machine + ":" + input.text);
               return { delivery: "queued" } as Effect.Success<
                 ReturnType<ThreadManagementService["Service"]["sendToThread"]>
@@ -167,7 +174,19 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       const store = yield* makePauseStore;
       const threads = yield* ThreadManagementService;
       expect(yield* service.status(origin)).toMatchObject({ paused: false, held: 2 });
-      yield* admission(store.drain(threads, () => Effect.succeed(origin)));
+      yield* service.change({ kind: "pause" });
+      failDispatch = true;
+      expect(yield* Effect.flip(service.change({ kind: "resumeLocal" }))).toMatchObject({
+        code: "held_delivery_failed",
+      });
+      expect(yield* service.status()).toMatchObject({ localPaused: true, held: 2 });
+      expect(sent).toEqual(["b:first", "b:second"]);
+      failDispatch = false;
+      expect(yield* service.change({ kind: "resume" })).toMatchObject({
+        localPaused: false,
+        held: 0,
+        targets: [],
+      });
       yield* admission(store.drain(threads, () => Effect.succeed(origin)));
       expect(sent).toEqual(["b:first", "b:second", "a:first", "a:second"]);
       yield* store.hold("unresolved", threadId, projectId, "held", false, origin);

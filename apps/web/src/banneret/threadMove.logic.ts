@@ -1,6 +1,5 @@
 // Banneret Hub: what the "Move to…" menu offers and what its questions say.
 import {
-  isRetiredScratchRoot,
   type BanneretWorkspace,
   type EndedOrchestratorRole,
   type EnvironmentId,
@@ -13,7 +12,7 @@ import { workspaceIdForProject } from "./workspaces.logic";
 function groupByWorkspace(projects: readonly Project[], workspaces: readonly BanneretWorkspace[]) {
   const groups = new Map<string | null, Project[]>();
   for (const project of projects) {
-    if (project.isScratch || isRetiredScratchRoot(project.workspaceRoot)) continue;
+    if (project.isScratch || project.legacyScratch) continue;
     const id = workspaceIdForProject(project, workspaces);
     const group = groups.get(id);
     if (group) group.push(project);
@@ -59,9 +58,9 @@ export function moveGroups(input: {
         input.linkedMachines?.get(environmentId) ??
         "Unnamed machine",
       isLocal: environmentId === input.local,
-      scratch: projects.find(
-        (project) => project.isScratch && !isRetiredScratchRoot(project.workspaceRoot),
-      ),
+      scratch:
+        projects.find((project) => project.isScratch && !project.legacyScratch) ??
+        projects.find((project) => project.legacyScratch),
       workspaces: groupByWorkspace(projects, input.workspaces),
     }))
     .sort((a, b) => Number(b.isLocal) - Number(a.isLocal) || a.name.localeCompare(b.name));

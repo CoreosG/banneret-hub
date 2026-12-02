@@ -85,7 +85,10 @@ export function filterProjectsForWorkspace<TProject extends Project>(
   if (workspaces.length === 0) return projects;
   const active = effectiveWorkspaceId(activeId, workspaces);
   return projects.filter(
-    (project) => project.isScratch || workspaceIdForProject(project, workspaces) === active,
+    (project) =>
+      project.isScratch ||
+      project.legacyScratch ||
+      workspaceIdForProject(project, workspaces) === active,
   );
 }
 
@@ -106,7 +109,10 @@ export function filterThreadsForWorkspace<
   const hidden = new Set(
     projects
       .filter(
-        (project) => !project.isScratch && workspaceIdForProject(project, workspaces) !== active,
+        (project) =>
+          !project.isScratch &&
+          !project.legacyScratch &&
+          workspaceIdForProject(project, workspaces) !== active,
       )
       .map((project) => `${project.environmentId}:${project.id}`),
   );

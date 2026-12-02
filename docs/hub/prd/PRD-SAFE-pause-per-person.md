@@ -32,7 +32,7 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
 ## Acceptance criteria
 
 1. A person pauses on machine A. Within one settings event, machine B of the same person stops starting chat
-   wakes, asks and scheduled tasks.
+   wakes, asks and scheduled tasks in the company workspace.
 2. A colleague sees `paused` on the paused person's agent handles.
 3. Resume on machine B lets both machines start automatic work again, and each sends its own held messages once.
 4. A `relay.admin` turns on the company pause. Every member's Hub shows a paused banner naming the company, and a
@@ -40,7 +40,8 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
 5. A person without `relay.admin` sees no company pause control, and a direct call returns 403
    `role_permission_missing`.
 6. In Personal and Solo, Pause and Resume work through the machine switch. Joining a company or linking a
-   machine keeps these controls local. The unsupported-relay message appears only in the affected company.
+   machine keeps these controls local. Personal automatic work can start while an enrolled company is
+   paused or unreachable. The unsupported-relay message appears only in the affected company.
 7. A restart of any machine reads the relay value and keeps the pause.
 
 ## Mechanism vs default
@@ -66,7 +67,8 @@ Signed capabilities advertise the optional pause resource with `pauseResource: t
 in a company workspace require advertised support. The company controls explain when it is absent. This prevents a pause action
 from overwriting a concurrent change to chat permissions.
 
-An unreadable saved join or a failed pause read holds automatic work until recovery. The Hub
+An unreadable saved join or a failed pause read holds automatic company work until recovery.
+Personal and Solo starts depend on the machine switch. The Hub
 shows where it is waiting and offers local interruption. An inbox read leaves asks on the relay
 until admission is known. Each held delivery records its originating relay. It can dispatch only
 to that relay, waits when the destination is unresolved and is discarded with a visible reason

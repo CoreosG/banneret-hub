@@ -86,6 +86,8 @@ function openSavedNoProjectDraft(stack: DisposableStack) {
               {
                 id: projectId,
                 title: "No project",
+                legacyScratch: true,
+                defaultModelSelection: null,
                 workspaceRoot: "/Users/test-user/.t3/scratch",
                 scripts: [],
                 createdAt: at,

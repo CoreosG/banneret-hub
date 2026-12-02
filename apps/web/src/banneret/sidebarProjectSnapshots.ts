@@ -33,5 +33,15 @@ function labelNoProjectTwins<TGroup extends Group>(groups: ReadonlyArray<TGroup>
   });
 }
 
-export const buildSidebarProjectSnapshots = (...args: Parameters<typeof buildUpstreamSnapshots>) =>
-  labelNoProjectTwins(buildUpstreamSnapshots(...args));
+export const buildSidebarProjectSnapshots = (
+  input: Parameters<typeof buildUpstreamSnapshots>[0],
+  resolve?: Parameters<typeof buildUpstreamSnapshots>[1],
+) => {
+  const ordinary = input.projects.filter((project) => !project.legacyScratch);
+  const legacy = input.projects
+    .filter((project) => project.legacyScratch)
+    .map((project) => ({ ...project, isScratch: true as const, repositoryIdentity: null }));
+  return labelNoProjectTwins(
+    buildUpstreamSnapshots({ ...input, projects: [...ordinary, ...legacy] }, resolve),
+  );
+};

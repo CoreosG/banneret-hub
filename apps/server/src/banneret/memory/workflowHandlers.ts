@@ -142,11 +142,16 @@ export const registerWorkflow = Effect.gen(function* () {
       if (now < next) return;
       next = now + 60000;
       if (!(yield* memoryEnabled)) return;
-      yield* pause.whenRunning(
-        Effect.forEach(yield* mainThreads, (id) => workflow(id, "scheduled").pipe(Effect.ignore), {
-          discard: true,
-        }),
-        Effect.void,
+      yield* Effect.forEach(
+        yield* mainThreads,
+        (id) =>
+          accessMain(id).pipe(
+            Effect.flatMap(({ origin }) =>
+              pause.whenRunning(workflow(id, "scheduled"), Effect.void, origin ?? null),
+            ),
+            Effect.ignore,
+          ),
+        { discard: true },
       );
     }),
   );

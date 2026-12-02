@@ -29,6 +29,7 @@ import { RelayMe, RelayPauseCapability } from "@t3tools/contracts";
 // | configured                   | outside_check_pending (503)                        | keep state and data; retry, health in memory only |
 // | configured                   | successful signed call after pending                | healthy; clear pending |
 // | approved, configured         | 401 `token_revoked`                                | revoked                          |
+import * as PauseWorkspace from "../PauseWorkspace.ts";
 import * as NodeCrypto from "node:crypto";
 import { readTailscaleLogin } from "./tailscaleLogin.ts";
 import * as NodeOS from "node:os";
@@ -2025,7 +2026,10 @@ function isEnrolled(state: Persisted): state is Enrolled {
 export const layerWith = (options: Partial<EnrolmentOptions>) =>
   Layer.effect(BanneretEnrolment, make(options));
 
-export const layer = layerWith({}).pipe(Layer.provide(Facts.layer));
+export const layer = layerWith({}).pipe(
+  Layer.provide(Facts.layer),
+  Layer.provideMerge(PauseWorkspace.layer),
+);
 
 /** Handlers for the `banneretRelay.*` RPCs, spread into the WebSocket handler group. */
 export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (input: {

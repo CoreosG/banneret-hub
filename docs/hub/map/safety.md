@@ -235,30 +235,31 @@ The ask states, waking and hand-off rules are in [asks-handoffs-reviews.md](asks
 Pause holds new automatic work. Turns that are already running can finish. A manual turn or task run can start
 during any pause. A work item already dispatched to the thread queue keeps its place.
 
-- **Personal and Solo:** the machine saves the switch in SQLite and reads it after restart. Personal controls
-  use the machine switch even with linked environments or an enrolled company on that machine.
+- **Personal and Solo:** the machine saves the switch in SQLite and reads it after restart. Their controls
+  and automatic starts use the machine switch. A company pause or failed relay read
+  leaves those starts eligible.
 - **A person in a company workspace:** the relay saves `agentsPaused` in the pause resource for the person. The Hub reads it on startup,
   after reconnect and when `chat.pause.changed` arrives. A personal pause from any joined relay holds automatic
-  starts on the machine. To read or change the company workspace’s personal pause, the caller names the relay.
+  starts in company workspaces. To read or change the company workspace’s personal pause, the caller names the relay.
   The relay shows the pause on the person's agent handles.
 - **Company:** the relay saves its own switch and returns `companyPaused` in `GET /chat/pause`. It applies
   to deliveries and automatic hand-offs from that relay. Only a member with `relay.admin` can set or clear it.
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A company workspace whose relay lacks this capability shows an unsupported message.
-- A failed pause read holds automatic starts and shows the relay the machine is waiting for in company view. A credential-store
+- A failed pause read holds company automatic starts and shows the relay the machine is waiting for in company view. A credential-store
   read error keeps the configured join and retries. An unreadable saved join or a configured join missing its
-  key or token holds automatic starts through pairing and restart and directs the person to repair it in
+  key or token holds company automatic starts through pairing and restart and directs the person to repair it in
   Workspaces. The hold clears when the replacement join verifies the relay's pause state or the person
   removes the saved join. Local interruption remains available. Pause events carry an empty invalidation.
 
-| Work                                               | While paused                                                                                                                                                                          |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New relay chat wake                                | The relay keeps it inbox-only. A wake the Hub has already claimed can enter the local held queue                                                                                      |
-| Waking ask                                         | The Hub starts no answer and leaves a claimed delivery for the relay to retry                                                                                                         |
-| Ask read from an inbox                             | A confirmed pause ends it as unanswered with reason `paused`. A failed read leaves the inbox unconsumed for retry                                                                     |
-| Scheduled task, workflow trigger, or weekly review | Personal or local pause holds each start, including each due start in a workflow sweep. A scheduled webhook returns a skip and a workflow webhook returns `Automatic work is paused.` |
-| Automatic hand-off                                 | Personal, local or originating company pause holds auto-acceptance and advancement                                                                                                    |
+| Work                                               | While paused                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New relay chat wake                                | The relay keeps it inbox-only. A wake the Hub has already claimed can enter the local held queue                                                                                                                                                                                         |
+| Waking ask                                         | The Hub starts no answer and leaves a claimed delivery for the relay to retry                                                                                                                                                                                                            |
+| Ask read from an inbox                             | A confirmed pause ends it as unanswered with reason `paused`. A failed read leaves the inbox unconsumed for retry                                                                                                                                                                        |
+| Scheduled task, workflow trigger, or weekly review | Each start checks its scope. Tasks follow their project. Issue and pull request triggers follow their named project. Workflow schedules and webhooks with no project use the local switch. A scheduled webhook returns a skip and a workflow webhook returns `Automatic work is paused.` |
+| Automatic hand-off                                 | Personal, local or originating company pause holds auto-acceptance and advancement                                                                                                                                                                                                       |
 
 | State or event                                    | Result                                                                                                                                                   |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -268,7 +269,7 @@ during any pause. A work item already dispatched to the thread queue keeps its p
 | Personal or local paused → Resume                 | Clear the applicable switch. A resume also clears any prior local pause on that machine. Drain eligible held messages in arrival order                   |
 | Company running / paused → Company pause / resume | Change the switch at the relay. The relay invalidates all enrolled machines. Personal switches still apply                                               |
 | Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                                         |
-| Held dispatch fails                               | Keep that message for retry. A failed Solo resume restores the local pause. A relay resume leaves the relay switch cleared                               |
+| Held dispatch fails                               | Keep that message for retry. A failed local resume restores the local pause. A relay resume leaves the relay switch cleared                              |
 
 The SQLite held queue saves the origin relay at claim time and keys each row and command receipt by relay,
 handle and delivery ID. An unresolved destination or missing origin keeps the row held. A known move to a different project or workspace relay

@@ -4,7 +4,6 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  isRetiredScratchRoot,
   type ContextMenuItem,
   type ContextMenuSource,
   type EnvironmentId,
@@ -173,9 +172,9 @@ export function banneretThreadMenu(
       header: true,
       disabled: true,
     });
-    const sourceIsScratch = project.isScratch || isRetiredScratchRoot(project.workspaceRoot);
+    const sourceIsScratch = project.isScratch || project.legacyScratch;
     const addDestination = (target: Project | null) => {
-      const projectTarget = target?.isScratch ? null : target;
+      const projectTarget = target?.isScratch || target?.legacyScratch ? null : target;
       const projectId = projectTarget?.id ?? null;
       const name = projectTarget?.title ?? "No project";
       const label = projectTarget && name === "No project" ? "No project (project)" : name;
