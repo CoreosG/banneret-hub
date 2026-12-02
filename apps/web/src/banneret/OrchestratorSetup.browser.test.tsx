@@ -291,7 +291,9 @@ it("opens the setup model picker with a pointer and keeps the setup card open", 
   const model = card().getByRole("button", { name: "Model", exact: true });
   await expect.element(model).toBeVisible();
   expect(region()).not.toBe("drag");
-  expectClickable(model.element(), "the setup model control");
+  const modelButton = model.element();
+  modelButton.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  expectClickable(modelButton, "the setup model control");
   await model.click();
   await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
   await page.getByRole("option", { name: /Codex default/i }).click();
