@@ -3,6 +3,6 @@ export { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 export { threadMenuFor, withBanneretItems } from "./threadMenu";
 export {
   useWorkspaceScopedThreads,
-  useWorkspaceScopeProjectKeys,
+  useWorkspaceScopeProjectKeys as useScope,
 } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";

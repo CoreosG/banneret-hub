@@ -758,7 +758,6 @@ function OpenCommandPaletteDialog(props: {
     : activeDraftThread
       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
       : null;
-  const banneretItems = useBanneretPaletteItems(previewPanelThreadRef);
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
@@ -1578,8 +1577,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(...banneretItems);
-
+  actionItems.push(...useBanneretPaletteItems(previewPanelThreadRef));
   if (activeThread !== null && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({

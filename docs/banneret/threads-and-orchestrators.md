@@ -5,7 +5,10 @@ What Banneret Hub adds to a thread's menu, beyond T3's own items.
 ## Move a thread to another project
 
 Choose **Move to…** in a thread's menu to move it to another project, or to No project, keeping its history. It
-asks first, and names each orchestrator role the move ends.
+asks first, and names each orchestrator role the move ends. Destinations are grouped by machine. You can move
+the thread to a project on its own machine. Other machines' projects still appear, with **Different machine**
+beside them. The current location has a check mark. When the list is long, search by project name, folder
+or machine.
 
 A thread with a worktree, or with files in its own folder, is copied instead: **Copy into project** starts a new
 thread from the conversation, and the original stays where it is. Uncommitted changes in a project's shared folder

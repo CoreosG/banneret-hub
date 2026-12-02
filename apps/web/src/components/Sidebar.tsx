@@ -512,9 +512,8 @@ function useSidebarThreads(input: {
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
-  const olderSettledProjectKeys = Banneret.useWorkspaceScopeProjectKeys(scopedProjectKeys);
   const olderSettledShelf = useOlderSettledShelf({
-    scopes: olderSettledScopes([...serverConfigs.keys()], olderSettledProjectKeys),
+    scopes: olderSettledScopes([...serverConfigs.keys()], Banneret.useScope(scopedProjectKeys)),
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
@@ -1207,8 +1206,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
-  const draftProjectKeys = Banneret.useWorkspaceScopeProjectKeys(scopedProjectKeys);
+  const scopedProjectKeys = Banneret.useScope(revealWidensScope ? null : chosenScopeProjectKeys);
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
     threadSearchQuery,
@@ -1231,8 +1229,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         continue;
       }
       if (
-        draftProjectKeys !== null &&
-        !draftProjectKeys.has(`${session.environmentId}:${session.projectId}`)
+        scopedProjectKeys !== null &&
+        !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
       ) {
         continue;
       }
@@ -1373,7 +1371,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeysById,
   } = useSidebarThreads({
     projectScopeKey,
-    scopedProjectKeys,
+    scopedProjectKeys: revealWidensScope ? null : chosenScopeProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -1471,7 +1469,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
-    draftProjectKeys,
+    scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
   );

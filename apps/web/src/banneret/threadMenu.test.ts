@@ -10,6 +10,7 @@ import { useQuestion } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
+vi.mock("../state/environments", () => ({ readEnvironment: () => ({ label: "Workshop" }) }));
 vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
 
 const env = "local" as EnvironmentId;
@@ -88,22 +89,20 @@ describe("the thread menu's Banneret items", () => {
     ]);
   });
 
-  it("lists every workspace's projects under Move to…, and the current one cannot be picked", () => {
+  it("lists same-machine projects across workspaces and disables the current project", () => {
     const moveTo = find(banneretThreadMenu(ref("in-mine"))!.items, "Move to…")!;
-    expect(labels(moveTo.children!)).toEqual([
+    expect(labels(moveTo.children!.filter((item) => !item.header))).toEqual([
       "No project",
-      "Personal",
-      "My app",
-      "Company",
       "Company app",
+      "My app",
     ]);
     expect(find(moveTo.children!, "My app")).toMatchObject({ disabled: true, checked: true });
-    expect(find(moveTo.children!, "Personal")).toMatchObject({ header: true, disabled: true });
+    expect(find(moveTo.children!, "Company app")).toMatchObject({ disabled: false });
   });
 
-  it("leaves No project out of the choices for a thread already in it", () => {
+  it("checks and disables No project for a thread already there", () => {
     const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
-    expect(labels(moveTo.children!)).not.toContain("No project");
+    expect(find(moveTo.children!, "No project")).toMatchObject({ disabled: true, checked: true });
   });
 
   it("gives the main orchestrator Retire and Replace, and renames Archive", () => {
