@@ -131,6 +131,7 @@ admission watch re-reads [cmd/hub/main.go:371-382].
 | `mcpToolsRemove[]`                                        | empty: no tool is removed; only the seven chat tools, none also in `mcpTools` | [asks-handoffs-reviews.md](asks-handoffs-reviews.md)                                 | config/config.go:194-196, 327-343                              |
 | `boards[]`, `board` (lease clocks), `stagePlan`           | one `dev` board; clocks 6 h / 24 h; no map                                    | [tasks-and-leases.md](tasks-and-leases.md), [boards-and-maps.md](boards-and-maps.md) | config/config.go:169, 189, 197-241, 248-289, 485-488, 516-541  |
 | `healthSources[]`, `dashboards[]`, `criticalRecipients[]` | empty; at most 20 sources, 32 dashboards                                      | [today-and-needs-you.md](today-and-needs-you.md)                                     | config/config.go:166-168, 490-511                              |
+| `teamFeatures`                                            | empty; presence, status, sharing and meeting links are off                    | [team-and-office.md](team-and-office.md)                                             | config/config.go:179-181; enrolment/server.go:336              |
 | `team.preset`                                             | `company` when empty                                                          | [team-and-office.md](team-and-office.md)                                             | config/config.go:93-95, 411-413; enrolment/machines.go:257-260 |
 | `pool`                                                    | off                                                                           | [pool-and-shared-machines.md](pool-and-shared-machines.md)                           | config/config.go:165                                           |
 
@@ -138,6 +139,15 @@ Command-line flags, not config: `--config`, `--watchdog-uid`, `--platform-people
 (default `/etc/hub/domains.json`), `--github-api` [cmd/hub/main.go:106-111].
 
 ### Workflow document: what the Hub reads
+
+The [default company template pack](../../banneret/template-pack/README.md) provides the workflow
+values and the relay configuration fragment for a fresh installation. It contains the default board placement
+rules and display order, the Needs-you classes, and the sandbox queue policy. The relay configuration fragment
+keeps the pool off. The workflow sets `chat.reviews.sameOwner` to `refuse`,
+requires new-person approval by a holder of `enrolment.approve`, and sets the approval wait to `7d`.
+It leaves `chat.agents.wakeDefault` absent. The reference relay still implements review refusal and
+the seven-day wait directly.
+[relay internal/hub/chat/reviews.go:178; relay internal/hub/store/relay.go:30,360]
 
 The relay serves the company's workflow document inline in the joined capabilities response
 ([plugins-and-capabilities.md](plugins-and-capabilities.md)). The Hub keeps the last one read per relay, in memory
@@ -187,22 +197,15 @@ While unread, the Hub offers the shipped reasons and adds no pause label.
   [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md)
 - `staff` is keyed by GitHub id and requires a Tailscale login; `role` allows only `founder` or `staff`.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md); [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
-- Stored review asks hold no `tracker` or `host`, and a stage plan's tasks may name no `host`. The relay serves a
-  stored ask as it stored it, so this Hub leaves it out of the page that holds it; a map item built from a plan task
-  without a `host` has no `host` on its ref, so this Hub drops it.
+- The relay serves older review asks as stored. Review asks missing `tracker` or `host` are omitted from the page.
+  A map item is also omitted when its stage-plan task leaves `host` off its ref.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
-- `hub.json` has no `owners`, `sources` or workflow document keys and no admission settings; the relay serves only the
-  shipped `release.reasons` and no `leases` key, so a Hub on it adds no pause label. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
+- The reference relay serves shipped release reasons and the pause label. Its config has yet to
+  load workflow and admission settings from the template.
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md);
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
 - `watchdogRepo` is required and must be one of `repos`, although no shipped command runs the `watchdog` package
   ([relay.md](relay.md) Known gaps). → no PRD.
-- Board, task and feed sections have no switch: they are served whenever a board source exists, and production
-  always wires one [enrolment/server.go:291-308; cmd/hub/main.go:336-337, 355]. This is the shipped mechanism, not
-  an opt-in feature.
-- The Team section and its four flags (`presence`, `status`, `sharing`, `meeting_links`) are always served; the
-  office features are not off on a new relay [enrolment/server.go:313-316; cmd/hub/main.go:356, 365]. The Hub
-  already shows only the flags it is sent, and the fake relay can send fewer.
-  [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md)
 - Within chat, agents, DMs, search, private channels and task links are on unless set to false once `chat.enabled`
   is true [config/config.go:97-98; cmd/hub/main.go:304-313]. → no PRD.
 - Tables outside `user_version` and the open-time drop of `relay_visits` are compatibility steps that

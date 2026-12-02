@@ -12,10 +12,10 @@ agents), source control hosts, issue trackers and secret providers. Banneret add
 [plugins and capabilities](plugins-and-capabilities.md)) and provider profiles, which describe what a coding agent
 reads and how its hooks work.
 
-The **work record** (tasks and claims, change requests and checks, identity and the staff directory, repository
-access) is a different story. On the relay it is GitHub-literal today. In the Hub's Banneret code the driver is
-chosen from the task's or review's tracker through the upstream seams. "Is a seam today" and "is GitHub-literal"
-are listed per part below.
+The relay reads the work record through adapters for tasks, change requests, identity and repository
+access. Banneret Hub picks the driver from the task or review reference's tracker and host. GitHub and GitLab
+both support tracker leases and posting reviews [apps/server/src/banneret/trackers.ts;
+apps/server/src/banneret/lease/LeaseService.gitlab.test.ts].
 
 Words: **AI provider** means a model vendor or coding agent (Claude, Codex…). **Capability provider** means a
 plugin or source that owns a capability. Bare "provider" here means AI provider unless the context says
@@ -181,24 +181,24 @@ own plugin tokens and company sign-ins do not use secret providers; they live in
 
 ### The work record on the relay
 
-The relay names its readers in the capabilities document as `adapters[] {role, kind, version}`
-[docs/banneret/relay-v1/README.md:904]. The shipped relay publishes a fixed list: `work_tracker: github`,
-`staff_directory: github`, `knowledge: markdown` [relay cmd/hub/main.go:543-547].
+The relay advertises its built-in tracker, staff membership and Markdown knowledge readers in
+`adapters[]` when it owns the corresponding capabilities. `owners` and `sources` separately describe
+who supplies each capability and how Banneret Hub connects to that source.
+[relay cmd/hub/main.go:634-660; relay internal/hub/enrolment/machines.go:231-258]
 
-The contract's capabilities document names an owner for the three parts that have no seam on the relay yet:
-`changes`, `identity` and `repoAccess`, beside tasks. `banneret` means the relay's built-in adapter (GitHub), `off`
-hides the sections, `external` names a source. The contract fixes the tools a source of each must offer, and the
-plugin kit fixes their input and output shapes: plain data, opaque person ids, repository paths that allow nested
-groups, and approvals in the contract's `PrApprovals` shape or null when the provider cannot measure them
-([plugins and capabilities](plugins-and-capabilities.md); docs/banneret/plugins.md).
+| Capability   | Built-in adapter                                  | External adapter in the reference relay                                                              |
+| ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `tasks`      | GitHub boards, tasks and claims                   | Reads boards and tasks through the source's MCP tools and service reader. The source handles leases. |
+| `changes`    | GitHub change requests, checks and approval facts | Reads linked changes and their facts through the source's MCP tools and service reader.              |
+| `identity`   | GitHub identity and membership                    | The configuration requires the built-in owner.                                                       |
+| `repoAccess` | GitHub repository permissions                     | The configuration requires the built-in owner.                                                       |
 
-| Part of the work record    | What the product needs                                               | Is a seam today                                                                                                                                                   | GitHub-literal today                                                                                                                                                                                                       |
-| -------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tasks and claims           | list boards, list tasks, read task, claim, release, holder           | **Yes, on the Hub side**: an external tasks owner with `leases: provider` uses the plugin task contract ([plugins and capabilities](plugins-and-capabilities.md)) | Board cards always `Tracker: "github"` with `https://github.com/` links [relay internal/hub/relayviews/board.go:192, 198]; stage-plan tasks on another tracker are dropped [relay internal/hub/relayviews/stageplan.go:56] |
-| Change requests and checks | linked change requests, check state, approval state, who may approve | **No.** Upstream T3 has a neutral `PullRequestProviderApi` on the Hub, but the relay and contract do not use it                                                   | Contract reads GitHub branch protection, rulesets and CODEOWNERS [docs/banneret/relay-v1/README.md:837-872]; relay approval code [relay internal/hub/github/approval_rules.go; approval_evidence.go; approval_owners.go]   |
-| Identity and directory     | sign in, stable subject, "is a member", second factor                | **No.** People are opaque ids on the wire [docs/banneret/relay-v1/README.md:917-919]                                                                              | Staff table keyed by `github_id`, with the role column limited to two fixed role names [relay internal/hub/store/durable.go:212]; GitHub org membership [relay internal/hub/config/config.go:170]                          |
-| Repository access          | which repositories a person may see                                  | **No.** `GET /repositories` is neutral `owner/name` plus url [docs/banneret/relay-v1/README.md:285-290]                                                           | Access is GitHub's permission per person and repository [relay cmd/hub/repoaccess.go:13-40]                                                                                                                                |
-| Network identity           | optional second check at join                                        | **Yes**: `networkIdentity` is `tailscale` (default) or `none`                                                                                                     | none [relay internal/hub/config/config.go:184]                                                                                                                                                                             |
+The rules for `adapters.tasks` and `adapters.changes` follow the capability owners by default. An
+external adapter requires that same external owner and a configured reader. Switching tasks off
+removes the task sections. The two built-in-only capabilities have relay interfaces. Banneret Hub can
+route their MCP tools when a compatible relay advertises external owners.
+[relay internal/hub/config/config.go:265-450; relay cmd/hub/main.go:583-622;
+apps/server/src/banneret/sources/filters.ts; docs/banneret/plugins.md]
 
 Repository access per person and repository (relay, persistent): never measured → measured with access or
 without; a newer reading replaces; failures leave it unchanged; a person or repository leaving the config is
@@ -213,24 +213,23 @@ forgotten; restart loads from the store [relay cmd/hub/repoaccess.go:13-40].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                    | Kind      | Shipped value                                | Where it is set                    | Source                              |
-| -------------------------------------------------- | --------- | -------------------------------------------- | ---------------------------------- | ----------------------------------- |
-| Provider instance per thread                       | mechanism | any built-in driver or ACP agent             | Settings → Providers               | [providerInstance.ts:7-23]          |
-| Provider capabilities drive behaviour, never names | mechanism | on                                           | upstream rule                      | [03_providers.md:3-5]               |
-| Answer turns limited to Claude and Codex           | known gap | Claude, Codex                                | Hub code                           | [Deliveries.ts:148-150]             |
-| Provider profiles                                  | mechanism | `claudeAgent`, `codex`, `unknown`            | plugin kit                         | [builtIn.ts:8]                      |
-| Source control driver                              | mechanism | by repository host                           | upstream registry                  | [sourceControlDefinitions.ts:15-24] |
-| Built-in lease and review paths                    | mechanism | the ref's tracker                            | Hub code                           | [trackers.ts]                       |
-| Lease-capable trackers                             | mechanism | GitHub, GitLab (edit-time hook)              | driver hook                        | [CommentEdits.ts]                   |
-| Standalone tracker                                 | mechanism | Linear                                       | upstream registry                  | [IssueTrackerRegistry.ts:39]        |
-| Secret provider                                    | mechanism | 1Password                                    | Settings → Secrets                 | [secretProviderDefinitions.ts:5]    |
-| Relay adapters                                     | known gap | `github`, `github`, `markdown` (compiled in) | relay code                         | [relay cmd/hub/main.go:543-547]     |
-| Network identity                                   | mechanism | `tailscale`                                  | relay `hub.json` `networkIdentity` | [relay config.go:184]               |
+| Setting or rule                                    | Kind      | Shipped value                                             | Where it is set                    | Source                                                                    |
+| -------------------------------------------------- | --------- | --------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------- |
+| Provider instance per thread                       | mechanism | any built-in driver or ACP agent                          | Settings → Providers               | [providerInstance.ts:7-23]                                                |
+| Provider capabilities drive behaviour, never names | mechanism | on                                                        | upstream rule                      | [03_providers.md:3-5]                                                     |
+| Answer turns limited to Claude and Codex           | known gap | Claude, Codex                                             | Hub code                           | [Deliveries.ts:148-150]                                                   |
+| Provider profiles                                  | mechanism | `claudeAgent`, `codex`, `unknown`                         | plugin kit                         | [builtIn.ts:8]                                                            |
+| Source control driver                              | mechanism | by repository host                                        | upstream registry                  | [sourceControlDefinitions.ts:15-24]                                       |
+| Built-in lease and review paths                    | mechanism | the ref's tracker                                         | Hub code                           | [trackers.ts]                                                             |
+| Lease-capable trackers                             | mechanism | GitHub, GitLab (edit-time hook)                           | driver hook                        | [CommentEdits.ts]                                                         |
+| Standalone tracker                                 | mechanism | Linear                                                    | upstream registry                  | [IssueTrackerRegistry.ts:39]                                              |
+| Secret provider                                    | mechanism | 1Password                                                 | Settings → Secrets                 | [secretProviderDefinitions.ts:5]                                          |
+| Relay adapters                                     | default   | GitHub for tasks, changes, identity and repository access | `adapters`                         | [default template pack](../../banneret/template-pack/relay-defaults.json) |
+| Network identity                                   | mechanism | `tailscale`                                               | relay `hub.json` `networkIdentity` | [relay config.go:184]                                                     |
 
 ## Known gaps
 
-- Relay tasks, change requests, identity and repository access need provider interfaces that use configured repository scope. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md).
-- `docs/banneret/enterprise.md:388-406` says adapters are "chosen in its one config file" and that messages are not an adapter; neither matches the code or the capability-owner rule. → same PRD R10.
+- The reference relay's config requires built-in owners for identity and repository access. [relay internal/hub/config/config.go:400-410] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
 - Hook translation, guards, plugin servers and answer turns exist only for Claude and Codex. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 - `ActivityFact.provider` is a closed `claude | codex` enum. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md) R4.
 

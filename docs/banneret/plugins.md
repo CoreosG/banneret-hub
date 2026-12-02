@@ -1,6 +1,6 @@
 # Write a Banneret plugin
 
-Run your provider as its own MCP server and distribute a JSON manifest with it. You can use any language. The TypeScript workspace package `@t3tools/banneret-plugin-kit` exports Zod schemas for the manifest and all twelve tools, inferred input and output types, and an in-process test client.
+Run your provider as its own MCP server and distribute a JSON manifest with it. You can use any language. The TypeScript workspace package `@t3tools/banneret-plugin-kit` exports Zod schemas for the manifest and the published tool contracts, inferred input and output types, and an in-process test client.
 
 To describe a coding agent rather than add tools, see [provider profiles](provider-profiles.md) (experimental).
 
@@ -47,24 +47,38 @@ For example, a tracker behind a gateway could ship this manifest:
 
 ```json
 {
-  "source": "acme",
-  "description": "Engineering boards in Acme Tracker",
+  "source": "tracker",
+  "description": "Work tracker",
   "capabilities": ["tasks"],
   "auth": "per-user-token",
-  "toolPrefix": "acme_",
+  "toolPrefix": "tracker_",
   "atomicClaim": true
 }
 ```
 
-A manifest lists one or more of the nine capabilities: `tasks`, `skills`, `memory`, `chat`, `search`, `health`, `changes`, `identity` and `repoAccess`. All nine are valid only for a [company source](#sign-people-in-to-a-company-source) that a relay names. A Solo install takes `tasks`, `skills`, `memory`, `chat`, `search` and `health`, and assigns the ones it supports from the manifest.
+A Solo install accepts manifests for `tasks`, `skills`, `memory`, `chat`, `search` and `health`. The kit
+also defines `changes`, `identity` and `repoAccess` for company sources. It publishes tool contracts
+for tasks, skills, memory, search and those three company capabilities.
 
-The relay configuration assigns each capability exactly one owner: `banneret`, `external:<source>` or `off`. For this manifest the external owner is `external:acme`. The manifest advertises capabilities. The operator chooses which ones to route.
+For a company workspace, the relay publishes `owners` and `sources` in the joined capabilities
+response. An entry such as `{ "owner": "external", "source": "tracker", "leases": "provider" }` for
+`owners.tasks` hands the task tools and leases to the matching source. A source entry names its
+`id`, `title`, `url`, optional `prefix`, `provides` and `auth`. The Hub exposes the source in Claude and Codex
+sessions. It hides tools for capabilities owned elsewhere and hides the built-in tools for externally
+owned capabilities. The relay includes the source check with each published entry.
+
+The reference relay accepts external owners for tasks, skills, memory, chat, search, health and changes.
+With an external tasks or changes adapter, the relay reads through the source's configured service
+reader. External chat and health ownership suppress the relay's built-in views. The kit defines no
+chat or health tools. The reference relay requires built-in identity and repository access. A compatible
+relay can advertise external owners for those capabilities to the Hub. Its identity tools cover
+directory operations.
 
 Use a stable source ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Supply a description, at least one capability, and one auth model. With `per-user-token`, the transport authenticates each user's credential and the provider enforces their tracker permissions. With `service`, the transport authenticates the installation. Bind the acting user, workspace, project and chat from trusted session context when the operation depends on them. Refuse calls when the required context is unavailable. Keep credentials outside the manifest and tool arguments.
 
 ## Serve MCP calls
 
-Advertise every tool for each capability you provide through `tools/list`. Names below are literal. A gateway can prepend the manifest's optional `toolPrefix` verbatim, including any desired separator. For example, the tracker above exposes `acme_tasks_read`. Prefixes apply only to tool names.
+Advertise every tool for each capability you provide through `tools/list`. Names below are literal. A gateway can prepend the manifest's optional `toolPrefix` verbatim, including any desired separator. For example, the tracker above exposes `tracker_tasks_read`. Prefixes apply only to tool names.
 
 Accept the input object as `tools/call` arguments. Return the output object in MCP `structuredContent`. Use an MCP tool error for failed operations such as an unknown task or insufficient access. Expected claim conflicts and releases by a non-holder have explicit results below.
 

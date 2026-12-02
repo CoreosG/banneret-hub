@@ -192,8 +192,8 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
   [enrolment/machines.go:212-214].
 - **Joined:** also `me {id, login, role, admission, permissions, machineId}`, `sections`, `mcpTools`,
   `adapters`, `dashboards`, and when offered `chat` limits, `team` and `snapshot` [enrolment/machines.go:215-250].
-  The contract adds `workflow`, the company's workflow document, to every joined response, and an owner for each
-  of nine capabilities; the shipped relay serves neither yet (see Known gaps).
+  The reference relay also serves `owners`, configured `sources` with their latest checks, and
+  `workflow` with the shipped release reasons and pause label [enrolment/machines.go:254-275].
 - A request that sends a failing token gets its 401, never the public document [relay-v1/README.md:109-111].
 - Sections a person may not use are left out (`team`, `pool`, `health` by permission; `map` for an outside
   collaborator without plan access). `roles` is added for `relay.admin` holders [enrolment/machines.go:231-247].
@@ -207,9 +207,11 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
   relay-v1/README.md:899, 909-913].
 - Display name defaults to the `org` value; a test relay adds " (test)" [cmd/hub/main.go:560-565].
 
-The relay serves no `owners`, `sources` or `workflow` today; capability owners are in
-[plugins-and-capabilities.md](plugins-and-capabilities.md). The workflow document is part of the same response,
-so it is always the version `capabilitiesVersion` names.
+The relay reads owner and source settings from its config. See
+[plugins and capabilities](plugins-and-capabilities.md#the-nine-capabilities-and-their-owners) for
+routing and source checks. Banneret Hub ships the neutral [template pack](../../banneret/template-pack/README.md)
+as workflow values and a relay configuration fragment. The workflow it receives from the relay is
+inline in the capabilities response, so it has the same `capabilitiesVersion`.
 
 ### The contract and its versioning rule
 
@@ -258,26 +260,22 @@ so it is always the version `capabilitiesVersion` names.
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                  | Kind      | Shipped value                                                            | Where it is set              | Source                                  |
-| -------------------------------- | --------- | ------------------------------------------------------------------------ | ---------------------------- | --------------------------------------- |
-| Relay never dials a machine      | mechanism | always                                                                   | design                       | relay-v1/README.md:14                   |
-| Config file strict               | mechanism | unknown keys refused                                                     | config                       | config/config.go:356-376                |
-| Body, rate, stream, clock limits | safety    | table above                                                              | `DefaultLimits`, constants   | enrolment/server.go:96; events.go:17-31 |
-| Event replay window              | mechanism | 1000 events / 24 h                                                       | constant                     | enrolment/events.go:17-20               |
-| Network identity source          | mechanism | `tailscale` unless `none`                                                | `hub.json` `networkIdentity` | config/config.go:183-184                |
-| Test instance                    | mechanism | off                                                                      | `hub.json` `testInstance`    | config/config.go:185-187                |
-| Conformance control surface      | mechanism | off in production                                                        | code flag                    | enrolment/server.go:134-135             |
-| Adapters reported                | mechanism | `work_tracker: github`, `staff_directory: github`, `knowledge: markdown` | compiled in                  | cmd/hub/main.go:543-547                 |
+| Setting or rule                  | Kind      | Shipped value                                                                                    | Where it is set              | Source                                  |
+| -------------------------------- | --------- | ------------------------------------------------------------------------------------------------ | ---------------------------- | --------------------------------------- |
+| Relay never dials a machine      | mechanism | always                                                                                           | design                       | relay-v1/README.md:14                   |
+| Config file strict               | mechanism | unknown keys refused                                                                             | config                       | config/config.go:356-376                |
+| Body, rate, stream, clock limits | safety    | table above                                                                                      | `DefaultLimits`, constants   | enrolment/server.go:96; events.go:17-31 |
+| Event replay window              | mechanism | 1000 events / 24 h                                                                               | constant                     | enrolment/events.go:17-20               |
+| Network identity source          | mechanism | `tailscale` unless `none`                                                                        | `hub.json` `networkIdentity` | config/config.go:183-184                |
+| Test instance                    | mechanism | off                                                                                              | `hub.json` `testInstance`    | config/config.go:185-187                |
+| Conformance control surface      | mechanism | off in production                                                                                | code flag                    | enrolment/server.go:134-135             |
+| Adapters reported                | mechanism | built-in tracker, membership and knowledge readers when their capabilities have a built-in owner | relay `owners`               | cmd/hub/main.go:634-660                 |
 
 ## Known gaps
 
-- The reported adapters are a compiled-in list; the identity source, tracker and repository access are GitHub
-  only. The relay publishes no `owners` for nine capabilities, no `sources` and no workflow document, and runs
-  no source check. [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
-- The shipped relay sends no `host` on a task ref, and it knows a review ask's pull request only as a repository, a
-  number and a head, with no tracker, no host and no nested path. It refuses a review ask that carries `tracker` or
-  `host`, and it serves a stored review ask without them. This Hub drops each card whose task has no `host`, so its
-  board is empty; it cannot send a review ask; and it leaves a stored review ask out of the page that holds it.
+- The reference relay publishes its shipped release reasons and pause label. Its config has yet to take
+  the full workflow template, including configurable review and admission rules.
+  [enrolment/machines.go:263-275; internal/hub/config/config.go:113-242]
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
 - The contract still promises "a new minor version" for new fields and carries persona and dispatcher items.
   [PRD-RELAY-contract-current-shape](../prd/PRD-RELAY-contract-current-shape.md)

@@ -2,26 +2,25 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `ce6ec4346`. Map = shipped and approved.
 
 ## What it is
 
 A company workspace is made of nine **capabilities**: tasks, skills, memory, chat, search, health, changes,
 identity and repoAccess. Each capability has exactly one **capability owner**: built-in (config value `banneret`), a company's own server
 (`external`, naming a **source**), or `off`. A relay may publish the owners in its capabilities document
-[docs/banneret/relay-v1/README.md:1973-2010]. The Hub reads them, offers agents only what is built-in, and
-connects them straight to the company's server for the rest, with each person's own sign-in. The shipped relay
-cannot be configured with owners, so against it everything is built-in. The fake relay serves owners for tests,
-and a test can change them while it runs [packages/banneret-relay-fake/src/bin.ts:31, 43;
-packages/banneret-relay-fake/src/fake.ts:2656-2670] (see Known gaps).
+[docs/banneret/relay-v1/README.md:1973-2010]. Banneret Hub reads them, offers built-in tools for built-in capabilities and connects to sources for external
+capabilities using each person's own sign-in. The reference relay publishes configured owners and
+sources, including source checks. The fake relay also serves owners and can change them during a test.
+[relay internal/hub/enrolment/machines.go:254-258; relay cmd/hub/main.go:400;
+packages/banneret-relay-fake/src/fake.ts]
 
 A **plugin** is a separate MCP server plus a JSON manifest. Anyone can write one, in any language. The Hub never
 loads plugin code. The fork ships a plugin kit, a conformance checker and a public template repository. In a
 Solo workspace (no relay), a person adds plugins by URL. In a company workspace whose relay names plugin
 sources, every thread gets one `co-<source>` MCP server per source.
 
-The relay's own agent gateway (`/mcp`) exists in the relay code but serves nothing. Agents reach every tool
-through the Hub on their own machine.
+Agents reach tools through Banneret Hub on their own machine.
 
 ## Parts
 
@@ -40,7 +39,6 @@ through the Hub on their own machine.
 | Conformance checker                     | `packages/banneret-plugin-kit/checker/*.mjs`; release asset `banneret-plugin-check.mjs`                                        | Runs a plugin through discovery, reads, errors, claims, idempotency [docs/banneret/plugins.md:176-189]                                                                         |
 | Template repository                     | public repo `CoreosG/banneret-plugin-template`                                                                                 | Runnable TypeScript server with task, skills and memory providers; `examples/linear-tasks`, `examples/markdown-memory` [docs/banneret/plugins.md:7]                            |
 | Relay source check                      | relay contract; web `apps/web/src/banneret/SourceSignIns.tsx` shows the published result                                       | The relay checks each source's tools; the Hub shows the last result. See Behaviour                                                                                             |
-| Relay MCP gateway                       | relay `internal/hub/gateway/*`, wired in `cmd/hub/phase3.go:237`                                                               | Built, but registered with no authorizer, so `/mcp` answers 503 [relay internal/hub/gateway/sdk.go:19-20; relay cmd/hub/phase3.go:237]                                         |
 
 Tool levels, exact-call approvals and Pause are SAFE's: see [safety](safety.md). Memory and skill layers are
 MEM's: see [memory](memory.md) and [skills and instructions](skills-and-instructions.md). Take and Release
@@ -50,27 +48,27 @@ semantics are TASK's: see [tasks and leases](tasks-and-leases.md).
 
 ### The nine capabilities and their owners
 
-| Capability   | Built-in means                                                                                       | `external` means                                                                                       | `off` means                                   |
-| ------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| `tasks`      | Board, task and lease tools, task prompts, hand-offs, built-in Take and Release (`leases: banneret`) | The source's `tasks_*` tools; Take and Release call the source (`leases: provider`)                    | No board, no task tools                       |
-| `skills`     | `banneret_skills_*` tools, `skill://` resources, default and company skills                          | The source's `skills_list`, `skills_get`                                                               | No skill tools                                |
-| `memory`     | `banneret_memory_*` tools, memory index, reminders, weekly review                                    | The source's five memory tools                                                                         | No memory tools                               |
-| `chat`       | Chat tools, channels, DMs, agent deliveries                                                          | Hub hides chat tools (contract: chat section omitted, chat routes 404; not built in the shipped relay) | Same as external                              |
-| `search`     | `banneret_kb_search`                                                                                 | The source's `search_query`                                                                            | No search tool                                |
-| `health`     | Health tiles                                                                                         | A source may still send alarms to the relay                                                            | No health tiles                               |
-| `changes`    | The relay's built-in change-request adapter: linked change requests, checks and approval facts       | The source's `changes_*` tools, through its `co-<source>` server; the Hub has no tool of its own       | The relay hides the sections                  |
-| `identity`   | The relay's built-in directory adapter: members and second-factor state                              | The source's `identity_*` tools (directory operations only), through its `co-<source>` server          | The relay's sign-in pages say identity is off |
-| `repoAccess` | The relay's built-in repository-access adapter: the repository list and who may read which           | The source's `repoaccess_*` tools, through its `co-<source>` server                                    | The relay hides the sections                  |
+| Capability   | Built-in means                                                                                       | `external` means                                                                                 | `off` means                  |
+| ------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `tasks`      | Board, task and lease tools, task prompts, hand-offs, built-in Take and Release (`leases: banneret`) | The source's `tasks_*` tools; Take and Release call the source (`leases: provider`)              | No board, no task tools      |
+| `skills`     | `banneret_skills_*` tools, `skill://` resources, default and company skills                          | The source's `skills_list`, `skills_get`                                                         | No skill tools               |
+| `memory`     | `banneret_memory_*` tools, memory index, reminders, weekly review                                    | The source's five memory tools                                                                   | No memory tools              |
+| `chat`       | Chat tools, channels, DMs, agent deliveries                                                          | Hub hides chat tools (the reference relay switches off chat)                                     | Same as external             |
+| `search`     | `banneret_kb_search`                                                                                 | The source's `search_query`                                                                      | No search tool               |
+| `health`     | Health tiles                                                                                         | A source may still send alarms to the relay                                                      | No health tiles              |
+| `changes`    | The relay's built-in change-request adapter: linked change requests, checks and approval facts       | The source's `changes_*` tools, through its `co-<source>` server; the Hub has no tool of its own | The relay hides the sections |
+| `identity`   | The relay's built-in directory adapter: members and second-factor state                              | The source's `identity_*` tools (directory operations only), through its `co-<source>` server    | Contract allows off          |
+| `repoAccess` | The relay's built-in repository-access adapter: the repository list and who may read which           | The source's `repoaccess_*` tools, through its `co-<source>` server                              | The relay hides the sections |
 
 Sources: [docs/banneret/agents.md:40-47; docs/banneret/relay-v1/README.md:1978-1994; apps/server/src/banneret/sources/filters.ts].
 
-Rules (the relay side is contract only; the shipped relay publishes no owners, see Known gaps):
+Rules for assigning owners and filtering tools
 
 - A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1975; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
 - An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1979-1980; relay internal/hub/contract/relay-v1/sources.go:84-88].
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
-- The contract has the relay filter `mcpTools` by owner. A tool listed for a capability that is not built-in fails the relay's contract validation [relay internal/hub/contract/relay-v1/sources.go:89-106].
+- The reference relay filters `mcpTools` by capability owner [relay internal/hub/enrolment/agent_tools.go:40-96].
 - Tools are mapped to capabilities by name prefix: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search; `banneret_changes_*`, `banneret_identity_*` and `banneret_repoaccess_*` the three others [packages/contracts/src/banneretCapabilityOwners.ts:50-57].
 - The capability in a tool name is lower case, so the `repoAccess` tools are `repoaccess_*`. The Hub reads the capability in a source's tool name without regard to case [apps/server/src/banneret/sources/filters.ts]; it reads the tools of its own toolkit by their lower-case names.
 - `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
@@ -221,8 +219,11 @@ apps/server/src/banneret/sources/oauth.ts:37-38].
 The relay checks each source's tools and publishes the last result as the source's `check`, with the states
 `unchecked`, `checking`, `ok`, `shape_missing`, `degraded`, `auth_failed`, `reachable` and `down`
 [docs/banneret/relay-v1/README.md:2070-2084]. A changed result changes `capabilitiesVersion`, so the Hub reads it
-with the next capabilities read. The shipped relay does not run the check yet; the fake relay publishes the check
-it is configured with, `unchecked` when it has none (see Known gaps).
+with the next capabilities read. The reference relay checks at startup and every `sourceCheckSeconds`
+afterward (900 seconds by default). It persists the last result for the source's configuration.
+The fake relay publishes the configured check or `unchecked`.
+[relay internal/hub/source/check/check.go:91-189; relay internal/hub/config/config.go:352;
+packages/banneret-relay-fake/src/fake.ts]
 
 The Hub keeps the state, the check time and, for `shape_missing`, which capabilities lack required tools. A
 check it cannot read (an unknown state) is left out; the source stays usable
@@ -340,11 +341,6 @@ Sources: [apps/server/src/banneret/agents/tools.ts:99-664; apps/server/src/banne
 packages/contracts/src/banneretCapabilityOwners.ts:50-57]. Tool levels and approvals on these tools are SAFE's:
 see [safety](safety.md). The relay never sees an agent's call to a company source.
 
-The relay has a second, older gateway (`/mcp`, tools `hub_status`, `hub_board`, `hub_agent_inbox`, `hub_note`,
-`gh.read` and others). It is registered with no authorizer and answers 503
-[relay internal/hub/contract/phase3_tools.go:6-18; relay internal/hub/gateway/sdk.go:19-20]. It is not part of
-the product: see Known gaps.
-
 ### What a plugin cannot do
 
 - Load code into the app or the relay. The app is extended only by the capabilities document, data-only cards
@@ -417,7 +413,7 @@ Product code and documentation use no company-specific names. Providers and host
 
 ## Known gaps
 
-- The shipped relay cannot be configured with owners or sources, publishes neither, and runs no source check. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R1.
+- The reference relay accepts external owners for tasks, skills, memory, chat, search, health and changes. Config requires the built-in owners for identity and repository access, though compatible relays can advertise both to Banneret Hub. [relay internal/hub/config/config.go:400-410; apps/server/src/banneret/sources/filters.ts] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
 - The join text names no owner of changes, identity or repoAccess, and the Hub has no tool of its own for them; agents find the source's tools only in the `co-<source>` server's list. → same PRD R2.
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
@@ -425,7 +421,6 @@ Product code and documentation use no company-specific names. Providers and host
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
 - Plugin and source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
-- The relay `/mcp` gateway is unserved. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R8.
 
 ## Decisions
 

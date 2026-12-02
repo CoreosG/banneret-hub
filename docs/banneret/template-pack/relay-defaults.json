@@ -1,0 +1,14 @@
+{
+  "adapters": {
+    "tasks": "banneret",
+    "changes": "banneret",
+    "identity": "banneret",
+    "repoAccess": "banneret"
+  },
+  "sources": [],
+  "chat": { "enabled": false },
+  "teamFeatures": [],
+  "healthSources": [],
+  "access": { "outsideCollaborators": [] },
+  "pool": null
+}

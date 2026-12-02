@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
+import { offeredReleaseReasons } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { keyFromSeed, signingInput, verify } from "./signing.ts";
@@ -30,6 +31,106 @@ const readmeVectors = NodeFS.readFileSync(`${specDirectory}README.md`, "utf8")
       ? [{ input: JSON.parse(match[1]) as string, signature: match[2] }]
       : [];
   });
+
+describe("default company template pack", () => {
+  const readTemplate = (name: string) =>
+    JSON.parse(
+      NodeFS.readFileSync(
+        new URL(`../../../docs/banneret/template-pack/${name}`, import.meta.url),
+        "utf8",
+      ),
+    );
+
+  it("uses the relay workflow shape and the shipped workflow defaults", () => {
+    const workflow = readTemplate("workflow.json");
+    expect(spec.check("Workflow", workflow)).toBeNull();
+    expect(workflow.board.columnOrder).toEqual(["free", "taken", "validating", "stuck", "shipped"]);
+    expect(workflow.board.columns).toEqual([
+      {
+        column: "stuck",
+        title: "Stuck",
+        anyOf: [
+          {
+            fact: "lease_state",
+            in: ["stale", "expired", "conflict", "incomplete", "not_measured"],
+          },
+          { fact: "task_or_change_is_stuck" },
+          { fact: "work_facts_unreadable" },
+          {
+            fact: "live_session_with_stale_handoff",
+            activityWithinSeconds: 1800,
+            noteMaxAgeSeconds: 2700,
+          },
+        ],
+      },
+      {
+        column: "shipped",
+        title: "Shipped",
+        anyOf: [{ fact: "linked_live_merge", withinSeconds: 604800 }],
+      },
+      {
+        column: "validating",
+        title: "Validating",
+        anyOf: [{ fact: "open_change", draft: false, paused: false }],
+      },
+      { column: "taken", title: "Taken", anyOf: [{ fact: "claim" }, { fact: "assignee" }] },
+      { column: "free", title: "Free", anyOf: [{ fact: "otherwise" }] },
+    ]);
+    expect(workflow.needs).toEqual({
+      classes: {
+        chat_ask: 1,
+        thread_question: 1,
+        thread_approval: 1,
+        agent_ask: 2,
+        review_request: 2,
+        handoff_offer: 2,
+        handoff_stalled: 2,
+        chat_join_requests: 2,
+        pull_request: 2,
+        pr_approval: 2,
+        waiting_for_approver: 2,
+        promotion: 2,
+        founder_question: 2,
+        health: 2,
+        agent_inbox: 3,
+        mention: 3,
+        agent_message: 3,
+        persona_ask: 3,
+        suggestion: 4,
+      },
+      defaultClass: 5,
+    });
+    expect(workflow.pool.sandboxes).toEqual({
+      wait_limit: "2h",
+      time_limit: "2h",
+      idle_limit: "20m",
+      extension: "when_line_empty",
+      extend: "1h",
+      per_person: { running: 1, waiting: 1 },
+    });
+    expect(workflow.release.reasons).toEqual(offeredReleaseReasons(null));
+    expect(workflow.chat.reviews.sameOwner).toBe("refuse");
+    expect(workflow.chat.agents ?? {}).not.toHaveProperty("wakeDefault");
+    expect(workflow.admission).toEqual({
+      approval: "required",
+      approver: "enrolment.approve",
+      approvalWait: "7d",
+    });
+  });
+
+  it("ships with chat, office features, health, outside access and pool off", () => {
+    const defaults = readTemplate("relay-defaults.json");
+    expect(defaults).toMatchObject({
+      chat: { enabled: false },
+      teamFeatures: [],
+      healthSources: [],
+      access: { outsideCollaborators: [] },
+      pool: null,
+    });
+    expect(defaults.owners ?? {}).not.toHaveProperty("chat");
+    expect(defaults.owners ?? {}).not.toHaveProperty("health");
+  });
+});
 
 describe("relay v1 contract", () => {
   it("keeps snapshot person and working-row schemas free of activity timestamps", () => {

@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `10097e3ab`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `ce6ec4346`. Map = shipped and approved.
 
 ## What it is
 
@@ -94,14 +94,13 @@ company admin edits or resets them. [relay store/relay_roles.go:32-40] See Known
 [relay contract/relay-v1/roles.go:47-66]
 
 Template names are display names; chat permission checks never read a role's name. The channel members list
-styles the badge of the `founder` and `contractor` roles differently, and several relay areas outside chat still
-check the literal `founder` role. See Known gaps.
+styles the badge of the `founder` and `contractor` roles differently. See Known gaps.
 
 ### Named permissions
 
 The relay contract and fake relay define nine optional flags. A role grants a flag by storing `true` and
 clears it by omitting the key on save. Role writes and reads exclude these flags on roles marked for
-outside collaborators. Authenticated capabilities list the enforced keys in `me.namedPermissions` and
+outside collaborators. A relay that exposes the flags lists the supported keys in authenticated `me.namedPermissions` and
 the caller's grants in `me.permissions`.
 [relay-v1/openapi.yaml](../../banneret/relay-v1/openapi.yaml)
 [relay-v1/examples/roles.json](../../banneret/relay-v1/examples/roles.json)
@@ -119,7 +118,11 @@ the caller's grants in `me.permissions`.
 | `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     | Founder         |
 | `board.signOff`        | Work and people | Mark a task checked                                            | Founder         |
 
-Contractor and Outside collaborator hold none of these flags.
+Contractor and Outside collaborator hold none of these flags. Banneret Hub uses the advertised
+`leases.releaseOthers` for tracker lease folding. To show pool management, the app needs both
+the `pool.manage` permission and the `pool_manage` section. When the relay omits the corresponding
+key from `me.namedPermissions`, the app uses its `relay.admin` access checks.
+[apps/server/src/banneret/lease/LeaseService.ts:223-232; apps/web/src/banneret/useEnterpriseFeed.ts:28-37]
 
 The fake enforces the named flags for the lease fold, pool management and host pairings, critical alarm
 needs, unmeasured health items, chat deletion and the Checked fixture. Its new-member approvals use
@@ -251,11 +254,10 @@ See Known gaps.
   [relay chat/handles.go:27, 206] [relay chat/deliveries.go:107, 111]. An outside collaborator never wakes another
   person's agent, but by a fixed check on admission, not a role permission [relay chat/deliveries.go:107, 116]. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R17
-- The external relay still ties deletion of other people's messages to channel management. →
-  [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R7–R8
-- The external relay still checks the literal `founder` role outside chat (work actions, requests, health, Needs,
-  bootstrap staff role). → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md);
-  the named permissions that replace them are in [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R15–R16
+- The reference relay applies named guards internally but omits their flags in its public role contract.
+  Role edits preserve the internal grants. [relay internal/hub/contract/relay-v1/roles.go:10-91;
+  relay internal/hub/enrolment/machines.go:233]
+  [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
 - The channel members list styles the role badge by role id (`founder`, `contractor`).
   [apps/web/src/banneret/chat/ChannelMembers.tsx:169] → no PRD.
 
