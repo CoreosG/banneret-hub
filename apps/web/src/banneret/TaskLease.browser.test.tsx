@@ -38,9 +38,11 @@ import { singleBoard } from "./boards.testkit";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
   expectClickable,
+  expectInside,
   expectNoPageScroll,
   expectUnclipped,
   forEachViewport,
+  windowRect,
 } from "./test/viewports";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -711,6 +713,57 @@ describe("Release", () => {
       .toHaveTextContent(
         "This device may not change tasks on this server. Ask its owner for operate access.",
       );
+  });
+
+  forEachViewport("a company's 32 release reasons with 80-character labels", async (at) => {
+    using _storage = keepBrowserStorage();
+    const harness = setup();
+    harness.rpc.check.mockResolvedValue(ok(heldByMe));
+    const shown = card({
+      column: "taken",
+      lease: {
+        holder: { login: ME },
+        state: "active",
+        since: ago(MINUTE),
+        lastSignalAt: ago(MINUTE),
+        staleAt: ago(-6 * 60 * MINUTE),
+        expiresAt: ago(-24 * 60 * MINUTE),
+      },
+    });
+    const releaseReasons = Array.from({ length: 32 }, (_, i) => ({
+      id: `reason_${i}`,
+      label: `${i + 1}. Waiting on the vendor's security review of the signed release candidate`
+        .padEnd(80, ".")
+        .slice(0, 80),
+      freeToContinueDefault: i % 2 === 0,
+    }));
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    try {
+      await using _screen = await render(
+        <div style={{ height: "100vh" }}>
+          <TaskPanel surface={taskSurface(RELAY, shown.task)} threadRef={null} />
+          <ReleaseDialogHost />
+        </div>,
+      );
+      await harness.emit({ ...feed([shown]), releaseReasons });
+      await userEvent.click(button("Release…"));
+      const dialog = page.getByTestId("release-dialog");
+      await expect.element(dialog).toBeVisible();
+      const radios = dialog.getByRole("radio");
+      expect(radios.elements()).toHaveLength(33);
+      await userEvent.click(radios.nth(31));
+      expectInside(dialog.element(), windowRect(), "the release dialog");
+      for (const name of ["Cancel", "Release"]) expectClickable(button(name).element(), name);
+      const last = dialog.getByText(releaseReasons[31]!.label, { exact: true }).element();
+      last.scrollIntoView({ block: "nearest" });
+      expectUnclipped(last, "the last reason", "x");
+      expectNoPageScroll();
+      await at.screenshot();
+    } finally {
+      style.remove();
+    }
   });
 });
 
