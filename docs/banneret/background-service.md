@@ -55,6 +55,21 @@ address, for example one started with `--host ::1` or with a single network addr
 
 A WSL-only desktop app does not use this home, so it does not connect to a service.
 
+## Saved connections on a Mac
+
+Banneret Hub builds for macOS are not signed with an Apple developer account, so the macOS keychain
+treats every new build as a different app. The desktop app therefore keeps its saved connections
+(the other environments you added, with their sign-in tokens) in a file, not in the keychain:
+`connection-catalog.json` in your home's `userdata` folder, readable by your user only. The app never
+asks for your keychain password, after an update or at any other time.
+
+A catalog written by an earlier build, which used the keychain, is not read, because reading it is what
+asks for the password. After the first update to this version, add your other environments again. The
+local environment needs nothing: the app signs in to it by itself.
+
+Windows and Linux keep the system's own protection (Windows data protection, or the desktop's secret
+service). Neither depends on how the app is signed, so an update does not ask for anything.
+
 ## Putting `banneret` on PATH
 
 The installer links the command into `~/.local/bin`. If that folder is not on your PATH, an
