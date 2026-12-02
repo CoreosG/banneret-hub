@@ -1,0 +1,698 @@
+import "../index.css";
+
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  TaskLeaseError,
+  ThreadId,
+  type OrchestratorDesignations,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { readProject, readThreadShells } from "../state/entities";
+
+import { render } from "../../test/render";
+import {
+  Sidebar as SidebarFrame,
+  SidebarGroup,
+  SidebarMenu,
+  SidebarProvider,
+} from "../components/ui/sidebar";
+import { ToastProvider, toastManager } from "../components/ui/toast";
+import { leaseRpc, runLease } from "./leaseStore";
+import { MainOrchestratorRow } from "./MainOrchestratorRow";
+import { memorySetting } from "./MemorySettings";
+import { OrchestratorSetupHost } from "./OrchestratorSetup";
+import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
+import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { chatRpc } from "./chat/client";
+import { relayKey, useEnrolmentStore } from "./enrolmentStore";
+import { useRelayFeedStore } from "./relayFeedStore";
+import { useWorkspacesStore } from "./workspacesStore";
+import { keepBrowserStorage } from "./test/browserStorage";
+import {
+  expectClickable,
+  expectInside,
+  expectNoPageScroll,
+  forEachViewport,
+  windowRect,
+} from "./test/viewports";
+import { toolLevelCommands } from "./ThreadToolLevels";
+import type { Scope } from "./threadMenu";
+
+vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
+vi.mock("../state/entities", { spy: true });
+vi.mock("./useRouteProject", () => ({ useRouteProject: () => routed.value }));
+const routed: { value: { key: string; project: unknown } | null } = { value: null };
+
+const env = EnvironmentId.make("setup-test");
+const provider = {
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: "codex",
+  displayName: "Codex",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-12-01T00:00:00Z",
+  version: "1.0.0",
+  models: [{ slug: "codex-default", name: "Codex default", isCustom: false, isDefault: true }],
+  slashCommands: [],
+  skills: [],
+} as unknown as ServerProvider;
+vi.mock("../state/environments", async (original) => ({
+  ...(await original<typeof import("../state/environments")>()),
+  useEnvironmentProviders: () => new Map([[env, [provider]]]),
+}));
+
+const personal: Scope = {
+  workspaceId: null,
+  name: "Personal",
+  target: { environmentId: env, relayOrigin: PERSONAL_ORIGIN },
+};
+const company = (name: string): Scope => ({
+  workspaceId: "guild",
+  name,
+  target: { environmentId: env, relayOrigin: "https://relay.example.com" },
+});
+const empty: OrchestratorDesignations = { main: null, projects: {} };
+
+/** The machine the card talks to: the slot, the calls it saw, and one result to fail with. */
+function machine() {
+  const calls: Array<Record<string, unknown>> = [];
+  const state = { slot: empty as OrchestratorDesignations, fail: null as TaskLeaseError | null };
+  const memory = { on: false, writes: [] as boolean[] };
+  vi.mocked(runAtomCommand).mockImplementation((async (
+    _registry: unknown,
+    cmd: unknown,
+    args: { input: Record<string, unknown> },
+  ) => {
+    const ok = (value: unknown) => AsyncResult.success(value);
+    if (cmd === memorySetting.read) return ok(memory.on);
+    if (cmd === memorySetting.write) {
+      memory.on = args.input.enabled as boolean;
+      memory.writes.push(memory.on);
+      return ok(memory.on);
+    }
+    if (cmd === toolLevelCommands.list) return ok([{ source: "banneret", level: "read_write" }]);
+    const input = args.input;
+    if (input.action === "get") return ok(state.slot);
+    calls.push(input);
+    if (state.fail) return AsyncResult.failure(Cause.fail(state.fail));
+    if (input.action === "create") state.slot = { main: ThreadId.make("made"), projects: {} };
+    if (input.action === "choose")
+      state.slot = { main: null, projects: {}, choice: input.choice as "deferred" | "declined" };
+    return ok(state.slot);
+  }) as never);
+  return { calls, state, memory };
+}
+
+function app() {
+  const root = createRootRoute({
+    component: () => (
+      <ToastProvider timeout={0}>
+        <OrchestratorSetupHost />
+        <Outlet />
+      </ToastProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/", component: () => null }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/$environmentId/$threadId",
+        component: () => null,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return { router, view: <RouterProvider router={router as never} /> };
+}
+
+const cleanUp = (): Disposable => ({
+  [Symbol.dispose]: () => {
+    toastManager.close();
+    useSetupCard.setState({ card: null });
+    useOrchestrators.setState({ byRelay: {} });
+    useEnrolmentStore.setState({ views: {} });
+    useRelayFeedStore.setState({ feeds: {} });
+    useWorkspacesStore.setState({ local: [], byEnvironment: {}, activeId: null });
+    routed.value = null;
+    vi.mocked(readThreadShells).mockRestore();
+    vi.mocked(readProject).mockRestore();
+  },
+});
+
+/** A joined company with agent chat, and the project on screen that belongs to it. */
+function joinedCompany() {
+  const scope = company("Guild");
+  useEnrolmentStore.setState({
+    views: {
+      [env]: [
+        { state: "configured", relayOrigin: scope.target.relayOrigin, workspaceId: "w" },
+      ] as never,
+    },
+  });
+  useRelayFeedStore.setState({
+    feeds: { [relayKey(scope.target)]: { chatFlags: ["agents"] } as never },
+  });
+  useWorkspacesStore.setState({
+    byEnvironment: {},
+    activeId: null,
+    local: [
+      {
+        id: "guild",
+        name: "Guild",
+        kind: "enterprise",
+        projectKeys: [`path:${env}:/co/platform`],
+        updatedAt: "2026-12-01T00:00:00Z",
+        relay: { origin: scope.target.relayOrigin, displayName: "Guild" },
+      },
+    ],
+  });
+  routed.value = {
+    key: "route",
+    project: {
+      environmentId: env,
+      id: "platform",
+      title: "Guild platform",
+      workspaceRoot: "/co/platform",
+      repositoryIdentity: null,
+    },
+  };
+  return scope;
+}
+
+/** Three active threads of Personal and No project. */
+function someThreads() {
+  const shell = (id: string, title: string) => ({
+    environmentId: env,
+    id,
+    title,
+    projectId: "scratch",
+    archivedAt: null,
+    settledAt: null,
+    settledOverride: null,
+  });
+  vi.mocked(readThreadShells).mockReturnValue([
+    shell("a", "Plan the weekly menu"),
+    shell("b", "Shopping list and the pantry check for the whole of next month"),
+    shell("c", "Loose ideas"),
+  ] as never);
+  vi.mocked(readProject).mockReturnValue({
+    environmentId: env,
+    id: "scratch",
+    isScratch: true,
+    title: "No project",
+    workspaceRoot: "/scratch",
+    repositoryIdentity: null,
+  } as never);
+}
+
+/** The card and its footer fit the window, and nothing makes the page scroll. */
+function expectCardFits(buttons: ReadonlyArray<string>, resting: ReadonlyArray<string> = []) {
+  expectInside(card().element(), windowRect(), "the card");
+  for (const name of [...buttons, ...resting]) {
+    // The dialog's own close button is also named "Close": the footer's comes last.
+    const button = page.getByRole("button", { name }).last().element();
+    expectInside(button, windowRect(), name);
+    if (!resting.includes(name)) expectClickable(button, name);
+  }
+  expectNoPageScroll();
+}
+const card = () => page.getByTestId("orchestrator-setup");
+const changes = (calls: ReadonlyArray<Record<string, unknown>>) =>
+  calls.filter((call) => call.action !== "get");
+
+it("Escape and the close button record nothing", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await expect.element(card()).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(card()).not.toBeInTheDocument();
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect.element(card()).not.toBeInTheDocument();
+
+  expect(changes(server.calls)).toEqual([]);
+  expect(server.memory.writes).toEqual([]);
+});
+
+it("Create makes one thread with the values on the card and opens it", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const { router, view } = app();
+  await using _screen = await render(view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByLabelText("Tool access").selectOptions("read");
+  await page.getByRole("switch", { name: "Use Banneret memory on this machine" }).click();
+  await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/${env}/made`));
+  expect(changes(server.calls)).toEqual([{ action: "create", toolLevel: "read" }]);
+  expect(server.memory.writes).toEqual([true]);
+  await expect.element(card()).not.toBeInTheDocument();
+});
+
+it("I don't want one and Not now each record their answer and make no thread", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect.element(card()).not.toBeInTheDocument();
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "I don't want one" }).click();
+  await expect.element(card()).not.toBeInTheDocument();
+
+  expect(changes(server.calls)).toEqual([
+    { action: "choose", choice: "deferred" },
+    { action: "choose", choice: "declined" },
+  ]);
+});
+
+it("a failed Create keeps the card open with the reason and records nothing else", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.fail = new TaskLeaseError({ reason: "no_model", detail: "No model is available." });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toContain("No model is available."),
+  );
+  await expect.element(card()).toBeVisible();
+  expect(server.memory.writes).toEqual([]);
+});
+
+it("a machine that has not joined the company is told so, with one way forward", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  useEnrolmentStore.setState({ views: { [env]: [] } });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: company("Guild") });
+
+  await vi.waitFor(() =>
+    expect(card().element().textContent).toContain("Join this company on this machine first."),
+  );
+  await expect.element(page.getByRole("button", { name: "Join on this machine…" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Create my main orchestrator" }))
+    .not.toBeInTheDocument();
+  expect(changes(server.calls)).toEqual([]);
+});
+
+it("the card does not say the machine has not joined while the enrolments are still loading", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: company("Guild") });
+
+  await expect.element(page.getByRole("button", { name: "Not now" })).toBeVisible();
+  expect(card().element().textContent).not.toContain("Join this company on this machine first.");
+});
+
+it("a Create that finds a main already set says so and does nothing else", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.fail = new TaskLeaseError({
+    reason: "unavailable",
+    detail: "You already have a main orchestrator for Personal.",
+  });
+  const { router, view } = app();
+  await using _screen = await render(view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("switch", { name: "Use Banneret memory on this machine" }).click();
+  await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toContain(
+      "Could not create the main orchestrator. You already have a main orchestrator for Personal.",
+    ),
+  );
+  await expect.element(card()).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  expect(server.memory.writes).toEqual([]);
+  await expect.element(page.getByText("Main orchestrator ready")).not.toBeInTheDocument();
+});
+
+it("a failed answer or save leads with what failed, not with making an orchestrator", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.fail = new TaskLeaseError({ reason: "unavailable", detail: "No luck." });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "Not now" }).click();
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toBe(
+      "Could not save your answer. No luck.",
+    ),
+  );
+  await page.getByRole("button", { name: "Close" }).first().click();
+
+  server.state.slot = { main: ThreadId.make("held"), projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(personal.target)]: server.state.slot } });
+  openSetupCard({ kind: "edit", scope: personal });
+  await page.getByLabelText("Tool access").selectOptions("none");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toBe(
+      "Could not save the changes. No luck.",
+    ),
+  );
+});
+
+it("saving who can wake it sends the chat name back as it is", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const scope = joinedCompany();
+  const held = ThreadId.make("held");
+  server.state.slot = { main: held, projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(scope.target)]: server.state.slot } });
+  using rpc = vi
+    .spyOn(chatRpc, "run")
+    .mockImplementation(async (_, action) =>
+      "settings" in action ? {} : { wake: "owner", shortName: "chief" },
+    );
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "edit", scope });
+  await page.getByLabelText("Who can wake it").selectOptions("everyone");
+  await page.getByRole("button", { name: "Save changes" }).click();
+
+  await expect.element(card()).not.toBeInTheDocument();
+  expect(rpc.mock.calls.map(([, action]) => action).filter((a) => "settings" in a)).toEqual([
+    { kind: "threadChat", thread: held, settings: { name: "chief", wake: "everyone" } },
+  ]);
+});
+
+it("the project section explains project orchestrators even with no project open", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+
+  await expect.element(page.getByText("Also check: Project orchestrator")).toBeVisible();
+  await expect.element(page.getByText("Each project can have its own orchestrator.")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /Designate one for/ }))
+    .not.toBeInTheDocument();
+});
+
+it("Use an existing thread offers one Back, and an empty list one action", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: /Use an existing thread/ }).click();
+
+  await expect.element(page.getByText("No active threads here yet.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Create one instead" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Back" }).elements()).toHaveLength(1);
+  await expect
+    .element(page.getByRole("button", { name: "Make my main orchestrator for Personal" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect.element(page.getByRole("button", { name: "Not now" })).toBeVisible();
+  expect(changes(server.calls)).toEqual([]);
+});
+
+it("the edit card starts from the current values and saves only what changed", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.slot = { main: ThreadId.make("held"), projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(personal.target)]: server.state.slot } });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "edit", scope: personal });
+  const save = page.getByRole("button", { name: "Save changes" });
+  await expect.element(save).toBeDisabled();
+  // Memory is the machine's, shown as a fact: the card has no switch for it.
+  await expect.element(page.getByRole("link", { name: "Change it in Settings" })).toBeVisible();
+  await expect
+    .element(page.getByRole("switch", { name: "Use Banneret memory on this machine" }))
+    .not.toBeInTheDocument();
+  await page.getByLabelText("Tool access").selectOptions("none");
+  await save.click();
+
+  await expect.element(card()).not.toBeInTheDocument();
+  expect(changes(server.calls)).toEqual([{ action: "configure", toolLevel: "none" }]);
+  expect(server.memory.writes).toEqual([]);
+});
+
+it("a Take with no orchestrator says so, offers the setup, and makes no thread", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  using take = vi.spyOn(leaseRpc, "take");
+  take.mockResolvedValue({
+    ok: true,
+    value: {
+      outcome: "taken",
+      handoffFailure: "no_orchestrator",
+      detail: "Taken. No orchestrator to send it to.",
+      status: {
+        availability: "available",
+        viewer: "octocat",
+        lease: null,
+        lastRelease: null,
+        actions: { take: false, release: true, finish: false, withdraw: false },
+        busy: false,
+      },
+    },
+  });
+  await using _screen = await render(app().view);
+
+  await runLease(
+    company("Guild").target,
+    "task-7",
+    {
+      environmentId: env,
+      label: "build server",
+      ref: { tracker: "github" as never, host: "github.com", scope: "example/app", key: "#7" },
+    },
+    "take",
+    undefined,
+    "task-7",
+  );
+
+  await expect
+    .element(page.getByText("Taken. No orchestrator to send it to.").first())
+    .toBeVisible();
+  expect(changes(server.calls)).toEqual([]);
+  showNoOrchestratorToast(company("Guild").target);
+  const action = page.getByRole("button", { name: "Set up orchestrator" });
+  await expect.element(action.first()).toBeVisible();
+  expect(useOrchestrators.getState().byRelay[relayKey(company("Guild").target)]).toBeUndefined();
+});
+
+// Layout tests come last: they give back the shared browser storage.
+const LONG = "The Wandering Guild of Cartographers and Other Remarkable Makers of Maps";
+const TWO_LINES =
+  "Choose an active thread in this workspace, or move the thread you picked into it before you make it your main orchestrator.";
+
+forEachViewport("the setup card with a long workspace name and a two-line error", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.fail = new TaskLeaseError({ reason: "unavailable", detail: TWO_LINES });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  openSetupCard({ kind: "setup", scope: { ...personal, name: LONG } });
+  await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+
+  const popup = card().element();
+  expectInside(popup, windowRect(), "the card");
+  for (const name of ["I don't want one", "Not now", "Create my main orchestrator"])
+    expectClickable(page.getByRole("button", { name }).element(), name);
+  expectInside(page.getByRole("alert").element(), popup.getBoundingClientRect(), "the error");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("the main orchestrator row says what a click does", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  // Three workspaces in one list: nothing asked yet, Deferred and Declined.
+  const targets = ["", "https://a.example.com", "https://b.example.com"].map((relayOrigin) => ({
+    environmentId: env,
+    relayOrigin,
+  }));
+  const answers = [undefined, "deferred", "declined"] as const;
+  useOrchestrators.setState({
+    byRelay: Object.fromEntries(
+      targets.map((target, index) => [
+        relayKey(target),
+        { ...empty, ...(answers[index] ? { choice: answers[index] } : {}) },
+      ]),
+    ),
+  });
+  await using _screen = await render(
+    <SidebarProvider>
+      <SidebarFrame side="left" collapsible="offcanvas">
+        <SidebarGroup>
+          <SidebarMenu aria-label="Workspaces">
+            {targets.map((target) => (
+              <MainOrchestratorRow key={target.relayOrigin} target={target} />
+            ))}
+          </SidebarMenu>
+        </SidebarGroup>
+      </SidebarFrame>
+    </SidebarProvider>,
+  );
+  await expect.element(page.getByRole("button", { name: "Main orchestrator" })).toBeVisible();
+  const quiet = page.getByRole("button", { name: "Set up orchestrator" }).elements();
+  expect(quiet).toHaveLength(2);
+  for (const row of [page.getByRole("button", { name: "Main orchestrator" }).element(), ...quiet]) {
+    expectInside(row, windowRect(), "a row");
+    expectClickable(row, "a row");
+  }
+  await at.screenshot();
+});
+
+forEachViewport(
+  "the tallest setup card: a company with every row and a two-line error",
+  async (at) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    const server = machine();
+    server.state.fail = new TaskLeaseError({ reason: "unavailable", detail: TWO_LINES });
+    const scope = joinedCompany();
+    await using _screen = await render(app().view);
+
+    openSetupCard({ kind: "setup", scope: { ...scope, name: LONG } });
+    await expect.element(page.getByLabelText("Who can wake it")).toBeVisible();
+    await expect.element(page.getByText("Also check: Project orchestrator")).toBeVisible();
+    await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+
+    expectCardFits(["I don't want one", "Not now", "Create my main orchestrator"]);
+    await at.screenshot();
+  },
+);
+
+forEachViewport("the thread picker with threads to pick", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  someThreads();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: /Use an existing thread/ }).click();
+  await page.getByRole("button", { name: "Loose ideas" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Make my main orchestrator for Personal" }))
+    .toBeEnabled();
+
+  expectCardFits(["Back", "Make my main orchestrator for Personal"]);
+  await at.screenshot();
+});
+
+forEachViewport("the thread picker with nothing to pick", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: personal });
+  await page.getByRole("button", { name: /Use an existing thread/ }).click();
+  await expect.element(page.getByRole("button", { name: "Create one instead" })).toBeVisible();
+
+  expectCardFits(["Back", "Create one instead"]);
+  await at.screenshot();
+});
+
+forEachViewport("the edit card for the main orchestrator", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const scope = joinedCompany();
+  server.state.slot = { main: ThreadId.make("held"), projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(scope.target)]: server.state.slot } });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "edit", scope });
+  await expect.element(page.getByRole("link", { name: "Change it in Settings" })).toBeVisible();
+
+  // Save changes waits for a value to differ.
+  expectCardFits(["Cancel"], ["Save changes"]);
+  await at.screenshot();
+});
+
+forEachViewport("the setup card on a machine that has not joined the company", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  useEnrolmentStore.setState({ views: { [env]: [] } });
+  await using _screen = await render(app().view);
+
+  openSetupCard({ kind: "setup", scope: company(LONG) });
+  await expect.element(page.getByRole("button", { name: "Join on this machine…" })).toBeVisible();
+
+  expectCardFits(["Join on this machine…", "Close"]);
+  await at.screenshot();
+});
+
+it("[layout] the setup card at a narrow width keeps its buttons and does not scroll the page", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  await page.viewport(390, 844);
+  try {
+    await using _screen = await render(app().view);
+    openSetupCard({ kind: "setup", scope: { ...personal, name: LONG } });
+    await expect.element(card()).toBeVisible();
+    expectInside(card().element(), windowRect(), "the card");
+    for (const name of ["I don't want one", "Not now", "Create my main orchestrator"])
+      expectInside(page.getByRole("button", { name }).element(), windowRect(), name);
+    expectNoPageScroll();
+  } finally {
+    await page.viewport(1280, 720);
+  }
+});

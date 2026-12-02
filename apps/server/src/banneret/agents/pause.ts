@@ -8,7 +8,9 @@ export const mayPause = Effect.fn("BanneretPause.mayPause")(
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(id, []);
     if (thread.deletedAt || thread.archivedAt || thread.linkOrigin || thread.guestShare)
       return false;
-    return (yield* threadWorkspace(id, thread.projectId, environment))?.orchestrator === true;
+    // Pausing is a company control: a Personal orchestrator has no company to pause.
+    const workspace = yield* threadWorkspace(id, thread.projectId, environment);
+    return workspace?.owner !== undefined && workspace.orchestrator;
   },
   Effect.orElseSucceed(() => false),
 );

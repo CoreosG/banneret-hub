@@ -31,6 +31,7 @@ import {
   IssueOperationError,
   IssueUnavailableError,
   type LeaseFoldResult,
+  type OrchestratorSelection,
   TASK_LEASE_WS_METHODS,
   TaskLeaseError,
   type TaskLeaseRef,
@@ -760,7 +761,7 @@ export const rpcHandlers = {
         true,
       ).pipe(
         Effect.mapError((error) =>
-          Orchestrator.isNoModel(error)
+          Orchestrator.isNoModel(error) || Orchestrator.isNoOrchestrator(error)
             ? error
             : new TaskLeaseError({ reason: "failed", detail: error.message }),
         ),
@@ -979,7 +980,8 @@ export const rpcHandlers = {
     },
     Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
   ),
-  [TASK_LEASE_WS_METHODS.orchestrator]: Orchestrator.selection,
+  [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
+    Orchestrator.selection(input),
   [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
     input: TaskLeaseRef,
   ) {
@@ -1003,11 +1005,18 @@ export const rpcHandlers = {
           orchestratorThreadId: thread.id,
           detail: [result.detail, `Taken. Sent to ${thread.title}.`].filter(Boolean).join(" "),
         }),
-        onFailure: (error) => ({
-          ...result,
-          ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
-          detail: `Taken. Could not send to your orchestrator. ${error.message}`,
-        }),
+        onFailure: (error) =>
+          Orchestrator.isNoOrchestrator(error)
+            ? {
+                ...result,
+                handoffFailure: "no_orchestrator" as const,
+                detail: `Taken. ${error.message}`,
+              }
+            : {
+                ...result,
+                ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
+                detail: `Taken. Could not send to your orchestrator. ${error.message}`,
+              },
       }),
     );
   }),

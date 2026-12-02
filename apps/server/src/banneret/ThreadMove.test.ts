@@ -320,9 +320,11 @@ it.effect(
           { role: "project", project: company },
         ]);
         yield* move({ threadId: id("in-company"), projectId: personal });
+        // The main role ended, so the person is to be asked again.
         expect(yield* selection({ action: "get", relayOrigin })).toEqual({
           main: null,
           projects: {},
+          choice: "deferred",
         });
       }),
     );

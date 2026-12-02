@@ -66,7 +66,7 @@ it("shows another failure's message without its class name", async () => {
   await using _screen = await render(app().view);
   failWith(new TaskLeaseError({ reason: "unavailable", detail: "Choose a company workspace." }));
 
-  await selectOrchestrator(target, { action: "ensure", relayOrigin: target.relayOrigin });
+  await selectOrchestrator(target, { action: "create", relayOrigin: target.relayOrigin });
 
   await expect
     .element(page.getByText("Choose a company workspace.", { exact: true }))
@@ -171,7 +171,7 @@ forEachViewport("no model for a new orchestrator", async (at) => {
     new TaskLeaseError({ reason: "no_model", detail: "No model is available on this machine." }),
   );
 
-  await selectOrchestrator(target, { action: "ensure", relayOrigin: target.relayOrigin });
+  await selectOrchestrator(target, { action: "create", relayOrigin: target.relayOrigin });
 
   const title = page.getByText("No model is available on this machine.");
   const choose = page.getByRole("button", { name: "Choose a model" });

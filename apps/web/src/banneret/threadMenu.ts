@@ -18,6 +18,7 @@ import { toastManager } from "../components/ui/toast";
 import { readProject, readProjects, readThreadShell, readThreadShells } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
+import { openSetupCard } from "./orchestratorSetupStore";
 import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { moveGroups } from "./threadMove.logic";
 import { askQuestion, planThreadMove, startThreadMove } from "./threadMoveStore";
@@ -28,7 +29,7 @@ type MenuId = `banneret-${string}`;
 const NO_DESIGNATIONS: OrchestratorDesignations = { main: null, projects: {} };
 
 /** A workspace that can hold orchestrators: Personal, or a company with a relay. */
-interface Scope {
+export interface Scope {
   readonly workspaceId: string | null;
   readonly name: string;
   readonly target: RelayTarget;
@@ -57,7 +58,7 @@ function scopesOf(environmentId: EnvironmentId, workspaces: ReturnType<typeof cu
   return scopes;
 }
 
-const designationsOf = (scope: Scope) =>
+export const designationsOf = (scope: Scope) =>
   useOrchestrators.getState().byRelay[relayKey(scope.target)] ?? NO_DESIGNATIONS;
 
 /** Reads this machine's designations, so the menu shows who holds each role now. */
@@ -67,6 +68,46 @@ export async function refreshDesignations(environmentId: EnvironmentId) {
       selectOrchestrator(scope.target, { action: "get", relayOrigin: scope.target.relayOrigin }),
     ),
   );
+}
+
+/** The workspace of one relay (Personal when it is empty) on a machine, as the menus know it. */
+export const scopeOf = (environmentId: EnvironmentId, relayOrigin: string) =>
+  scopesOf(environmentId, currentWorkspaces()).find(
+    (scope) => scope.target.relayOrigin === relayOrigin,
+  ) ?? null;
+
+/**
+ * The active threads a person may pick for a role: those of the workspace and No project, or only
+ * those of one project. Nothing outside the workspace is offered, so picking never moves a thread.
+ */
+export function pickableThreads(
+  environmentId: EnvironmentId,
+  scope: Scope,
+  only: ProjectId | null,
+  except?: ThreadId,
+) {
+  const workspaces = currentWorkspaces();
+  const found: { readonly id: ThreadId; readonly title: string }[] = [];
+  for (const shell of readThreadShells()) {
+    if (
+      shell.environmentId !== environmentId ||
+      shell.id === except ||
+      shell.archivedAt ||
+      shell.settledAt ||
+      shell.settledOverride === "settled"
+    )
+      continue;
+    const candidate = readProject({ environmentId, projectId: shell.projectId });
+    if (!candidate) continue;
+    if (
+      only === null
+        ? !sameScope(scope, candidate, workspaceIdForProject(candidate, workspaces))
+        : candidate.id !== only
+    )
+      continue;
+    found.push({ id: shell.id, title: shell.title });
+  }
+  return found;
 }
 
 export interface BanneretThreadMenu {
@@ -141,32 +182,12 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
   // Every orchestrator item lives in one submenu, so the thread menu grows by two items.
   const roles: ContextMenuItem<MenuId>[] = [];
   const picked = new Map<MenuId, ThreadId>();
-  const candidates = (scope: Scope, only: ProjectId | null) => {
-    const found: ContextMenuItem<MenuId>[] = [];
-    for (const shell of readThreadShells()) {
-      if (
-        shell.environmentId !== ref.environmentId ||
-        shell.id === ref.threadId ||
-        shell.archivedAt ||
-        shell.settledAt ||
-        shell.settledOverride === "settled"
-      )
-        continue;
-      const candidate = readProject({
-        environmentId: shell.environmentId,
-        projectId: shell.projectId,
-      });
-      if (!candidate) continue;
-      if (
-        only === null ? !sameScope(scope, candidate, workspaceOf(candidate)) : candidate.id !== only
-      )
-        continue;
+  const candidates = (scope: Scope, only: ProjectId | null) =>
+    pickableThreads(ref.environmentId, scope, only, ref.threadId).map((thread) => {
       const id = `banneret-pick:${picked.size}` as const;
-      picked.set(id, shell.id);
-      found.push({ id, label: shell.title });
-    }
-    return found;
-  };
+      picked.set(id, thread.id);
+      return { id, label: thread.title } satisfies ContextMenuItem<MenuId>;
+    });
 
   for (const scope of scopes) {
     const scopeKey = scope.workspaceId ?? "personal";
@@ -190,6 +211,8 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
         : `Make my main orchestrator for ${scope.name}`,
     });
     if (isMain) {
+      actions.set(`${mainId}:setup`, async () => openSetupCard({ kind: "edit", scope }));
+      roles.push({ id: `${mainId}:setup`, label: "Orchestrator setup…" });
       const picks = candidates(scope, null);
       for (const pick of picks)
         actions.set(pick.id, () =>
@@ -284,6 +307,18 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
     },
   };
 }
+
+/** Makes a thread of the workspace its main orchestrator, asking first when the slot is held. */
+export const designateMain = (scope: Scope, candidate: ScopedThreadRef, projectId?: ProjectId) =>
+  designate({
+    scope,
+    candidate,
+    holder: projectId
+      ? (designationsOf(scope).projects[projectId] ?? null)
+      : designationsOf(scope).main,
+    ...(projectId ? { projectId } : {}),
+    workspaces: currentWorkspaces(),
+  });
 
 /**
  * Makes a thread an orchestrator. A slot that already has one asks first (settle it or keep both),

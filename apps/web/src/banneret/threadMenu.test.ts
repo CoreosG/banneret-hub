@@ -118,14 +118,16 @@ describe("the thread menu's Banneret items", () => {
     const menu = banneretThreadMenu(ref("in-mine"))!;
     expect(labels(roles(menu))).toContain("Retire as main orchestrator for Personal");
     expect(labels(roles(menu))).not.toContain("Make my main orchestrator for Personal");
+    expect(labels(roles(menu))).toContain("Orchestrator setup…");
     const replace = find(roles(menu), "Replace main orchestrator for Personal…")!;
     expect(labels(replace.children!)).toEqual(["Other notes", "Scratch pad"]);
     const decorated = menu.decorate([{ id: "archive", label: "Archive" }]);
     expect(decorated[0]?.label).toBe("Archive orchestrator");
   });
 
-  it("leaves Archive alone for an ordinary thread", () => {
+  it("leaves Archive and the setup item alone for an ordinary thread", () => {
     const menu = banneretThreadMenu(ref("in-mine"))!;
+    expect(labels(roles(menu))).not.toContain("Orchestrator setup…");
     expect(menu.decorate([{ id: "archive", label: "Archive" }])[0]?.label).toBe("Archive");
   });
 

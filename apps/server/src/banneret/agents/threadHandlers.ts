@@ -94,7 +94,7 @@ type Set = Extract<OrchestratorSelection, { action: "set" }>;
 export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler")(function* (
   caller: ThreadId,
   input: {
-    readonly action: "get" | "set" | "clear";
+    readonly action: "get" | "set" | "clear" | "create";
     /** The workspace's id (`personal`, or a company workspace's id). Omitted: the caller's own. */
     readonly workspace?: string | undefined;
     readonly projectId?: Set["projectId"];
@@ -111,12 +111,24 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const target = input.threadId ?? caller;
   const slot = input.projectId ? { projectId: input.projectId } : {};
   if (input.action === "get") return yield* selection({ ...base, action: "get" });
+  // A person who said they don't want one is not asked again by an agent: only their own row sets it up.
+  const declined = Effect.fn("BanneretAgents.declined")(function* () {
+    if ((yield* selection({ ...base, action: "get" })).choice === "declined")
+      return yield* invalid(
+        "They said they don't want one; they can set one up from the Set up orchestrator row.",
+      );
+  });
+  if (input.action === "create") {
+    yield* declined();
+    return yield* selection({ ...base, action: "create" }, "agent");
+  }
   if (input.action === "clear") {
     const current = yield* selection({ ...base, action: "get" });
     const holder = input.projectId ? current.projects[input.projectId] : current.main;
     if (holder !== target) return current;
     return yield* selection({ ...base, ...slot, action: "set", threadId: null });
   }
+  if (!input.projectId) yield* declined();
   return yield* selection({
     ...base,
     ...slot,

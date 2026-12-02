@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "./auth.ts";
 import { ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { IssueRef } from "./issue.ts";
 import { LEASE_RELEASE_REASONS } from "./leaseProtocol.ts";
 
@@ -90,8 +91,11 @@ export type TaskLeaseOutcome = typeof TaskLeaseOutcome.Type;
 
 export const TaskLeaseResult = Schema.Struct({
   orchestratorThreadId: Schema.optional(ThreadId),
-  /** The task was taken, but this machine has no model to start the orchestrator thread with. */
-  handoffFailure: Schema.optional(Schema.Literal("no_model")),
+  /**
+   * The task was taken, but nothing received it. `no_model`: this machine has no model to start the
+   * thread with. `no_orchestrator`: the person has no orchestrator to send it to.
+   */
+  handoffFailure: Schema.optional(Schema.Literals(["no_model", "no_orchestrator"])),
   outcome: TaskLeaseOutcome,
   detail: Schema.optional(Schema.String),
   status: TaskLeaseStatus,
@@ -101,10 +105,18 @@ export type TaskLeaseResult = typeof TaskLeaseResult.Type;
 /**
  * Refused before anything was written (`unavailable`, `refused`, `busy`, `invalid`), or the first write failed
  * (`failed`), so the tracker is unchanged. `no_model`: a new thread was needed and this machine has no
- * model for it.
+ * model for it. `no_orchestrator`: a task needed an orchestrator and the person has none.
  */
 export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLeaseError", {
-  reason: Schema.Literals(["unavailable", "refused", "busy", "invalid", "failed", "no_model"]),
+  reason: Schema.Literals([
+    "unavailable",
+    "refused",
+    "busy",
+    "invalid",
+    "failed",
+    "no_model",
+    "no_orchestrator",
+  ]),
   detail: Schema.String,
 }) {
   override get message(): string {
@@ -179,12 +191,41 @@ const WsTaskLeaseWithdrawRpc = Rpc.make(TASK_LEASE_WS_METHODS.withdraw, {
   error: LeaseRpcError,
 });
 
+/** Where a person stands on having a main orchestrator when none is set: asked later, or never. */
+export const OrchestratorChoice = Schema.Literals(["deferred", "declined"]);
+export type OrchestratorChoice = typeof OrchestratorChoice.Type;
+
+/** The Banneret tool level of a thread, as `plugins.setLevel` takes it. */
+const OrchestratorToolLevel = Schema.Literals(["none", "read", "read_write"]);
+
 /** Spread into `WsRpcGroup` (through the relay group). */
 export const OrchestratorSelection = Schema.Union([
   Schema.Struct({
-    /** The company's relay. Absent means the Personal workspace, which only `get` and `set` serve. */
+    /** The company's relay. Absent means the Personal workspace. */
     relayOrigin: Schema.optional(Schema.NonEmptyString),
-    action: Schema.Literals(["get", "ensure"]),
+    action: Schema.Literal("get"),
+  }),
+  Schema.Struct({
+    relayOrigin: Schema.optional(Schema.NonEmptyString),
+    /** Starts the main orchestrator thread, once: a slot that holds one is refused. */
+    action: Schema.Literal("create"),
+    /** Absent: the model a new thread starts with. */
+    model: Schema.optional(ModelSelection),
+    /** Absent: read and write. */
+    toolLevel: Schema.optional(OrchestratorToolLevel),
+  }),
+  Schema.Struct({
+    relayOrigin: Schema.optional(Schema.NonEmptyString),
+    /** Changes the model and Banneret tool level of the thread that is main now. */
+    action: Schema.Literal("configure"),
+    model: Schema.optional(ModelSelection),
+    toolLevel: Schema.optional(OrchestratorToolLevel),
+  }),
+  Schema.Struct({
+    relayOrigin: Schema.optional(Schema.NonEmptyString),
+    /** Records "Not now" or "I don't want one"; only while no main orchestrator is set. */
+    action: Schema.Literal("choose"),
+    choice: OrchestratorChoice,
   }),
   Schema.Struct({
     relayOrigin: Schema.optional(Schema.NonEmptyString),
@@ -202,6 +243,8 @@ export type OrchestratorSelection = typeof OrchestratorSelection.Type;
 export const OrchestratorDesignations = Schema.Struct({
   main: Schema.NullOr(ThreadId),
   projects: Schema.Record(Schema.String, ThreadId),
+  /** Present only while `main` is null and the person has answered the setup card. */
+  choice: Schema.optional(OrchestratorChoice),
 });
 export type OrchestratorDesignations = typeof OrchestratorDesignations.Type;
 

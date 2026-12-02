@@ -14,9 +14,6 @@ retiring, archiving and the settlement skip are built and described in
   [apps/server/src/banneret/OrchestratorState.ts:11-40]. A person with three machines can have three main
   orchestrators in one company workspace. Personal has no relay, so it is per machine by nature.
 - The relay holds no designation, so no machine shows that another machine holds the person's main orchestrator.
-- **Archive orchestrator** archives the thread and ends the role. The company sidebar row then reads **Main
-  orchestrator**, and opening it creates a new main without asking; the onboarding state does not exist
-  [apps/web/src/banneret/EnterpriseSidebarRows.tsx:109-121].
 
 ## Requirements
 
@@ -25,8 +22,8 @@ retiring, archiving and the settlement skip are built and described in
 
 ## Acceptance criteria
 
-7. **Archive orchestrator** archives the thread and the sidebar row then shows the onboarding state from
-   [PRD-ORCH-onboarding](PRD-ORCH-onboarding.md).
+1. A move into a project whose settings ask for a worktree for new threads makes the thread's folder a new
+   worktree of that project.
 
 ## Agent decisions (pending approval)
 

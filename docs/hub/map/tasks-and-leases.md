@@ -253,11 +253,11 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   on the chosen machine; **Just claim it** skips that [docs/banneret/enterprise.md:156-169],
   [apps/server/src/banneret/lease/LeaseService.ts:983-1004]:
 
-| State on the chosen machine                       | Take sends to                                                                             |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| A project orchestrator matches the task's project | that thread, with the `banneret_start_task` prompt                                        |
-| Main orchestrator only, or no matching project    | the main thread, with `banneret_route_task`                                               |
-| Neither                                           | a new No-project main thread; its model is picked as in [orchestrators](orchestrators.md) |
+| State on the chosen machine                       | Take sends to                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| A project orchestrator matches the task's project | that thread, with the `banneret_start_task` prompt                                    |
+| Main orchestrator only, or no matching project    | the main thread, with `banneret_route_task`                                           |
+| Neither                                           | nothing: the task stays claimed, no thread is made, and the Hub offers the setup card |
 
 - **Moving.** `banneret_move_task` records Goal, Done and Next, pushes, and hands the branch and task to another
   machine [docs/banneret/agents.md:341-349]. **A new sandbox** books a pool sandbox first; the sandbox thread claims

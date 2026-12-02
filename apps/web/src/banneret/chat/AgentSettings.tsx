@@ -287,11 +287,11 @@ function AutoHandoffs({
     </fieldset>
   );
 }
-function wakeValue(value: FormDataEntryValue | null) {
+export function wakeValue(value: FormDataEntryValue | null) {
   return value === "owner" || value === "nobody" ? value : "everyone";
 }
 const wakeLabels = { everyone: "Everyone", owner: "Only me", nobody: "Nobody" } as const;
-function WakeOptions() {
+export function WakeOptions() {
   return Object.entries(wakeLabels).map(([value, label]) => (
     <option key={value} value={value}>
       {label}

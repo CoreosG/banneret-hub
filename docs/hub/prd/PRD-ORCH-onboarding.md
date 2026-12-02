@@ -2,17 +2,13 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built. The behaviour is in [map/orchestrators.md](../map/orchestrators.md), "Setting up
+the main orchestrator", "The sidebar row" and "Take and hand-off routing". The agent decisions below are pending
+approval and are built as written; the PRD stays until an approver has reviewed them.
 
 ## Current behaviour
 
-- Clicking the sidebar row **Main orchestrator** runs `ensure`. With no main orchestrator, the server creates a
-  thread named `<company> orchestrator` in a No project folder and opens it, with no question
-  [apps/web/src/banneret/EnterpriseSidebarRows.tsx:109-121] [apps/server/src/banneret/Orchestrator.ts:168-177].
-- A **Take** with no project or main orchestrator does the same, silently [Orchestrator.ts:217-219]
-  [docs/banneret/enterprise.md:165].
-- Only company workspaces have the row; Personal has none [Orchestrator.ts:119-125].
-- Nothing records that a person declined an orchestrator.
+Described in the map. Before this PRD, opening the row and a Take with no orchestrator made one without asking.
 
 ## Requirements
 
@@ -38,7 +34,10 @@ Approved PRD · 2026-12-01. Not built.
 - **R8.** The Hub never creates an orchestrator without the person choosing to. A Take with no orchestrator to
   receive it claims the task and reports "Taken. No orchestrator to send it to." with a **Set up orchestrator**
   action. It does not create a thread.
-- **R9.** The setup choice is stored per person per workspace, with the states in the table below.
+- **R9.** The setup choice is stored per person per workspace and machine, with the states in the table below.
+- **R2 and R3 in Personal** (agent decision, pending approval). The card has no wake row, because Personal has no
+  relay chat. It keeps the memory row and the tool access row, and says the same in its intro: the orchestrator
+  keeps the person's memory and rules.
 
 | State                | Event                             | Next state                                   |
 | -------------------- | --------------------------------- | -------------------------------------------- |
@@ -80,10 +79,43 @@ orchestrators: [PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md).
   [PRD-ORCH-default-model-resolution](PRD-ORCH-default-model-resolution.md) R1, and a company template may name a
   preferred model.
 
-## Open points
+## Agent decisions (pending approval)
 
-- Where the per-person choice is stored for a company workspace when the person uses several machines. This is
-  related to where the main designation is stored, which the settled points of PRD-ORCH-move-thread-to cover.
+- **The choice is stored per machine, in `orchestrators.json` under the workspace key, beside the designation.**
+  Basis: the designation is per machine until the relay holds it
+  ([PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md)); a choice stored elsewhere could disagree with the
+  designation it describes. It moves with the designation when that moves.
+- **Personal has the card, without a wake row, and its main orchestrator gets Banneret's memory** (strip, review
+  cards, workflow review, reminder watcher). Basis: Personal already has a memory store, keyed by workspace and an
+  empty login, and the Hub serves memory to threads that belong to no workspace; the PRD's R2 names memory. The
+  company controls stay company-only: `banneret_pause`, `projectOrchestratorFor`, `memory.targets`.
+- **Escape and the close button record nothing.** Only the two buttons record an answer. Basis: the state table keeps
+  "open the row" in Unasked.
+- **Use an existing thread only designates.** The thread keeps its model, tool access and wake setting. The picker
+  lists the active threads of the workspace and No project; a thread from another workspace is reached from its own
+  menu, which moves it first. Basis: designating must not change a thread the person did not mean to change.
+- **Tool access defaults to Read and write and is applied to the thread's Banneret tools.** Basis: routing and
+  memory need writes; shell and files follow the thread's CLI mode.
+- **Who can wake it is applied through the thread's own wake setting, after the thread is made, where the relay
+  offers agent chat.** It gives the thread a chat handle with the default name. Basis: R3 names the existing wake
+  setting; there is no other.
+- **Memory is the machine's switch, set on the card at creation and shown as a fact in the edit card. The card
+  preselects the switch as the machine has it, not "on" as R3 reads.** Basis: the switch is machine-wide, so Save
+  must not flip it unseen, and a Personal card must not turn memory on for company threads. A person who wants it on
+  flips the switch on the card.
+- **The card always explains project orchestrators in one line, and offers "Designate one for <project>" only while
+  a project of the workspace is open.** Basis: R6 asks for the explanation and a link to the current project; with no
+  project open there is nothing to link, and the explanation still tells the person the choice exists.
+- **A person who declined sees the same Take notice and action as one who deferred.** Basis: R8 says the Take
+  reports and offers; "nothing else ever prompts" is about unasked prompts.
+- **A palette item "Set up orchestrator…" is listed only while the active workspace has no main.** Basis: the same
+  reverse-state rule as the row.
+- **Agents may create and set the main orchestrator through `banneret_orchestrator`, only when their person asks,
+  and never record the person's answer.** Basis: a capability a person triggers is reachable by tools; ORCH-01 keeps
+  the choice with the person, so `defer` and `decline` are not agent actions. After "I don't want one", `create` and
+  `set` of the main are refused with a pointer to the Set up orchestrator row. `create` is refused when a main is
+  already set, so a stale card cannot report a thread it did not make.
+- **Mobile has no setup card.** Basis: mobile has no orchestrator items.
 
 ## Folds into
 

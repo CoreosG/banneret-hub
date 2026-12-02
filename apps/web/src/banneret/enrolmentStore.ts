@@ -314,6 +314,13 @@ export function useEnrolmentViews(
   );
 }
 
+/** Whether the environment's enrolments have been read at least once. */
+export function useEnrolmentsRead(environmentId: EnvironmentId | null): boolean {
+  return useEnrolmentStore(
+    (state) => environmentId !== null && state.views[environmentId] !== undefined,
+  );
+}
+
 /** The environment's enrolment with one relay, by relay origin; null when it has none. */
 export function useEnrolmentView(
   environmentId: EnvironmentId | null,

@@ -719,9 +719,14 @@ describe("Enterprise Today and Needs you", () => {
     const router = createFeedRouter();
     await using screen = await render(<RouterProvider router={router} />, { router: false });
 
-    // Personal is active: no rows and no feed.
+    // Personal is active: its one row, the main orchestrator, and no company rows or feed.
     await expect.element(page.getByText("Home")).toBeVisible();
-    expect(sidebar().getByRole("button").elements()).toHaveLength(0);
+    expect(
+      sidebar()
+        .getByRole("button")
+        .elements()
+        .map((row) => row.textContent),
+    ).toEqual(["Main orchestrator"]);
     expect(spies.subscribe).not.toHaveBeenCalled();
 
     // The Enterprise workspace before this machine has finished joining: still nothing.
@@ -749,7 +754,12 @@ describe("Enterprise Today and Needs you", () => {
 
     // Back to Personal: rows go and the feed is let go.
     await act(() => useWorkspacesStore.setState({ activeId: null }));
-    expect(sidebar().getByRole("button").elements()).toHaveLength(0);
+    expect(
+      sidebar()
+        .getByRole("button")
+        .elements()
+        .map((row) => row.textContent),
+    ).toEqual(["Main orchestrator"]);
   });
 
   it("shows configured dashboards independently and hides alarms when health is withdrawn", async () => {

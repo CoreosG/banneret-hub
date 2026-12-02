@@ -29,6 +29,12 @@ export const readDesignations = Effect.gen(function* () {
     ? yield* fs.readFileString(file).pipe(Effect.flatMap(decode))
     : {};
 });
+/**
+ * Writes one workspace's designations and returns what the file now holds. The setup choice is
+ * decided here, so every writer of `{ main, projects }` keeps it right: a main that was set and now
+ * is not means the person is to be asked again ("deferred"); a main that is set clears the choice;
+ * otherwise the choice stays unless the caller names one.
+ */
 export const saveDesignations = Effect.fn(function* (
   workspaceId: string,
   next: OrchestratorDesignations,
@@ -36,9 +42,18 @@ export const saveDesignations = Effect.fn(function* (
   const all = yield* readDesignations;
   const { file, dir } = yield* location;
   const fs = yield* FileSystem.FileSystem;
+  const before = all[workspaceId];
+  const choice =
+    next.main !== null ? undefined : (next.choice ?? (before?.main ? "deferred" : before?.choice));
+  const saved: OrchestratorDesignations = {
+    main: next.main,
+    projects: next.projects,
+    ...(choice ? { choice } : {}),
+  };
   yield* fs.makeDirectory(dir, { recursive: true });
-  yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: next }));
+  yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: saved }));
   yield* fs.rename(file + ".new", file);
+  return saved;
 });
 
 /** Takes every role a thread holds out of one workspace's designations, or of all of them. */

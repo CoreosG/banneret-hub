@@ -8,6 +8,7 @@ import { useEnvironmentFeed } from "../relayFeedStore";
 import { useLeaseRoute } from "../leaseMachineStore";
 import { openLeaseConfirm } from "../leaseStore";
 import { showNoModelToast } from "../noModel";
+import { showNoOrchestratorToast } from "../orchestratorSetupStore";
 import { useTaskRead } from "../taskStore";
 import type { TaskIdentity } from "../taskSurface";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
@@ -180,6 +181,9 @@ function HandoffCard({
       if ((e as { code?: unknown }).code === "no_model") {
         setProblem(null);
         showNoModelToast(device.environmentId);
+      } else if ((e as { code?: unknown }).code === "no_orchestrator") {
+        setProblem(null);
+        showNoOrchestratorToast(device);
       } else setProblem(handoffProblem(e));
     }
     setBusy(false);

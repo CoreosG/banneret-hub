@@ -15,6 +15,8 @@ const save = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Change thread tool level",
   tag: "plugins.setLevel",
 });
+/** The thread tool level calls, for other panels that show the same setting. */
+export const toolLevelCommands = { list, save };
 type Rows = readonly { source: string; level: ToolLevel }[];
 export function LevelsPanel({
   load,
