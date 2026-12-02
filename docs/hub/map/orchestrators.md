@@ -6,6 +6,9 @@
 >
 > The section "Default model for a new orchestrator thread", and the rows that name `no_model`, cite fork
 > `3435387e59`.
+>
+> "Moving a thread", "Agent tools", "How a person designates, retires, replaces and archives", the replace,
+> Personal and settlement rows of "Designation slot", and the Personal paragraph cite fork `1d2eed640d`.
 
 ## What it is
 
