@@ -1,12 +1,15 @@
 import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { InfoIcon } from "lucide-react";
+import { create } from "zustand";
 
+import { resolveComposerProviderSelection } from "../components/ChatView.logic";
 import type { ChatComposerProps } from "../components/chat/ChatComposer";
 import { ComposerBanner } from "../components/chat/ComposerBanner";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { threadHasStarted } from "../lib/chatThreadActions";
@@ -23,12 +26,13 @@ const supportedDrivers: ReadonlySet<string> = new Set([
 
 const DismissedDrivers = Schema.Array(Schema.String);
 const noDismissals: ReadonlyArray<string> = [];
+const useInMemoryDismissals = create<Readonly<Record<string, ReadonlyArray<string>>>>(() => ({}));
 
 const unavailableFeatures = [
   "Company servers",
   "Protection from duplicate company servers",
-  "Answer turns for asks and reviews",
-  "Activity in the team view",
+  "Answering questions and review requests from other agents",
+  "Showing this agent's activity in the team view",
   "Hub guards for provider tools",
 ];
 
@@ -56,21 +60,54 @@ async function copyIntegrationPrompt(driver: ProviderDriverKind) {
 }
 
 export function useProviderNotices(
-  { routeThreadRef, activeThread, activeThreadRuns, multipleModelSelections }: ChatComposerProps,
+  {
+    routeThreadRef,
+    activeThread,
+    activeThreadRuns,
+    activeThreadModelSelection,
+    activeProjectDefaultModelSelection,
+    composerDraftTarget,
+    lockedProvider,
+    multipleModelSelections,
+  }: ChatComposerProps,
   selectedProvider: ProviderInstanceEntry | undefined,
   providerEntries: ReadonlyArray<ProviderInstanceEntry>,
 ): ReadonlyArray<ComposerBannerStackItem> {
-  const [dismissed, setDismissed] = useLocalStorage(
-    `banneret.provider-notice.${JSON.stringify([routeThreadRef.environmentId, routeThreadRef.threadId])}`,
+  const storageKey = `banneret.provider-notice.${JSON.stringify([routeThreadRef.environmentId, routeThreadRef.threadId])}`;
+  const [storedDismissals, persistDismissals] = useLocalStorage(
+    storageKey,
     noDismissals,
     DismissedDrivers,
   );
+  const inMemoryDismissals = useInMemoryDismissals(
+    (dismissals) => dismissals[storageKey] ?? noDismissals,
+  );
+  const threadStarted = threadHasStarted(activeThread);
+  const handoffTargetId = useComposerDraftStore((store) => {
+    if (lockedProvider !== null || !threadStarted) return null;
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft?.modelSelectionExplicit === true ? draft.activeProvider : null;
+  });
+  // ChatView keeps its selection locked to the runtime driver during a pending handoff.
+  const selectedTarget = handoffTargetId
+    ? resolveComposerProviderSelection({
+        entries: providerEntries,
+        candidateInstanceIds: [
+          handoffTargetId,
+          activeThread?.runtime?.providerInstanceId,
+          activeThreadModelSelection?.instanceId,
+          activeProjectDefaultModelSelection?.instanceId,
+        ],
+        lockedProvider: null,
+        lockedInstanceId: null,
+      }).selectedProviderEntry
+    : selectedProvider;
   const lastRun = activeThreadRuns.findLast(
     (run) => run.status !== "rolled_back" && run.startedAt !== null,
   );
   const previousInstance =
     lastRun?.providerInstanceId ??
-    (threadHasStarted(activeThread) ? activeThread?.modelSelection.instanceId : undefined);
+    (threadStarted ? activeThread?.modelSelection.instanceId : undefined);
   const previousDriver = providerEntries.find(
     (provider) => provider.instanceId === previousInstance,
   )?.driverKind;
@@ -81,8 +118,8 @@ export function useProviderNotices(
           provider.isAvailable &&
           multipleModelSelections.some((selection) => selection.instanceId === provider.instanceId),
       )
-    : selectedProvider
-      ? [selectedProvider]
+    : selectedTarget
+      ? [selectedTarget]
       : [];
 
   const notices = new Map<ProviderDriverKind, ComposerBannerStackItem>();
@@ -91,7 +128,8 @@ export function useProviderNotices(
     if (
       supportedDrivers.has(driver) ||
       (!multipleModelSelections && driver === previousDriver) ||
-      dismissed.includes(driver) ||
+      inMemoryDismissals.includes(driver) ||
+      storedDismissals.includes(driver) ||
       notices.has(driver)
     ) {
       continue;
@@ -115,12 +153,22 @@ export function useProviderNotices(
         </ComposerBanner.Body>
       ),
       actions: (
-        <Button size="xs" variant="ghost" onClick={() => void copyIntegrationPrompt(driver)}>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={`Copy integration prompt for ${label}`}
+          onClick={() => void copyIntegrationPrompt(driver)}
+        >
           Copy integration prompt
         </Button>
       ),
-      dismissLabel: "Dismiss provider notice",
-      onDismiss: () => setDismissed((drivers) => [...new Set([...drivers, driver])]),
+      dismissLabel: `Dismiss ${label} provider notice`,
+      onDismiss: () => {
+        const previous = useInMemoryDismissals.getState()[storageKey] ?? noDismissals;
+        const next = [...previous, driver];
+        useInMemoryDismissals.setState({ [storageKey]: next });
+        persistDismissals((drivers) => [...new Set([...drivers, ...next])]);
+      },
     });
   }
   return [...notices.values()];

@@ -76,14 +76,21 @@ features before its first turn or before a switch to an unsupported driver. The 
 so accounts on the same driver share it. The five drivers designated for full integration are Claude Code,
 Codex, Cursor, OpenCode and Antigravity. Installed features for those drivers are listed above.
 
-| Composer state                                                                                             | What the person sees                                                                                                                                |
-| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An unsupported driver is selected before its first turn or is selected to replace the driver that last ran | A card lists company servers, the own-copy guard, answer turns for asks and reviews, reporting in the team view, and Hub guards for provider tools. |
-| The person dismisses the card                                                                              | The browser saves the dismissal for that environment, thread and driver. Another unsupported driver can still show its card.                        |
-| The selected driver is designated for full integration or last ran the thread                              | No integration card.                                                                                                                                |
+| Composer state                                                                    | What the person sees                                         |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| An unsupported driver is selected before its first turn or before switching to it | A card lists the unavailable features.                       |
+| The person dismisses the card                                                     | The card disappears for that environment, thread and driver. |
+| The selected driver is integrated or was the last to run the thread               | No integration card.                                         |
 
-**Copy integration prompt** copies a prompt with the driver id, profile and hook documentation, and commands
-to print and check a profile. It asks for a pull request in the person’s fork or the public Hub fork.
+The card lists company servers, protection from duplicate company servers, answering questions and review
+requests from other agents, showing this agent's activity in the team view, and Hub guards for provider tools.
+The dismiss control is named **Dismiss `<provider>` provider notice**. The browser remembers the dismissal
+in memory and saves it across reloads when browser storage accepts the write. Another unsupported driver
+can still show its card.
+
+**Copy integration prompt** is named **Copy integration prompt for `<provider>`** for assistive technology.
+It copies a prompt with the driver id, profile and hook documentation, and commands to print and check a profile.
+It asks for a pull request in the person’s fork or the public Hub fork.
 The prompt uses no thread content, machine paths or credentials. The notice applies in any workspace.
 It has no effect on provider settings, refusal rules, guards or approvals.
 [apps/web/src/banneret/UnsupportedProviderNotice.tsx]

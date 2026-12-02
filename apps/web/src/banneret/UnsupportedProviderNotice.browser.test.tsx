@@ -1,5 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProviderDriverKind, ProviderInstanceId, type ServerConfig } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -72,7 +77,34 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 const kiroSelection = { instanceId: ProviderInstanceId.make("kiro-work"), model: "kiro-model" };
 const kiro = threadWithHistory("kiro", 0, kiroSelection);
 const otherKiro = threadWithHistory("other-kiro", 0, kiroSelection);
-const startedKiro = threadWithHistory("started-kiro", 1, kiroSelection);
+const storageFailureKiro = threadWithHistory("storage-failure-kiro", 0, kiroSelection);
+const kiroHistory = threadWithHistory("started-kiro", 1, kiroSelection);
+const startedKiro: typeof kiroHistory = {
+  ...kiroHistory,
+  providerThreads: [
+    {
+      id: ProviderThreadId.make("provider-thread-kiro"),
+      driver: ProviderDriverKind.make("kiro"),
+      providerInstanceId: kiroSelection.instanceId,
+      providerSessionId: null,
+      appThreadId: kiroHistory.id,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      pendingBackgroundTasks: [],
+      contextUsage: null,
+      nativeMetadata: null,
+      goal: null,
+      createdAt: kiroHistory.runs[0]!.requestedAt,
+      updatedAt: kiroHistory.runs[0]!.requestedAt,
+    },
+  ],
+};
 const codex = threadWithHistory("codex", 0);
 const url = (thread: typeof kiro) => "/" + ENVIRONMENT_ID + "/" + thread.id;
 
@@ -93,7 +125,7 @@ function setup(resources: DisposableStack) {
     models: [{ slug, name, isCustom: false, capabilities: null }],
   });
   resources.use(
-    installFakeEnvironment([kiro, otherKiro, startedKiro, codex], {
+    installFakeEnvironment([kiro, otherKiro, storageFailureKiro, startedKiro, codex], {
       acceptCommands: true,
       providers: [
         CODEX_PROVIDER,
@@ -129,16 +161,18 @@ function setup(resources: DisposableStack) {
   });
 }
 
-async function start() {
-  const router = getRouter(createMemoryHistory({ initialEntries: [url(kiro)] }));
+async function start(thread = kiro) {
+  const router = getRouter(createMemoryHistory({ initialEntries: [url(thread)] }));
   await router.load();
   return { router, app: await render(<AppRoot router={router} />, { router: false }) };
 }
 
 const title = (provider: string) =>
   page.getByText(provider + " isn’t integrated with Banneret Hub", { exact: true });
-const copy = () => page.getByRole("button", { name: "Copy integration prompt" });
-const dismiss = () => page.getByRole("button", { name: "Dismiss provider notice" });
+const copy = (provider = "Kiro") =>
+  page.getByRole("button", { name: `Copy integration prompt for ${provider}`, exact: true });
+const dismiss = (provider = "Kiro") =>
+  page.getByRole("button", { name: `Dismiss ${provider} provider notice`, exact: true });
 
 it("shows the notice on an unstarted company thread and copies a prompt for the driver", async () => {
   using resources = new DisposableStack();
@@ -149,8 +183,8 @@ it("shows the notice on an unstarted company thread and copies a prompt for the 
   for (const feature of [
     "Company servers",
     "Protection from duplicate company servers",
-    "Answer turns for asks and reviews",
-    "Activity in the team view",
+    "Answering questions and review requests from other agents",
+    "Showing this agent's activity in the team view",
     "Hub guards for provider tools",
   ]) {
     await expect.element(page.getByText(feature, { exact: true })).toBeVisible();
@@ -169,6 +203,9 @@ it("shows the notice on an unstarted company thread and copies a prompt for the 
 
   await dismiss().click();
   await expect.element(copy()).not.toBeInTheDocument();
+  expect(
+    localStorage.getItem(`banneret.provider-notice.${JSON.stringify([ENVIRONMENT_ID, kiro.id])}`),
+  ).toBe('["kiro"]');
   await started.router.navigate({ href: url(codex) });
   await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   await expect.element(copy()).not.toBeInTheDocument();
@@ -184,12 +221,59 @@ it("shows the notice on an unstarted company thread and copies a prompt for the 
   await page.getByRole("button", { name: "Grok", exact: true }).click();
   await page.getByRole("option", { name: /Grok model/ }).click();
   await expect.element(title("Grok")).toBeVisible();
+  await expect.element(copy("Grok")).toBeVisible();
+  await expect.element(dismiss("Grok")).toBeVisible();
+});
+
+it("dismisses the notice for the thread when storage writes fail", async () => {
+  using resources = new DisposableStack();
+  setup(resources);
+  const started = await start(storageFailureKiro);
+  await using _app = started.app;
+  await expect.element(title("Kiro")).toBeVisible();
+
+  const storageKey = `banneret.provider-notice.${JSON.stringify([ENVIRONMENT_ID, storageFailureKiro.id])}`;
+  const setItem = Storage.prototype.setItem;
+  using storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key === storageKey) throw new DOMException("Storage is full", "QuotaExceededError");
+    setItem.call(this, key, value);
+  });
+
+  await dismiss().click();
+  await expect.element(title("Kiro")).not.toBeInTheDocument();
+  expect(storage).toHaveBeenCalledWith(storageKey, '["kiro"]');
+  expect(localStorage.getItem(storageKey)).toBeNull();
+
+  await started.router.navigate({ href: url(otherKiro) });
+  await expect.element(title("Kiro")).toBeVisible();
+  await started.router.navigate({ href: url(storageFailureKiro) });
+  await expect.element(page.getByRole("button", { name: "Kiro model", exact: true })).toBeVisible();
+  await expect.element(title("Kiro")).not.toBeInTheDocument();
+});
+
+it("shows the notice for the handoff destination on a started thread", async () => {
+  using resources = new DisposableStack();
+  setup(resources);
+  const started = await start(startedKiro);
+  await using _app = started.app;
+  await expect.element(page.getByText("Answer 0 for started-kiro.")).toBeVisible();
+  await expect.element(title("Kiro")).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Kiro model", exact: true }).click();
+  await page.getByRole("button", { name: "Grok", exact: true }).click();
+  await page.getByRole("option", { name: /Grok model/ }).click();
+  await expect.element(page.getByRole("button", { name: "Grok model", exact: true })).toBeVisible();
+  await expect.element(title("Grok")).toBeVisible();
 });
 
 forEachViewport("unsupported provider notice", async (at) => {
   using resources = new DisposableStack();
   setup(resources);
-  const started = await start();
+  const started = await start(otherKiro);
   await using _app = started.app;
   await expect.element(title("Kiro")).toBeVisible();
   const notice = copy().element().closest('[data-slot="composer-banner"]')!;

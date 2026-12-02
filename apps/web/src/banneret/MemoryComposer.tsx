@@ -1,9 +1,11 @@
 import { memo } from "react";
 import type { ServerProvider } from "@t3tools/contracts";
 import { ChatComposer as Composer, type ChatComposerProps } from "../components/chat/ChatComposer";
+import type { ProviderInstanceEntry } from "../providerInstances";
 import { memoryThreadKey, useMemoryAvailability, openMemoryCommand } from "./memoryCommand";
 import { isWorkflowPhrase } from "./WorkflowReview";
 import { useSwitchBanner } from "./ProviderSwitchNotice";
+import { useProviderNotices } from "./UnsupportedProviderNotice";
 export type { ChatComposerHandle } from "../components/chat/ChatComposer";
 
 const memory = { name: "memory", description: "Search and review private Banneret notes" };
@@ -11,9 +13,26 @@ const commands = (list: ServerProvider["slashCommands"]) => [
   ...list.filter((c) => c.name !== "memory"),
   memory,
 ];
-export const ChatComposer = memo(function ChatComposer(given: ChatComposerProps) {
-  const switching = useSwitchBanner(given);
-  const props = switching ? { ...given, bannerItems: [...given.bannerItems, switching] } : given;
+export const ChatComposer = memo(function ChatComposer({
+  providerNotice,
+  ...props
+}: ChatComposerProps & {
+  readonly providerNotice: {
+    readonly selectedProviderEntry: ProviderInstanceEntry | undefined;
+    readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  };
+}) {
+  const switching = useSwitchBanner(props);
+  const notices = useProviderNotices(
+    props,
+    providerNotice.selectedProviderEntry,
+    providerNotice.providerInstanceEntries,
+  );
+  const bannerItems = switching
+    ? [...props.bannerItems, switching, ...notices]
+    : notices.length > 0
+      ? [...props.bannerItems, ...notices]
+      : props.bannerItems;
   const ref = props.routeThreadRef;
   const enabled = useMemoryAvailability((s) => s.threads[memoryThreadKey(ref)]);
   const providers = enabled
@@ -37,6 +56,7 @@ export const ChatComposer = memo(function ChatComposer(given: ChatComposerProps)
   return (
     <Composer
       {...props}
+      bannerItems={bannerItems}
       providerStatuses={providers}
       onSend={(...args) => {
         if (intercept(props.promptRef.current)) args[0]?.preventDefault();
