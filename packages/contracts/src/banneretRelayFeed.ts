@@ -545,7 +545,7 @@ export const OfficeDirectory = Schema.Struct({
       role: RoleRef,
       admission: Admission,
       displayName: Schema.optional(Schema.String),
-      presence: Schema.Literals(["available", "focusing", "away", "off"]),
+      presence: Schema.optional(Schema.Literals(["available", "focusing", "away", "off"])),
       status: Schema.optional(Schema.Struct({ text: Schema.String })),
       seatBoard: Schema.optional(Schema.String),
     }),

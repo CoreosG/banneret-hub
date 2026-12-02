@@ -2,46 +2,52 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
+> Reflects this change to the fork on top of `d182b25d` and relay `1b83753c`. Map = shipped and approved.
 
 ## What it is
 
 Team is the company page that shows who is in the company, what their agents are doing and which tasks they
-hold. It reads the relay's team files and draws them in three views today: **Floor** and **List** (text) and
-**Office** (a drawn isometric office). A **room** is one board; a **desk** is the place, in that room, of a person who holds a
-claim or runs an agent there. A person's agents are small robots at their desk.
+hold. It reads the relay's team files and draws them in two views: **Office** (a drawn isometric office, the
+default) and **List** (text). A **room** is one board; a **desk** is the place, in that room, of a person who holds
+a claim or runs an agent there. A person's agents are small robots in front of their desk. Clicking a person opens
+a side panel with their agents and tasks.
 
 Presence is only what a person sets: available, focusing, away or off, plus a short status line. Machine heartbeats
 never change a person's presence. Agents' state is shown. The app has no calls: a room or the office can carry one
 meeting link, which opens in the system browser.
 
-This page describes the shipped mechanisms (rooms from boards, self-set presence, agent states, meeting link). The
-redesigned layout is in [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md).
+The four office features (presence, status, machine sharing, meeting links) show only when the relay advertises
+them. A company with none turned on sees an office of rooms, people and agents and nothing else.
 
 ## Parts
 
-| Part                                                  | Where                                                                  | Source                                                                            |
-| ----------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Team page, route `/team`                              | web `TeamPage.tsx`                                                     | [apps/web/src/routes/_chat.team.tsx:3] [apps/web/src/banneret/TeamPage.tsx:40-86] |
-| View switch, filters, Floor (rooms + hallway), List   | web `offices/OfficeViews.tsx`                                          | [apps/web/src/banneret/offices/OfficeViews.tsx:298-571]                           |
-| Office canvas, camera, room layout                    | web `offices/office/TeamOffice.tsx`, `layout.ts`, `camera.ts`          | [apps/web/src/banneret/offices/office/TeamOffice.tsx:413-672]                     |
-| Desk and agent details, counts, claims                | web `offices/DeskDetails.tsx`, `AgentDetails.tsx`, `AgentActivity.tsx` | [apps/web/src/banneret/offices/DeskDetails.tsx:19-26, 114]                        |
-| Presence, sharing, meeting editors; presence reminder | web `offices/OfficeSettings.tsx`                                       | [apps/web/src/banneret/offices/OfficeSettings.tsx:34, 112, 178, 234]              |
-| Meeting link                                          | web `offices/Meeting.tsx`                                              | [apps/web/src/banneret/offices/Meeting.tsx:4-23]                                  |
-| "My presence…" in the workspace switcher              | web `WorkspaceSwitcher.tsx`                                            | [apps/web/src/banneret/WorkspaceSwitcher.tsx:158]                                 |
-| Team reads (summary, people, rooms, hallway, agents)  | app server `relay/RelayFeed.ts`                                        | [apps/server/src/banneret/relay/RelayFeed.ts:1355, 1685-1700]                     |
-| Team routes and snapshot                              | relay `enrolment/team_routes.go`, `team_snapshot.go`, `team.go`        | [relay internal/hub/enrolment/server.go:205-211]                                  |
-| Presence store                                        | relay `store/relay_team.go`                                            | [relay internal/hub/store/relay_team.go:15-18]                                    |
+| Part                                                     | Where                                                                     | Source                                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Team page, route `/team`; the page frame                 | web `TeamPage.tsx`, `TeamFrame.tsx`                                       | [apps/web/src/routes/_chat.team.tsx:3] [apps/web/src/banneret/TeamPage.tsx:19-74]                                     |
+| Header, view toggle, filters, empty states, List         | web `offices/TeamView.tsx`                                                | [apps/web/src/banneret/offices/TeamView.tsx:216-627]                                                                  |
+| Office stage: canvas, camera, room chips, labels, zoom   | web `offices/office/TeamOffice.tsx`, `stage.ts`, `camera.ts`              | [apps/web/src/banneret/offices/office/TeamOffice.tsx:208-782] [apps/web/src/banneret/offices/office/stage.ts:379-495] |
+| Who has a desk, who is seated, size steps                | web `offices/office/rooms.ts`, `layout.ts`                                | [apps/web/src/banneret/offices/office/rooms.ts:56-110] [apps/web/src/banneret/offices/office/layout.ts:40-52]         |
+| Person panel (a `person` tab of the right panel)         | web `offices/TeamDock.tsx`, `offices/PersonPanel.tsx`, `personSurface.ts` | [apps/web/src/banneret/offices/TeamDock.tsx:46-127] [apps/web/src/banneret/offices/PersonPanel.tsx:151-267]           |
+| Counts, claims, machines                                 | web `offices/DeskDetails.tsx`, `AgentActivity.tsx`                        | [apps/web/src/banneret/offices/DeskDetails.tsx:15-30]                                                                 |
+| Presence, sharing and meeting dialogs; presence reminder | web `offices/OfficeSettings.tsx`                                          | [apps/web/src/banneret/offices/OfficeSettings.tsx:35, 113, 180, 250]                                                  |
+| "My presence…" in the workspace switcher                 | web `WorkspaceSwitcher.tsx`                                               | [apps/web/src/banneret/WorkspaceSwitcher.tsx:72-80, 162]                                                              |
+| Team reads (summary, people, rooms, hallway, agents)     | app server `relay/RelayFeed.ts`                                           | [apps/server/src/banneret/relay/RelayFeed.ts:1355, 1685-1700]                                                         |
+| Team routes and snapshot                                 | relay `enrolment/team_routes.go`, `team_snapshot.go`, `team.go`           | [relay internal/hub/enrolment/server.go:205-211]                                                                      |
+| Presence store                                           | relay `store/relay_team.go`                                               | [relay internal/hub/store/relay_team.go:15-18]                                                                        |
 
 ## Behaviour
 
 ### Team section and flags
 
-- The relay advertises Team version 2 with flags `presence`, `status`, `sharing`, `meeting_links`, plus
-  `team {preset, stoppedKeptSeconds}` in capabilities [docs/banneret/relay-v1/README.md:770-772].
+- The relay advertises Team version 2 with the flags of the features the company turned on (`presence`, `status`,
+  `sharing`, `meeting_links`), possibly none, plus `team {preset, stoppedKeptSeconds}` in capabilities
+  [docs/banneret/relay-v1/README.md:770-772]. The Hub shows a feature only when its flag is there: no presence
+  dot or status line, no "My presence…" part, no machine list, no meeting link or room menu entry otherwise
+  [apps/web/src/banneret/offices/TeamView.tsx:216-221] [apps/web/src/banneret/WorkspaceSwitcher.tsx:72-80].
 - Today the relay always sends all four flags when it has a team directory
-  [relay internal/hub/enrolment/server.go:311-314]. The Hub checks each flag before showing its feature
-  [apps/web/src/banneret/offices/OfficeViews.tsx:410-423, 466-474].
+  [relay internal/hub/enrolment/server.go:311-314]; making a new relay start with them off is relay work
+  ([PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md) R10). The fake relay takes the
+  list as an option [packages/banneret-relay-fake/src/fake.ts:3992].
 - The page needs the `hub.team` permission [apps/web/src/banneret/useEnterpriseFeed.ts:60-62].
 - Presets are `company` and `community`; they share one wire format [docs/banneret/relay-v1/README.md:771].
 
@@ -51,11 +57,17 @@ redesigned layout is in [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and
   or by branch and project key [docs/banneret/relay-v1/README.md:784-786].
 - A session that matches no board is in the **hallway** [docs/banneret/relay-v1/README.md:782].
 - A desk belongs to a person with a claim or an agent in that room
-  [docs/banneret/relay-v1/README.md:786] [apps/web/src/banneret/offices/OfficeViews.tsx:218-230].
-- A person is drawn seated only while their presence is available or focusing
-  [apps/web/src/banneret/offices/office/TeamOffice.tsx:144].
+  [docs/banneret/relay-v1/README.md:786] [apps/web/src/banneret/offices/office/rooms.ts:56-90]. The Hallway also
+  seats everyone with no desk in any room, and holds the agents whose task is on no board beside their owner, so a
+  person's agents are never hidden. The Hallway is drawn only when it holds someone, or when a relay admin has
+  meeting links on and can add the office link.
+- With presence off everyone with a desk is seated, and so is a person who never set a presence. With presence on, a
+  person who chose Away or Off leaves the chair empty; available and focusing sit
+  [apps/web/src/banneret/offices/office/rooms.ts:29].
 - A person's own room choice (`seatBoard`) wins when they have a desk there; otherwise the first room in board order
-  [apps/web/src/banneret/offices/OfficeViews.tsx:379-384] [docs/banneret/relay-v1/README.md:803].
+  [apps/web/src/banneret/offices/TeamView.tsx:297-310] [docs/banneret/relay-v1/README.md:803].
+- A room with no desks is drawn as a full room with only its name; a room shows at most twelve desks, then "N more",
+  which opens List for that room [apps/web/src/banneret/offices/office/layout.ts:47-52].
 
 ### Agent states
 
@@ -74,33 +86,42 @@ waiting on permission makes its parent count as waiting.
 The reason a stopped agent stopped (e.g. a usage limit) is shown only when its owner turns on `shareUsage`; it is
 off by default [apps/web/src/banneret/offices/OfficeSettings.tsx:112-118, 146-164]. `since` changes when the state
 changes. Office robots use these sprites: working, idle, stopped, usage-limit, waiting-on-you (viewer's own),
-waiting-on-someone-else, not-heard-from [apps/web/src/banneret/offices/office/layout.ts:60-70]. Labels in the
+waiting-on-someone-else, not-heard-from [apps/web/src/banneret/offices/office/layout.ts:87-96]. Labels in the
 filters: Working, Waiting, Idle, Not heard from, Stopped [apps/web/src/banneret/offices/DeskDetails.tsx:19-26].
+
+A person's character grows with the agents they have **working at the same time**, in four steps: none, one, two or
+three, four or more, drawn 1, 1.35, 1.7 and 2 times the base size. The count is the relay's, across every room
+[apps/web/src/banneret/offices/office/layout.ts:40-46]. Each step is drawn at a whole number of device pixels, so
+the four steps always differ [apps/web/src/banneret/offices/office/stage.ts:80-110].
 
 ### Presence and status
 
-Presence is self-set. The relay stores `off`, `available`, `focusing` or `away` and a status line of at most 80
-UTF-8 bytes; person objects carry no timestamps [docs/banneret/relay-v1/README.md:805-806]
+Presence is self-set. The relay stores `off`, `available`, `focusing` or `away` once the person chooses one, and a
+status line of at most 80 UTF-8 bytes; a person who never chose has no presence value, and the Hub shows nothing
+for them: no dot, no word, an occupied chair. A chosen Off shows as Off on every surface (a hollow dot on the
+label, "Off" in List and in the panel); person objects carry no timestamps [docs/banneret/relay-v1/README.md:805-806]
 [relay internal/hub/store/relay_team.go:15].
 
 | Event                                      | Stored result                                                             | Source                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------ |
-| New person or store wipe                   | off, empty status, no chosen room                                         | [docs/banneret/relay-v1/README.md:797-803] |
+| New person or store wipe                   | no presence, empty status, no chosen room                                 | [docs/banneret/relay-v1/README.md:797-803] |
 | `PUT /team/me`                             | only the supplied fields change; null clears; `team.changed` is broadcast | same                                       |
 | Hub closes, machine sleeps, relay restarts | values kept                                                               | same                                       |
 | Chosen room gone, or no desk there         | first desk in board order shown; obsolete choice cleared on next edit     | same                                       |
 | Person removed                             | row deleted                                                               | same                                       |
 
-People set presence in **My office** (Office view) or **My presence…** in the workspace switcher
-[docs/banneret/enterprise.md:229-233]. In a company preset, opening the Hub while Away or Off shows a private
-"You're shown as Away. Change?" reminder [apps/web/src/banneret/offices/OfficeSettings.tsx:234-283].
+People set presence only in **My presence…** in the workspace switcher; the Team page has no settings
+[docs/banneret/enterprise.md:229-233]. The item shows when presence, status or sharing is on, and holds only the
+parts that are on. In a company preset, opening the Hub while Away or Off shows a private "You're shown as Away.
+Change?" reminder [apps/web/src/banneret/offices/OfficeSettings.tsx:250-315].
 
 ### Sharing per machine
 
 Each heartbeat carries the machine's sharing choice: `hidden`, `agents_only` or `agents_and_name`; missing means
 hidden [docs/banneret/relay-v1/README.md:811-815]. Hidden machines add no sessions. Only `agents_and_name` lists the
 machine name; otherwise claims show `<login>/private`. The Hub's default is `agents_only` for a company and `hidden`
-for a community [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118].
+for a community [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118]. A person sets it, for the machine they
+are on, in **My presence…**; other people's machines are listed in the person panel when they share.
 
 ### Meeting link
 
@@ -109,20 +130,61 @@ for a community [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118].
   fetched; both writes emit `team.rooms_changed` [relay internal/hub/enrolment/team_routes.go:50-97, 278].
 - Changing a link needs `relay.admin`; others get 403 "Only relay administrators can change meeting links."
   [relay internal/hub/enrolment/team_routes.go:59-62].
-- "Meeting link" opens in the system browser on the desktop app [apps/web/src/banneret/offices/Meeting.tsx:4-23].
+- The link lives in the room's name chip menu (⋯), once per room; the Hallway's menu carries the office link. The
+  menu opens the link in the system browser on the desktop app; a small link mark on the chip says one exists. A
+  relay admin sees **Add** or **Edit meeting link…**; anyone else sees only the link
+  [apps/web/src/banneret/offices/office/TeamOffice.tsx:92-206].
 
-### Shipped views (current layout)
+### Views
 
-| View            | What it draws                                                                                                                                     | Source                                                                                                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Floor (default) | A collapsed "Hallway" and one collapsible card per room: "N desks · N active", room channel, meeting link; up to 12 desks per room, then "N more" | [apps/web/src/banneret/offices/OfficeViews.tsx:106-167, 169-296, 532-569]                                                                                              |
-| List            | A virtual list, 48 px rows, 25 rows drawn: name, Message, presence, status, claims, agent activity, agent counts                                  | [apps/web/src/banneret/offices/OfficeViews.tsx:496-530]                                                                                                                |
-| Office          | A pannable canvas: rooms packed in a square grid, zoom steps 25 %, 50 %, 100 %, starting at 100 %; up to 12 desks per room                        | [apps/web/src/banneret/offices/office/camera.ts:1-30] [apps/web/src/banneret/offices/office/layout.ts:26-30] [apps/web/src/banneret/offices/office/TeamOffice.tsx:418] |
+- **Office** (default). One canvas under the header, in the same centred column as the header. It zooms to fit every
+  room and centres them on first draw, on resize and when the rooms or the team change, as long as the person has
+  not zoomed by hand. The fit has no upper cap: a small company grows with the window. Wheel, pinch, + and − zoom;
+  drag pans; **Fit** returns to the fitted view. Rooms use the column count that fits largest.
+  [apps/web/src/banneret/offices/office/stage.ts:379-495] [apps/web/src/banneret/offices/office/camera.ts:1-70]
+- Each room has a name chip above it (name, a link mark when it has a meeting link, a ⋯ menu when the menu has
+  anything in it). A person has a label on their desk, and each room picks its own wording: full name, first name,
+  initials, then initials only, the longest that costs no label more height than the shortest does and keeps the
+  room's labels clear of every other room's sprites, chips and labels. A label hangs 4 px above the top of its own
+  desk's sprites, and a label that would touch another label or any sprite goes up above it, so in a crowded room
+  labels stack above the people; hover or focus shows the full name. Below a fit of 22 % (a very large company)
+  rooms draw without labels, and each person's sprite stays clickable; zoom in to read the names. In a small office
+  (60 people or fewer, as in a phone-width window) those sprites are named buttons that arrow keys reach and that
+  return focus after the panel closes [apps/web/src/banneret/offices/office/stage.ts:160-230, 497-531].
+- Clicking a person, or pressing Enter on their label, opens the person panel and selects the label; Escape, the
+  panel's **Close panel** button or the tab's × closes it and returns focus to the person's label (or List row).
+  Arrow keys move among labels, robots and room menus. A link to `/team?person=<login>`, which a search result
+  opens, opens that person's panel in either view and is then removed from the address; it sets no filter.
+- **List** is a virtual list with 48 px rows, 25 drawn: character, name, presence dot and status when on, claims,
+  agent activity, agent counts, **Message**. **Group by room** (a switch in the list's own header) adds a 48 px
+  heading row per room, then the Hallway. The card stops at its rows and fades at the bottom while more is below.
+  [apps/web/src/banneret/offices/TeamView.tsx:312-358, 526-600]
+- The header holds the title, a one-line summary, the Office/List toggle and Search, nothing else. Filters (find a
+  person, rooms, agent states, presence when on) appear in one row under it for a company of five or more people
+  only; with no match one quiet line offers **Clear filters**. A presence filter in the address is ignored while
+  presence is off. Filters live in the URL
+  [apps/web/src/banneret/offices/TeamView.tsx:360-400].
+- Empty states are one sentence and one action above the canvas: "Only you so far." with **Invite people** (the
+  relay address, **Copy**, and a "How joining works" link); "No rooms yet. Rooms come from boards." with **Add a
+  board** (a link to the Board section of the Enterprise guide); with both, the rooms line wins. "Nobody is here yet." when the directory is
+  empty. There is no "0 desks".
 
-The choice is kept per workspace under `banneret.team.view.<workspace>`; reduced motion or forced colours never open
-the Office from the saved choice (Floor shows instead; a saved List stays List)
-[apps/web/src/banneret/offices/OfficeViews.tsx:318-324]. Filters (find a person, boards, agent states,
-presence) live in the URL [apps/web/src/banneret/offices/OfficeViews.tsx:305-316, 445-475].
+The choice of view is kept per workspace on this device under `banneret.team.view.<workspace>`. The URL wins, then
+the saved choice; with neither, Office opens, except that reduced motion, forced colours or a window under 480 px
+open List. A saved value other than Office or List (an earlier release saved Floor) counts as no choice
+[apps/web/src/banneret/offices/TeamView.tsx:240-250].
+
+### Person panel
+
+A `person` tab of the right panel, docked beside the whole page at 980 px and wider and a sheet over it below
+[apps/web/src/rightPanelLayout.ts:1] [apps/web/src/banneret/offices/TeamDock.tsx:46-127]. One person at a time:
+choosing another replaces the tab. It shows the person's character and name, the presence and status they set (when
+those features are on), **Message** (the one primary button, when direct messages are on), their **Agents** (state,
+task, room, and how long a waiting agent has waited), their **Claimed tasks** (each opens the Task tab) and, when
+they share, their **Machines**. A section with nothing in it (no agents, no claimed tasks) is one quiet line with no
+heading and no count; a room whose file cannot be read is one quiet line with **Retry**. A **Close panel** button
+sits in the header, since the tab's own × shows only on hover. Agent facts only: nothing on it says when a person was last active
+[apps/web/src/banneret/offices/PersonPanel.tsx:151-267]. A canvas next to the docked panel refits to the space left.
 
 ## Interactions
 
@@ -137,23 +199,29 @@ presence) live in the URL [apps/web/src/banneret/offices/OfficeViews.tsx:305-316
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                     | Kind                 | Shipped value                             | Where it is set                         | Source                                                                                           |
-| --------------------------------------------------- | -------------------- | ----------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Team flags presence, status, sharing, meeting links | mechanism            | all four always sent                      | relay code                              | [relay internal/hub/enrolment/server.go:311-314]                                                 |
-| Preset                                              | default              | `company`                                 | `team.preset` in `hub.json`             | [relay internal/hub/enrolment/machines.go:257-261] [relay internal/hub/config/config.go:386-387] |
-| Default sharing                                     | default              | agents only (company), hidden (community) | Hub, from preset                        | [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118]                                       |
-| Share stopped-agent reason                          | privacy, default off | off                                       | per machine                             | [apps/web/src/banneret/offices/OfficeSettings.tsx:116]                                           |
-| Not heard from after                                | safety               | 90 s                                      | relay                                   | [relay internal/hub/store/relay_team.go:18]                                                      |
-| Keep stopped agents                                 | fixed in code        | 3,600 s                                   | relay capabilities `stoppedKeptSeconds` | [docs/banneret/relay-v1/README.md:771, 816]                                                      |
-| Status line                                         | safety               | 80 bytes                                  | relay                                   | [docs/banneret/relay-v1/README.md:805]                                                           |
-| Meeting link                                        | safety               | https, 300 bytes, no credentials          | relay                                   | [relay internal/hub/enrolment/team_routes.go:63-74]                                              |
-| Who edits meeting links                             | mechanism            | `relay.admin` permission                  | relay roles                             | [relay internal/hub/enrolment/team_routes.go:59]                                                 |
-| Presence values                                     | mechanism            | closed set off/available/focusing/away    | relay store                             | [relay internal/hub/store/relay_team.go:15]                                                      |
+| Setting or rule                                     | Kind                 | Shipped value                                             | Where it is set                         | Source                                                                                           |
+| --------------------------------------------------- | -------------------- | --------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Team flags presence, status, sharing, meeting links | mechanism            | all four sent today (the Hub shows only those advertised) | relay code                              | [relay internal/hub/enrolment/server.go:311-314]                                                 |
+| Preset                                              | default              | `company`                                                 | `team.preset` in `hub.json`             | [relay internal/hub/enrolment/machines.go:257-261] [relay internal/hub/config/config.go:386-387] |
+| Default sharing                                     | default              | agents only (company), hidden (community)                 | Hub, from preset                        | [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118]                                       |
+| Share stopped-agent reason                          | privacy, default off | off                                                       | per machine                             | [apps/web/src/banneret/offices/OfficeSettings.tsx:116]                                           |
+| Not heard from after                                | safety               | 90 s                                                      | relay                                   | [relay internal/hub/store/relay_team.go:18]                                                      |
+| Keep stopped agents                                 | fixed in code        | 3,600 s                                                   | relay capabilities `stoppedKeptSeconds` | [docs/banneret/relay-v1/README.md:771, 816]                                                      |
+| Status line                                         | safety               | 80 bytes                                                  | relay                                   | [docs/banneret/relay-v1/README.md:805]                                                           |
+| Meeting link                                        | safety               | https, 300 bytes, no credentials                          | relay                                   | [relay internal/hub/enrolment/team_routes.go:63-74]                                              |
+| Who edits meeting links                             | mechanism            | `relay.admin` permission                                  | relay roles                             | [relay internal/hub/enrolment/team_routes.go:59]                                                 |
+| Presence values                                     | mechanism            | closed set off/available/focusing/away                    | relay store                             | [relay internal/hub/store/relay_team.go:15]                                                      |
 
 ## Known gaps
 
-- Three views and filters on a one-person company; Floor is the default; the Office starts at 100 % in a corner; "0 desks" empty text; meeting link shown at office level and per room; no person side panel; person size does not reflect agents. → [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md).
-- The four office features are always on: a relay cannot turn them off, and a new relay does not start with them off. → [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md) R10.
+- The four office features are always on: a relay cannot turn them off, and a new relay does not start with them off.
+  The Hub already shows only what the relay advertises; the relay change is not made. →
+  [PRD-UI-team-and-office-redesign](../prd/PRD-UI-team-and-office-redesign.md) R10.
+- The person panel has no **Wake** button: waking an agent is a chat message that mentions it, which belongs to chat
+  ([chat.md](chat.md)), and the relay has no wake call of its own. → PRD R9 (Wake).
+- Usage sharing (a person's percentage of a provider window) is not drawn: the relay has no flag for it. → PRD R13.
+- Sizes of the people and their position at the desk: a person seated behind the desk shows the size step mostly in
+  head and shoulders. → no PRD.
 - The preset name decides default sharing, the presence reminder and machine visibility. → no PRD.
 - `docs/banneret/enterprise.md:232` and `docs/banneret/relay-v1/README.md:807` name a role as the editor of meeting links; the code checks the `relay.admin` permission.
 - The stopped-agent keep time is fixed in code (`TeamStoppedFor`) [relay internal/hub/store/relay_team.go:17].

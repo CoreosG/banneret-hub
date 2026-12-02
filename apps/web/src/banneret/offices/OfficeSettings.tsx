@@ -15,6 +15,7 @@ import {
   DialogPanel,
 } from "../../components/ui/dialog";
 import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { enrolmentRpc, type RelayTarget } from "../enrolmentStore";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 
@@ -31,7 +32,7 @@ function useSave(target: RelayTarget) {
   return { save, busy, message };
 }
 
-export function PresenceForm({
+function PresenceForm({
   person,
   enterprise,
 }: {
@@ -39,8 +40,9 @@ export function PresenceForm({
   enterprise: EnterpriseFeed;
 }) {
   const flags = enterprise.feed.team?.value?.office?.flags ?? [];
-  const [presence, setPresence] = useState(
-    OfficePresence.literals.find((value) => value === person.presence) ?? "off",
+  // A person who never set one starts on "Not set", which is not a choice.
+  const [presence, setPresence] = useState<(typeof OfficePresence.literals)[number] | "">(
+    OfficePresence.literals.find((value) => value === person.presence) ?? "",
   );
   const [status, setStatus] = useState(person.status?.text ?? "");
   const { busy, message, save } = useSave(enterprise.target);
@@ -53,7 +55,7 @@ export function PresenceForm({
         e.preventDefault();
         void save({
           kind: "presence",
-          ...(changed.presence && flags.includes("presence") && { presence }),
+          ...(changed.presence && presence !== "" && flags.includes("presence") && { presence }),
           ...(changed.status &&
             flags.includes("status") && { status: status ? { text: status } : null }),
         }).then((ok) => {
@@ -69,10 +71,15 @@ export function PresenceForm({
             className="rounded-md border bg-background px-2 py-1"
             value={presence}
             onChange={(e) => {
-              setPresence(e.target.value as typeof presence);
+              setPresence(e.target.value as Exclude<typeof presence, "">);
               setChanged({ ...changed, presence: true });
             }}
           >
+            {presence === "" && (
+              <option value="" disabled>
+                Not set
+              </option>
+            )}
             {OfficePresence.literals.map((p) => (
               <option key={p} value={p}>
                 {p[0]?.toUpperCase()}
@@ -109,7 +116,7 @@ export function PresenceForm({
   );
 }
 
-export function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
+function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
   const [choice, choose] = useState<OfficeSharing>(
     enterprise.enrolment.sharing ?? {
       share: enterprise.feed.team?.value?.office?.preset === "community" ? "hidden" : "agents_only",
@@ -175,59 +182,74 @@ export function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
   );
 }
 
-export function MeetingEditor({
+/** Adds, changes or clears the meeting link of one room, or of the office when `board` is null. */
+export function MeetingLinkDialog({
   target,
   board,
   url,
+  close,
 }: {
   target: RelayTarget;
   board: string | null;
-  url?: string | undefined;
+  url: string | undefined;
+  close: () => void;
 }) {
-  const [editing, edit] = useState(false);
   const [link, setLink] = useState(url ?? "");
   const { save, busy, message } = useSave(target);
   const valid = !link || officeMeetingUrlValid(link);
   return (
-    <div>
-      {editing ? (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>{board === null ? "Office meeting link" : "Meeting link"}</DialogTitle>
+        </DialogHeader>
         <form
-          className="grid gap-1"
           onSubmit={(e) => {
             e.preventDefault();
-            if (valid) void save({ kind: "meeting", board, meetingUrl: link || null });
+            if (valid)
+              void save({ kind: "meeting", board, meetingUrl: link || null }).then(
+                (ok) => ok && close(),
+              );
           }}
         >
-          <label>
-            Meeting URL{" "}
-            <input
-              className="rounded border px-2"
-              value={link}
-              onChange={(e) => setLink(e.target.value)}
-            />
-          </label>
-          {!valid && <p>Use an HTTPS URL without credentials, up to 300 bytes.</p>}
-          <Button type="submit" disabled={busy || !valid}>
-            Save link
-          </Button>
-          <button type="button" onClick={() => edit(false)}>
-            Close
-          </button>
-          <span role="status">{message}</span>
+          <DialogPanel>
+            <div className="grid gap-2 text-sm">
+              <label className="grid gap-1.5">
+                <span className="font-medium">Meeting URL</span>
+                <Input
+                  nativeInput
+                  autoFocus
+                  value={link}
+                  placeholder="https://"
+                  aria-invalid={!valid}
+                  onChange={(e) => setLink(e.target.value)}
+                />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Leave it empty to remove the link. The Hub opens it in your browser; it has no
+                calls.
+              </p>
+              {!valid && (
+                <p role="alert" className="text-xs text-destructive-foreground">
+                  Use an HTTPS URL without credentials, up to 300 bytes.
+                </p>
+              )}
+              <span role="status" className="text-xs text-muted-foreground">
+                {message}
+              </span>
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy || !valid}>
+              Save link
+            </Button>
+          </DialogFooter>
         </form>
-      ) : (
-        <button
-          type="button"
-          className="text-xs underline"
-          onClick={() => {
-            setLink(url ?? "");
-            edit(true);
-          }}
-        >
-          Edit meeting link
-        </button>
-      )}
-    </div>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -242,6 +264,7 @@ export function PresencePrompt({
   open: boolean;
   close: () => void;
 }) {
+  const flags = enterprise.feed.team?.value?.office?.flags ?? [];
   const [reminder, setReminder] = useState(() =>
     enterprise.feed.team?.value?.office?.flags.includes("presence") &&
     (person.presence === "off" || person.presence === "away")
@@ -284,7 +307,12 @@ export function PresencePrompt({
           </DialogFooter>
         ) : (
           <DialogPanel>
-            <PresenceForm enterprise={enterprise} person={person} />
+            <div className="grid gap-4">
+              {flags.some((f) => f === "presence" || f === "status") && (
+                <PresenceForm enterprise={enterprise} person={person} />
+              )}
+              {flags.includes("sharing") && <SharingForm enterprise={enterprise} />}
+            </div>
           </DialogPanel>
         )}
       </DialogPopup>

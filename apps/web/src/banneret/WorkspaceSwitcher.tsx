@@ -75,8 +75,12 @@ export function WorkspaceSwitcher(props: {
   const joinedHere = active?.relay !== undefined && enrolment?.state === "configured";
   const enterprise = useEnterpriseFeed();
   const team = enterprise?.feed.team?.value;
-  const me = team?.office?.flags.some((f) => f === "presence" || f === "status")
-    ? team.people.find((p) => p.login === enrolment?.me?.login)
+  // My presence holds what the company turned on: presence, status and machine sharing. Off: no item.
+  const hasOfficeSettings = !!team?.office?.flags.some(
+    (f) => f === "presence" || f === "status" || f === "sharing",
+  );
+  const me = hasOfficeSettings
+    ? team?.people.find((p) => p.login === enrolment?.me?.login)
     : undefined;
   const pending = pendingJoins(views, workspaces);
 

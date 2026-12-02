@@ -102,7 +102,8 @@ export type BanneretRelayHealth = typeof BanneretRelayHealth.Type;
 
 type Presence = "available" | "focusing" | "away" | "off";
 export interface TeamPresenceValues {
-  presence: Presence;
+  /** Absent until the person sets one. */
+  presence?: Presence;
   status?: { text: string };
   seatBoard?: string;
 }

@@ -2658,7 +2658,7 @@ describe("team", () => {
     return file.body;
   };
   interface DirectoryPage {
-    people: { id: string; login: string; role: string; presence: string }[];
+    people: { id: string; login: string; role: string; presence?: string }[];
     nextCursor: string | null;
   }
   const peoplePage = async (machine: Enrolled, query: string) => {
@@ -2715,7 +2715,7 @@ describe("team", () => {
     const team = await readTeam(machine);
     const me = team.people.find((person) => person.login === machine.login);
     expect(me?.role).toEqual({ id: "founder", name: "Founder" });
-    expect(me?.presence).toBe("off");
+    expect(me).not.toHaveProperty("presence");
   });
 
   it("publishes a self-set status live and in the next directory", async () => {
@@ -2847,6 +2847,28 @@ describe("team", () => {
       }
     },
   );
+  it.skipIf(external).each([[[]], [["presence", "meeting_links"]]] as const)(
+    "advertises only the Team features the company turned on: %j",
+    async (features) => {
+      const relay = await startFakeRelay({ teamFeatures: features, autoApprove: false });
+      const original = client;
+      client = new RelayClient(relay.url);
+      try {
+        const reader = await enrol({ login: "ada-example" });
+        const reply = await call(reader, "GET", "/relay/v1/capabilities");
+        expectSchema("Capabilities", reply.body);
+        const team = (
+          reply.body as {
+            sections: { id: string; kind: string; version: number; flags: string[] }[];
+          }
+        ).sections.find((section) => section.kind === "team");
+        expect(team).toMatchObject({ version: 2, flags: features });
+      } finally {
+        client = original;
+        await relay.close();
+      }
+    },
+  );
   it("fits 500 agent owners into a paged summary and finds directory entries past the first page", async () => {
     const isolated = external
       ? undefined
@@ -2959,7 +2981,8 @@ describe("team", () => {
   it("includes a directory member before their first sign-in", async () => {
     const reader = await enrol();
     const person = (await readTeam(reader)).people.find((entry) => entry.login === "cy-example");
-    expect(person).toMatchObject({ role: { id: "staff", name: "Staff" }, presence: "off" });
+    expect(person).toMatchObject({ role: { id: "staff", name: "Staff" } });
+    expect(person).not.toHaveProperty("presence");
     expect((await listMachines(reader)).map((machine) => machine.ownerId)).not.toContain(
       person?.id,
     );

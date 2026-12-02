@@ -158,6 +158,7 @@ export async function reopenClosedView(
       panels.openIssue(ref, surface);
       break;
     case "task":
+    case "person":
       panels.openTask(ref, surface);
       break;
     case "thread":
