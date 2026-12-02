@@ -23,7 +23,7 @@ import {
 } from "vite-plus/test";
 
 import { RelayClient, rfc3339, SseReader, type Reply } from "./client.ts";
-import { type FakeRelay, startFakeRelay } from "./fake.ts";
+import { type FakeRelay, type FakeRelayOptions, startFakeRelay } from "./fake.ts";
 import {
   generateMachineKey,
   keyFromSeed,
@@ -2948,12 +2948,18 @@ describe("team", () => {
       }
     },
   );
-  it.skipIf(external).each([[[]], [["presence", "meeting_links"]]] as const)(
+  // An external relay was started with its own list: name it in BANNERET_RELAY_TEAM_FEATURES (none by default).
+  const externalTeamFeatures = (process.env.BANNERET_RELAY_TEAM_FEATURES ?? "")
+    .split(",")
+    .filter(Boolean) as NonNullable<FakeRelayOptions["teamFeatures"]>;
+  it.each(external ? [[externalTeamFeatures]] : ([[[]], [["presence", "meeting_links"]]] as const))(
     "advertises only the Team features the company turned on: %j",
     async (features) => {
-      const relay = await startFakeRelay({ teamFeatures: features, autoApprove: false });
+      const relay = external
+        ? undefined
+        : await startFakeRelay({ teamFeatures: features, autoApprove: false });
       const original = client;
-      client = new RelayClient(relay.url);
+      if (relay) client = new RelayClient(relay.url);
       try {
         const reader = await enrol({ login: "ada-example" });
         const reply = await call(reader, "GET", "/relay/v1/capabilities");
@@ -2966,7 +2972,7 @@ describe("team", () => {
         expect(team).toMatchObject({ version: 2, flags: features });
       } finally {
         client = original;
-        await relay.close();
+        await relay?.close();
       }
     },
   );

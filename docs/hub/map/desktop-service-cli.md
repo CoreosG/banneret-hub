@@ -131,8 +131,10 @@ and waited for the login password. A file does what the background service alrea
 [apps/desktop/src/banneret/connectionCatalogFile.ts] [apps/desktop/src/main.ts, `layerDesktopFoundation`].
 
 - A file from an earlier build, with `encryptedCatalog` in place of `catalog`, does not decode: the app reads it as
-  "no catalog", and the next save replaces it. A person adds other environments again once; the local
-  environment signs in by itself [serviceAttach.ts, `withServiceSignIn`].
+  "no catalog", and the next save replaces it. On macOS the old saved-environment registry is not read either,
+  because its tokens are safeStorage-encrypted: only upstream's store, used on other platforms, migrates it
+  [apps/desktop/src/banneret/connectionCatalogFile.ts, `layer`]. A person adds other environments again once; the
+  local environment signs in by itself [serviceAttach.ts, `withServiceSignIn`].
 - A save narrows an older, more open catalog file to 0600 before replacing it, and creates new files as 0600
   [packages/shared/src/atomicWrite.ts, `replacedMode`].
 - A missing or damaged file reads as "no catalog", so startup never stops on it.

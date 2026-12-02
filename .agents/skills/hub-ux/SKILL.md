@@ -81,7 +81,11 @@ If the guide is there, read the section for the area you touch. Where this skill
 
 ## In the PR
 
-- Screenshots of every changed screen at the six sizes, including the empty state and a full state.
+- Before and after screenshots of every changed screen at the six sizes, including the empty state and a full
+  state.
+- A new screen or big change also gets a visual pass by the Mac tester, asked for through the PC orchestrator,
+  before merge.
+- Agent decision, pending approval: the two rules above (before and after at six sizes; the Mac tester's pass).
 - For a mockup-first change: a link to the approved mockup, and a note of anything that differs from it.
 - One line per placement choice that is not obvious from the map.
 
@@ -104,4 +108,5 @@ placement, density, scaling, empty states and copy.
 - [ ] The page does not scroll; panels do.
 - [ ] Empty states: one sentence, one action.
 - [ ] No ids, codes or raw names on screen; glossary terms throughout.
-- [ ] Screenshots at the six sizes are in the PR.
+- [ ] Before and after screenshots at the six sizes are in the PR.
+- [ ] A new screen or big change had the Mac tester's visual pass.

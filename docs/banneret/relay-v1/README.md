@@ -1015,7 +1015,7 @@ Admission is either `member` (org membership) or `outside` (an approved named gr
 
 Channel permissions have the `channels.` prefix. The Hub reads enabled names from `me.permissions`. A valued permission includes its value after a colon, for example `dm.start:shared_channel` or one `scope.boards:<id>` per allowed board. Ignore unfamiliar permissions.
 
-**Permission catalog.** GET /roles may also return `catalog`, so that a Hub can show a control for every key the relay accepts without a new Hub release. It holds one entry for every key a role on this relay may hold, and no other. An absent permission is off, whatever the type.
+**Permission catalog.** GET /roles also returns `catalog`, so that a Hub can show a control for every key the relay accepts without a new Hub release. It holds one entry for every key a role on this relay may hold, and no other. An absent permission is off, whatever the type.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -1026,7 +1026,7 @@ Channel permissions have the `channels.` prefix. The Hub reads enabled names fro
 | `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys `RoleWrite` refuses on such a role. |
 | `values` | array of `{value, label}` | `choice` only, and required there: the allowed values, each with a plain label. |
 
-Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. The field is optional: while a relay sends none, Banneret Hub's role editor shows no permission controls, asks for a relay update and saves stored permissions unchanged.
+Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. A relay must send it; the conformance suite checks this. The schema keeps the field optional only so that a Hub can read an older relay: Banneret Hub's role editor then shows no permission controls, asks for a relay update and saves stored permissions unchanged.
 
 Only a holder of `relay.admin` receives the roles section and can use these calls. GET /roles returns role details and live member counts. PUT /roles/{id} creates or replaces a role using name, forOutside and permissions. DELETE removes an unused custom role. POST /roles/{id}/reset restores its built-in definition. PUT /staff/{personId}/role takes {roleId}. Each successful write sends `roles.changed` to enrolled clients to refetch capabilities.
 

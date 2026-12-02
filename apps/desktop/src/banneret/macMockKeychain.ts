@@ -7,7 +7,10 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
-/** Built before Electron is ready, so the switch is in place before the first encryption. */
+/**
+ * Built before Electron is ready, so the switch is in place before the first encryption. `main.ts` must keep it the
+ * outermost layer, so that it is built before any other.
+ */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
