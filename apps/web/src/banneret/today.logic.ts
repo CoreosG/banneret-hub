@@ -90,20 +90,10 @@ export function initial(login: string): string {
   return first === "" ? "?" : first.toUpperCase();
 }
 
-const AT_WORK = new Set(["working", "waiting"]);
-
-/**
- * Working now lists agents that are working or waiting. A relay that leaves a state out (idle,
- * stopped, not heard from) is never shown it. The relay sends a row for every held claim and sets a
- * state only when the claim has sessions, so a row with no state is kept only when it has sessions;
- * with none it is a claim without a running agent and is dropped.
- */
-export function workingNow<
-  T extends { readonly state?: string | undefined; readonly sessions?: number | undefined },
->(items: ReadonlyArray<T>): ReadonlyArray<T> {
-  return items.filter((item) =>
-    item.state === undefined ? (item.sessions ?? 0) > 0 : AT_WORK.has(item.state),
-  );
+export function workingNow<T extends { readonly state?: string | undefined }>(
+  items: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  return items.filter(({ state }) => state === "working" || state === "waiting");
 }
 
 /**
@@ -123,12 +113,15 @@ export function workingTitle(input: {
 }
 
 /**
- * A health source's name for people: the relay's plain words when it has some, else the id spoken
- * aloud. A label that only repeats an id counts as none.
+ * A health source's name for people: the relay's plain words, else the source id spoken aloud.
+ * A label that only repeats an id counts as none.
  */
-export function sourceName(label: string | undefined, ...ids: ReadonlyArray<string>): string {
+export function sourceName(label: string | undefined, source: string, itemId?: string): string {
   const name = label?.trim();
-  return name && !ids.includes(name) ? name : humanizeWord(ids[0] ?? "");
+  const sourceId = source.trim();
+  return name && name !== sourceId && name !== itemId
+    ? name
+    : humanizeWord(sourceId || itemId || "");
 }
 
 export interface StuckSplit<T> {

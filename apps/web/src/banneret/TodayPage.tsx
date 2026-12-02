@@ -114,7 +114,14 @@ function Block(props: {
 }) {
   const view = blockView(props);
   if (view === "empty") {
-    return <QuietLine icon={props.icon} fact={props.empty.fact} hint={props.empty.hint} />;
+    return (
+      <QuietLine
+        icon={props.icon}
+        fact={props.empty.fact}
+        hint={props.empty.hint}
+        action={props.action}
+      />
+    );
   }
   if (view === "not_measured") {
     return (
@@ -122,6 +129,7 @@ function Block(props: {
         icon={props.icon}
         fact={`${props.title} is not measured.`}
         hint={<NotMeasuredLines lines={props.notMeasured} />}
+        action={props.action}
       />
     );
   }
@@ -204,7 +212,7 @@ function StuckBlock(props: {
           </ul>
           {older.length === 0 ? null : (
             <>
-              <SectionRow onSelect={() => setOpen(!open)}>
+              <SectionRow aria-expanded={open} onSelect={() => setOpen((current) => !current)}>
                 <span className="text-muted-foreground text-sm">
                   {open
                     ? "Hide older items"
@@ -298,7 +306,7 @@ export function TodayPage() {
           ...health.items.map((item) => (
             <li key={JSON.stringify(["item", item.source, item.id])} className="min-w-0">
               <HealthTile
-                label={sourceName(item.label, item.id, item.source)}
+                label={sourceName(item.label, item.source, item.id)}
                 state={item.state}
                 summary={item.summary}
                 observedAt={item.observedAt}
@@ -332,7 +340,7 @@ export function TodayPage() {
                 hint: "Questions, reviews and approvals show here.",
               }}
               action={
-                offersSection(feed, "needs") ? (
+                today.needsYou.items.length > 0 && offersSection(feed, "needs") ? (
                   <Link to="/needs" className="text-muted-foreground text-xs hover:text-foreground">
                     See all
                   </Link>

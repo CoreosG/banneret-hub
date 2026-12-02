@@ -83,15 +83,16 @@ describe("Working now", () => {
       state,
     }));
     expect(workingNow(rows).map((row) => row.state)).toEqual(["working", "waiting"]);
-    expect(workingNow([{ state: undefined, sessions: 1 }])).toHaveLength(1);
   });
 
-  it("drops a row with no state and no sessions: a held claim without a running agent", () => {
-    expect(workingNow([{ state: undefined }])).toHaveLength(0);
-    expect(workingNow([{ state: undefined, sessions: 0 }])).toHaveLength(0);
-    expect(workingNow([{ sessions: 0 }, { sessions: 2 }, { state: "idle", sessions: 1 }])).toEqual([
-      { sessions: 2 },
-    ]);
+  it("drops rows with no state even when a session count is reported", () => {
+    const person = { login: "agent-owner" };
+    const items: BanneretFeedToday["working"]["items"] = [
+      { person },
+      { person, sessions: 0 },
+      { person, sessions: 1 },
+    ];
+    expect(workingNow(items)).toEqual([]);
   });
 
   it("titles a row by task, else thread, else the machine, and never by branch", () => {
@@ -116,6 +117,7 @@ describe("source names", () => {
     expect(sourceName(undefined, "github_checks")).toBe("Github checks");
     expect(sourceName("github_checks", "github_checks")).toBe("Github checks");
     expect(sourceName("ci_queue", "ci_queue", "github_checks")).toBe("Ci queue");
+    expect(sourceName("", "", "host_disk")).toBe("Host disk");
   });
 });
 

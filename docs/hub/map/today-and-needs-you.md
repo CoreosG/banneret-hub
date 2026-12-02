@@ -3,6 +3,7 @@
 **Status:** Approved · 2026-12-01
 
 > Reflects fork `3435387e59` and relay `6e72d84e3`. Map = shipped and approved.
+> The Working now filter, Stuck controls and Health source naming reflect the web code at this page's revision.
 
 ## What it is
 
@@ -113,8 +114,8 @@ sessions are left out (Team shows them). The relay sends one row per live top-le
 states, and none for a held claim that has no session [relay internal/hub/relayviews/relayviews.go:315]. A row carries
 `since`: the time the relay first saw the session in its current state, kept while the state holds and moved when it
 changes [relay internal/hub/source/workspaces/store.go:138-141] [relay internal/hub/relayviews/relayviews.go:324-327].
-The Hub keeps only those two states, whatever the relay sends, and drops a row that is a claim without a running agent
-[apps/web/src/banneret/today.logic.ts:101-107].
+The Hub requires an explicit `working` or `waiting` state. Rows without a state are excluded even when they carry a
+positive session count [apps/web/src/banneret/today.logic.ts:93-98].
 
 - Title: the task's title; else the thread's own title when this app holds that thread, read locally from the row's
   deep link and never sent by the relay; else "Agent session on <machine label>" ("another machine" when the relay
@@ -137,14 +138,16 @@ The relay's fixed rule priority is `dev_red`, `check_failed`, `deploy_failed`, `
 
 **Stuck block.** When the relay sends a cutoff (`foldAfterSeconds`), items stuck for longer fold into one line "N older
 items" ("1 older item") under the recent ones. The line opens the older items in place and then reads "Hide older
-items". Without a cutoff nothing folds; an item whose time cannot be read stays in view
-[apps/web/src/banneret/today.logic.ts:139-151] [apps/web/src/banneret/TodayPage.tsx:154-232]. When the company has
-more than one board, the section header offers a board filter, "All boards" or one board; with one board or none it
-offers none. An item belongs to a board when its task (by the task id the relay sends) is a card on that board. An
+items". The button exposes its open or closed state through `aria-expanded`. Without a cutoff nothing folds. An item
+whose time cannot be read stays in view
+[apps/web/src/banneret/today.logic.ts:136-145] [apps/web/src/banneret/TodayPage.tsx:162-242].
+When the company has more than one board, the section header offers a board filter, "All boards" or one board.
+With one board or none, the filter is hidden. An item belongs to a board when its task is a card on that board. An
 item with no task belongs to no board, so it shows only under "All boards". The count in the header and the older
-line follow the filter. A board with nothing stuck keeps the filter and says "Nothing is stuck on this board." A choice
-of a board that no longer exists falls back to "All boards"
-[apps/web/src/banneret/today.logic.ts:153-176] [apps/web/src/banneret/TodayPage.tsx:154-232].
+line follow the filter. A board with nothing stuck keeps the filter and says "Nothing is stuck on this board." If the
+relay sends no Stuck items at all, the filter sits beside the quiet message. A choice of a board that no longer exists
+falls back to "All boards"
+[apps/web/src/banneret/today.logic.ts:147-169] [apps/web/src/banneret/TodayPage.tsx:103-136, 162-202].
 
 Stuck keeps two states, in the page's memory only:
 
@@ -161,10 +164,11 @@ deploy failed", "merged") and when [apps/web/src/banneret/TodayRows.tsx:401-434]
 
 **Health tile.** The source's name, a state word with a coloured dot, the summary, and "Checked <time> ago" or "Not
 checked yet"; a not-measured source reads "Off for <duration>" [apps/web/src/banneret/ui/HealthTile.tsx:11-51]
-[apps/web/src/banneret/TodayPage.tsx:296-322]. A tile never shows a source id or a source kind. The source's name is
-the relay's plain words for it (the tile's `label`, an alarm's `sourceLabel`, a not-measured line's `label`); a source
-with none, or one whose label only repeats its id, is named by its id spoken aloud ("github_checks" reads "Github
-checks") [apps/web/src/banneret/today.logic.ts:125-132]. The header shows "1 failing · 2 warnings" when anything is off
+[apps/web/src/banneret/TodayPage.tsx:301-328]. A tile never shows a raw source id or a source kind. The source's name is
+the relay's plain words for it (the tile's `label`, an alarm's `sourceLabel`, a not-measured line's `label`). A blank
+label or one that repeats an id falls back to the source id spoken aloud ("host_snapshot" reads "Host snapshot" for
+both a health tile and an alarm). A health tile with a blank source id falls back to the item id spoken aloud
+[apps/web/src/banneret/today.logic.ts:115-125]. The header shows "1 failing · 2 warnings" when anything is off
 [apps/web/src/banneret/today.logic.ts:67-75]. An alarm tile shows severity, title (linked when http/https), detail,
 its source's name and when it fired [apps/web/src/banneret/TodayRows.tsx:454-470].
 

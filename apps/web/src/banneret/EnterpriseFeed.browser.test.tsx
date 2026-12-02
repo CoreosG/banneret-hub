@@ -613,7 +613,28 @@ describe("Enterprise Today and Needs you", () => {
   it("shows configured dashboards independently and hides alarms when health is withdrawn", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
-    const { emit } = setup();
+    const { server, emit } = setup();
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: {
+        ...TODAY,
+        health: {
+          ...TODAY.health,
+          items: [
+            {
+              id: "host_disk",
+              source: "host_snapshot",
+              kind: "relay",
+              label: "host_disk",
+              state: "good",
+              observedAt: null,
+            },
+          ],
+          alarms: TODAY.health.alarms.map((alarm) => ({ ...alarm, sourceId: "host_snapshot" })),
+        },
+      },
+    };
     const router = createFeedRouter("/today");
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     await emit({
@@ -622,6 +643,8 @@ describe("Enterprise Today and Needs you", () => {
     });
     await expect.element(screen.getByText("Queue over capacity")).toBeVisible();
     await expect.element(screen.getByText("Critical", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Host snapshot ·", { exact: false })).toBeVisible();
+    await expect.element(screen.getByText("Host snapshot", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Metrics" })).toBeVisible();
     await emit(snapshot(["today"]));
     expect(screen.getByText("Queue over capacity").elements()).toHaveLength(0);
@@ -949,7 +972,7 @@ describe("Enterprise Today and Needs you", () => {
     await using screen = await render(<RouterProvider router={router} />, { router: false });
     await emit(snapshot(["today", "needs", "health"]));
     const fold = screen.getByRole("button", { name: "4 older items" });
-    await expect.element(fold).toBeVisible();
+    await expect.element(fold).toHaveAttribute("aria-expanded", "false");
     const stuck = () => screen.getByRole("region", { name: "Stuck" }).element().textContent ?? "";
     expect(stuck()).toContain("Fix upload retries");
     expect(stuck()).not.toContain("Repair the export job");
@@ -957,7 +980,10 @@ describe("Enterprise Today and Needs you", () => {
     expect(stuck()).toContain("Repair the export job");
     expect(stuck()).toContain("Migrate the sessions table");
     expect(stuck()).toContain("Rename the channels");
-    await userEvent.click(screen.getByRole("button", { name: "Hide older items" }));
+    const hide = screen.getByRole("button", { name: "Hide older items" });
+    await expect.element(hide).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(hide);
+    await expect.element(fold).toHaveAttribute("aria-expanded", "false");
     expect(stuck()).not.toContain("Migrate the sessions table");
 
     // The cutoff is the relay's setting: without one, every item is listed.
@@ -1022,6 +1048,22 @@ describe("Enterprise Today and Needs you", () => {
     await vi.waitFor(() => expect(screen.getByRole("combobox").elements()).toHaveLength(0));
     expect(stuck()).toContain("Fix upload retries");
     expect(stuck()).toContain("3 older items");
+
+    const today = todayWithGaps(PINNED_NOW);
+    server.today = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: { ...today, stuck: { ...today.stuck, items: [] } },
+    };
+    await emit({ ...snapshot(["today", "needs", "health"], null, 4), board: TWO_BOARDS });
+    const empty = screen.getByText("Nothing is stuck.", { exact: true });
+    await expect.element(empty).toBeVisible();
+    await expect.element(filter).toBeVisible();
+    expect(filter.element().closest('[data-slot="quiet-line"]')?.contains(empty.element())).toBe(
+      true,
+    );
+    await userEvent.selectOptions(filter, "Product");
+    await expect.element(filter).toHaveValue("product");
   });
 
   it("keeps showing the last-known data with its age when the relay is away", async () => {
