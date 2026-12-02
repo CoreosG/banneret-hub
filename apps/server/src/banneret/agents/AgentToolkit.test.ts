@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
 import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import { ReviewHosts } from "../chat/ReviewHosts.ts";
+import { reviewHostsWithCliConfig } from "../chat/ReviewHosts.testkit.ts";
 import { type FindTracker, Trackers } from "../trackers.ts";
 import { pushedCheckout } from "../chat/pushedCheckout.testkit.ts";
 import { CHANNELS_READ, handleId } from "../chat/AgentChat.ts";
@@ -3034,7 +3035,23 @@ describe("agent lease tools against the fake relay", () => {
     return { threads, sent, lose: () => runs.clear() };
   });
 
-  it.live("defers an unknown tracker authority until the reviewing agent's owner clicks", () =>
+  it.live.each([
+    {
+      name: "only an environment host and token",
+      env: { GH_HOST: "github.com", GH_TOKEN: "fixture-token" },
+      content: "",
+      enabled: false,
+      starts: false,
+    },
+    { name: "an empty CLI host entry", content: "github.com: {}\n", enabled: false, starts: false },
+    { name: "only a Hub-enabled host", content: "", enabled: true, starts: false },
+    {
+      name: "a configured CLI login",
+      content: "github.com:\n  user: ada-example\n",
+      enabled: false,
+      starts: true,
+    },
+  ])("starts or defers a review with $name", ({ env, content, enabled, starts }) =>
     withFake(
       (fake, relay) =>
         onHub(
@@ -3052,6 +3069,15 @@ describe("agent lease tools against the fake relay", () => {
               number: 17,
               headSha: "a".repeat(40),
             };
+            const cliDirectory = yield* tempDir;
+            const fs = yield* FileSystem.FileSystem;
+            yield* fs.writeFileString(`${cliDirectory}/hosts.yml`, content);
+            if (enabled) {
+              const settings = yield* ServerSettings.ServerSettingsService;
+              yield* settings.updateSettings({
+                sourceControlHosts: { github: { hosts: { [pr.host]: { enabled: true } } } },
+              });
+            }
             yield* control(fake, "/board/seed", {
               tasks: [
                 {
@@ -3102,22 +3128,22 @@ describe("agent lease tools against the fake relay", () => {
             });
             yield* deliveries.reconcile(device).pipe(
               Effect.provideService(Trackers, find),
-              Effect.provideService(ReviewHosts, ({ tracker, host }) =>
-                Effect.succeed(tracker === pr.tracker && host === "github.com:8443"),
-              ),
+              Effect.provide(reviewHostsWithCliConfig(cliDirectory, env)),
             );
-            expect(viewer).not.toHaveBeenCalled();
-            expect(checkout).not.toHaveBeenCalled();
-            expect(sent).toEqual([]);
-            const state = yield* device.status;
-            const listed = yield* device.signedChat("GET", "asks?limit=100&role=owner&state=open");
-            expect(listed.body, JSON.stringify(state.me)).toMatchObject({
-              items: [{ id: askId, state: "open", to: { owner: { id: state.me?.id } }, pr }],
-            });
-            const result = yield* deliveries
-              .startReview(device, String(askId))
-              .pipe(Effect.provideService(Trackers, find));
-            expect(result.ok, JSON.stringify(result)).toBe(true);
+            if (!starts) {
+              expect(viewer).not.toHaveBeenCalled();
+              expect(checkout).not.toHaveBeenCalled();
+              expect(sent).toEqual([]);
+              const state = yield* device.status;
+              const listed = yield* device.signedChat("GET", "asks?limit=100&role=owner&state=open");
+              expect(listed.body, JSON.stringify(state.me)).toMatchObject({
+                items: [{ id: askId, state: "open", to: { owner: { id: state.me?.id } }, pr }],
+              });
+              const result = yield* deliveries
+                .startReview(device, String(askId))
+                .pipe(Effect.provideService(Trackers, find));
+              expect(result.ok, JSON.stringify(result)).toBe(true);
+            }
             expect(viewer).toHaveBeenCalledOnce();
             expect(checkout).toHaveBeenCalledWith(
               { remote: `https://${pr.host}/${pr.repo}.git`, ref: "refs/pull/17/head" },
