@@ -1,10 +1,13 @@
+import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "../app/DesktopConnectionCatalogStore.ts";
@@ -22,7 +25,11 @@ const layerSafeStorageThatMustNotBeUsed = Layer.succeed(ElectronSafeStorage.Elec
   selectedStorageBackend: keychainTouched("selectedStorageBackend"),
 } as unknown as ElectronSafeStorage.ElectronSafeStorage["Service"]);
 
-const layerFor = (baseDir: string) =>
+const layerFor = (
+  baseDir: string,
+  platform: NodeJS.Platform = "darwin",
+  safeStorage: Layer.Layer<ElectronSafeStorage.ElectronSafeStorage> = layerSafeStorageThatMustNotBeUsed,
+) =>
   CatalogFile.layer.pipe(
     Layer.provideMerge(DesktopSavedEnvironments.layer),
     Layer.provideMerge(
@@ -30,7 +37,7 @@ const layerFor = (baseDir: string) =>
         DesktopEnvironment.layer({
           dirname: "/repo/apps/desktop/src",
           homeDirectory: baseDir,
-          platform: "darwin",
+          platform,
           processArch: "arm64",
           appVersion: "1.2.3",
           appPath: "/repo",
@@ -42,7 +49,7 @@ const layerFor = (baseDir: string) =>
             Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: baseDir })),
           ),
         ),
-        layerSafeStorageThatMustNotBeUsed,
+        safeStorage,
         NodeServices.layer,
         NodeCrypto.layer,
       ),
@@ -57,13 +64,15 @@ const withStore = <A, E>(
     | DesktopEnvironment.DesktopEnvironment
     | FileSystem.FileSystem
   >,
+  platform: NodeJS.Platform = "darwin",
+  safeStorage: Layer.Layer<ElectronSafeStorage.ElectronSafeStorage> = layerSafeStorageThatMustNotBeUsed,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "banneret-desktop-catalog-file-test-",
     });
-    return yield* effect.pipe(Effect.provide(layerFor(baseDir)));
+    return yield* effect.pipe(Effect.provide(layerFor(baseDir, platform, safeStorage)));
   }).pipe(Effect.provide(NodeServices.layer));
 
 const modeOf = (fileSystem: FileSystem.FileSystem, path: string) =>
@@ -76,6 +85,51 @@ const withUmask = <A, E, R>(mask: number, effect: Effect.Effect<A, E, R>) =>
     () => effect,
     (previous) => Effect.sync(() => process.umask(previous)),
   );
+
+// A safeStorage that works and counts its calls, standing in for upstream's keychain-backed store.
+const makeRecordingSafeStorage = () => {
+  const calls: string[] = [];
+  const layer = Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
+    isEncryptionAvailable: Effect.sync(() => {
+      calls.push("isEncryptionAvailable");
+      return true;
+    }),
+    encryptString: (value: string) =>
+      Effect.sync(() => {
+        calls.push("encryptString");
+        return new TextEncoder().encode(value);
+      }),
+    decryptString: (value: Uint8Array) =>
+      Effect.sync(() => {
+        calls.push("decryptString");
+        return new TextDecoder().decode(value);
+      }),
+    selectedStorageBackend: Effect.succeed(Option.none<string>()),
+  } as unknown as ElectronSafeStorage.ElectronSafeStorage["Service"]);
+  return { calls, layer };
+};
+
+describe("connection catalog file (other platforms)", () => {
+  it.effect.each(["linux", "win32"] as const)(
+    "keeps upstream's safeStorage store on %s",
+    (platform) => {
+      const { calls, layer } = makeRecordingSafeStorage();
+      return withStore(
+        Effect.gen(function* () {
+          const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+          const catalog = '{"schemaVersion":1,"targets":[]}';
+
+          assert.isTrue(yield* store.set(catalog));
+          assert.deepStrictEqual(yield* store.get, Option.some(catalog));
+          assert.include(calls, "encryptString");
+          assert.include(calls, "decryptString");
+        }),
+        platform,
+        layer,
+      );
+    },
+  );
+});
 
 describe("connection catalog file (macOS)", () => {
   it.effect("saves and reads the catalog without touching safeStorage", () =>
@@ -183,6 +237,38 @@ describe("connection catalog file (macOS)", () => {
       }),
     ),
   );
+
+  it.effect.each([
+    ["unparseable", '{"version":1,"catalog":"SECRET-TOKEN-1234'],
+    ["wrong shape", '{"version":"SECRET-TOKEN-1234","catalog":"SECRET-TOKEN-1234"}'],
+  ] as const)("logs only the error kind for a %s file, never its content", ([, contents]) => {
+    const logged: string[] = [];
+    const logger = Logger.make(({ message, fiber }) => {
+      // inspect shows an Error's message and stack, which JSON.stringify would drop.
+      logged.push(
+        NodeUtil.inspect([message, fiber.getRef(References.CurrentLogAnnotations)], { depth: 8 }),
+      );
+    });
+    return withStore(
+      Effect.gen(function* () {
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.path.join(environment.stateDir, "connection-catalog.json"),
+          contents,
+        );
+
+        assert.deepStrictEqual(yield* store.get, Option.none());
+
+        const text = logged.join("\n");
+        assert.include(text, "Ignored a connection catalog this build cannot read.");
+        assert.include(text, "errorTag");
+        assert.notInclude(text, "SECRET-TOKEN");
+      }),
+    ).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+  });
 
   it.effect("does not read legacy saved-environment secrets", () =>
     withStore(

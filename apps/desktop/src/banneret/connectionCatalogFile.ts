@@ -50,10 +50,11 @@ const makeFileCatalogStore = Effect.gen(function* () {
       }
       return yield* decodeFileCatalogDocumentJson(raw.value).pipe(
         Effect.map((document) => Option.some(document.catalog)),
-        Effect.catch((cause) =>
+        // Log the error kind only: a parse or schema error can quote part of the file, which holds tokens.
+        Effect.catch((error) =>
           Effect.logWarning("Ignored a connection catalog this build cannot read.", {
             catalogPath,
-            cause,
+            errorTag: error._tag,
           }).pipe(Effect.as(Option.none<string>())),
         ),
       );
@@ -71,6 +72,7 @@ const makeFileCatalogStore = Effect.gen(function* () {
         Effect.mapError(writeError("encode-document")),
       );
       // The atomic write keeps the mode of the file it replaces, so narrow an older file first.
+      // A symlink at this path can only be planted by the same user inside the 0700 state folder.
       yield* fileSystem.chmod(catalogPath, CATALOG_FILE_MODE).pipe(
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
