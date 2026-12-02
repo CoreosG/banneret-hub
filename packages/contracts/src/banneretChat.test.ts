@@ -6,6 +6,7 @@ import {
   ChatMessage,
   ChatMessages,
   chatSearchFits,
+  NamedRolePermissions,
   RoleAction,
   RolesResponse,
   trimChatSearch,
@@ -14,6 +15,7 @@ import {
 const decode = Schema.decodeUnknownSync(ChatMessages);
 const decodeLine = Schema.decodeUnknownSync(ChatMessage);
 const decodeRoles = Schema.decodeSync(RolesResponse);
+const decodeNamedRolePermissions = Schema.decodeUnknownSync(NamedRolePermissions);
 const roleWire = Schema.toCodecJson(RoleAction);
 const encodeRoleAction = Schema.encodeSync(roleWire);
 const decodeRoleAction = Schema.decodeUnknownSync(roleWire);
@@ -65,4 +67,18 @@ it("reads a role value it does not know, and carries it back in a save", () => {
   const save = { op: "save" as const, id: "helper", role };
   const sent = JSON.stringify(encodeRoleAction(save));
   expect(decodeRoleAction(JSON.parse(sent))).toEqual(save);
+});
+
+it("round-trips optional named permission flags in role actions and reads", () => {
+  const permissions = Object.fromEntries(
+    Object.keys(NamedRolePermissions.fields).map((key) => [key, true]),
+  );
+  expect(decodeNamedRolePermissions(permissions)).toEqual(permissions);
+  expect(decodeNamedRolePermissions({})).toEqual({});
+  expect(() => decodeNamedRolePermissions({ "pool.manage": false })).toThrow();
+  const role = { name: "Delegated", forOutside: false, permissions };
+  const save = { op: "save" as const, id: "delegated", role };
+  expect(decodeRoleAction(JSON.parse(JSON.stringify(encodeRoleAction(save))))).toEqual(save);
+  const items = [{ ...role, id: save.id, memberCount: 0 }];
+  expect(decodeRoles({ items })).toEqual({ items });
 });

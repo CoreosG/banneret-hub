@@ -549,12 +549,12 @@ are digits, otherwise as strings. On GitHub the comment id is the numeric REST i
    standing claim who claims again changes nothing.
 2. The holder is the earliest standing claim. More than one standing claim is `conflict`: the earliest claim wins,
    and every later claimant is in conflict until they withdraw.
-3. A `release:` counts only when the holder writes it, or when a founder writes it about someone else's lease (a
-   founder release). It ends the holder's claim, and the next standing claim, if any, becomes the holder.
+3. A `release:` counts when the holder writes it or when someone with `leases.releaseOthers` writes it about
+   someone else's lease. It ends the holder's claim, and the next standing claim, if any, becomes the holder.
 4. A `release:` by any other claimant, and `lost_claim` or `take_failed` by any claimant, withdraws only that
    author's claim. The system reasons are never accepted as a release reason from a comment, so they never set
    `lastRelease` and never make a feed entry.
-5. Everything else is ignored, including a release by someone who neither holds the lease nor is a founder.
+5. Ignore releases by someone who holds neither the lease nor `leases.releaseOthers`.
 6. An extra assignee next to a consistent standing claim does not make the lease incomplete. For example, a conflict
    loser who withdraws with `lost_claim` but is still assigned leaves the winner's lease `active`, as long as the
    winner is assigned and `claimed` is on (fixture `loser-withdrawn-still-assigned-active`).
@@ -987,7 +987,7 @@ this endpoint. Keep keys, deliveries and alarm records on the relay.
 | Any | Restart | Reopen the relay DB. Alarm rows and replay receipts survive. In-memory rate windows restart. |
 
 A critical active occurrence adds one health Needs-you item for each configured person.
-`criticalRecipients` holds stable person ids. Omitting it selects current founders. An empty list
+`criticalRecipients` holds stable person ids. Omitting it selects people with `alarms.critical` and access to Health. An empty list
 routes to nobody. Resolution or a lower severity removes the need. Alarm state belongs to the relay
 database and is never published to the work tracker.
 
@@ -995,7 +995,7 @@ database and is never published to the work tracker.
 
 Admission is either `member` (org membership) or `outside` (an approved named grant). Each request resolves admission, the staff role and its current permissions. Historical person references still contain only id and login. Current people and chat member entries include their RoleRef and admission.
 
-`roles.default` defaults to `staff`. `roles.outsideDefault` defaults to `outside`. Role definitions persist. A founder may replace a template's permissions or reset it. New ids match `^[a-z][a-z0-9_]{0,31}$`. Keep at least one org member with `relay.admin`. An outsider must hold a role with `forOutside: true`. Such a role cannot grant relay.admin, channels.manageAll, channels.directoryAll or channels.openToOutside.
+`roles.default` defaults to `staff`. `roles.outsideDefault` defaults to `outside`. Role definitions persist. A holder of `relay.admin` may replace a template's permissions or reset it. New ids match `^[a-z][a-z0-9_]{0,31}$`. Keep at least one org member with `relay.admin`. An outsider must hold a role with `forOutside: true`. Such a role cannot grant `relay.admin`, `channels.manageAll`, `channels.directoryAll`, `channels.openToOutside` or any of the nine flags below.
 
 | Permission | Founder | Staff (default) | Contractor | Outside collaborator |
 |---|---|---|---|---|
@@ -1015,6 +1015,27 @@ Admission is either `member` (org membership) or `outside` (an approved named gr
 
 Channel permissions have the `channels.` prefix. The Hub reads enabled names from `me.permissions`. A valued permission includes its value after a colon, for example `dm.start:shared_channel` or one `scope.boards:<id>` per allowed board. Ignore unfamiliar permissions.
 
+The Founder template grants all nine flags below. Staff grants only `usage.seeShared` from this list.
+Contractor and Outside collaborator omit all nine. Set a flag to `true` to grant it. Omit it on a role write
+to clear it.
+
+In authenticated capabilities, `me.namedPermissions` lists the named delegation keys the relay enforces,
+regardless of which keys the caller holds. `me.permissions` lists the caller's grants. When the relay
+advertises `leases.releaseOthers` in `me.namedPermissions`, the Hub uses that grant for its tracker fold.
+The Hub falls back to `relay.admin` on older relays.
+
+| Flag | Allows |
+|---|---|
+| `enrolment.approve` | Approve or decline a new person's pairing. |
+| `leases.releaseOthers` | Release a task someone else holds. Holders can release their own leases. |
+| `requests.approve` | Approve or decline approval requests that require this permission. |
+| `pool.manage` | Manage pool limits, workspace requests and host pairings. |
+| `alarms.critical` | Receive critical alarms when the recipient list is omitted. |
+| `health.details` | See detailed health information, including items marked not measured. |
+| `usage.seeShared` | See usage colleagues choose to share. |
+| `chat.deleteOthers` | Delete other people's messages in channels the holder can read. Authors can delete their own messages. |
+| `board.signOff` | Mark a task checked. |
+
 **Permission catalog.** GET /roles also returns `catalog`, so that a Hub can show a control for every key the relay accepts without a new Hub release. It holds one entry for every key a role on this relay may hold, and no other. An absent permission is off, whatever the type.
 
 | Field | Type | Meaning |
@@ -1023,7 +1044,7 @@ Channel permissions have the `channels.` prefix. The Hub reads enabled names fro
 | `type` | `flag`, `choice` or `boards` | `flag` holds `true`. `choice` holds one `values[].value`. `boards` holds `all` or a list of board ids. |
 | `label` | string | Plain words, shown as they are. |
 | `group` | string | The heading the key is shown under, shown as it is. |
-| `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys `RoleWrite` refuses on such a role. |
+| `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys refused on outside roles in writes and reads. |
 | `values` | array of `{value, label}` | `choice` only, and required there: the allowed values, each with a plain label. |
 
 Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. A relay must send it; the conformance suite checks this. The schema keeps the field optional only so that a Hub can read an older relay: Banneret Hub's role editor then shows no permission controls, asks for a relay update and saves stored permissions unchanged.
@@ -1063,7 +1084,7 @@ A reply thread's unread messages are not in `me.unread`.
 | `GET /chat/threads/{rootId}` | The root and its replies |
 | `POST /chat/messages` | Post `{conversationId, threadRootId?, text, card?, taskRef?, key, asHandle?}`; the author is the caller's person, or the handle in `asHandle` (only from the handle's machine and owner) |
 | `PATCH /chat/messages/{id}` | Edit (author only) |
-| `DELETE /chat/messages/{id}` | Delete (author; founders) |
+| `DELETE /chat/messages/{id}` | Delete (author, or channel reader with `chat.deleteOthers`) |
 | `PUT /chat/messages/{id}/progress` | Create or edit the caller agent's progress message in a thread (relay slice CR6) |
 | `PUT /chat/messages/{id}/reactions/{emoji}` / `DELETE` | React |
 | `PUT /chat/tasks/{taskId}/thread` | Open or create the board task's canonical discussion, in its board's channel only (see Task threads); no request body (relay slice CR5) |
@@ -1482,7 +1503,7 @@ detail". It produces the exact list from the relay's code.
 |---|---|---|---|
 | `task_linked` | Opening a task with no thread makes its first message | The person who opened it | `title`: the task's title |
 | `lease_taken` | A counted take | The person who took the task | |
-| `lease_released` | A counted release | Who released it: the holder, or a founder | `reason`: what the releaser typed, or else the release reason code, such as `done` |
+| `lease_released` | A counted release | Who released it, either the holder or someone with `leases.releaseOthers` | `reason`: what the releaser typed, or else the release reason code, such as `done` |
 | `lease_handed_over` | A counted release with the reason `handing_over` | The same | `reason`: the same |
 | `member_joined` | A directory administrator joins a channel they could not read | Who joined | |
 | `outside_access_closed` | A channel closes to outside collaborators and removes some | Who changed the channel | `count`: how many were removed |
@@ -1997,8 +2018,10 @@ running sandbox and an empty line. Use the normal error envelope with 409 pool_l
 
 #### Founder pool controls
 
-A signed Hub device belonging to a current founder can GET or POST `/pool/founder`.
-Both return `PoolFounderView`. Host credentials and other roles receive 403.
+With the pool enabled, capabilities advertise the `pool_manage` section (version 1) to callers with
+`pool.manage`. The `pool` section and its browsing tools require `hub.pool`. A signed Hub device
+belonging to a person with `pool.manage` can GET or POST `/pool/founder`. Both return
+`PoolFounderView`. Host credentials and roles without the permission receive 403.
 List pending unexpired host pairings by pairing ID and host ID only. Confirm using
 `{action:"confirm",pairingId,code}` with the code supplied by the admin, or refuse
 using `{action:"refuse",pairingId}`. Apply the existing pairing expiry and attempt limit.

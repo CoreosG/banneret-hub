@@ -492,6 +492,28 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live("refreshes advertised permission keys when the caller's grants stay the same", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const joined = yield* join(fake, relay);
+        expect(joined.me?.namedPermissions).toContain("leases.releaseOthers");
+
+        relay.rewrite = (request, body) => {
+          if (request.url !== "/relay/v1/capabilities") return body;
+          const capabilities = JSON.parse(body);
+          delete capabilities.me.namedPermissions;
+          return JSON.stringify(capabilities);
+        };
+        const enrolled = yield* enrolment.relay(relay.origin);
+        yield* enrolled!.signedGet("/relay/v1/capabilities");
+        const refreshed = yield* status;
+        expect(refreshed.me?.permissions).toEqual(joined.me?.permissions);
+        expect(refreshed.me?.namedPermissions).toBeUndefined();
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live("refreshes a saved string-role identity after restart without rejoining", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

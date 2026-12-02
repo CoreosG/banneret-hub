@@ -1140,7 +1140,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       me.role.id !== from.me.role.id ||
       me.role.name !== from.me.role.name ||
       me.admission !== from.me.admission ||
-      me.permissions.join(",") !== from.me.permissions.join(",")
+      me.permissions.join(",") !== from.me.permissions.join(",") ||
+      me.namedPermissions?.join(",") !== from.me.namedPermissions?.join(",")
     ) {
       yield* whileStill(
         from,

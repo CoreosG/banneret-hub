@@ -31,7 +31,7 @@ import {
 } from "../components/ui/sidebar";
 import { restoredSearch } from "./filterMemory";
 import { needsCountLabel, offersSection } from "./relayFeed.logic";
-import { useEnterpriseFeed } from "./useEnterpriseFeed";
+import { offersPoolManagement, useEnterpriseFeed } from "./useEnterpriseFeed";
 
 import { OutsideWorkspace } from "./OutsideWorkspace";
 import { OwnedElsewhere } from "./OwnedElsewhere";
@@ -167,19 +167,17 @@ function CompanyRows() {
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}
-          {canManagePool &&
-            feed.sections.includes("pool") &&
-            enterprise.enrolment.me?.permissions.includes("relay.admin") && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={pathname === "/offer-machine"}
-                  onClick={() => go("/offer-machine")}
-                >
-                  <ServerIcon />
-                  <span>Offer a machine</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
+          {canManagePool && offersPoolManagement(enterprise) && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={pathname === "/offer-machine"}
+                onClick={() => go("/offer-machine")}
+              >
+                <ServerIcon />
+                <span>Offer a machine</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           {showTeam ? (
             <SidebarMenuItem>
               <SidebarMenuButton isActive={pathname === "/team"} onClick={() => go("/team")}>

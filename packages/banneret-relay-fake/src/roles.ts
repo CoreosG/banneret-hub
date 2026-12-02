@@ -1,3 +1,5 @@
+import { NamedRolePermissions } from "@t3tools/contracts";
+
 export interface RoleWrite {
   name: string;
   forOutside: boolean;
@@ -5,6 +7,7 @@ export interface RoleWrite {
 }
 const enabled = (keys: string) =>
   Object.fromEntries(keys.split(" ").map((key) => [key, true as const]));
+export const namedPermissions = Object.keys(NamedRolePermissions.fields);
 const contractor = {
   ...enabled("dm.group agents.mention agents.ask agents.dm agents.wakeOthers hub.team"),
   "dm.start": "anyone",
@@ -13,6 +16,7 @@ const contractor = {
 };
 const staff = {
   ...contractor,
+  "usage.seeShared": true as const,
   ...enabled(
     "channels.seePublic channels.createPublic channels.createPrivate channels.invite dm.outsiders hub.health hub.pool",
   ),
@@ -23,6 +27,7 @@ export const templates: Record<string, RoleWrite> = {
     forOutside: false,
     permissions: {
       ...staff,
+      ...enabled(namedPermissions.join(" ")),
       ...enabled(
         "channels.manageAll channels.openToOutside channels.directoryAll hub.machinesAll relay.admin",
       ),

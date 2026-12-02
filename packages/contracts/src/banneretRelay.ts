@@ -132,6 +132,7 @@ export const RelayMe = Schema.Struct({
   role: RoleRef,
   admission: Admission,
   permissions: Schema.Array(Schema.String),
+  namedPermissions: Schema.optional(Schema.Array(Schema.String)),
 });
 export const BanneretEnrolmentView = Schema.Struct({
   state: BanneretEnrolmentState,

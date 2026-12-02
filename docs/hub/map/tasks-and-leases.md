@@ -121,11 +121,14 @@ GitLab the note id)
    claimant changes nothing.
 2. The holder is the earliest standing claim. More than one standing claim is `conflict`; later claimants stay in
    conflict until they withdraw.
-3. A release counts when the holder writes it, or when a person with the override power writes it about someone
-   else's lease. It ends the holder's claim; the next standing claim becomes holder.
+3. A release counts when the holder writes it, or when a person with `leases.releaseOthers` writes it about
+   someone else's lease. It ends the holder's claim, and the next standing claim becomes holder.
 4. A release by another claimant, and any `lost_claim` or `take_failed`, withdraws only the author's claim.
 5. Everything else is ignored.
 6. An extra assignee next to a consistent standing claim does not make the lease incomplete.
+
+The client folds tracker comments with the signed-in person's grants. It uses `relay.admin` for override
+releases when the relay omits support for `leases.releaseOthers`.
 
 **Settle window: 60 seconds** [relay internal/hub/claims/claims.go:26]. After it, `incomplete` means the parts
 disagree in exactly one of three ways [docs/banneret/relay-v1/README.md:556-569]: a standing claim without the
@@ -381,29 +384,29 @@ Take flow (built-in):
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                 | Kind                 | Shipped value                                                                         | Where it is set                                                  | Source                                                                                                        |
-| ------------------------------- | -------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Lease stale after               | default              | 6 h                                                                                   | relay config `board.staleSeconds`                                | [relay internal/hub/contract/relay-v1/types.go:62-72]                                                         |
-| Lease expiry after              | default              | 24 h                                                                                  | relay config `board.expirySeconds` (must exceed stale, ≤ 1 year) | [relay internal/hub/config/config.go:459-462]                                                                 |
-| Settle window                   | mechanism            | 60 s                                                                                  | code constant                                                    | [relay internal/hub/claims/claims.go:26]                                                                      |
-| Read-back delay                 | mechanism            | 10 s                                                                                  | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:58]                                                           |
-| Assign retries                  | mechanism            | 3                                                                                     | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:61]                                                           |
-| Claim label name                | default (hard-coded) | `claimed`                                                                             | code constant                                                    | [packages/contracts/src/leaseProtocol.ts:62]                                                                  |
-| Pause label on draft PRs        | configuration        | none in the mechanism                                                                 | workflow `leases.labels.paused`                                  | [apps/server/src/banneret/lease/LeaseService.ts:405-411]                                                      |
-| Release reasons                 | default              | 7 ids plus `other` until the relay lists its own                                      | workflow `release.reasons`                                       | [packages/contracts/src/leaseProtocol.ts:20-34]                                                               |
-| Free-to-continue preset         | default              | per reason; shipped: on for blocked, handing_over, out_of_usage                       | workflow `release.reasons[].freeToContinueDefault`               | [packages/contracts/src/leaseProtocol.ts:20-28]                                                               |
-| Who may release another's lease | default (hard-coded) | Hub: permission `relay.admin`; relay: the role id `founder` (a shipped role template) | code                                                             | [apps/server/src/banneret/lease/LeaseService.ts:220-221], [relay internal/hub/source/github/poll_work.go:391] |
-| Assignee alone holds a lease    | mechanism            | no (only a claim holds)                                                               | fold                                                             | [docs/banneret/relay-v1/README.md:571-575]                                                                    |
-| Note / reason text caps         | safety               | 2,048 bytes / 200 chars                                                               | code                                                             | [relay internal/hub/claims/claims.go:27-30]                                                                   |
-| Heartbeat cache cap             | safety               | 10,000 entries                                                                        | code                                                             | [relay internal/hub/enrolment/board.go:40]                                                                    |
-| Who may take                    | mechanism            | tracker rights (comment, label, assign)                                               | tracker                                                          | [apps/server/src/banneret/lease/LeaseService.ts:250-256]                                                      |
+| Setting or rule                 | Kind                 | Shipped value                                                   | Where it is set                                                  | Source                                                   |
+| ------------------------------- | -------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
+| Lease stale after               | default              | 6 h                                                             | relay config `board.staleSeconds`                                | [relay internal/hub/contract/relay-v1/types.go:62-72]    |
+| Lease expiry after              | default              | 24 h                                                            | relay config `board.expirySeconds` (must exceed stale, ≤ 1 year) | [relay internal/hub/config/config.go:459-462]            |
+| Settle window                   | mechanism            | 60 s                                                            | code constant                                                    | [relay internal/hub/claims/claims.go:26]                 |
+| Read-back delay                 | mechanism            | 10 s                                                            | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:58]      |
+| Assign retries                  | mechanism            | 3                                                               | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:61]      |
+| Claim label name                | default (hard-coded) | `claimed`                                                       | code constant                                                    | [packages/contracts/src/leaseProtocol.ts:62]             |
+| Pause label on draft PRs        | configuration        | none in the mechanism                                           | workflow `leases.labels.paused`                                  | [apps/server/src/banneret/lease/LeaseService.ts:405-411] |
+| Release reasons                 | default              | 7 ids plus `other` until the relay lists its own                | workflow `release.reasons`                                       | [packages/contracts/src/leaseProtocol.ts:20-34]          |
+| Free-to-continue preset         | default              | per reason; shipped: on for blocked, handing_over, out_of_usage | workflow `release.reasons[].freeToContinueDefault`               | [packages/contracts/src/leaseProtocol.ts:20-28]          |
+| Who may release another's lease | permission           | `leases.releaseOthers`                                          | relay                                                            | [apps/server/src/banneret/lease/LeaseService.ts:223-232] |
+| Assignee alone holds a lease    | mechanism            | no (only a claim holds)                                         | fold                                                             | [docs/banneret/relay-v1/README.md:571-575]               |
+| Note / reason text caps         | safety               | 2,048 bytes / 200 chars                                         | code                                                             | [relay internal/hub/claims/claims.go:27-30]              |
+| Heartbeat cache cap             | safety               | 10,000 entries                                                  | code                                                             | [relay internal/hub/enrolment/board.go:40]               |
+| Who may take                    | mechanism            | tracker rights (comment, label, assign)                         | tracker                                                          | [apps/server/src/banneret/lease/LeaseService.ts:250-256] |
 
 ## Known gaps
 
 - Separate agent and person lease clocks and the takeover protocol are not built; the override release
   still stands in code → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
-- The `claimed` label and the override power are hard-coded; the claim label stays fixed because the relay's
-  fold reads the same constant →
+- The `claimed` label is fixed because the relay's fold reads the same constant. The external relay
+  still uses the Founder template for override releases. →
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).
 - The relay's shipped workflow document sets no `leases` key, so a release on a company that uses the shipped
   relay labels no pull request until the relay serves `leases.labels.paused` → PRD-PLUG-neutral-1-provider-seams R7.

@@ -464,7 +464,7 @@ const spritesOf = (root: ParentNode) =>
   Array.from(root.querySelectorAll<HTMLElement>("[data-office-sprite]"));
 
 describe("Team page", () => {
-  it("opens founder approvals and prepares the manual seat command", async () => {
+  it("opens founder approvals on an older relay and prepares the manual seat command", async () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const view = founderExample;
@@ -472,6 +472,15 @@ describe("Team page", () => {
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({ ok: true, value: poolExample });
     const { emit, screen } = await openTeam(stack, "/pool");
     await using _screen = screen;
+    await act(() =>
+      storeEnrolmentView(LOCAL, {
+        ...configured,
+        me: {
+          ...configured.me!,
+          permissions: [...configured.me!.permissions, "pool.manage"],
+        },
+      }),
+    );
     await emit(state(["pool"], null));
     await expect.element(page.getByText("Your workspace: Active")).toBeVisible();
     if (import.meta.env.VITE_POOL_SCREENSHOTS)
@@ -515,6 +524,43 @@ describe("Team page", () => {
       .not.toBeInTheDocument();
     await expect.element(page.getByLabelText("Workspace seats")).not.toBeInTheDocument();
   });
+  it("opens pool controls for a manager without Pool browsing", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.spyOn(enrolmentRpc, "poolFounder").mockResolvedValue({ ok: true, value: founderExample });
+    const { emit, screen } = await openTeam(stack, "/");
+    await using _screen = screen;
+    const setPermissions = (permissions: string[]) =>
+      act(() =>
+        storeEnrolmentView(LOCAL, {
+          ...configured,
+          me: {
+            ...configured.me!,
+            role: { id: "delegate", name: "Delegate" },
+            permissions,
+            namedPermissions: ["pool.manage"],
+          },
+        }),
+      );
+    await setPermissions(["relay.admin", "hub.pool"]);
+    await emit(state(["pool"], null));
+    const offer = sidebar().getByRole("button", { name: "Offer a machine" });
+    await expect.element(offer).not.toBeInTheDocument();
+
+    await setPermissions(["pool.manage"]);
+    await expect.element(offer).not.toBeInTheDocument();
+    await emit(state(["pool_manage"], null));
+    await expect
+      .element(sidebar().getByRole("button", { name: "Pool", exact: true }))
+      .not.toBeInTheDocument();
+    await offer.click();
+    await expect.element(page.getByLabelText("Workspace seats")).toHaveValue(4);
+
+    await setPermissions([]);
+    await expect.element(offer).not.toBeInTheDocument();
+    await expect.element(page.getByLabelText("Workspace seats")).not.toBeInTheDocument();
+  });
+
   it("shows the pool and pairing guidance only when advertised", async () => {
     using stack = new DisposableStack();
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({ ok: true, value: poolExample });

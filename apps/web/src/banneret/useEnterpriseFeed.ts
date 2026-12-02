@@ -27,6 +27,14 @@ export function hasRelayPermission(
   return me?.permissions.includes(permission) ?? false;
 }
 
+export function offersPoolManagement({ enrolment: { me }, feed: { sections } }: EnterpriseFeed) {
+  if (me === undefined) return false;
+  if (me.namedPermissions?.includes("pool.manage")) {
+    return me.permissions.includes("pool.manage") && sections.includes("pool_manage");
+  }
+  return me.permissions.includes("relay.admin") && sections.includes("pool");
+}
+
 export function useEnterpriseFeed(): EnterpriseFeed | null {
   const environmentId = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();

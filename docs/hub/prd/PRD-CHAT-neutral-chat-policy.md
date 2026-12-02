@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built. The relay contract and fake relay carry the R15 flags and R16
+template grants. The fake checks `chat.deleteOthers` for R7. See the [roles map](../map/roles-and-permissions.md#named-permissions).
 
 ## Current behaviour
 
@@ -104,7 +105,9 @@ Named permissions for former `founder` powers
     | `chat.deleteOthers`    | delete other people's chat messages (R7)                                                         | [relay chat/messages.go:250]                                                                                                           |
     | `board.signOff`        | mark a task checked (TASK owns the rule; name only)                                              | see boards-and-maps.md                                                                                                                 |
 
-16. **R16 Template holdings.** The Founder template holds all of R15. No other template holds them. The bootstrap that maps a staff row to `founder` or `staff` stores only a role id.
+16. **R16 Template holdings.** The Founder template holds all nine flags in R15. Staff holds only
+    `usage.seeShared` from that list. Contractor and Outside collaborator omit all nine. The bootstrap that maps
+    a staff row to `founder` or `staff` stores only a role id.
     [relay store/relay_roles.go:227-244]
 
 Reaching outside collaborators
@@ -165,6 +168,7 @@ value; it is enabled out of the box and a company may replace it or switch it of
 - In R9, the Member role also holds `dm.start: shared_channel` and `scope.people: shared_channels`. The rule in
   [CHAT-02](../decisions/CHAT-02-roles-named-permissions.md) itself only says the role sees public things.
 - R7: the Founder template holds `chat.deleteOthers`; other templates do not.
+- R16 agent decision. Staff keeps `usage.seeShared` because R15 records that Staff can already see shared usage.
 - A company configuration that lets colleagues wake agents also lets colleagues' DMs and followed replies wake
   them, as R3 says.
 

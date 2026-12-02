@@ -36,6 +36,18 @@ vi.mock("../../state/environments", async (load) => ({
   ...(await load<typeof import("../../state/environments")>()),
   usePrimaryEnvironmentId: () => "desk",
 }));
+const namedFlags = [
+  ["Channels", "Delete other people’s messages"],
+  ["Hub pages", "See health details"],
+  ["Hub pages", "See shared usage"],
+  ["Relay", "Approve new people"],
+  ["Relay", "Manage the pool"],
+  ["Relay", "Receive critical alarms"],
+  ["Work and people", "Release other people’s leases"],
+  ["Work and people", "Approve requests"],
+  ["Work and people", "Mark tasks checked"],
+] as const;
+
 it("creates an outside role, assigns it, handles role_in_use, then deletes after reassignment", async () => {
   const { people } = await commands.companyChat("roles:start");
   await using cleanup = new AsyncDisposableStack();
@@ -65,8 +77,19 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
   expect((roleId.element() as HTMLInputElement).validity.patternMismatch).toBe(true);
   await roleId.fill("reviewer");
   await screen.getByLabelText("Role name").fill("Reviewer");
+  const flag = (group: string, label: string) =>
+    screen.getByRole("group", { name: group }).getByRole("checkbox", { name: label });
+  for (const [group, label] of namedFlags) {
+    await expect.element(flag(group, label)).toBeVisible();
+    await expect.element(flag(group, label)).toBeEnabled();
+  }
+  await flag("Relay", "Manage the pool").click();
   await screen.getByLabelText("For outside collaborators").click();
   await expect.element(screen.getByLabelText("Administer relay")).toBeDisabled();
+  for (const [group, label] of namedFlags) {
+    await expect.element(flag(group, label)).toBeDisabled();
+    await expect.element(flag(group, label)).not.toBeChecked();
+  }
   await screen.getByLabelText("Ask other agents").click();
   await button("Save role").click();
   await button("Reviewer (0)").click();
@@ -276,7 +299,16 @@ it("disables and clears exactly the keys an outside role cannot hold", async () 
     "Manage every channel",
     "Open channels to outsiders",
     "See private channel listings",
+    "Delete other people’s messages",
+    "See health details",
+    "See shared usage",
     "Administer relay",
+    "Approve new people",
+    "Manage the pool",
+    "Receive critical alarms",
+    "Release other people’s leases",
+    "Approve requests",
+    "Mark tasks checked",
   ]);
   await screen.getByRole("button", { name: "Save role" }).click();
   await expect.poll(() => relay.saved.length).toBe(1);
