@@ -211,6 +211,7 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-MACH-service-stop-start-and-path](prd/PRD-MACH-service-stop-start-and-path.md)               | stop and start the service; put `banneret` on PATH                                      |
 | [PRD-MACH-update-mirror](prd/PRD-MACH-update-mirror.md)                                           | a company may serve updates and the version list from its own mirror                    |
 | [PRD-MACH-worktree-janitor](prd/PRD-MACH-worktree-janitor.md)                                     | worktrees never fill a machine's disk                                                   |
+| [PRD-MEM-agent-setup-sync](prd/PRD-MEM-agent-setup-sync.md)                                       | Agent setup sync                                                                        |
 | [PRD-MEM-banneret-only-mode](prd/PRD-MEM-banneret-only-mode.md)                                   | Banneret-only memory mode                                                               |
 | [PRD-MEM-canonical-instructions-and-shim](prd/PRD-MEM-canonical-instructions-and-shim.md)         | AGENTS.md as the one instructions source, with a per-machine opt-in                     |
 | [PRD-MEM-default-skills-as-examples](prd/PRD-MEM-default-skills-as-examples.md)                   | Default skills presented as replaceable examples                                        |
