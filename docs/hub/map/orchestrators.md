@@ -9,6 +9,9 @@
 >
 > "Moving a thread", "Agent tools", "How a person designates, retires, replaces and archives", the replace,
 > Personal and settlement rows of "Designation slot", and the Personal paragraph cite fork `1d2eed640d`.
+>
+> "Setting up the main orchestrator", "The sidebar row", the `create`, `choose` and `configure` rows of "Designation
+> slot", the Personal paragraph and step 4 of "Take and hand-off routing" cite fork `b6721c6ee6`.
 
 ## What it is
 
