@@ -1,5 +1,5 @@
 // The lease protocol on a work tracker (docs/banneret/relay-v1/README.md, "Lease protocol"): the `claim:` and
-// `release:` comment lines, the labels `claimed` and `paused`, and the fold that turns an issue's comments,
+// `release:` comment lines, the claim label, and the fold that turns an issue's comments,
 // assignees and labels into who holds it. Pure and dependency free: the Hub server, the fake relay and the
 // fold fixtures in docs/banneret/relay-v1/fixtures/lease-fold/ all run this one copy.
 

@@ -73,7 +73,7 @@ const target = { environmentId: env, relayOrigin: "https://relay.test" };
 const enterprise = (chatFlags: string[]) => ({
   environmentId: env,
   target,
-  workspace: { id: "w", name: "banneret-app" },
+  workspace: { id: "w", name: "Example workspace" },
   enrolment: { me: { id: "p_0", login: "CoreosG", permissions: ["relay.admin"] } },
   feed: {
     sections: ["roles", "chat"],

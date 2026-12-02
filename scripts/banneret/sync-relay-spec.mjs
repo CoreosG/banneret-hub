@@ -1,29 +1,24 @@
 #!/usr/bin/env node
-// One-off import only: docs/banneret/relay-v1/ here is canonical and banneret-platform mirrors it. This copies
-// openapi.yaml, README.md and examples/ from a platform folder over the canonical copy (examples replaced).
-//   node scripts/banneret/sync-relay-spec.mjs <platform>/internal/hub/contract/relay-v1 <commit>
-// See docs/banneret/relay-v1/FAKE.md, "Changing the spec".
+// One-off import from a relay checkout. See docs/banneret/relay-v1/FAKE.md, "Changing the spec".
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 const header =
-  "Canonical copy. banneret-platform mirrors it at `internal/hub/contract/relay-v1/` with a drift test.";
-const sourcePrefix = "First imported from banneret-platform ";
+  "Canonical copy. The relay implementation mirrors it at `internal/hub/contract/relay-v1/` with a drift test.";
+const sourcePrefix = "First imported from ";
 
-const source = process.argv[2];
-const commit = process.argv[3];
+const [source, commit] = process.argv.slice(2);
 if (!source || !commit || !/^[0-9a-f]{40}$/.test(commit)) {
+  console.error("A relay-v1 source folder and a full 40-character commit SHA are required.");
   console.error(
-    "usage: node scripts/banneret/sync-relay-spec.mjs <path-to-platform relay-v1 folder> <full commit sha>",
+    "Usage: node scripts/banneret/sync-relay-spec.mjs <relay-v1-source-folder> <full-commit-sha>",
   );
   process.exit(2);
 }
-for (const required of ["openapi.yaml", "README.md", "examples"]) {
+for (const required of ["openapi.yaml", "README.md", "examples", "examples/invalid"]) {
   if (!NodeFS.existsSync(NodePath.join(source, required))) {
-    console.error(
-      `${source} has no ${required}; pass the platform's internal/hub/contract/relay-v1 folder.`,
-    );
+    console.error(`The relay-v1 source folder is missing ${required}.`);
     process.exit(1);
   }
 }
@@ -42,7 +37,7 @@ const readme = NodeFS.readFileSync(NodePath.join(source, "README.md"), "utf8")
   .split("\n")
   .filter((line) => line !== header && !line.startsWith(sourcePrefix));
 const titleIndex = readme.findIndex((line) => line.startsWith("# "));
-readme.splice(titleIndex + 1, 0, "", header, `${sourcePrefix}\`${commit}\`.`);
+readme.splice(titleIndex + 1, 0, "", header, `${sourcePrefix}relay revision \`${commit}\`.`);
 NodeFS.writeFileSync(
   NodePath.join(target, "README.md"),
   readme.join("\n").replace(/\n\n\n+/g, "\n\n"),

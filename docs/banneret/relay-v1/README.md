@@ -1,15 +1,15 @@
 # Relay protocol v1
 
-Canonical copy. banneret-platform mirrors it at `internal/hub/contract/relay-v1/` with a drift test.
-First imported from banneret-platform `aed7ce53054b1b45ef77e6399244ce1461791106`.
+`openapi.yaml` (OpenAPI 3.1) is the contract between a Banneret Hub server and a central relay.
+This folder, `docs/banneret/relay-v1/`, is the canonical specification. Change the contract here first.
 
-`openapi.yaml` (OpenAPI 3.1) is the contract between a Banneret Hub server and a central relay. This folder, in
-the public Banneret Hub fork at `docs/banneret/relay-v1/`, is the canonical specification; change the contract
-here first. The fake relay and conformance suite live in `packages/banneret-relay-fake/` (see `FAKE.md`). The Go
-relay in banneret-platform mirrors this folder at `internal/hub/contract/relay-v1/`, and a drift test there fails
-when its copy differs from this one. `examples/` holds one valid payload per schema, and `examples/invalid/` holds
-payloads the relay must refuse. `contract.test.ts` here, and `contract_test.go` in the mirror, prove the schema
-compiles, every example validates (and, in Go, decodes into the Go types), and every invalid example is refused.
+The fake relay and conformance suite live in `packages/banneret-relay-fake/` (see [FAKE.md](FAKE.md)).
+The Go relay mirrors this folder at `internal/hub/contract/relay-v1/` and checks its copy for drift.
+
+`examples/` holds one valid payload per schema. `examples/invalid/` holds payloads the relay must refuse.
+`contract.test.ts` here and `contract_test.go` in the mirror check that the schema compiles,
+that every valid example validates and decodes into its Go type, and that every invalid example
+is refused.
 
 Every call starts from a Hub or a pool host agent. The relay never dials a machine and cannot run anything on one.
 

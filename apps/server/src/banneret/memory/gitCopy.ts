@@ -50,7 +50,6 @@ function command(bin: string, args: string[], cwd?: string, input?: string): Pro
 }
 
 export function allowsPersonalRepo(capabilities: unknown) {
-  // TODO: advertise memory.personalRepo in https://github.com/CoreosG/banneret-platform under internal/hub/contract/relay-v1/.
   if (!capabilities || typeof capabilities !== "object") return false;
   if (!("memory" in capabilities)) return true;
   const memory = capabilities.memory;

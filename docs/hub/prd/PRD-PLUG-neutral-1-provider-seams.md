@@ -13,6 +13,9 @@ Approved PRD · 2026-12-01. Partly built. R5 and criterion 7 are built and folde
 The Hub also reads `release.reasons` and `leases.labels.paused` for R6 and R7.
 The plugin kit carries the release reason as an open token. The relay still serves only the shipped reasons and no `leases` key.
 
+The Hub guard for criterion 4 is described in the [plugins and capabilities map](../map/plugins-and-capabilities.md#company-literal-check).
+Criterion 5 covers the separate relay guard.
+
 ## Current behaviour
 
 What is a seam already:
@@ -155,11 +158,11 @@ an external source can own today.
    `repoAccess`, one Go case set runs against the GitHub adapter (with the recorded GitHub fakes) and against a
    file-backed test adapter; both pass every case. For `tasks` through a plugin, the released
    `banneret-plugin-check.mjs` passes against the template's `examples/linear-tasks`.
-4. **No company literal in product code.** A guard test holds the list of forbidden company names, kept in
-   `scripts/banneret/company-literals.txt` and read by a test in the fork and by the relay's
-   extraction guard. The test scans the fork's `apps/`, `packages/` and `docs/banneret/`, and the relay's
-   `internal/hub/` and `cmd/hub/`, excluding test files, `testdata/`, fixtures and Go import paths (open point 1),
-   and finds no listed name.
+4. **No company literal in product code.** The Hub scanner covers `apps/`, `packages/` and
+   `docs/banneret/`. The relay extraction guard covers `internal/hub/` and `cmd/hub/`. Both skip tests
+   and fixtures. The relay guard also skips Go import paths (open point 1). The private literal list
+   determines which company values are checked. The public Hub checkout contains the scanner and its
+   interface, and private CI supplies the list when it checks the Hub. See open point 17.
    Product identity names are allowed: `CoreosG/banneret-hub`, `CoreosG/banneret-plugin-template`,
    `banneret_*` tool names, `banneret://join`, the reserved `banneret*` source-id prefix and the config value
    `banneret`.
@@ -277,6 +280,14 @@ an external source can own today.
     viewer lookup and Git fetch both wait. Task leases and reviews refuse IP literals, single-label hosts,
     `localhost` names and ports outside 1–65535. Basis: another agent can nominate a host, while the person
     controls which host their machine contacts.
+
+17. Agent decision (pending approval). The public Hub scanner reads a plain-text literal list from a
+    path supplied by its caller. The company keeps that list in its private repository, and its CI
+    checks out the Hub and runs the scanner with the private list. A second private input may allow a
+    fixed number of matches per path and literal. The scanner fails on both excess matches and unused
+    allowances. An invocation without a list reports that it skipped the scan. Basis: criterion 4
+    requires a check for company-specific values, and publicly stored digests let readers verify
+    guesses about those values.
 
 ## Folds into
 

@@ -122,7 +122,7 @@ returns JSON.
 | `POST /conformance/v1/map/seed` `{plan, statuses?}` or a stage plan document                                                                                                                    | Sets the stage plan the map is built from; see below. Rebuilds every head.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `POST /conformance/v1/staff/remove` `{login}`                                                                                                                                                   | Removes a person, revokes their machines and sends `staff.removed`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-The Go test relay (banneret-platform) offers matching operator commands for the seeds (it also needs one for
+The Go test relay offers matching operator commands for the seeds (it also needs one for
 `board/tracker`): `hub work seed`,
 `hub lease age --task --hours`, `hub feed seed`, `hub graveyard seed --cause` and `hub checked seed --task --by
 <login>` and `hub map seed --file -` (the plan on stdin). The control calls and the commands do the same thing. `board/seed` also accepts
@@ -173,18 +173,18 @@ vp test run --config ../../vite.config.ts --dir . src/leaseFold.test.ts
 ## Changing the spec
 
 This folder is the canonical contract. Change `openapi.yaml`, `README.md` and `examples/` here, update the fake
-and the conformance suite in the same pull request, and run the suite. banneret-platform then copies the folder
-into its mirror at `internal/hub/contract/relay-v1/`, where a drift test fails until the copy matches.
+and the conformance suite in the same pull request, and run the suite. Copy the folder
+to the relay mirror at `internal/hub/contract/relay-v1/`, where a drift test fails until the copy matches.
 
-`scripts/banneret/sync-relay-spec.mjs` remains only for a one-off import from the platform, for example to take
-over a change made there first:
+For a one-off import, pass the relay checkout's contract folder and its full 40-character commit SHA.
 
 ```sh
-node scripts/banneret/sync-relay-spec.mjs <banneret-platform>/internal/hub/contract/relay-v1 <commit-sha>
+node scripts/banneret/sync-relay-spec.mjs "$RELAY_CHECKOUT/internal/hub/contract/relay-v1" "$RELAY_COMMIT"
 ```
 
-It overwrites the canonical `openapi.yaml`, `README.md` and `examples/` here with the platform's, so review the
-diff before committing.
+Set `RELAY_CHECKOUT` to the local checkout path and `RELAY_COMMIT` to its full commit SHA before running the
+command. The import overwrites the canonical `openapi.yaml`, `README.md` and `examples/`. Review the diff
+before committing.
 
 Pass `healthSources`, `dashboards`, `criticalRecipients`, `board` and `stuckFoldSeconds` to `startFakeRelay`.
 Each test source may supply a `label` (plain words) and a `measurement` with label, state, observedAt and optional summary.
