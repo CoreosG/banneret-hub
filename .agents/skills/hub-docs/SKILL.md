@@ -53,6 +53,10 @@ checkout, say so; do not reconstruct it from memory.
 - These documents are public. No private host names, private paths, people's names or internal ticket codes.
 - Plain words, short sentences. No dates, commit hashes or pull-request numbers in a map page.
 
+## Long jobs
+
+Jobs that must survive a service restart: see "Long jobs" in `docs/banneret/agent-rules.md`.
+
 ## Check
 
 - [ ] The map describes the system after this change, or the pull request says no behaviour changed.
