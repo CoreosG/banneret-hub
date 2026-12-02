@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings · Banneret</title>
+    <style>
+      /* Default dark tokens from apps/web/src/index.css, with Tailwind color references resolved. */
+      :root {
+        color-scheme: dark;
+        --background: #000;
+        --foreground: #f5f5f5;
+        --muted: rgb(255 255 255 / 3%);
+        --muted-foreground: #a3a3a3;
+        --card: color-mix(in srgb, #0a0a0a 97%, white);
+        --sidebar: var(--card);
+        --accent: rgb(255 255 255 / 4%);
+        --border: rgb(255 255 255 / 8%);
+        --input: rgb(255 255 255 / 11%);
+        --primary: oklch(0.571 0.21 264);
+        --ring: var(--primary);
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        height: 100dvh;
+        margin: 0;
+        padding: 40px;
+        overflow: hidden;
+        background: var(--card);
+        color: var(--foreground);
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 3px;
+      }
+      .settings {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        width: min(100%, 1280px);
+        height: min(100%, 960px);
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: var(--background);
+        box-shadow: 0 20px 60px rgb(0 0 0 / 40%);
+      }
+      aside {
+        padding: 12px 8px;
+        overflow: hidden;
+        background: var(--sidebar);
+        border-right: 1px solid var(--border);
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        padding: 0 9px;
+        margin-bottom: 12px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      .nav-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 9px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+      .nav-row[aria-current] {
+        background: var(--accent);
+        font-weight: 600;
+      }
+      svg {
+        flex: none;
+        width: 15px;
+        height: 15px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      aside svg {
+        color: var(--muted-foreground);
+      }
+      main {
+        display: grid;
+        grid-template-rows: 48px minmax(0, 1fr);
+        min-width: 0;
+        min-height: 0;
+      }
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-inline: 20px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+      }
+      .breadcrumb span {
+        color: var(--muted-foreground);
+      }
+      .close-icon {
+        margin-left: auto;
+        color: var(--muted-foreground);
+      }
+      .scroll {
+        overflow: auto;
+        scrollbar-color: #363636 transparent;
+      }
+      .content {
+        width: min(100%, 896px);
+        margin-inline: auto;
+        padding: 24px 24px 48px;
+      }
+      .heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px 24px;
+        margin-bottom: 20px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        line-height: 1.3;
+        font-weight: 600;
+      }
+      .scope {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      select {
+        height: 32px;
+        min-width: 125px;
+        padding-inline: 9px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--foreground);
+        background: var(--card);
+      }
+      #feature-list {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+      .feature {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        min-height: 56px;
+        padding: 8px 13px;
+      }
+      .feature + .feature {
+        border-top: 1px solid var(--border);
+      }
+      .label {
+        font-weight: 500;
+      }
+      .hint,
+      .reason {
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .reason {
+        display: block;
+        margin-top: 3px;
+      }
+      .reason:empty {
+        display: none;
+      }
+      .switch {
+        display: inline-flex;
+        flex: none;
+        width: 30px;
+        height: 18px;
+        border: 0;
+        padding: 2px;
+        border-radius: 999px;
+        align-items: center;
+        background: var(--input);
+        cursor: pointer;
+      }
+      .switch::after {
+        content: "";
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--muted-foreground);
+      }
+      .switch[aria-checked="true"] {
+        background: var(--primary);
+      }
+      .switch[aria-checked="true"]::after {
+        background: var(--background);
+        transform: translateX(12px);
+      }
+      .switch[aria-disabled="true"] {
+        opacity: 0.64;
+        cursor: not-allowed;
+      }
+      @media (max-width: 1023px) {
+        body {
+          padding: 24px;
+        }
+        .settings {
+          grid-template-columns: 184px minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 767px) {
+        .settings {
+          grid-template-columns: 48px minmax(0, 1fr);
+        }
+        aside .name {
+          display: none;
+        }
+        aside .nav-row,
+        aside .search {
+          justify-content: center;
+          padding-inline: 0;
+        }
+        .content {
+          padding-inline: 16px;
+        }
+      }
+      @media (max-width: 639px) {
+        body {
+          padding: 0;
+        }
+        .settings {
+          border-radius: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <section class="settings" aria-label="Settings">
+      <aside aria-label="Settings sections">
+        <div class="search">
+          <svg aria-hidden="true"><use href="#search-icon"></use></svg
+          ><span class="name">Search settings</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#settings-icon"></use></svg
+          ><span class="name">General</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#appearance-icon"></use></svg
+          ><span class="name">Appearance</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#chat-icon"></use></svg><span class="name">Chat</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#provider-icon"></use></svg
+          ><span class="name">Providers</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#connection-icon"></use></svg
+          ><span class="name">Connections</span>
+        </div>
+        <div class="nav-row" aria-current="page">
+          <svg aria-hidden="true"><use href="#banner-icon"></use></svg
+          ><span class="name">Banneret</span>
+        </div>
+      </aside>
+      <main>
+        <header class="breadcrumb">
+          <span>Settings</span><span aria-hidden="true">›</span>Banneret<svg
+            class="close-icon"
+            aria-hidden="true"
+          >
+            <use href="#close-icon"></use>
+          </svg>
+        </header>
+        <div class="scroll">
+          <div class="content">
+            <div class="heading">
+              <h1>Banneret</h1>
+              <label class="scope"
+                >Workspace
+                <select id="workspace">
+                  <option value="company" selected>Example company</option>
+                  <option value="personal">Personal</option>
+                </select>
+              </label>
+            </div>
+            <div id="feature-list" aria-label="Banneret features"></div>
+          </div>
+        </div>
+      </main>
+    </section>
+    <template id="feature-row">
+      <div class="feature">
+        <div>
+          <div class="label"></div>
+          <div class="hint"></div>
+          <div class="reason"></div>
+        </div>
+        <button class="switch" type="button" role="switch"></button>
+      </div>
+    </template>
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <symbol id="search-icon" viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 4 4" />
+      </symbol>
+      <symbol id="settings-icon" viewBox="0 0 24 24">
+        <path d="M4 7h3m5 0h8M4 17h8m5 0h3" />
+        <circle cx="9.5" cy="7" r="2.5" />
+        <circle cx="14.5" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="appearance-icon" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 4v16" />
+      </symbol>
+      <symbol id="chat-icon" viewBox="0 0 24 24">
+        <path d="M4 5h16v11H9l-5 4zm4 4h8m-8 3h6" />
+      </symbol>
+      <symbol id="provider-icon" viewBox="0 0 24 24">
+        <rect x="4" y="7" width="16" height="12" rx="3" />
+        <path d="M12 4v3M9 13h.1m5.9 0h.1" />
+      </symbol>
+      <symbol id="connection-icon" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="6" rx="1" />
+        <rect x="4" y="13" width="16" height="6" rx="1" />
+        <path d="M7 8h.1m0 8h.1" />
+      </symbol>
+      <symbol id="banner-icon" viewBox="0 0 24 24"><path d="M5 21V4m0 1h14l-3 4 3 4H5" /></symbol>
+      <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+    </svg>
+    <script>
+      const features = [
+        [
+          "orchestrators",
+          "Orchestrators",
+          "Designate agents to coordinate work in this workspace.",
+        ],
+        ["memory", "Memory", "Keep notes and corrections for your agents."],
+        [
+          "agentSetupSync",
+          "Agent setup sync",
+          "Share selected agent settings between providers on this machine.",
+        ],
+        ["teamChat", "Team chat", "Read and send messages in workspace chats."],
+        ["asks", "Asks", "Let agents send questions through workspace chat."],
+        ["pinnedChats", "Pinned chats", "Keep selected workspace chats in the sidebar."],
+        [
+          "tasksAndLeases",
+          "Tasks and leases",
+          "Link, claim, and release work from your work tracker.",
+        ],
+        ["boards", "Boards", "Browse the workspace's work on its boards."],
+        ["maps", "Maps", "See how stages of work fit together."],
+        ["today", "Today", "See what is happening in the workspace today."],
+        ["needsYou", "Needs you", "See work that needs your attention."],
+        ["feed", "Feed", "Browse recent workspace events."],
+        [
+          "providerIntegrations",
+          "Provider integrations",
+          "Connect Banneret to trackers and other workspace services.",
+        ],
+        ["handoffs", "Hand-offs", "Let agents pass work to one another."],
+        [
+          "reviewRequests",
+          "Review requests",
+          "Let agents request a review through workspace chat.",
+        ],
+        ["pause", "Pause", "Show controls to pause automatic work or stop running turns."],
+        ["teamOffice", "Team office", "See your team and the office features the company offers."],
+        [
+          "sharedMachines",
+          "Shared machines",
+          "Use machines your company makes available for extra work.",
+        ],
+        ["skills", "Skills", "Give agents the workspace's Banneret skills."],
+        [
+          "knowledgeSearch",
+          "Knowledge search",
+          "Search the knowledge sources set up for this workspace.",
+        ],
+        ["plugins", "Plugins", "Use extra services that provide Banneret features."],
+        ["workspaceTabs", "Workspace tabs", "Offer a tab for each workspace."],
+        [
+          "threadTransfer",
+          "Move and copy threads",
+          "Move or copy a thread between supported projects.",
+        ],
+        [
+          "worktreeHousekeeping",
+          "Worktree housekeeping",
+          "Check worktree disk use and offer Hub cleanup options.",
+        ],
+        ["companySearch", "Company search", "Find people and work in your company workspace."],
+        ["portsPanel", "Ports panel", "Find ports listening on a connected machine."],
+        [
+          "workspaceFileTransfer",
+          "Workspace file transfer",
+          "Upload and download files in a connected workspace.",
+        ],
+        ["health", "Health", "See health notices from sources your company enables."],
+        [
+          "usageDisplay",
+          "Usage display",
+          "See usage information shared in your company workspace.",
+        ],
+      ];
+
+      const workspace = document.querySelector("#workspace");
+      const template = document.querySelector("#feature-row");
+      const list = document.querySelector("#feature-list");
+      const preference = {
+        company: { teamChat: false, agentSetupSync: false },
+        personal: { agentSetupSync: false },
+      };
+      const companyOnly = new Set([
+        "boards",
+        "maps",
+        "today",
+        "needsYou",
+        "feed",
+        "teamChat",
+        "asks",
+        "pinnedChats",
+        "handoffs",
+        "reviewRequests",
+        "pause",
+        "teamOffice",
+        "sharedMachines",
+        "companySearch",
+        "health",
+        "usageDisplay",
+      ]);
+      const chatDependents = new Set(["asks", "pinnedChats", "handoffs", "reviewRequests"]);
+      const rows = new Map();
+
+      function reasonFor(key, scope) {
+        if (scope === "personal" && companyOnly.has(key))
+          return "Available in a company workspace.";
+        if (scope === "company" && key === "orchestrators") return "Locked by your company";
+        if (scope === "company" && chatDependents.has(key) && !preference.company.teamChat) {
+          return "Requires Team chat.";
+        }
+        if (key === "reviewRequests" && preference[scope].asks === false) {
+          return "Requires Asks.";
+        }
+        if (key === "handoffs" && preference[scope].tasksAndLeases === false) {
+          return "Requires Tasks and leases.";
+        }
+        if (
+          scope === "personal" &&
+          key === "memory" &&
+          preference.personal.orchestrators === false
+        ) {
+          return "Requires Orchestrators in Personal.";
+        }
+        return "";
+      }
+
+      function refresh() {
+        const scope = workspace.value;
+        for (const [key, { toggle, reason }] of rows) {
+          const locked = scope === "company" && key === "orchestrators";
+          const explanation = reasonFor(key, scope);
+          reason.textContent = explanation;
+          toggle.setAttribute(
+            "aria-checked",
+            String(locked || (!explanation && preference[scope][key] !== false)),
+          );
+          toggle.setAttribute("aria-disabled", String(Boolean(explanation)));
+        }
+      }
+
+      for (const [key, title, explanation] of features) {
+        const row = template.content.cloneNode(true);
+        const label = row.querySelector(".label");
+        const hint = row.querySelector(".hint");
+        const reason = row.querySelector(".reason");
+        const toggle = row.querySelector("button");
+        label.id = key + "-label";
+        label.textContent = title;
+        hint.id = key + "-hint";
+        hint.textContent = explanation;
+        reason.id = key + "-reason";
+        reason.setAttribute("aria-live", "polite");
+        toggle.setAttribute("aria-labelledby", label.id);
+        toggle.setAttribute("aria-describedby", hint.id + " " + reason.id);
+        toggle.addEventListener("click", () => {
+          if (toggle.getAttribute("aria-disabled") === "true") return;
+          preference[workspace.value][key] = toggle.getAttribute("aria-checked") !== "true";
+          refresh();
+        });
+        rows.set(key, { toggle, reason });
+        list.append(row);
+      }
+      workspace.addEventListener("change", refresh);
+      refresh();
+    </script>
+  </body>
+</html>
