@@ -362,6 +362,16 @@ task and hand-off note and confirms the lease before editing.
 | `banneret_sandbox_status`  | Read your booking's queue position, machine and deadline.                              |
 | `banneret_sandbox_cancel`  | End your booking after saving work and releasing its claim.                            |
 
+### Move a thread and set orchestrators
+
+Every thread is offered two tools, whatever its workspace. Both write, so a thread whose tool access is read-only
+cannot use them.
+
+| Tool                    | Use                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `plan`, `move` or `copy` a thread to a project or to No project (`projectId` null). A thread with its own folder is copied, not moved. Omit `threadId` for this thread. |
+| `banneret_orchestrator` | `get` or `set` the main or project orchestrator of Personal or a company, by workspace name. A slot that holds another thread needs `replace` (`settle` or `keep`).     |
+
 The originating orchestrator keeps the Goal, Done and Next note outside the sandbox
 and follows the booking. A queued booking has no claim. When the booking runs, the
 destination thread passes its booking ID as `sandboxId` to `banneret_lease_take`.
