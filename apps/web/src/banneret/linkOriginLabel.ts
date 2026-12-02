@@ -5,8 +5,12 @@ import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts";
 
 const APP_PREFIX = /^(?:T3\x20Code|Banneret Hub) · /;
 
-export function linkOriginLabel(
-  origin: Pick<OrchestrationV2LinkOrigin, "label"> | null | undefined,
-): string | undefined {
-  return origin?.label.replace(APP_PREFIX, "");
+type Origin = Pick<OrchestrationV2LinkOrigin, "label"> | null | undefined;
+type Machine = { readonly label: string } | null;
+
+export function linkOriginLabel(origin: Origin): string | undefined;
+export function linkOriginLabel(origin: Origin, machine: Machine): string;
+export function linkOriginLabel(origin: Origin, machine?: Machine) {
+  const name = origin?.label.replace(APP_PREFIX, "");
+  return machine === undefined ? name : (machine?.label ?? name ?? "");
 }

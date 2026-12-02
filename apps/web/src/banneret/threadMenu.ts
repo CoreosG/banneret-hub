@@ -3,6 +3,7 @@
 // items. An orchestrator is designated per person in each workspace, Personal included.
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type ContextMenuItem,
   type ContextMenuSource,
   type EnvironmentId,
@@ -12,12 +13,15 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
 import type { Project } from "../types";
 import { toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, readThreadShells } from "../state/entities";
+import { peerLinkEnvironment } from "../state/peerLinks";
 import { readEnvironment } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
@@ -131,7 +135,10 @@ const sameScope = (
   workspaceId: string | null,
 ) => project?.isScratch === true || workspaceId === scope.workspaceId;
 
-export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | null {
+export function banneretThreadMenu(
+  ref: ScopedThreadRef,
+  linkedMachines?: ReadonlyMap<EnvironmentId, string>,
+): BanneretThreadMenu | null {
   if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return null;
   const thread = readThreadShell(ref);
   const project = thread
@@ -152,7 +159,8 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
     local: appAtomRegistry.get(localEnvironmentIdAtom),
     projects: readProjects(),
     workspaces,
-    machineName: (environmentId) => readEnvironment(environmentId)?.label ?? "Unnamed machine",
+    ...(linkedMachines ? { linkedMachines } : {}),
+    machineName: (environmentId) => readEnvironment(environmentId)?.label,
   });
   const places: MoveMenuEntry<MenuId>[] = [];
   for (const group of groups) {
@@ -164,13 +172,13 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
       header: true,
       disabled: true,
     });
+    const sourceIsScratch = project.isScratch || project.legacyScratch;
     const addDestination = (target: Project | null) => {
-      const projectTarget = target?.isScratch ? null : target;
+      const projectTarget = target?.isScratch || target?.legacyScratch ? null : target;
       const projectId = projectTarget?.id ?? null;
       const name = projectTarget?.title ?? "No project";
-      const label = projectTarget && name === "No project" ? 'Project "No project"' : name;
-      const here =
-        sameMachine && (projectId === null ? project.isScratch === true : projectId === project.id);
+      const label = projectTarget && name === "No project" ? "No project (project)" : name;
+      const here = sameMachine && (projectId === null ? sourceIsScratch : projectId === project.id);
       const reason = !sameMachine
         ? "Different machine"
         : target?.archivedAt && projectId !== null
@@ -429,6 +437,24 @@ async function designate(input: {
   });
 }
 
+export function linkedMoveMachineNames(environmentId: EnvironmentId) {
+  return peerLinkEnvironment.names({ environmentId, input: {} });
+}
+
+const linkNames = (links: ReadonlyArray<{ environmentId: EnvironmentId; label: string }>) =>
+  new Map(links.map((link) => [link.environmentId, link.label]));
+
+async function readLinkedMoveMachines(environmentId: EnvironmentId) {
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return undefined;
+  const links = await Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, linkedMoveMachineNames(environmentId)).pipe(
+      Effect.map(({ links }) => links),
+      Effect.orElseSucceed(() => []),
+    ),
+  );
+  return linkNames(links);
+}
+
 export const threadMenuFor =
   (api: LocalApi, ref: ScopedThreadRef, _projectId: ProjectId) =>
   async (
@@ -436,9 +462,15 @@ export const threadMenuFor =
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => {
-    if (readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
-      await refreshDesignations(ref.environmentId);
-    const extra = banneretThreadMenu(ref);
+    const linkedMachines = readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+      ? (
+          await Promise.all([
+            readLinkedMoveMachines(ref.environmentId),
+            refreshDesignations(ref.environmentId),
+          ])
+        )[0]
+      : undefined;
+    const extra = banneretThreadMenu(ref, linkedMachines);
     if (!extra) return api.contextMenu.show(items, position, source);
     const choice = await api.contextMenu.show(
       [...extra.decorate(items), ...extra.items],
@@ -468,7 +500,11 @@ export function withBanneretItems(
   run: (action: ThreadActionMenuId) => Promise<void>,
 ) {
   refreshWhenStale(ref.environmentId);
-  const extra = banneretThreadMenu(ref);
+  const links = AsyncResult.getOrElse(
+    appAtomRegistry.get(linkedMoveMachineNames(ref.environmentId)),
+    () => null,
+  );
+  const extra = banneretThreadMenu(ref, links ? linkNames(links.links) : undefined);
   if (!extra) return { items, run };
   return {
     // The menu's ids are T3's; the Banneret ids pass through the same runner and are told apart by `handles`.

@@ -28,6 +28,15 @@ and disabled reasons, is folded into “Moving a thread” on that page. Cross-m
 
 ## Agent decisions (pending approval)
 
+- **Recognize the server's old scratch project.** The server compares the resolved project root with the
+  resolved `.t3/scratch` under its own home using exact paths. The sidebar and Move to… show that project
+  alongside the current scratch project in one No project row. Existing thread and task bindings stay in place.
+  An explicit move uses the usual move rules. Basis: presentation can make old threads findable without
+  relocating their working folders, changing task ownership, or writing through filesystem links.
+
+- **A project named No project is shown as No project (project).** Its path also appears in the
+  picker, so the machine's No project and an ordinary project with that name are easy to tell apart.
+
 - **The copy rule covers a thread's own folder only.** Uncommitted changes in a project's shared root belong to
   every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
   Basis: a thread working in the shared root has nothing of its own to lose; the rule exists so a move never

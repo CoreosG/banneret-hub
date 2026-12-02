@@ -1,3 +1,4 @@
+import * as ProjectShellViews from "./projectShellViews.ts";
 import * as Layer from "effect/Layer";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -16,7 +17,11 @@ export const files = Layer.merge(
 );
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.
-export const services = Layer.merge(Orchestrator.lifecycle, Pause.layer).pipe(
+export const services = Layer.mergeAll(
+  Orchestrator.lifecycle,
+  Pause.layer,
+  ProjectShellViews.layer,
+).pipe(
   Layer.provideMerge(BanneretRelayFeed.layer),
   Layer.provideMerge(LeaseService.layer),
   // Below both: the feed writes each relay's workflow document, take and release read it.

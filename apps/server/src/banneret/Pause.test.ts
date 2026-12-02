@@ -6,7 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  ThreadManagementService,
+  ThreadManagementThreadNotFoundError,
+} from "../orchestration-v2/ThreadManagementService.ts";
 import { makePause } from "./Pause.ts";
 import { admission, chatDeliveryKey, makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
@@ -62,6 +65,7 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       },
     };
     let agentsPaused = false;
+    let failDispatch = false;
     const signedChat: RelayEnrolment["signedChat"] = (method, path, body) =>
       Effect.suspend(() => {
         if (path === "pause/company")
@@ -113,7 +117,10 @@ it.effect("uses relay state across two machines and keeps each held queue local"
               Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
             >),
           sendToThread: (input) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              if (failDispatch) {
+                return yield* new ThreadManagementThreadNotFoundError({ threadId, projectId });
+              }
               sent.push(machine + ":" + input.text);
               return { delivery: "queued" } as Effect.Success<
                 ReturnType<ThreadManagementService["Service"]["sendToThread"]>
@@ -136,13 +143,16 @@ it.effect("uses relay state across two machines and keeps each held queue local"
     const b = machines[1]!;
     yield* Effect.gen(function* () {
       const service = yield* makePause(() => Effect.succeed(origin));
-      expect(yield* service.change({ kind: "pause" })).toMatchObject({ paused: true, held: 2 });
+      expect(yield* service.change({ kind: "pause", relayOrigin: origin })).toMatchObject({
+        paused: true,
+        held: 2,
+      });
       expect(yield* (yield* makePauseStore).paused).toBe(false);
     }).pipe(Effect.provide(a));
     yield* Effect.gen(function* () {
       const service = yield* makePause(() => Effect.succeed(origin));
       const store = yield* makePauseStore;
-      expect(yield* service.status()).toMatchObject({
+      expect(yield* service.status(origin)).toMatchObject({
         paused: true,
         held: 2,
         company: { name: "Example Company", canChange: false },
@@ -154,14 +164,29 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       expect(
         yield* store.whenRunning(Effect.succeed("started"), Effect.succeed("paused"), relay),
       ).toBe("paused");
-      expect(yield* service.change({ kind: "resume" })).toMatchObject({ paused: false, held: 0 });
+      expect(yield* service.change({ kind: "resume", relayOrigin: origin })).toMatchObject({
+        paused: false,
+        held: 0,
+      });
     }).pipe(Effect.provide(b));
     yield* Effect.gen(function* () {
       const service = yield* makePause(() => Effect.succeed(origin));
       const store = yield* makePauseStore;
       const threads = yield* ThreadManagementService;
-      expect(yield* service.status()).toMatchObject({ paused: false, held: 2 });
-      yield* admission(store.drain(threads, () => Effect.succeed(origin)));
+      expect(yield* service.status(origin)).toMatchObject({ paused: false, held: 2 });
+      yield* service.change({ kind: "pause" });
+      failDispatch = true;
+      expect(yield* Effect.flip(service.change({ kind: "resumeLocal" }))).toMatchObject({
+        code: "held_delivery_failed",
+      });
+      expect(yield* service.status()).toMatchObject({ localPaused: true, held: 2 });
+      expect(sent).toEqual(["b:first", "b:second"]);
+      failDispatch = false;
+      expect(yield* service.change({ kind: "resume" })).toMatchObject({
+        localPaused: false,
+        held: 0,
+        targets: [],
+      });
       yield* admission(store.drain(threads, () => Effect.succeed(origin)));
       expect(sent).toEqual(["b:first", "b:second", "a:first", "a:second"]);
       yield* store.hold("unresolved", threadId, projectId, "held", false, origin);
@@ -297,14 +322,14 @@ it.effect("reports recovery and relay outages while preserving independent stop 
       yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('a','first','running',1)`;
       const service = yield* makePause();
       const store = yield* makePauseStore;
-      expect(yield* service.status()).toMatchObject({
+      expect(yield* service.status(origin)).toMatchObject({
         waiting: expect.stringContaining("Repair the join"),
       });
       online = true;
       expect(yield* store.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(false);
       unreadable = [];
       online = false;
-      expect(yield* service.status()).toMatchObject({
+      expect(yield* service.status(origin)).toMatchObject({
         paused: false,
         waiting: expect.stringContaining(origin),
         running: [{ runId: "first" }],
@@ -317,7 +342,7 @@ it.effect("reports recovery and relay outages while preserving independent stop 
       expect(stopped).not.toHaveProperty("stop.interruptionError");
       expect(interruptions).toBe(1);
       online = true;
-      expect(yield* service.status()).not.toHaveProperty("waiting");
+      expect(yield* service.status(origin)).not.toHaveProperty("waiting");
       expect(yield* service.change({ kind: "resumeLocal" })).toMatchObject({ paused: false });
       expect(calls).toContain("PUT pause/personal");
       expect(calls).not.toContain("PUT me/settings");
@@ -356,7 +381,22 @@ it.effect("refuses pause writes when the relay does not advertise the resource",
     } as unknown as RelayEnrolment;
     yield* Effect.gen(function* () {
       const service = yield* makePause();
-      expect(yield* service.status()).toMatchObject({
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+      expect(yield* service.status()).toMatchObject({ paused: false, targets: [] });
+      expect(yield* service.change({ kind: "pause" })).toMatchObject({
+        paused: true,
+        localPaused: true,
+        targets: [],
+      });
+      expect(yield* service.change({ kind: "resume" })).toMatchObject({
+        paused: false,
+        localPaused: false,
+        targets: [],
+      });
+      expect(requests).toEqual([]);
+      expect(yield* service.status(origin)).toMatchObject({
         targets: [{ relayOrigin: origin, supported: false }],
       });
       expect(

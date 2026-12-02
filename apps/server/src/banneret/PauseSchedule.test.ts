@@ -13,6 +13,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ScheduledTaskUpsertInput, type BanneretEnrolmentView } from "@t3tools/contracts";
+import { PauseWorkspace } from "./PauseWorkspace.ts";
 import { makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { RelayCallError } from "./relay/RelayClient.ts";
@@ -64,9 +65,10 @@ it.effect.each(["Solo", "Enterprise"] as const)(
       const layerDependencies = Layer.mergeAll(
         Layer.succeed(BanneretEnrolment, {
           ...BanneretEnrolment.defaultValue(),
-          list: Effect.succeed(mode === "Enterprise" ? [view] : []),
+          list: Effect.succeed([view]),
           relay: () => Effect.succeed(relay),
         }),
+        Layer.succeed(PauseWorkspace, () => Effect.succeed(mode === "Enterprise" ? origin : null)),
         NodeCrypto.layer,
         Scheduler.layer,
         ManagedPolicy.layerTest(),
@@ -96,7 +98,10 @@ it.effect.each(["Solo", "Enterprise"] as const)(
           }),
         );
         if (mode === "Enterprise") agentsPaused = true;
-        else yield* pause.set(true);
+        else {
+          agentsPaused = true;
+          yield* pause.set(true);
+        }
         yield* TestClock.adjust("65 seconds");
         expect((yield* service.list()).tasks[0]?.runCount).toBe(0);
         expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(task.task.nextRunAt);
@@ -115,6 +120,11 @@ it.effect.each(["Solo", "Enterprise"] as const)(
         }
         yield* TestClock.adjust("6 seconds");
         expect((yield* service.list()).tasks[0]?.runCount).toBe(1);
+        if (mode === "Solo") {
+          reachable = false;
+          yield* TestClock.adjust("65 seconds");
+          expect((yield* service.list()).tasks[0]?.runCount).toBe(2);
+        }
       }).pipe(
         Effect.provide(ScheduledTaskService.layer.pipe(Layer.provideMerge(layerDependencies))),
       );

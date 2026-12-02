@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useCommandPaletteShowPortsItem } from "../components/ports/showPortsCommand";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { changePause, usePause } from "./Pause";
+import { changePause, pauseKey, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
 import { openSetupFor } from "./OrchestratorSetup";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
@@ -65,7 +65,6 @@ export function useBanneretPaletteItems(
   const showPorts = useCommandPaletteShowPortsItem({ panelRef });
   const navigate = useNavigate();
   const machine = usePrimaryEnvironmentId();
-  const pause = usePause((s) => machine && s[machine]?.status);
   const workspaces = useWorkspaces();
   const tabsHidden = useTabsStore((state) => state.hidden);
   const searchAvailable = useCompanySearchStore((state) => state.available);
@@ -76,13 +75,13 @@ export function useBanneretPaletteItems(
   // Only a company workspace has a main orchestrator chat.
   const relayOrigin = workspaces.find((w) => w.id === activeId && w.kind === "enterprise")?.relay
     ?.origin;
-  const pauseTarget =
-    pause?.targets?.find((target) => target.relayOrigin === relayOrigin) ??
-    (pause?.targets?.length === 1 ? pause.targets[0] : undefined);
-  const localResume = pause?.localPaused && (!pauseTarget?.paused || !pauseTarget.supported);
+  const pause = usePause((s) => machine && s[pauseKey(machine, relayOrigin)]?.status);
+  const pauseTarget = pause?.targets?.find((target) => target.relayOrigin === relayOrigin);
+  const localResume = relayOrigin !== undefined && pause?.localPaused && !pauseTarget?.paused;
   const pauseAvailable =
-    localResume || (!pause?.waiting && (pauseTarget?.supported ?? !pause?.targets?.length));
-  const isPaused = pauseTarget?.paused || pause?.localPaused || (!pauseTarget && pause?.paused);
+    localResume ||
+    (!pause?.waiting && (relayOrigin === undefined || pauseTarget?.supported === true));
+  const isPaused = pause?.paused === true;
   const relayFeed = useEnvironmentFeed(
     machine && relayOrigin ? { environmentId: machine, relayOrigin } : null,
   );
@@ -190,7 +189,7 @@ export function useBanneretPaletteItems(
                   ? { kind: "resumeLocal" }
                   : {
                       kind: isPaused ? "resume" : "pause",
-                      ...(pauseTarget && { relayOrigin: pauseTarget.relayOrigin }),
+                      ...(relayOrigin && { relayOrigin }),
                     },
               ),
           },

@@ -50,32 +50,30 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
       WHERE r.status IN ${sql.in(ACTIVE_RUN_STATUSES)} ORDER BY r.thread_id,r.ordinal
     `.pipe(Effect.orDie);
   const select = Effect.fn("BanneretPause.select")(function* (origin: string | undefined) {
-    const relays = yield* store.joined;
-    if (origin === undefined)
-      return { relays, target: relays.length === 1 ? relays[0] : undefined };
-    const target = relays.find((relay) => relay.origin === origin);
+    if (origin === undefined) return undefined;
+    const target = (yield* store.joined).find((relay) => relay.origin === origin);
     if (target === undefined)
       return yield* new PauseError({
         code: "not_configured",
         message: "This machine has not joined that company.",
       });
-    return { relays, target };
+    return target;
   });
 
   const status = Effect.fn("BanneretPause.status")(function* (origin?: string) {
-    const { relays, target } = yield* select(origin);
-    const views = yield* Effect.forEach(relays, store.read, { concurrency: 2 });
-    const waiting = (yield* store.recovery) ?? views.find((view) => view.waiting)?.waiting;
+    const target = yield* select(origin);
+    const selected = target && (yield* store.read(target));
+    const waiting =
+      target === undefined ? undefined : ((yield* store.recovery) ?? selected?.waiting);
     const localPaused = yield* store.paused;
-    const paused = localPaused || views.some((view) => view.state?.agentsPaused);
-    const selected = views.find((view) => view.relayOrigin === target?.origin);
+    const paused = localPaused || selected?.state?.agentsPaused === true;
     return {
       paused,
       localPaused,
       held: yield* store.held,
       discarded: yield* store.discarded,
       running: paused || waiting ? yield* running : [],
-      targets: views.map(({ relayOrigin, name, state, waiting }) => ({
+      targets: (selected ? [selected] : []).map(({ relayOrigin, name, state, waiting }) => ({
         relayOrigin,
         name,
         ...(state && { paused: state.agentsPaused, supported: state.supported }),
@@ -126,17 +124,21 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
   const change = Effect.fn("BanneretPause.change")(function* (
     action: PauseAction | (CompanyPauseInput & { readonly kind: "company" }),
   ) {
-    if (action.kind === "resumeLocal") {
-      yield* store.set(false);
-      yield* drain.pipe(Effect.onError(() => store.set(true)));
+    if (
+      action.kind === "resumeLocal" ||
+      (action.kind === "resume" && action.relayOrigin === undefined)
+    ) {
+      const wasPaused = yield* store.paused;
+      yield* store.set(false).pipe(
+        Effect.andThen(drain),
+        Effect.onError(() => store.set(wasPaused)),
+      );
       return yield* status();
     }
     const stopping = action.kind === "stop" || action.kind === "stopAll";
     const selection = yield* Effect.result(select(action.relayOrigin));
     if (Result.isFailure(selection) && !stopping) return yield* selection.failure;
-    const { target, relays } = Result.isSuccess(selection)
-      ? selection.success
-      : { target: undefined, relays: [] };
+    const target = Result.isSuccess(selection) ? selection.success : undefined;
     if (action.kind === "company") {
       if (target === undefined)
         return yield* new PauseError({
@@ -149,14 +151,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
     }
     const update = Result.isFailure(selection)
       ? Effect.fail(selection.failure)
-      : target === undefined && relays.length > 1
-        ? Effect.fail(
-            new PauseError({
-              code: "company_required",
-              message: "Choose which company's agents to pause or resume.",
-            }),
-          )
-        : store.setPersonal(action.kind !== "resume", target).pipe(Effect.mapError(relayError));
+      : store.setPersonal(action.kind !== "resume", target).pipe(Effect.mapError(relayError));
     if (action.kind === "stop" || action.kind === "stopAll") {
       const interrupted = yield* Effect.result(
         interrupt(action.kind === "stop" ? action : { kind: "stopAll" }),
@@ -172,10 +167,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
       };
     }
     yield* update;
-    if (action.kind === "resume")
-      yield* drain.pipe(
-        Effect.onError(() => (target === undefined ? store.set(true) : Effect.void)),
-      );
+    if (action.kind === "resume") yield* drain;
     return yield* status(action.relayOrigin);
   }, admission);
   return { status, change };

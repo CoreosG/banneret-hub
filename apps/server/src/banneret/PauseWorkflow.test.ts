@@ -11,21 +11,24 @@ import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { Tick, every } from "../workflows/triggers.ts";
 import { workflow } from "../workflows/workflow.ts";
+import { makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 
-it.effect("checks pause before each due workflow in one sweep", () =>
+it.effect("holds unscoped workflow schedules only while the machine is paused", () =>
   Effect.gen(function* () {
     const origin = "https://relay.example.test";
     const view = { state: "configured", workspaceId: "workspace", relayOrigin: origin } as const;
     let reads = 0;
-    let resumed = false;
     const signedChat: RelayEnrolment["signedChat"] = () =>
-      Effect.sync(() => ({
-        status: 200,
-        etag: undefined,
-        bytes: new Uint8Array(),
-        body: { agentsPaused: ++reads > 1 && !resumed, companyPaused: false },
-      }));
+      Effect.sync(() => {
+        reads += 1;
+        return {
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: { agentsPaused: true, companyPaused: false },
+        };
+      });
     const relay = {
       origin,
       signedChat,
@@ -50,20 +53,19 @@ it.effect("checks pause before each due workflow in one sweep", () =>
       Effect.gen(function* () {
         const workflows = yield* Workflows;
         const sql = yield* SqlClient.SqlClient;
+        const pause = yield* makePauseStore;
+        yield* pause.set(true);
         yield* workflows.sweep;
         yield* sql`UPDATE workflow_triggers SET next_at='1970-01-01T00:00:00.000Z'`;
         yield* workflows.sweep;
-        assert.deepStrictEqual(
-          (yield* workflows.list()).map((run) => run.workflow),
-          ["first"],
-        );
-        assert.isAtLeast(reads, 2);
-        resumed = true;
+        assert.deepStrictEqual(yield* workflows.list(), []);
+        yield* pause.set(false);
         yield* workflows.sweep;
         assert.deepStrictEqual((yield* workflows.list()).map((run) => run.workflow).sort(), [
           "first",
           "second",
         ]);
+        assert.strictEqual(reads, 0);
       }).pipe(Effect.provide(engine), Effect.scoped),
       Effect.forever(TestClock.adjust("1 second")),
     );

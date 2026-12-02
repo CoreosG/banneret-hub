@@ -1,9 +1,9 @@
 // Banneret Hub: what the "Move to…" menu offers and what its questions say.
-import type {
-  BanneretWorkspace,
-  EndedOrchestratorRole,
-  EnvironmentId,
-  ThreadMovePlan,
+import {
+  type BanneretWorkspace,
+  type EndedOrchestratorRole,
+  type EnvironmentId,
+  type ThreadMovePlan,
 } from "@t3tools/contracts";
 
 import type { Project } from "../types";
@@ -12,7 +12,7 @@ import { workspaceIdForProject } from "./workspaces.logic";
 function groupByWorkspace(projects: readonly Project[], workspaces: readonly BanneretWorkspace[]) {
   const groups = new Map<string | null, Project[]>();
   for (const project of projects) {
-    if (project.isScratch) continue;
+    if (project.isScratch || project.legacyScratch) continue;
     const id = workspaceIdForProject(project, workspaces);
     const group = groups.get(id);
     if (group) group.push(project);
@@ -38,9 +38,12 @@ export function moveGroups(input: {
   readonly local: EnvironmentId | null;
   readonly projects: ReadonlyArray<Project>;
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
-  readonly machineName: (environmentId: EnvironmentId) => string;
+  readonly linkedMachines?: ReadonlyMap<EnvironmentId, string>;
+  readonly machineName: (environmentId: EnvironmentId) => string | undefined;
 }) {
   const byMachine = new Map<EnvironmentId, Project[]>([[input.source, []]]);
+  if (input.local !== null) byMachine.set(input.local, []);
+  for (const id of input.linkedMachines?.keys() ?? []) byMachine.set(id, []);
   for (const project of input.projects) {
     const group = byMachine.get(project.environmentId);
     if (group) group.push(project);
@@ -50,9 +53,14 @@ export function moveGroups(input: {
   return [...byMachine]
     .map(([environmentId, projects]) => ({
       environmentId,
-      name: input.machineName(environmentId),
+      name:
+        input.machineName(environmentId) ??
+        input.linkedMachines?.get(environmentId) ??
+        "Unnamed machine",
       isLocal: environmentId === input.local,
-      scratch: projects.find((project) => project.isScratch),
+      scratch:
+        projects.find((project) => project.isScratch && !project.legacyScratch) ??
+        projects.find((project) => project.legacyScratch),
       workspaces: groupByWorkspace(projects, input.workspaces),
     }))
     .sort((a, b) => Number(b.isLocal) - Number(a.isLocal) || a.name.localeCompare(b.name));

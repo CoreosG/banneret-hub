@@ -176,6 +176,21 @@ forEachViewport("a No project folder named by its path stays inside the sidebar"
 });
 
 describe("No project folders across two machines", () => {
+  it("shows threads from current and legacy scratch in one folder on their machine", async () => {
+    expect(
+      await folderNames(
+        [
+          noProject(WSL, "wsl-home", "/home/a/.banneret/scratch", true),
+          { ...noProject(WSL, "wsl-legacy", "/home/a/.t3/scratch", false), legacyScratch: true },
+        ],
+        async () => {
+          await expect.element(page.getByText("Work in wsl-home", { exact: true })).toBeVisible();
+          await expect.element(page.getByText("Work in wsl-legacy", { exact: true })).toBeVisible();
+        },
+      ),
+    ).toEqual(["No project"]);
+  });
+
   it("are one folder, with no machine label, when both are No project homes", async () => {
     expect(
       await folderNames([

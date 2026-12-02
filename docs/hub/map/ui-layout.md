@@ -42,6 +42,13 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 
 ## Behaviour
 
+### Thread and draft
+
+- A No project draft asks **What should we work on?** and hides **or start without a project**.
+  [apps/web/src/banneret/DraftHeroHeadline.tsx] [apps/web/src/components/chat/DraftHeroHeadline.tsx]
+- The conversation gutter hides the minimap when it would show only two turns already in view.
+  [apps/web/src/banneret/chat/chat.css]
+
 ### Shell
 
 - **Sidebar, top to bottom:** the switcher (brand mark), the company rows of the active Enterprise workspace

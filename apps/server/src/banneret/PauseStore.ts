@@ -13,6 +13,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { WorkflowInputError } from "../workflows/Workflows.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { changeRelayPause, readRelayPause, type PauseRelay } from "./RelayPause.ts";
+import { PauseWorkspace } from "./PauseWorkspace.ts";
 import type { ThreadManagementServiceShape } from "../orchestration-v2/ThreadManagementService.ts";
 
 // Saved switch | pause / Stop all -> paused | resume -> running | restart -> saved value.
@@ -36,6 +37,7 @@ class WorkflowPauseHold extends Schema.TaggedError<
 export const makePauseStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const enrolment = yield* BanneretEnrolment;
+  const projectScope = yield* PauseWorkspace;
   yield* sql`CREATE TABLE IF NOT EXISTS banneret_pause (singleton INTEGER PRIMARY KEY)`.pipe(
     Effect.orDie,
   );
@@ -89,9 +91,11 @@ export const makePauseStore = Effect.gen(function* () {
   });
 
   const admissionState = Effect.fn("BanneretPause.admissionState")(function* (
-    delivery?: PauseRelay,
+    scope: PauseRelay | string | null | undefined,
   ): Effect.fn.Return<Admission> {
     if (yield* paused) return { kind: "paused" };
+    if (scope === null) return { kind: "running" };
+    const delivery = typeof scope === "object" ? scope : undefined;
     const recoveryBefore = yield* recovery;
     if (recoveryBefore) return { kind: "waiting", reason: recoveryBefore };
     const relays: PauseRelay[] = yield* joined;
@@ -100,6 +104,8 @@ export const makePauseStore = Effect.gen(function* () {
     if (recoveryAfter) return { kind: "waiting", reason: recoveryAfter };
     if (delivery !== undefined && !relays.some((relay) => relay.origin === delivery.origin))
       relays.push(delivery);
+    if (typeof scope === "string" && !relays.some((relay) => relay.origin === scope))
+      return { kind: "waiting", reason: `Waiting for ${scope} to report its pause state.` };
     for (const relay of relays) {
       const { state, waiting } = yield* read(relay);
       if (waiting) return { kind: "waiting", reason: waiting };
@@ -215,10 +221,10 @@ export const makePauseStore = Effect.gen(function* () {
   const whenRunning = <A, E, R, B, F, S>(
     work: Effect.Effect<A, E, R>,
     skipped: Effect.Effect<B, F, S>,
-    delivery?: PauseRelay,
+    scope?: PauseRelay | string | null,
   ) =>
     dispatch(
-      Effect.flatMap(admissionState(delivery), (state): Effect.Effect<A | B, E | F, R | S> =>
+      Effect.flatMap(admissionState(scope), (state): Effect.Effect<A | B, E | F, R | S> =>
         state.kind === "running" ? work : skipped,
       ),
     );
@@ -237,25 +243,36 @@ export const makePauseStore = Effect.gen(function* () {
   const reason = "Automatic work is paused.";
   const workflowStart =
     <Args extends ReadonlyArray<unknown>, A, E, R>(
+      project: string | null,
       start: (...args: Args) => Effect.Effect<A, E, R>,
     ) =>
     (...args: Args) =>
       dispatch(
-        Effect.flatMap(admissionState(), (state): Effect.Effect<A, E | WorkflowPauseHold, R> =>
-          state.kind === "running"
-            ? start(...args)
-            : Effect.fail(
-                new WorkflowPauseHold({
-                  message: state.kind === "waiting" ? state.reason : reason,
-                }),
-              ),
+        Effect.flatMap(
+          automaticAdmission(project),
+          (state): Effect.Effect<A, E | WorkflowPauseHold, R> =>
+            state.kind === "running"
+              ? start(...args)
+              : Effect.fail(
+                  new WorkflowPauseHold({
+                    message: state.kind === "waiting" ? state.reason : reason,
+                  }),
+                ),
         ),
       );
+  const automaticAdmission = Effect.fn("BanneretPause.automaticAdmission")(function* (
+    project: string | null,
+  ): Effect.fn.Return<Admission> {
+    const scope = project === null ? null : yield* projectScope(project);
+    if (scope !== undefined) return yield* admissionState(scope);
+    if (yield* paused) return { kind: "paused" };
+    return { kind: "waiting", reason: "Waiting for the relay to report its pause state." };
+  });
   const hook = <A, E, R>(start: Effect.Effect<A, E, R>) =>
-    whenRunning(start, Effect.fail(new WorkflowInputError({ problem: reason })));
+    whenRunning(start, Effect.fail(new WorkflowInputError({ problem: reason })), null);
   // A manual run ignores the pause. A paused webhook delivery fails with the caller's skip error;
   // any other paused trigger reports that it started nothing.
-  const scheduledRun = <A, E, R, T, F>(
+  const scheduledRun = <A, E, R, T extends { readonly projectId: ProjectId }, F = never>(
     trigger: string,
     run: Effect.Effect<A, E, R>,
     task: T,
@@ -263,12 +280,19 @@ export const makePauseStore = Effect.gen(function* () {
   ) =>
     trigger === "manual"
       ? run
-      : whenRunning(
-          run,
-          Effect.suspend(() =>
-            WebhookSkip
-              ? Effect.fail(new WebhookSkip({ reason }))
-              : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
+      : dispatch(
+          Effect.flatMap(
+            automaticAdmission(task.projectId),
+            (
+              state,
+            ): Effect.Effect<A | { task: T; threadId: null; dispatchFailed: false }, E | F, R> =>
+              state.kind === "running"
+                ? run
+                : WebhookSkip
+                  ? Effect.fail(
+                      new WebhookSkip({ reason: state.kind === "waiting" ? state.reason : reason }),
+                    )
+                  : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
           ),
         );
   return {

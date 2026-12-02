@@ -2,7 +2,7 @@ import "../index.css";
 
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuItem, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -13,8 +13,8 @@ import { createLocalApi } from "../localApi";
 import { relayKey } from "./enrolmentStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
-import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
-import { banneretThreadMenu } from "./threadMenu";
+import { expectInside, forEachViewport, windowRect } from "./test/viewports";
+import { banneretThreadMenu, threadMenuFor } from "./threadMenu";
 import { QuestionDialog } from "./ThreadMoveHost";
 import { closeQuestion } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -25,12 +25,20 @@ vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
 const env = "local" as EnvironmentId;
 const remote = "remote" as EnvironmentId;
 vi.mock("../state/environments", () => ({
-  readEnvironment: (id: EnvironmentId) => ({ label: id === env ? "Workshop" : "Studio" }),
+  readEnvironment: (id: EnvironmentId) =>
+    id === env ? { label: "Workshop" } : id === remote ? { label: "Studio" } : null,
 }));
 vi.mock("../state/primaryEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");
   return { localEnvironmentIdAtom: Atom.make(() => env) };
 });
+const linked = [
+  { environmentId: "workshop-peer", label: "Test workshop" },
+  { environmentId: "library-peer", label: "Test library" },
+] as const;
+vi.mock("../state/peerLinks", () => ({
+  peerLinkEnvironment: { names: () => Atom.make(AsyncResult.success({ links: linked })) },
+}));
 const project = (id: string, title: string, root: string, extra = {}) => ({
   environmentId: env,
   id: id as ProjectId,
@@ -49,7 +57,8 @@ const projects = [
   project("mine", "Photo library", "/vault/photos", { environmentId: remote }),
 ];
 const moreProjects = [
-  project("legacy", "No project", "/work/previous-scratch"),
+  project("named-scratch", "No project", "/work/notes"),
+  project("legacy", "No project", "/Users/test-user/.t3/scratch", { legacyScratch: true }),
   project("report", "Weekly report", "/home/tester/very-long-workspace-folder/nested/report"),
   project("garden", "Garden plans", "D:\\Users\\Tester\\garden"),
   project("billing", "Billing tools", "/work/billing"),
@@ -110,9 +119,12 @@ function showMenu(
     legacy?: boolean;
     keyboard?: boolean;
     desktop?: boolean;
+    linkedOnly?: boolean;
   } = {},
 ) {
   visibleProjects = input.many ? [...projects, ...moreProjects] : projects;
+  if (input.linkedOnly)
+    visibleProjects = visibleProjects.filter((project) => project.environmentId === env);
   const opener = document.createElement("button");
   const threadId = input.legacy ? "t4" : input.loose ? "t3" : "t1";
   opener.textContent = threads.find((thread) => thread.id === threadId)!.title;
@@ -158,11 +170,21 @@ function showMenu(
     threadId: threadId as ThreadId,
   })!;
   const api = createLocalApi();
-  const result = api.contextMenu.show(
-    [...menu.decorate(base as never), ...menu.items] as ContextMenuItem<string>[],
-    { x: 24, y: 42 },
-    input.keyboard ? "keyboard" : "mouse",
-  );
+  if (input.linkedOnly)
+    vi.mocked(runAtomCommand).mockResolvedValue(
+      AsyncResult.success({ main: null, projects: {} }) as never,
+    );
+  const result = input.linkedOnly
+    ? threadMenuFor(api, { environmentId: env, threadId: threadId as ThreadId }, projects[0]!.id)(
+        base as never,
+        { x: 24, y: 42 },
+        "mouse",
+      )
+    : api.contextMenu.show(
+        [...menu.decorate(base as never), ...menu.items] as ContextMenuItem<string>[],
+        { x: 24, y: 42 },
+        input.keyboard ? "keyboard" : "mouse",
+      );
   return {
     result,
     native,
@@ -174,6 +196,7 @@ function showMenu(
     [Symbol.dispose]() {
       dismissContextMenu();
       opener.remove();
+      if (input.linkedOnly) vi.mocked(runAtomCommand).mockReset();
       if (input.desktop) {
         if (originalBridge === undefined) Reflect.deleteProperty(window, "desktopBridge");
         else
@@ -223,7 +246,7 @@ it("groups destinations by workspace within each machine and shows disabled reas
 
 it.each([
   ["No project", 'Move "Plan the weekly menu" to No project?'],
-  ['Project "No project"', 'Move "Plan the weekly menu" to Project "No project"?'],
+  ["No project (project)", 'Move "Plan the weekly menu" to No project (project)?'],
 ])("shows a distinct confirmation after selecting %s", async (label, title) => {
   using _storage = keepBrowserStorage();
   using menu = showMenu({ many: true });
@@ -292,9 +315,36 @@ it("opens from the keyboard, navigates filtered rows and restores focus on Escap
   expect(document.activeElement).toBe(menu.opener);
 });
 
-forEachViewport("the move picker groups destinations under their machines", async (at) => {
+it("lists and searches linked machines without an open client connection", async () => {
+  using _storage = keepBrowserStorage();
+  using _menu = showMenu({ many: true, linkedOnly: true });
+  await moveTo().click();
+  for (const { label } of linked) {
+    await search().fill(label);
+    const group = page.getByRole("group", { name: label, exact: true });
+    const row = group.getByRole("menuitem", { name: `No project, ${label}` });
+    await expect.element(row).toBeDisabled();
+    await expect.element(row).toHaveAccessibleDescription("Different machine");
+  }
+});
+
+it("checks the canonical No project for a thread with the server’s legacy scratch flag", async () => {
   using _storage = keepBrowserStorage();
   using _menu = showMenu({ many: true, legacy: true });
+  await moveTo().click();
+  const local = page.getByRole("group", { name: "Workshop · this machine" });
+  await expect
+    .element(local.getByRole("menuitemradio", { name: "No project, Workshop", checked: true }))
+    .toBeDisabled();
+  await expect
+    .element(local.getByRole("menuitem", { name: "No project (project), Workshop" }))
+    .toHaveAttribute("title", "/work/notes");
+  await expect.element(local.getByText(/^~.*\.t3/)).not.toBeInTheDocument();
+});
+
+forEachViewport("the move picker groups destinations under their machines", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _menu = showMenu({ many: true, legacy: true, linkedOnly: true });
   await moveTo().click();
   await expect.element(search()).toBeVisible();
   const destination = page.getByRole("menuitem", { name: "Weekly report, Workshop" });
@@ -309,9 +359,10 @@ forEachViewport("the move picker groups destinations under their machines", asyn
   }
   await at.screenshot();
 
-  const studio = page.getByRole("group", { name: "Studio" }).element();
-  studio.scrollIntoView({ block: "nearest" });
-  expectUnclipped(studio, "Studio destinations");
+  await search().fill("Test library");
+  await expect
+    .element(page.getByRole("group", { name: "Test library", exact: true }))
+    .toBeVisible();
 });
 
 forEachViewport("the thread menu's Orchestrator submenu holds the role items", async (at) => {

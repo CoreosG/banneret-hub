@@ -1,9 +1,25 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import "../index.css";
+
+import { EnvironmentId, type PauseAction } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
-import { PauseControls, usePause } from "./Pause";
+import { PauseControls, PauseHost, usePause } from "./Pause";
+import { useWorkspacesStore } from "./workspacesStore";
+import { keepBrowserStorage } from "./test/browserStorage";
+import { expectUnclipped, forEachViewport } from "./test/viewports";
 
 const respond = vi.hoisted(() => vi.fn());
+const machine = EnvironmentId.make("local-fixture");
+const linked = EnvironmentId.make("linked-fixture");
+const linkedMachines = [machine, linked];
+vi.mock("../state/environments", async (load) => ({
+  ...(await load<typeof import("../state/environments")>()),
+  useConnectedEnvironmentIds: () => linkedMachines,
+  useEnvironmentIdentities: () => [
+    { environmentId: machine, label: "Workshop" },
+    { environmentId: linked, label: "Studio" },
+  ],
+}));
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
   readPrimaryEnvironmentTarget: () => null,
@@ -24,6 +40,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
 });
 
 it("pauses new work in one click and asks before Stop all", async () => {
+  using _storage = keepBrowserStorage();
+  respond.mockClear();
   const id = EnvironmentId.make("machine");
   usePause.setState({ [id]: { status: { paused: false, held: 0, running: [] } } });
   respond.mockResolvedValue({ _tag: "Success", value: { paused: true, held: 0, running: [] } });
@@ -40,31 +58,118 @@ it("pauses new work in one click and asks before Stop all", async () => {
   expect(actions().at(-1)).toEqual({ kind: "resume" });
 });
 
-it("targets the selected relay and explains when its pause resource is unavailable", async () => {
+const origin = "https://relay.example.test";
+const unsupported = "This company's relay doesn't support pause yet";
+
+function pauseFixture(workspace: "personal" | "enrolled-personal" | "company") {
+  const snapshot = useWorkspacesStore.getState();
+  const priorPause = usePause.getState();
+  usePause.setState({}, true);
+  useWorkspacesStore.setState({
+    byEnvironment: {},
+    activeId: workspace === "company" ? "test-workspace" : null,
+    local:
+      workspace === "personal"
+        ? []
+        : [
+            {
+              id: "test-workspace",
+              name: "Test workspace",
+              kind: "enterprise",
+              projectKeys: [],
+              updatedAt: "2026-01-01T00:00:00Z",
+              relay: { origin, displayName: "Test relay" },
+            },
+          ],
+  });
+  let paused = false;
   respond.mockClear();
-  const id = EnvironmentId.make("multi");
-  const a = "https://first.example.test";
-  const b = "https://second.example.test";
-  const status = {
-    paused: false,
-    held: 0,
-    running: [],
-    targets: [
-      { relayOrigin: a, name: "First relay", paused: false, supported: true },
-      { relayOrigin: b, name: "Second relay", paused: false, supported: false },
-    ],
+  respond.mockImplementation(
+    async (
+      _registry,
+      command,
+      target: {
+        environmentId: EnvironmentId;
+        input: PauseAction | { relayOrigin?: string };
+      },
+    ) => {
+      if (command.tag === "banneretPause.change" && "kind" in target.input) {
+        paused = target.input.kind === "pause";
+      }
+      const localPaused = target.environmentId === machine && paused;
+      return {
+        _tag: "Success",
+        value: {
+          paused: localPaused,
+          localPaused,
+          held: 0,
+          running: [],
+          targets:
+            workspace !== "personal"
+              ? [{ relayOrigin: origin, name: "Test relay", paused: false, supported: false }]
+              : [],
+        },
+      };
+    },
+  );
+  return {
+    actions: () =>
+      respond.mock.calls
+        .filter((call) => call[1].tag === "banneretPause.change")
+        .map((call) => call[2]),
+    [Symbol.dispose]() {
+      useWorkspacesStore.setState(snapshot, true);
+      usePause.setState(priorPause, true);
+    },
   };
-  usePause.setState({ [id]: { status } });
-  respond.mockResolvedValue({ _tag: "Success", value: status });
-  await using screen = await render(<PauseControls id={id} />);
-  const picker = screen.getByRole("combobox", { name: "Company for personal pause" });
-  await picker.selectOptions(b);
-  await expect
-    .element(screen.getByText("This company's relay doesn't support pause yet"))
-    .toBeVisible();
+}
+
+const pauseControls = () =>
+  render(
+    <>
+      <PauseHost />
+      <div data-testid="controls">
+        <PauseControls id={machine} size="xs" />
+      </div>
+    </>,
+  );
+
+it.each(["personal", "enrolled-personal"] as const)(
+  "pauses only the local machine in %s",
+  async (workspace) => {
+    using _storage = keepBrowserStorage();
+    using fixture = pauseFixture(workspace);
+    await using screen = await pauseControls();
+    const row = screen.getByTestId("controls");
+    await expect.element(row.getByText(unsupported)).not.toBeInTheDocument();
+    await row.getByRole("button", { name: "Pause new work" }).click();
+    await row.getByRole("button", { name: "Resume" }).click();
+    expect(fixture.actions()).toEqual([
+      { environmentId: machine, input: { kind: "pause" } },
+      { environmentId: machine, input: { kind: "resume" } },
+    ]);
+    expect(respond.mock.calls.every((call) => call[2].input.relayOrigin === undefined)).toBe(true);
+  },
+);
+
+it("explains unsupported pause only in the selected company workspace", async () => {
+  using _storage = keepBrowserStorage();
+  using _fixture = pauseFixture("company");
+  await using screen = await pauseControls();
+  await expect.element(screen.getByText(unsupported)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Pause new work" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Stop all" })).toBeEnabled();
-  await picker.selectOptions(a);
-  await screen.getByRole("button", { name: "Pause new work" }).click();
-  expect(respond.mock.calls.at(-1)?.[2].input).toEqual({ kind: "pause", relayOrigin: a });
+});
+
+forEachViewport("Personal pause controls fit without relay wording", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _fixture = pauseFixture("enrolled-personal");
+  await using screen = await pauseControls();
+  const pause = screen.getByRole("button", { name: "Pause new work" });
+  await expect.element(pause).toBeVisible();
+  await vi.waitFor(() => expect(usePause.getState()[machine]?.status).toBeDefined());
+  await at.screenshot();
+  await expect.element(pause).toBeEnabled();
+  expectUnclipped(pause.element(), "Pause new work");
+  await expect.element(screen.getByText(unsupported)).not.toBeInTheDocument();
 });

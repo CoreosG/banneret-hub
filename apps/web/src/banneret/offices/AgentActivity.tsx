@@ -1,4 +1,4 @@
-import { usePause } from "../Pause";
+import { pauseKey, usePause } from "../Pause";
 import { personForLogin } from "./sprites";
 import { toneProps } from "../ui/tokens";
 import { ChatHandles, ChatHandoffs, type ChatAsk } from "@t3tools/contracts";
@@ -60,8 +60,9 @@ function ActiveOffice({
 }) {
   const { target, enrolment } = enterprise;
   const locallyPaused =
-    usePause((s) => s[target.environmentId]?.status?.paused === true) &&
-    flags.includes("agent_pause");
+    usePause(
+      (s) => s[pauseKey(target.environmentId, target.relayOrigin)]?.status?.paused === true,
+    ) && flags.includes("agent_pause");
   const rows = useChatRead(async () => {
     const [agents, questions, offers] = await Promise.all([
       pageItems(async (cursor) =>
