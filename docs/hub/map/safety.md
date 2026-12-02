@@ -247,6 +247,10 @@ during any pause. A work item already dispatched to the thread queue keeps its p
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A company workspace whose relay lacks this capability shows an unsupported message.
+- Project-scoped automatic starts wait when a repository claim could affect ownership and the Hub is still
+  resolving the project’s repository identity, or when the workspace file cannot be read or decoded. The Hub
+  uses the existing wait for relay pause state and checks ownership again on the next admission attempt.
+  A missing workspace file has no claims.
 - A failed pause read holds company automatic starts and shows the relay the machine is waiting for in company view. A credential-store
   read error keeps the configured join and retries. An unreadable saved join or a configured join missing its
   key or token holds company automatic starts through pairing and restart and directs the person to repair it in

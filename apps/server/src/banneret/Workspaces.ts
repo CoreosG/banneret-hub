@@ -27,22 +27,18 @@ export const workspacesFilePath = Effect.gen(function* () {
 // Serializes read-modify-write: two puts from different clients must not drop each other's change.
 const fileLock = Semaphore.makeUnsafe(1);
 
-export const readForMemory = Effect.gen(function* () {
-  const file = yield* workspacesFilePath;
-  const fs = yield* FileSystem.FileSystem;
-  if (!(yield* fs.exists(file))) return [];
-  return (yield* fs.readFileString(file).pipe(Effect.flatMap(decodeFile))).workspaces;
-});
-
 const readFile = Effect.fn("BanneretWorkspaces.readFile")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   return yield* fs.readFileString(file).pipe(
     Effect.flatMap(decodeFile),
     Effect.map((contents) => contents.workspaces),
-    // Missing or unreadable: start empty rather than fail the sidebar.
-    Effect.orElseSucceed(() => []),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])),
   );
 });
+
+export const readForMemory = Effect.flatMap(workspacesFilePath, readFile);
+
+const readFileOrEmpty = (file: string) => readFile(file).pipe(Effect.orElseSucceed(() => []));
 
 const writeFile = Effect.fn("BanneretWorkspaces.writeFile")(function* (
   file: string,
@@ -58,14 +54,14 @@ const writeFile = Effect.fn("BanneretWorkspaces.writeFile")(function* (
 }, Effect.orDie);
 
 export const list = Effect.fn("BanneretWorkspaces.list")(function* () {
-  return { workspaces: yield* readFile(yield* workspacesFilePath) };
+  return { workspaces: yield* readFileOrEmpty(yield* workspacesFilePath) };
 });
 
 export const put = Effect.fn("BanneretWorkspaces.put")(function* (input: BanneretWorkspaceList) {
   const file = yield* workspacesFilePath;
   return yield* fileLock.withPermits(1)(
     Effect.gen(function* () {
-      const merged = mergeBanneretWorkspaces(yield* readFile(file), input.workspaces);
+      const merged = mergeBanneretWorkspaces(yield* readFileOrEmpty(file), input.workspaces);
       yield* writeFile(file, merged);
       return { workspaces: merged };
     }),

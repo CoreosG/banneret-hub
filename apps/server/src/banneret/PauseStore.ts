@@ -260,13 +260,19 @@ export const makePauseStore = Effect.gen(function* () {
                 ),
         ),
       );
-  const automaticAdmission = (project: string | null) =>
-    project === null ? admissionState(null) : Effect.flatMap(projectScope(project), admissionState);
+  const automaticAdmission = Effect.fn("BanneretPause.automaticAdmission")(function* (
+    project: string | null,
+  ): Effect.fn.Return<Admission> {
+    const scope = project === null ? null : yield* projectScope(project);
+    if (scope !== undefined) return yield* admissionState(scope);
+    if (yield* paused) return { kind: "paused" };
+    return { kind: "waiting", reason: "Waiting for the relay to report its pause state." };
+  });
   const hook = <A, E, R>(start: Effect.Effect<A, E, R>) =>
     whenRunning(start, Effect.fail(new WorkflowInputError({ problem: reason })), null);
   // A manual run ignores the pause. A paused webhook delivery fails with the caller's skip error;
   // any other paused trigger reports that it started nothing.
-  const scheduledRun = <A, E, R, T extends { readonly projectId: ProjectId }, F>(
+  const scheduledRun = <A, E, R, T extends { readonly projectId: ProjectId }, F = never>(
     trigger: string,
     run: Effect.Effect<A, E, R>,
     task: T,
@@ -283,7 +289,9 @@ export const makePauseStore = Effect.gen(function* () {
               state.kind === "running"
                 ? run
                 : WebhookSkip
-                  ? Effect.fail(new WebhookSkip({ reason }))
+                  ? Effect.fail(
+                      new WebhookSkip({ reason: state.kind === "waiting" ? state.reason : reason }),
+                    )
                   : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
           ),
         );
