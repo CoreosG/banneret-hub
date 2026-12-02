@@ -53,6 +53,7 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
   RunId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   ThreadId,
@@ -107,7 +108,8 @@ import * as RelayFeed from "../relay/RelayFeed.ts";
 import * as WorkflowDocument from "../relay/WorkflowDocument.ts";
 import { type Forwarder, withFake } from "../relay/relayHarness.testkit.ts";
 import { makePauseStore } from "../PauseStore.ts";
-import { makeDeliveries } from "../chat/Deliveries.ts";
+import { answerInboxAsks, makeDeliveries } from "../chat/Deliveries.ts";
+import { readDeliveries } from "../chat/lenient.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
@@ -3377,6 +3379,42 @@ describe("agent lease tools against the fake relay", () => {
             expect(yield* askStates(device)).toMatchObject({
               [ask]: "unanswered:turn_ended",
               [untracked]: "open",
+            });
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
+  );
+
+  it.live("ends an inbox ask when the thread has moved to Kiro", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            const { device, ask } = yield* askIntoInbox(fake, relay);
+            const { threads, sent } = yield* answerThreads;
+            const threadId = ThreadId.make(COMPANY_THREAD);
+            const instanceId = ProviderInstanceId.make("kiro-work");
+            const [existing] = yield* (yield* ProviderRegistry).getProviders;
+            const providers = [
+              { ...existing!, instanceId, driver: ProviderDriverKind.make("kiro") },
+            ];
+            const answers = yield* makeAnswerRuns;
+            const inbox = yield* device.signedChat("POST", "inbox", {
+              asHandle: handleId(threadId),
+            });
+            const { page } = yield* readDeliveries(inbox.body);
+            const started = yield* answerInboxAsks(
+              { threads, providers, answers },
+              device,
+              { ...liveThreadShell(threadId), providerInstanceId: instanceId },
+              page.items,
+            );
+            expect(started).toBe(0);
+            expect(sent).toEqual([]);
+            expect(yield* askStates(device)).toMatchObject({
+              [ask]: "unanswered:provider_supervision_unavailable",
             });
           }),
         ),

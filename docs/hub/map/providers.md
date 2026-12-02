@@ -69,6 +69,25 @@ reach providers unevenly:
 The message for `provider_supervision_unavailable` is "Only Codex and Claude agents can take this `<noun>`, and
 this agent runs on neither." [apps/web/src/banneret/chat/askEnding.ts:35-36].
 
+#### Unsupported provider notice
+
+In the chat composer, the Hub shows the selected provider’s missing
+features before its first turn or before a switch to an unsupported driver. The notice uses the driver kind,
+so accounts on the same driver share it. The five drivers designated for full integration are Claude Code,
+Codex, Cursor, OpenCode and Antigravity. Installed features for those drivers are listed above.
+
+| Composer state                                                                                             | What the person sees                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An unsupported driver is selected before its first turn or is selected to replace the driver that last ran | A card lists company servers, the own-copy guard, answer turns for asks and reviews, reporting in the team view, and Hub guards for provider tools. |
+| The person dismisses the card                                                                              | The browser saves the dismissal for that environment, thread and driver. Another unsupported driver can still show its card.                        |
+| The selected driver is designated for full integration or last ran the thread                              | No integration card.                                                                                                                                |
+
+**Copy integration prompt** copies a prompt with the driver id, profile and hook documentation, and commands
+to print and check a profile. It asks for a pull request in the person’s fork or the public Hub fork.
+The prompt uses no thread content, machine paths or credentials. The notice applies in any workspace.
+It has no effect on provider settings, refusal rules, guards or approvals.
+[apps/web/src/banneret/UnsupportedProviderNotice.tsx]
+
 ### Provider profiles (experimental)
 
 A profile is a JSON file that describes one coding agent. It cannot run code [docs/banneret/provider-profiles.md:3].
@@ -206,7 +225,6 @@ forgotten; restart loads from the store [relay cmd/hub/repoaccess.go:13-40].
 - Relay work record (tasks, change requests and checks, identity and directory, repository access) has no interfaces and carries one company's organisation and repository names. → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md).
 - `docs/banneret/enterprise.md:388-406` says adapters are "chosen in its one config file" and that messages are not an adapter; neither matches the code or the capability-owner rule. → same PRD R10.
 - Hook translation, guards, plugin servers and answer turns exist only for Claude and Codex. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
-- A provider without an integration gets no notice and no integration prompt. → [PRD-PLUG-unsupported-provider-notice](../prd/PRD-PLUG-unsupported-provider-notice.md).
 - `ActivityFact.provider` is a closed `claude | codex` enum. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md) R4.
 
 ## Decisions
