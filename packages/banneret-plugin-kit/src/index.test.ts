@@ -74,6 +74,7 @@ describe("external plugin contract", () => {
     ]);
     expect(listed.toSorted()).toEqual(Object.keys(tools).toSorted());
     expect(capabilityTools.repoAccess.optional).toEqual(["repoaccess_grant", "repoaccess_revoke"]);
+    expect(capabilityTools.search).toEqual({ required: ["search_query"], optional: [] });
   });
   it("discards attempted confirmation and resolution fields", () => {
     const proposal = {

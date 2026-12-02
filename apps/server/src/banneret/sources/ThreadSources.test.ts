@@ -6,7 +6,14 @@ import {
   tools as kitTools,
 } from "../../../../../packages/banneret-plugin-kit/src/index.ts";
 import { joinText } from "../agents/join.ts";
-import { isPersonTool, missingTools, offeredToThread, REQUIRED } from "./filters.ts";
+import {
+  contractName,
+  isContractWrite,
+  isPersonTool,
+  missingTools,
+  offeredToThread,
+  REQUIRED,
+} from "./filters.ts";
 import { sourceUrlAllowed } from "./addresses.ts";
 import { companySources, ownedSources, type CompanySource } from "./ownership.ts";
 import {
@@ -31,17 +38,9 @@ describe("thread source state table", () => {
     [connected, { type: "credential", present: false }, signIn],
     [connected, { type: "credential", present: true }, connected],
     [failed, { type: "credential", present: false }, failed],
-    [connecting, { type: "listed", missing: [] }, connected],
-    [
-      connecting,
-      { type: "listed", missing: ["tasks_claim"] },
-      { state: "failed", reason: "shape_missing: tasks_claim" },
-    ],
-    [
-      connected,
-      { type: "listed", missing: ["tasks_claim", "tasks_read"] },
-      { state: "failed", reason: "shape_missing: tasks_claim, tasks_read" },
-    ],
+    // A missing required tool hides only its capability's tools (proxyGate.ts), never the source.
+    [connecting, { type: "listed" }, connected],
+    [connected, { type: "listed" }, connected],
     [connecting, { type: "unauthorized" }, signIn],
     [connected, { type: "unauthorized" }, signIn],
     [connecting, { type: "unreachable" }, failed],
@@ -49,8 +48,8 @@ describe("thread source state table", () => {
     [connected, { type: "unreachable" }, connected],
     // Nothing but a new turn leaves these two.
     [signIn, { type: "credential", present: true }, signIn],
-    [signIn, { type: "listed", missing: [] }, signIn],
-    [failed, { type: "listed", missing: [] }, failed],
+    [signIn, { type: "listed" }, signIn],
+    [failed, { type: "listed" }, failed],
     [failed, { type: "unauthorized" }, failed],
     [signIn, { type: "turn_changed" }, configured],
     [failed, { type: "turn_changed" }, configured],
@@ -99,7 +98,7 @@ describe("thread source state table", () => {
 });
 
 describe("company source tool filters", () => {
-  it("hides the tools of a capability the source provides but does not own", () => {
+  it("hides the tools of a capability the source does not own", () => {
     const source = {
       prefix: "acme_",
       provides: ["skills", "memory"] as const,
@@ -112,9 +111,12 @@ describe("company source tool filters", () => {
       "banneret_memory_search",
     ])
       expect(offeredToThread(name, source)).toBe(false);
-    // Owned, or no capability the source provides: passed through.
-    for (const name of ["acme_skills_get", "acme_deploy_status", "run_query", "tasks_export"])
+    // Owned, or no capability at all: passed through.
+    for (const name of ["acme_skills_get", "acme_deploy_status", "run_query"])
       expect(offeredToThread(name, source)).toBe(true);
+    // A capability the source does not even provide is not its to offer.
+    for (const name of ["tasks_export", "acme_tasks_claim", "acme_search_query"])
+      expect(offeredToThread(name, source)).toBe(false);
   });
 
   it("reads repoAccess tools by their lower-case prefix", () => {
@@ -140,7 +142,7 @@ describe("company source tool filters", () => {
         "banneret_memory_person_pin",
       ]) {
         expect(isPersonTool(name)).toBe(true);
-        expect(offeredToThread(name, { prefix: "acme_", provides: ["memory"], owns })).toBe(false);
+        expect(offeredToThread(name, { prefix: "acme_", owns })).toBe(false);
       }
   });
 
@@ -148,20 +150,22 @@ describe("company source tool filters", () => {
     const listed = new Set(
       ["list_boards", "list_tasks", "read", "release"].map((verb) => "jira__tasks_" + verb),
     );
-    expect(missingTools({ prefix: "jira__", owns: ["tasks"] }, listed)).toEqual([
-      "jira__tasks_claim",
-    ]);
-    expect(missingTools({ prefix: "", owns: ["search"] }, new Set())).toEqual(["search_query"]);
+    expect(missingTools({ prefix: "jira__", owns: ["tasks"] }, listed)).toEqual({
+      tasks: ["jira__tasks_claim"],
+    });
+    expect(missingTools({ prefix: "", owns: ["search"] }, new Set())).toEqual({
+      search: ["search_query"],
+    });
     const memory = ["search", "read", "use", "propose", "flag"];
     const named = (spelling: string) =>
       missingTools(
         { prefix: "", owns: ["memory"] },
         new Set(memory.map((verb) => spelling + verb)),
       );
-    expect(named("banneret_memory_")).toEqual([]);
+    expect(named("banneret_memory_")).toEqual({});
     // The kit documents one spelling.
-    expect(named("memory_")).toHaveLength(5);
-    expect(missingTools({ prefix: "", owns: ["chat", "health"] }, new Set())).toEqual([]);
+    expect(named("memory_").memory).toHaveLength(5);
+    expect(missingTools({ prefix: "", owns: ["chat", "health"] }, new Set())).toEqual({});
     expect(
       missingTools(
         { prefix: "forge_", owns: ["changes", "identity", "repoAccess"] },
@@ -174,9 +178,34 @@ describe("company source tool filters", () => {
           ].map((name) => "forge_" + name),
         ),
       ),
-    ).toEqual(["forge_changes_approvers"]);
+    ).toEqual({ changes: ["forge_changes_approvers"] });
     // Granting and revoking access is optional.
     expect(REQUIRED.repoAccess).toEqual(["repoaccess_list", "repoaccess_can_read"]);
+  });
+
+  it("reads the capability part of a name in any case", () => {
+    const source = { prefix: "forge_", owns: ["repoAccess", "tasks"] } as const;
+    expect(contractName("forge_repoAccess_list", "forge_")).toBe("repoaccess_list");
+    expect(contractName("forge_Tasks_claim", "forge_")).toBe("tasks_claim");
+    expect(contractName("Forge_tasks_claim", "forge_")).toBeUndefined();
+    expect(
+      missingTools(source, ["forge_repoAccess_list", "forge_RepoAccess_can_read"]).repoAccess,
+    ).toBeUndefined();
+    expect(offeredToThread("forge_repoAccess_list", source)).toBe(true);
+    expect(offeredToThread("forge_Changes_read", source)).toBe(false);
+  });
+
+  it("treats the contract writes as writes, in any case and with the prefix", () => {
+    for (const name of [
+      "acme_tasks_claim",
+      "acme_Tasks_release",
+      "acme_repoaccess_grant",
+      "acme_repoAccess_revoke",
+      "acme_changes_request_review",
+    ])
+      expect(isContractWrite(name, "acme_")).toBe(true);
+    for (const name of ["acme_tasks_read", "acme_repoaccess_list", "tasks_claim"])
+      expect(isContractWrite(name, "acme_")).toBe(false);
   });
 });
 
@@ -278,6 +307,10 @@ describe("sources from a relay", () => {
         },
       }),
     ).toEqual({ state: "shape_missing", checkedAt: "2026-12-01T10:00:00Z", incomplete: ["tasks"] });
+    // An empty list of missing tools is a complete capability.
+    expect(read({ state: "shape_missing", shape: { tasks: { required: [] } } })).toEqual({
+      state: "shape_missing",
+    });
     expect(read({ state: "ok", checkedAt: "yesterday" })).toEqual({ state: "ok" });
     expect(read({ state: "warming_up" })).toBeUndefined();
     expect(read(undefined)).toBeUndefined();

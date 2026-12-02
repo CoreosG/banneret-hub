@@ -15,6 +15,10 @@ const capability = z.enum([
   "repoAccess",
 ]);
 const text = z.string().min(1);
+/**
+ * A plugin's manifest. All nine capabilities are valid for a company source a relay names. A Solo install
+ * takes only tasks, skills, memory, chat, search and health.
+ */
 export const manifestSchema = z
   .object({
     source: Id,
@@ -70,6 +74,11 @@ export const tools = {
   },
   skills_list: { input: z.object({}), output: z.object({ skills: z.array(skill) }) },
   skills_get: { input: z.object({ name }), output: skill.extend({ text }) },
+  // The shape of the Hub's own knowledge search, which a source's search replaces.
+  search_query: {
+    input: z.object({ query: text.max(256) }),
+    output: z.object({ data: z.string() }),
+  },
   ...memoryTools,
   ...companyTools,
 } as const;
@@ -92,6 +101,7 @@ export const capabilityTools = {
     optional: [],
   },
   skills: { required: ["skills_list", "skills_get"], optional: [] },
+  search: { required: ["search_query"], optional: [] },
   memory: {
     required: [
       "banneret_memory_search",

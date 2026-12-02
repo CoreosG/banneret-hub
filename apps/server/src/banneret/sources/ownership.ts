@@ -105,9 +105,11 @@ const savedCheck = (value: unknown): typeof SavedCheck.Type | undefined => {
   if (!isCheckState(check?.state)) return undefined;
   const checkedAt = typeof check.checkedAt === "string" ? check.checkedAt : "";
   const shape = record(check.shape) ?? {};
-  const incomplete = Object.keys(shape).filter(
-    (capability) => isCapability(capability) && Array.isArray(record(shape[capability])?.required),
-  ) as RelayCapability[];
+  // An empty `required` list means nothing is missing.
+  const incomplete = Object.keys(shape).filter((capability) => {
+    const required = record(shape[capability])?.required;
+    return isCapability(capability) && Array.isArray(required) && required.length > 0;
+  }) as RelayCapability[];
   return {
     state: check.state,
     ...(checkedAt && !Number.isNaN(Date.parse(checkedAt)) ? { checkedAt } : {}),

@@ -17,6 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 import type { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 import type { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { linkTracker } from "../relay/Snapshot.ts";
+import { contractName } from "./filters.ts";
 import type { CompanySource } from "./ownership.ts";
 import { readTask, type ProviderCard } from "./providerTasks.ts";
 import { openSource } from "./sourceClient.ts";
@@ -49,14 +50,15 @@ export function transition(links: ReadonlyArray<ThreadIssueLink>, event: TaskLin
 }
 
 /** `claim` or `release` when this is the source's own claim tool and the source owns tasks. */
-export const claimVerb = (name: string, source: Pick<CompanySource, "prefix" | "owns">) =>
-  !source.owns.includes("tasks")
-    ? undefined
-    : name === `${source.prefix}tasks_claim`
-      ? ("claim" as const)
-      : name === `${source.prefix}tasks_release`
-        ? ("release" as const)
-        : undefined;
+const claimVerb = (name: string, source: Pick<CompanySource, "prefix" | "owns">) => {
+  if (!source.owns.includes("tasks")) return undefined;
+  const contract = contractName(name, source.prefix);
+  return contract === "tasks_claim"
+    ? ("claim" as const)
+    : contract === "tasks_release"
+      ? ("release" as const)
+      : undefined;
+};
 
 const isTracker = Schema.is(IssueTrackerKind);
 const httpUrl = (value: string) => {

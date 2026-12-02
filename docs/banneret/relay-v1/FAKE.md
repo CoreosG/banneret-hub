@@ -69,10 +69,6 @@ in test mode, set its origin:
 BANNERET_RELAY_URL=http://127.0.0.1:8080 vp test run --config ../../vite.config.ts --dir .
 ```
 
-A relay that has not yet shipped the fields the neutral-provider contract made required (a task ref's `host`, a review's
-`tracker` and `host`, the three new owners, the workflow document) skips the cases named in `awaitingNeutralRelay` in
-`conformance.test.ts`; remove a name from that set when the relay ships its fields.
-
 Use `POST /conformance/v1/pool/offer/expire` with `{sandboxId}` to expire an outstanding offer immediately.
 
 For the shared machine cases, set the config key `pool` to the contents of `examples/pool-config.json`.

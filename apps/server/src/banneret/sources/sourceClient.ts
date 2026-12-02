@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { catalog, rpcResponse } from "../plugins/catalog.ts";
 import { forward } from "../plugins/transport.ts";
-import { missingTools } from "./filters.ts";
+import { contractName, missingTools } from "./filters.ts";
 import type { CompanySource } from "./ownership.ts";
 import { applyCredential, sourceAccess } from "./tokens.ts";
 
@@ -151,30 +151,41 @@ export const openSource = Effect.fn("BanneretSources.open")(function* (
     }),
   );
 
-  const listed = new Set<string>();
+  /** Each listed tool by its contract name, to the exact name the source listed. */
+  const listed = new Map<string, string>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const read = yield* setUp(
       exchange("tools/list", cursor ? { cursor } : {}, NodeCrypto.randomUUID(), catalog),
     );
     if (!read.tools) return yield* unreachable();
-    for (const tool of read.tools) listed.add(tool.name);
+    for (const tool of read.tools) {
+      const contract = contractName(tool.name, source.prefix);
+      if (contract !== undefined && !listed.has(contract)) listed.set(contract, tool.name);
+    }
     cursor = read.cursor;
     if (!cursor) break;
   }
-  const missing = missingTools(source, listed);
-  if (missing.length)
+  // Every caller here works on tasks. Another capability missing a tool does not stop them.
+  const missing = missingTools(source, listed.values()).tasks;
+  if (missing)
     return yield* fail(
       "shape",
       `${source.title} is unavailable. It does not offer ${missing.join(", ")}.`,
     );
 
-  /** One tool call by its contract name, without the source's prefix. Returns `structuredContent`. */
+  /**
+   * One tool call by its contract name, without the source's prefix, sent under the name the source
+   * listed. Returns `structuredContent`.
+   */
   const call = Effect.fn("BanneretSources.call")(function* (name: string, args: object) {
+    const exact = listed.get(name);
+    if (exact === undefined)
+      return yield* fail("shape", `${source.title} does not offer ${source.prefix}${name}.`);
     const answer = record(
       yield* exchange(
         "tools/call",
-        { name: source.prefix + name, arguments: args },
+        { name: exact, arguments: args },
         NodeCrypto.randomUUID(),
         rpcResponse,
       ),

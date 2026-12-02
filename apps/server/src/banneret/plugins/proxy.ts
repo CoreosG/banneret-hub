@@ -154,6 +154,8 @@ const proxy = Effect.gen(function* () {
       if (gate) {
         const all = yield* gate.list(web);
         if (!all.tools) return unavailable(all.message);
+        const withheld = all.withheld(name);
+        if (withheld) return refuse(withheld);
         listed = all.tools.find((t) => t.name === name);
       } else
         do {

@@ -14,7 +14,6 @@ import type {
 import {
   afterAll,
   beforeAll,
-  beforeEach,
   describe,
   expect,
   it,
@@ -41,25 +40,6 @@ import { listExamples, loadSpec, readExample } from "./spec.ts";
  */
 const external = process.env.BANNERET_RELAY_URL;
 const spec = loadSpec();
-
-/**
- * Cases whose payloads carry what the neutral-provider contract made required and a relay has not shipped yet: the
- * three new capability owners. Against BANNERET_RELAY_URL they are skipped. Remove the name when the relay ships
- * them.
- */
-const awaitingNeutralRelay = new Set([
-  "capabilities > names an owner for all nine capabilities and serves the workflow document to an enrolled caller only",
-]);
-
-beforeEach((context) => {
-  if (!external) return;
-  const path: string[] = [];
-  for (let node: { name: string; suite?: unknown } | undefined = context.task; node;) {
-    if (node.name) path.unshift(node.name);
-    node = node.suite as typeof node;
-  }
-  if (awaitingNeutralRelay.has(path.join(" > "))) context.skip();
-});
 
 /** The code host the fake's board lives on, as a review ask names it. */
 const CODE_HOST = { tracker: "github", host: "github.com" };

@@ -7,9 +7,7 @@ providers instances.
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built: the contract, the fake relay, and the Hub half of R1 and R2 (owners
-of the nine capabilities, the required tools of the three new ones, the source check on the Company servers card,
-and the plugin kit's tools and checker). Criterion 2 holds on the Hub side against the fake relay.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
@@ -233,6 +231,15 @@ an external source can own today.
    long lists page with an optional `cursor`; writes take the optional `idempotencyKey` the task tools use. Basis:
    R2's operation list, R3's plain data and opaque ids, and open point 4's nested paths. Rejected: reusing the
    contract's `Login` pattern for display logins, which has GitHub's shape.
+8. Agent decision (pending approval): a source's `search_query` takes `{query}` of at most 256 characters and
+   returns `{data}`, the shape of the Hub's own knowledge search it replaces; the plugin kit publishes it as the one
+   required search tool. Basis: the existing required-tools rule and the built-in search tool's shape.
+9. Agent decision (pending approval): a source that lacks a required tool of a capability it owns loses only that
+   capability's tools in a thread; the rest of the source stays usable, and Take and Release stop only when tasks
+   is incomplete. The capability part of a tool name is read without regard to case, and `tasks_claim`,
+   `tasks_release`, `changes_request_review`, `repoaccess_grant` and `repoaccess_revoke` are always writes that
+   need approval. Basis: the relay contract's case rule and the per-capability source check. Rejected: failing the
+   whole source, which let one missing change-request tool stop Take and Release.
 
 ## Folds into
 

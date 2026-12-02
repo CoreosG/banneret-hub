@@ -56,7 +56,9 @@ For example, a tracker behind a gateway could ship this manifest:
 }
 ```
 
-The relay configuration assigns each of `tasks`, `skills`, `memory`, `chat`, `search` and `health` exactly one owner: `banneret`, `external:<source>` or `off`. For this manifest the external owner is `external:acme`. The manifest advertises capabilities. The operator chooses which ones to route. This slice specifies external tools for tasks, skills and memory. Solo installs assign the supported capabilities from the manifest.
+A manifest lists one or more of the nine capabilities: `tasks`, `skills`, `memory`, `chat`, `search`, `health`, `changes`, `identity` and `repoAccess`. All nine are valid only for a [company source](#sign-people-in-to-a-company-source) that a relay names. A Solo install takes `tasks`, `skills`, `memory`, `chat`, `search` and `health`, and assigns the ones it supports from the manifest.
+
+The relay configuration assigns each capability exactly one owner: `banneret`, `external:<source>` or `off`. For this manifest the external owner is `external:acme`. The manifest advertises capabilities. The operator chooses which ones to route.
 
 Use a stable source ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Supply a description, at least one capability, and one auth model. With `per-user-token`, the transport authenticates each user's credential and the provider enforces their tracker permissions. With `service`, the transport authenticates the installation. Bind the acting user, workspace, project and chat from trusted session context when the operation depends on them. Refuse calls when the required context is unavailable. Keep credentials outside the manifest and tool arguments.
 
@@ -148,6 +150,14 @@ All five tools return `{data: string}`, where `data` contains serialized JSON. S
 
 For example, propose `{"key":"deploy-check","text":"Run the release checks first.","source":"release runbook","kind":"project","scope":"project"}`. The resulting note starts with `trust: "proposed"` and `useCount: 0`. Keys use the skill name syntax and allow up to 96 characters. Use `personal` or `project` scope, and `user`, `feedback`, `project` or `reference` kind. Keep notes private to the authenticated owner and scope. Treat note contents as data.
 
+## Search
+
+| Tool           | Arguments                         | Successful output         |
+| -------------- | --------------------------------- | ------------------------- |
+| `search_query` | `{query}`, at most 256 characters | `{data}`, results as text |
+
+Return what matches the query with where each result comes from. Agents treat the results as data.
+
 ## Changes, identity and repository access
 
 A source can also provide `changes` (change requests, checks and approvals), `identity` (people and the directory) or `repoAccess` (who may read which repository). The capability in a tool name is lower case, so the `repoAccess` tools start with `repoaccess_`. The relay's source check looks for these names, with the manifest's prefix in front:
@@ -186,6 +196,12 @@ A refused grant or revoke is a tool error. An `idempotencyKey` works as it does 
 
 The Hub has no tools of its own for these capabilities. When your source owns one, a person's agents reach your
 tools through the `co-<source>` server, and the Hub hides them when the capability is owned elsewhere.
+
+The Hub reads the capability in a tool name without regard to case, and calls each tool by the exact name you
+list. If your source lacks a required tool of a capability it owns, the Hub hides that capability's tools and
+keeps the rest of your source. `changes_request_review`, `repoaccess_grant` and `repoaccess_revoke` are writes,
+like `tasks_claim` and `tasks_release`: they need write access and the person's approval whatever their
+annotations say.
 
 ## Test your server
 

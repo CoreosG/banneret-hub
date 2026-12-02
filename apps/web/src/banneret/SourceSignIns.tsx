@@ -71,7 +71,7 @@ const CHECKS: Record<SourceCheck["state"], { text: (check: SourceCheck) => strin
   {
     unchecked: { text: () => "not checked yet", tone: "text-muted-foreground" },
     checking: { text: () => "checking now", tone: "text-muted-foreground" },
-    ok: { text: () => "working", tone: "text-success" },
+    ok: { text: () => "working", tone: "text-muted-foreground" },
     shape_missing: {
       text: ({ incomplete }) => {
         const names = capabilityList(incomplete ?? []);
@@ -80,7 +80,7 @@ const CHECKS: Record<SourceCheck["state"], { text: (check: SourceCheck) => strin
       tone: "text-warning",
     },
     degraded: { text: () => "slow to answer", tone: "text-warning" },
-    auth_failed: { text: () => "refused the company's own check", tone: "text-destructive" },
+    auth_failed: { text: () => "would not let the company check it", tone: "text-destructive" },
     reachable: {
       text: () => "answers, but asks for a sign-in before it shows its tools",
       tone: "text-muted-foreground",
@@ -93,7 +93,7 @@ function CheckLine({ check }: { check: SourceCheck }) {
   return (
     <p data-slot="source-check" className={cn("min-w-0 break-words text-xs", tone)}>
       Company check: {text(check)}
-      {check.checkedAt && (
+      {check.checkedAt && check.state !== "checking" && (
         <>
           {" · "}
           <RelativeTime at={check.checkedAt} />

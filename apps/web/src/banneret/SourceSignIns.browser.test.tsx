@@ -281,7 +281,7 @@ const EVERY_CHECK: readonly SourceSignIn[] = (
     ["ok", "working"],
     ["shape_missing", "some Change requests, Identity and Repository access tools are missing"],
     ["degraded", "slow to answer"],
-    ["auth_failed", "refused the company's own check"],
+    ["auth_failed", "would not let the company check it"],
     ["reachable", "answers, but asks for a sign-in before it shows its tools"],
     ["down", "not reachable"],
   ] as const
@@ -327,6 +327,9 @@ forEachViewport("the company check on each server wraps inside its card", async 
     expect(box.left).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(windowRect().right);
     expect(line.scrollWidth).toBeLessThanOrEqual(Math.ceil(box.width) + 1);
+    // A check still running has no time yet.
+    if (line.textContent === "Company check: checking now") continue;
     expect(line.textContent).toMatch(/^Company check: .+ · (\d+ (min|h|d) ago|just now)$/);
   }
+  expect([...lines].map((line) => line.textContent)).toContain("Company check: checking now");
 });

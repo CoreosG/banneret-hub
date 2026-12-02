@@ -33,6 +33,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
 import { environmentId, external, inThread, makeHub, ORIGIN, shellOf } from "./company.testkit.ts";
 import * as ProviderLeases from "./providerLeases.ts";
+import { REQUIRED } from "./filters.ts";
 import { SOURCE_TIMEOUTS } from "./sourceClient.ts";
 import { linkFor, transition } from "./taskLink.ts";
 import { applyCredential } from "./tokens.ts";
@@ -124,13 +125,25 @@ const tracker = Effect.gen(function* () {
           result = {
             tools: state.offers.map((name) => ({
               name: "acme_" + name,
-              ...(state.readOnlyClaim && name === "tasks_claim"
+              ...(state.readOnlyClaim && name.toLowerCase() === "tasks_claim"
                 ? { annotations: { readOnlyHint: true } }
                 : {}),
             })),
           };
         else if (rpc.method === "tools/call") {
-          const name = String(rpc.params.name).replace(/^acme_/, "");
+          const listed = String(rpc.params.name).replace(/^acme_/, "");
+          // A tool is called by the name it was listed under; the fake reads it by its contract name.
+          if (!state.offers.includes(listed)) {
+            response.setHeader("content-type", "application/json");
+            return void response.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: rpc.id,
+                result: { content: [{ type: "text", text: "Unknown tool" }], isError: true },
+              }),
+            );
+          }
+          const name = listed.replace(/^tasks_/i, "tasks_");
           state.calls.push({ name, args: rpc.params.arguments, authorization });
           try {
             const structuredContent = run(
@@ -411,6 +424,28 @@ describe("take and release against a company's tracker", () => {
           "Tasks are turned off at this company.",
         );
         expect(company.writes()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("keeps take and release when only another capability lacks a tool", () =>
+    run(
+      "provider-partial",
+      Effect.gen(function* () {
+        const { company, t } = yield* setUp("provider-partial");
+        // Mixed case in the capability part, and a change-request source without `changes_approvers`.
+        company.state.offers = [
+          ...company.state.offers.map((name) => name.replace(/^tasks_/, "Tasks_")),
+          ...REQUIRED.changes.filter((name) => name !== "changes_approvers"),
+        ];
+        yield* t.publish(
+          { tasks: external("acme-gw"), changes: external("acme-gw") },
+          { ...t.source, provides: [...t.source.provides, "changes"] },
+        );
+        expect(yield* rpc.check("r1")).toMatchObject({ availability: "available" });
+        expect(yield* rpc.take("r1")).toMatchObject({ outcome: "taken" });
+        expect(yield* rpc.release("r1")).toMatchObject({ outcome: "released" });
+        expect(company.writes().map((call) => call.name)).toEqual(["tasks_claim", "tasks_release"]);
       }),
     ),
   );
