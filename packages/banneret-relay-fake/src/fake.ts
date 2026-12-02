@@ -1319,7 +1319,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       pairing.reason = "network_identity_mismatch";
       return pairing.state;
     }
-    if (pairing.poolHost && !has(person, "relay.admin")) {
+    if (pairing.poolHost && !has(person, "pool.manage")) {
       pairing.state = "refused";
       pairing.reason = "declined";
       return pairing.state;
@@ -1635,12 +1635,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ];
         }),
       );
+  const receivesCriticalAlarms = (person: Person) =>
+    has(person, "hub.health") &&
+    (options.criticalRecipients?.includes(person.id) ?? has(person, "alarms.critical"));
   const personalNeeds = (person: Person) => {
-    const recipient = options.criticalRecipients?.includes(person.id) ?? has(person, "relay.admin");
-    const critical =
-      recipient && has(person, "hub.health")
-        ? activeAlarms().filter((a) => a.severity === "critical")
-        : [];
+    const critical = receivesCriticalAlarms(person)
+      ? activeAlarms().filter((a) => a.severity === "critical")
+      : [];
     return byUrgency([
       ...(needs.get(person.id) ?? []).filter(
         (i) => i.kind !== "health" || has(person, "hub.health"),
@@ -1649,7 +1650,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...chatNeeds(person),
       ...requestNeeds(person),
       ...approvalNeeds(person),
-      ...(has(person, "relay.admin") ? pool.needs().map((need, seq) => ({ ...need, seq })) : []),
+      ...(has(person, "pool.manage") ? pool.needs().map((need, seq) => ({ ...need, seq })) : []),
       ...critical.map((a, seq) => ({
         seq,
         id: sha256Hex(Buffer.from(JSON.stringify([a.sourceId, a.id, a.firedAt]))),
@@ -1727,7 +1728,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ? undefined
           : {
               state: "ok",
-              items: measurements,
+              items: has(person, "health.details")
+                ? measurements
+                : measurements.filter((item) => item.state !== "not_measured"),
               alarms: alarmViews(),
               notMeasured: [],
             },
@@ -1836,7 +1839,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     closedAt: null,
   });
 
-  // README, Lease protocol. Founders are the enrolled people holding the founder role.
   const foldTracker = (
     tracker: TrackerIssue,
     now: number,
@@ -1848,7 +1850,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         assignees: tracker.assignees,
         labels: tracker.labels,
         founders: [...peopleByLogin.values()]
-          .filter((person) => person.removed !== true && has(person, "relay.admin"))
+          .filter((person) => !person.removed && has(person, "leases.releaseOthers"))
           .map((person) => person.login),
         now: iso(now),
       },
@@ -3943,10 +3945,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         throw new RelayError("counter_reused", "Webhook already received.");
       refreshAllHeads();
       for (const person of people.values()) {
-        if (
-          !person.removed &&
-          (options.criticalRecipients?.includes(person.id) ?? has(person, "relay.admin"))
-        )
+        if (!person.removed && receivesCriticalAlarms(person))
           emit(
             "needs.changed",
             "NeedsChangedEvent",
@@ -4287,13 +4286,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       return;
     }
     if (isPool) {
-      if (!has(caller.person, "hub.pool")) throw new RelayError("not_found", "Pool unavailable.");
       const owner = caller.person.id;
       const host = caller.machine.facts.environmentId;
       const sandbox = /^\/pool\/sandboxes\/([^/]+)(\/extend)?$/.exec(route);
       if (route === "/pool/founder" && (method === "GET" || method === "POST")) {
-        if (!has(caller.person, "relay.admin"))
-          throw new RelayError("forbidden", "Founder role required.");
+        if (!has(caller.person, "pool.manage"))
+          throw new RelayError("forbidden", "Requires pool.manage.");
         if (method === "POST") {
           const input = parseJson(body, "PoolFounderAction") as PoolFounderAction;
           if (input.action === "limits") pool.setLimits(input.requested);
@@ -4326,6 +4324,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           requests: pool.requests(),
         });
       }
+      if (!has(caller.person, "hub.pool")) throw new RelayError("not_found", "Pool unavailable.");
       if (method === "GET" && route === "/pool")
         return sendJson(response, 200, "PoolView", pool.list(owner));
       if (method === "POST" && route === "/pool/workspaces") {
@@ -6490,7 +6489,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const m = messageFor(id);
         if (
           (m.author.kind !== "person" || m.author.id !== person.id) &&
-          !(method === "DELETE" && has(person, "relay.admin"))
+          !(method === "DELETE" && has(person, "chat.deleteOthers"))
         )
           throw new RelayError("forbidden", "Cannot change this message.");
         if (m.deleted) throw new RelayError("malformed", "This message has been deleted.");
@@ -7309,7 +7308,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (by === "") throw new RelayError("malformed", "by must be a person id.");
       const checker = people.get(by);
       if (checker === undefined) throw new RelayError("not_found", "No such person for by.");
-      const ignoredReason = has(checker, "relay.admin")
+      const ignoredReason = has(checker, "board.signOff")
         ? undefined
         : `${checker.login} does not hold the sign-off role.`;
       const valid = ignoredReason === undefined;

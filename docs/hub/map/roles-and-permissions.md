@@ -97,11 +97,38 @@ Template names are display names; chat permission checks never read a role's nam
 styles the badge of the `founder` and `contractor` roles differently, and several relay areas outside chat still
 check the literal `founder` role. See Known gaps.
 
+### Named permissions
+
+The relay contract and fake relay define nine optional flags. A role grants a flag by storing `true` and
+clears it by omitting the key on save. The Founder template holds all nine. Staff, Contractor and Outside
+collaborator omit them. Roles marked for outside collaborators cannot hold these flags.
+[relay-v1/openapi.yaml](../../banneret/relay-v1/openapi.yaml)
+[relay-v1/examples/roles.json](../../banneret/relay-v1/examples/roles.json)
+[packages/banneret-relay-fake/src/roles.ts](../../../packages/banneret-relay-fake/src/roles.ts)
+
+| Flag                   | Catalog group   | Operation                                                      |
+| ---------------------- | --------------- | -------------------------------------------------------------- |
+| `enrolment.approve`    | Relay           | Decide new-person pairings                                     |
+| `leases.releaseOthers` | Work and people | Release a lease someone else holds                             |
+| `requests.approve`     | Work and people | Decide approval requests                                       |
+| `pool.manage`          | Relay           | Manage the pool queue, limits and host pairings                |
+| `alarms.critical`      | Relay           | Receive critical alarm needs when the recipient list is absent |
+| `health.details`       | Hub pages       | See backup and server details and items marked not measured    |
+| `usage.seeShared`      | Hub pages       | See usage colleagues choose to share                           |
+| `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     |
+| `board.signOff`        | Work and people | Mark a task checked                                            |
+
+The fake enforces the named flags for the lease fold, pool management and host pairings, critical alarm
+needs, unmeasured health items, chat deletion and the Checked fixture. Its new-member approvals use
+test controls. It offers no general approval-request or shared-usage reads.
+[relay-v1/FAKE.md](../../banneret/relay-v1/FAKE.md)
+
 ### Rules for roles
 
 - A role id matches `^[a-z][a-z0-9_]{0,31}$`. [relay-v1/openapi.yaml:3567-3569]
 - A role marked **for outside collaborators** cannot hold `relay.admin`, `channels.manageAll`,
-  `channels.openToOutside` or `channels.directoryAll`. [relay-v1/openapi.yaml:3659-3674]
+  `channels.openToOutside`, `channels.directoryAll` or the nine named flags above.
+  [relay-v1/openapi.yaml](../../banneret/relay-v1/openapi.yaml)
 - An outside collaborator may hold only a role marked for outside collaborators, else 409 `role_not_for_outside`.
   An outside collaborator on a role not so marked is treated as inactive. [relay store/relay_roles.go:178-180, 203-205]
   [relay enrolment/roles.go:177]
@@ -195,15 +222,15 @@ See Known gaps.
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                               | Kind       | Shipped value                              | Where it is set       | Source                               |
-| --------------------------------------------- | ---------- | ------------------------------------------ | --------------------- | ------------------------------------ |
-| Role templates                                | default    | all four created at start (see Known gaps) | relay code            | [relay store/relay_roles.go:32-40]   |
-| `roles.default`                               | default    | `staff` (see Known gaps)                   | relay `hub.json`      | [relay config/config.go:79-82]       |
-| `roles.outsideDefault`                        | default    | `outside`                                  | relay `hub.json`      | [relay config/config.go:73-77]       |
-| Keep one `relay.admin` member                 | fixed rule | on                                         | relay code            | [relay store/relay_roles.go:181-183] |
-| Outside roles cannot hold the four admin keys | fixed rule | on                                         | contract              | [relay-v1/openapi.yaml:3659-3674]    |
-| Outside collaborators on outside roles only   | fixed rule | on                                         | relay code            | [relay store/relay_roles.go:178-180] |
-| Outside collaborator chat limits              | default    | fixed, as listed above (see Known gaps)    | relay code, admission | [relay chat/access.go:59-66]         |
+| Setting or rule                             | Kind       | Shipped value                              | Where it is set       | Source                               |
+| ------------------------------------------- | ---------- | ------------------------------------------ | --------------------- | ------------------------------------ |
+| Role templates                              | default    | all four created at start (see Known gaps) | relay code            | [relay store/relay_roles.go:32-40]   |
+| `roles.default`                             | default    | `staff` (see Known gaps)                   | relay `hub.json`      | [relay config/config.go:79-82]       |
+| `roles.outsideDefault`                      | default    | `outside`                                  | relay `hub.json`      | [relay config/config.go:73-77]       |
+| Keep one `relay.admin` member               | fixed rule | on                                         | relay code            | [relay store/relay_roles.go:181-183] |
+| Outside roles cannot hold restricted flags  | fixed rule | on                                         | contract              | [relay-v1/openapi.yaml:3659-3674]    |
+| Outside collaborators on outside roles only | fixed rule | on                                         | relay code            | [relay store/relay_roles.go:178-180] |
+| Outside collaborator chat limits            | default    | fixed, as listed above (see Known gaps)    | relay code, admission | [relay chat/access.go:59-66]         |
 
 ## Known gaps
 
@@ -221,9 +248,9 @@ See Known gaps.
   [relay chat/handles.go:27, 206] [relay chat/deliveries.go:107, 111]. An outside collaborator never wakes another
   person's agent, but by a fixed check on admission, not a role permission [relay chat/deliveries.go:107, 116]. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R17
-- Deleting other people's messages is implied by channel management, not its own permission. →
+- The external relay still ties deletion of other people's messages to channel management. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R7–R8
-- The literal `founder` role is checked in relay areas outside chat (work actions, requests, health, Needs,
+- The external relay still checks the literal `founder` role outside chat (work actions, requests, health, Needs,
   bootstrap staff role). → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md);
   the named permissions that replace them are in [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R15–R16
 - The channel members list styles the role badge by role id (`founder`, `contractor`).

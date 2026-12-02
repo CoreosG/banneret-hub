@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built. The relay contract and fake relay carry the R15 flags and R16
+template grants. The fake checks `chat.deleteOthers` for R7. See the [roles map](../map/roles-and-permissions.md#named-permissions).
 
 ## Current behaviour
 

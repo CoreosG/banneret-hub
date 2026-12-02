@@ -1,3 +1,5 @@
+import { NamedRolePermissions } from "@t3tools/contracts";
+
 export interface RoleWrite {
   name: string;
   forOutside: boolean;
@@ -23,6 +25,7 @@ export const templates: Record<string, RoleWrite> = {
     forOutside: false,
     permissions: {
       ...staff,
+      ...enabled(Object.keys(NamedRolePermissions.fields).join(" ")),
       ...enabled(
         "channels.manageAll channels.openToOutside channels.directoryAll hub.machinesAll relay.admin",
       ),

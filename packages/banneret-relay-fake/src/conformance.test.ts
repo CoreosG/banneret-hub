@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type {
+  NamedRolePermission,
   RelayOwners,
   RelaySource,
   PoolConfig,
@@ -2354,6 +2355,44 @@ describe("lease protocol", () => {
     expect(free?.assignees).toEqual([]);
   });
 
+  it.skipIf(external !== undefined)(
+    "counts another person's release with leases.releaseOthers",
+    async () => {
+      const admin = await enrol();
+      const roleId = "lease_release_" + randomText(6);
+      const saved = await call(admin, "PUT", "/relay/v1/roles/" + roleId, {
+        name: "Lease release",
+        forOutside: false,
+        permissions: { "leases.releaseOthers": true },
+      });
+      expect(saved.status).toBe(200);
+      const releaser = await enrol({ role: roleId });
+      const holder = newLogin();
+      const task = id();
+      await client.control("/board/seed", {
+        tasks: [
+          {
+            id: task,
+            title: "Delegated release",
+            comments: [{ author: holder, body: `claim: ${holder}/hub` }],
+            assignees: [holder],
+            labels: ["claimed"],
+          },
+        ],
+      });
+      expect((await cardFor(admin, task))?.lease?.holder.login).toBe(holder);
+      await client.control("/board/tracker", {
+        taskId: task,
+        comments: [{ author: releaser.login, body: "release: done" }],
+        assignees: [],
+        labels: [],
+      });
+      expect(await cardFor(admin, task)).toMatchObject({
+        lastRelease: { by: { login: releaser.login }, reason: "done" },
+      });
+    },
+  );
+
   it("ignores another person's release and counts a founder's", async () => {
     const machine = await enrol();
     const founder = await enrol({ role: "founder" });
@@ -3401,6 +3440,63 @@ describe("opt-in health", () => {
     });
   });
 
+  it.skipIf(external !== undefined)(
+    "uses named flags for health details and critical needs",
+    async () => {
+      const secret = randomText(32);
+      await onOwnFake(
+        {
+          healthSources: [
+            { id: "alerts", kind: "webhook", secret },
+            { id: "missing", kind: "http_check" },
+          ],
+        },
+        async () => {
+          const admin = await enrol();
+          const roleId = "health_reader";
+          const save = (permissions: Record<string, true>) =>
+            call(admin, "PUT", "/relay/v1/roles/" + roleId, {
+              name: "Health reader",
+              forOutside: false,
+              permissions: { "hub.health": true, ...permissions },
+            });
+          expect((await save({})).status).toBe(200);
+          const reader = await enrol({ role: roleId });
+          const timestamp = String(Math.floor(Date.parse(client.now()) / 1000));
+          const alarm = {
+            id: "queue",
+            sourceId: "alerts",
+            title: "Queue is full",
+            severity: "critical",
+            firedAt: client.now(),
+          };
+          const body = JSON.stringify(alarm);
+          const signature = NodeCrypto.createHmac("sha256", secret)
+            .update(timestamp + "." + body)
+            .digest("hex");
+          const hook = await client.send(admin.key, "POST", "/relay/v1/hooks/alerts", {
+            unsigned: true,
+            rawBody: Buffer.from(body),
+            headers: { "X-Alarm-Signature": signature, "X-Alarm-Timestamp": timestamp },
+          });
+          expect(hook.status).toBe(204);
+          const today = async () => (await call(reader, "GET", "/relay/v1/today")).body;
+          expect(await today()).toMatchObject({
+            health: { alarms: [alarm], items: [] },
+            needsYou: { items: [] },
+          });
+          expect((await save({ "alarms.critical": true, "health.details": true })).status).toBe(
+            200,
+          );
+          expect(await today()).toMatchObject({
+            health: { items: [expect.objectContaining({ id: "missing", state: "not_measured" })] },
+            needsYou: { items: [expect.objectContaining({ kind: "health", title: alarm.title })] },
+          });
+        },
+      );
+    },
+  );
+
   it("authenticates and deduplicates deliveries, then resolves a critical need", async () => {
     const configuredOrigin = process.env.BANNERET_RELAY_HEALTH_URL;
     const secret = configuredOrigin ? process.env.BANNERET_RELAY_HOOK_SECRET : randomText(32);
@@ -3655,7 +3751,10 @@ describe("chat access and role administration", () => {
   const rolesAndCatalog = async () => {
     const reply = await call(await enrol(), "GET", base + "/roles");
     expectSchema("Roles", reply.body);
-    return reply.body as { items: { permissions: object }[]; catalog: Catalog };
+    return reply.body as {
+      items: { id: string; permissions: Record<string, unknown> }[];
+      catalog: Catalog;
+    };
   };
   it("serves the permission catalog", async () => {
     expect((await rolesAndCatalog()).catalog).toBeDefined();
@@ -3688,6 +3787,124 @@ describe("chat access and role administration", () => {
       }
     }
   });
+  it.skipIf(external !== undefined)(
+    "offers all nine named flags and applies grants and removals to current sessions",
+    async () => {
+      const flags = [
+        "enrolment.approve",
+        "leases.releaseOthers",
+        "requests.approve",
+        "pool.manage",
+        "alarms.critical",
+        "health.details",
+        "usage.seeShared",
+        "chat.deleteOthers",
+        "board.signOff",
+      ] satisfies NamedRolePermission[];
+      const admin = await enrol();
+      const worker = await enrol({ role: "staff" });
+      const { catalog, items } = await rolesAndCatalog();
+      for (const id of flags) {
+        expect(catalog.find((entry) => entry.id === id)).toMatchObject({
+          type: "flag",
+          outsideAllowed: false,
+        });
+      }
+      for (const item of items) {
+        if (["founder", "staff", "contractor", "outside"].includes(item.id))
+          expect(flags.filter((key) => item.permissions[key] === true)).toEqual(
+            item.id === "founder" ? flags : [],
+          );
+      }
+      const id = "delegate_" + randomText(6);
+      const rolePath = base + "/roles/" + id;
+      const save = (permissions: Record<string, true>, forOutside = false) =>
+        call(admin, "PUT", rolePath, { name: "Delegated", forOutside, permissions });
+      const permissions = Object.fromEntries(flags.map((key) => [key, true as const]));
+      expectError(await save(permissions, true), 400, "malformed");
+      expect((await save({})).status).toBe(200);
+      const workerId = (await me(worker)).me.id;
+      const assign = (roleId: string) =>
+        call(admin, "PUT", base + "/staff/" + workerId + "/role", { roleId });
+      expect((await assign(id)).status).toBe(204);
+
+      const poolView = () => call(worker, "GET", base + "/pool/founder");
+      expectError(await poolView(), 403, "forbidden");
+      expect((await save(permissions)).status).toBe(200);
+      expect((await me(worker)).me.permissions.toSorted()).toEqual(flags.toSorted());
+      expectSchema("PoolFounderView", (await poolView()).body);
+      expectError(await call(worker, "GET", base + "/roles"), 403, "role_permission_missing");
+
+      const taskId = "signoff_" + randomText(6);
+      await client.control("/board/seed", { tasks: [{ id: taskId, title: "Built task" }] });
+      const signOff = () => client.control("/checked/seed", { taskId, by: workerId });
+      expect(await signOff()).toEqual({ valid: true });
+      expect((await save({})).status).toBe(200);
+      expect((await me(worker)).me.permissions).toEqual([]);
+      expectError(await poolView(), 403, "forbidden");
+      expect(await signOff()).toEqual({ valid: false });
+      expect((await assign("staff")).status).toBe(204);
+      expect((await call(admin, "DELETE", rolePath)).status).toBe(204);
+    },
+  );
+
+  it.skipIf(external !== undefined)(
+    "lets a role with chat.deleteOthers delete only in channels its holder can read",
+    async () => {
+      const owner = await enrol();
+      const moderator = await enrol({ role: "staff" });
+      const roleId = "moderator_" + randomText(6);
+      const save = (permissions: Record<string, true>) =>
+        call(owner, "PUT", base + "/roles/" + roleId, {
+          name: "Moderator",
+          forOutside: false,
+          permissions,
+        });
+      const channel = async (invite: boolean) => {
+        const created = await call(owner, "POST", base + "/chat/conversations", {
+          kind: "channel",
+          name: "moderation-" + randomText(6),
+          template: "private",
+        });
+        expectSchema("ChatConversation", created.body);
+        const conversationId = (created.body as { id: string }).id;
+        if (invite) {
+          const member = (await me(moderator)).me.id;
+          expect(
+            (
+              await call(
+                owner,
+                "PUT",
+                base + "/chat/conversations/" + conversationId + "/members/" + member,
+              )
+            ).status,
+          ).toBe(200);
+        }
+        const posted = await call(owner, "POST", base + "/chat/messages", {
+          conversationId,
+          key: randomText(8),
+          text: "A message",
+        });
+        expectSchema("ChatMessage", posted.body);
+        return base + "/chat/messages/" + (posted.body as { id: string }).id;
+      };
+      const readable = await channel(true);
+      const hidden = await channel(false);
+      expect((await save({ "channels.manageAll": true })).status).toBe(200);
+      const personId = (await me(moderator)).me.id;
+      expect(
+        (await call(owner, "PUT", base + "/staff/" + personId + "/role", { roleId })).status,
+      ).toBe(204);
+      expectError(await call(moderator, "DELETE", readable), 403, "forbidden");
+      expect((await save({ "chat.deleteOthers": true })).status).toBe(200);
+      expectError(await call(moderator, "DELETE", hidden), 404, "not_found");
+      expectError(await call(moderator, "PATCH", readable, { text: "Edited" }), 403, "forbidden");
+      const deleted = await call(moderator, "DELETE", readable);
+      expect(deleted.status).toBe(200);
+      expect(deleted.body).toMatchObject({ deleted: true });
+    },
+  );
+
   it("offers the ask tool to the holder of a role saved with agents.ask", async (context) => {
     const admin = await enrol(),
       worker = await enrol({ role: "staff" });

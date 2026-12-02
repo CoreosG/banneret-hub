@@ -847,6 +847,21 @@ export const ThreadChatAction = Schema.Struct({
   thread: Schema.String,
   settings: Schema.optionalKey(Schema.Struct({ name: Schema.String, wake: ChatWake })),
 });
+/** The relay's named flags for delegated operations. Role payloads keep their open wire shape. */
+const RoleFlag = Schema.optionalKey(Schema.Literal(true));
+export const NamedRolePermissions = Schema.Struct({
+  "chat.deleteOthers": RoleFlag,
+  "health.details": RoleFlag,
+  "usage.seeShared": RoleFlag,
+  "enrolment.approve": RoleFlag,
+  "pool.manage": RoleFlag,
+  "alarms.critical": RoleFlag,
+  "leases.releaseOthers": RoleFlag,
+  "requests.approve": RoleFlag,
+  "board.signOff": RoleFlag,
+});
+export type NamedRolePermission = keyof typeof NamedRolePermissions.Type;
+
 export const RoleWrite = Schema.Struct({
   name: Schema.NonEmptyString,
   forOutside: Schema.Boolean,

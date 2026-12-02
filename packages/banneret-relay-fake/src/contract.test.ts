@@ -135,6 +135,27 @@ describe("relay v1 contract", () => {
     );
   });
 
+  it.each([
+    "enrolment.approve",
+    "leases.releaseOthers",
+    "requests.approve",
+    "pool.manage",
+    "alarms.critical",
+    "health.details",
+    "usage.seeShared",
+    "chat.deleteOthers",
+    "board.signOff",
+  ])("accepts %s only as a true flag on a member role", (key) => {
+    const role = { name: "Delegated", forOutside: false };
+    const permissions = { [key]: true };
+    expect(spec.check("RoleWrite", { ...role, permissions: {} })).toBeNull();
+    expect(spec.check("RoleWrite", { ...role, permissions })).toBeNull();
+    expect(spec.check("RoleWrite", { ...role, forOutside: true, permissions })).not.toBeNull();
+    for (const invalid of [false, "true", 1, null]) {
+      expect(spec.check("RoleWrite", { ...role, permissions: { [key]: invalid } })).not.toBeNull();
+    }
+  });
+
   it("orders every stuck item's rules by the relay priority, without repeats", () => {
     const priority = [
       "dev_red",

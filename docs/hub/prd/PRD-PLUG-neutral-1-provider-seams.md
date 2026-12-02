@@ -15,6 +15,8 @@ The plugin kit carries the release reason as an open token. The relay still serv
 
 The Hub guard for criterion 4 is described in the [plugins and capabilities map](../map/plugins-and-capabilities.md#company-literal-check).
 Criterion 5 covers the separate relay guard.
+The relay contract and fake relay define the nine R8 flags in the [roles map](../map/roles-and-permissions.md#named-permissions).
+Moving the external relay's guards to the named flags remains part of R8 and criterion 6.
 
 ## Current behaviour
 

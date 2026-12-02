@@ -365,6 +365,7 @@ paths:
       tags:
       - pool
       operationId: getPoolFounderView
+      description: Requires `pool.manage` on an enrolled Hub device.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -383,6 +384,7 @@ paths:
       tags:
       - pool
       operationId: managePool
+      description: Requires `pool.manage` on an enrolled Hub device.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -3664,6 +3666,24 @@ components:
           const: true
         relay.admin:
           const: true
+        chat.deleteOthers:
+          const: true
+        health.details:
+          const: true
+        usage.seeShared:
+          const: true
+        enrolment.approve:
+          const: true
+        pool.manage:
+          const: true
+        alarms.critical:
+          const: true
+        leases.releaseOthers:
+          const: true
+        requests.approve:
+          const: true
+        board.signOff:
+          const: true
         dm.start:
           type: string
           enum:
@@ -3714,6 +3734,24 @@ components:
                   - channels.openToOutside
                 - required:
                   - channels.directoryAll
+                - required:
+                  - chat.deleteOthers
+                - required:
+                  - health.details
+                - required:
+                  - usage.seeShared
+                - required:
+                  - enrolment.approve
+                - required:
+                  - pool.manage
+                - required:
+                  - alarms.critical
+                - required:
+                  - leases.releaseOthers
+                - required:
+                  - requests.approve
+                - required:
+                  - board.signOff
     RoleDetail:
       type: object
       additionalProperties: false
@@ -7169,7 +7207,7 @@ components:
       additionalProperties: false
       required: [by, at, reason, freeToContinue]
       properties:
-        by: { description: "Who released it: the holder, or a founder.", allOf: [{ $ref: "#/components/schemas/PersonRef" }] }
+        by: { description: "Who released it, either the holder or someone with leases.releaseOthers.", allOf: [{ $ref: "#/components/schemas/PersonRef" }] }
         at: { $ref: "#/components/schemas/Timestamp" }
         reason: { $ref: "#/components/schemas/LeaseReason" }
         freeToContinue:

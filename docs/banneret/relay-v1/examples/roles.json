@@ -11,6 +11,15 @@
         "agents.mention": true
       },
       "memberCount": 2
+    },
+    {
+      "id": "moderator",
+      "name": "Moderator",
+      "forOutside": false,
+      "permissions": {
+        "chat.deleteOthers": true
+      },
+      "memberCount": 0
     }
   ],
   "catalog": [
@@ -60,6 +69,13 @@
       "id": "channels.directoryAll",
       "type": "flag",
       "label": "See private channel listings",
+      "group": "Channels",
+      "outsideAllowed": false
+    },
+    {
+      "id": "chat.deleteOthers",
+      "type": "flag",
+      "label": "Delete other people’s messages",
       "group": "Channels",
       "outsideAllowed": false
     },
@@ -155,9 +171,44 @@
       "outsideAllowed": true
     },
     {
+      "id": "health.details",
+      "type": "flag",
+      "label": "See health details",
+      "group": "Hub pages",
+      "outsideAllowed": false
+    },
+    {
+      "id": "usage.seeShared",
+      "type": "flag",
+      "label": "See shared usage",
+      "group": "Hub pages",
+      "outsideAllowed": false
+    },
+    {
       "id": "relay.admin",
       "type": "flag",
       "label": "Administer relay",
+      "group": "Relay",
+      "outsideAllowed": false
+    },
+    {
+      "id": "enrolment.approve",
+      "type": "flag",
+      "label": "Approve new people",
+      "group": "Relay",
+      "outsideAllowed": false
+    },
+    {
+      "id": "pool.manage",
+      "type": "flag",
+      "label": "Manage the pool",
+      "group": "Relay",
+      "outsideAllowed": false
+    },
+    {
+      "id": "alarms.critical",
+      "type": "flag",
+      "label": "Receive critical alarms",
       "group": "Relay",
       "outsideAllowed": false
     },
@@ -184,6 +235,27 @@
           "label": "Shared channels"
         }
       ]
+    },
+    {
+      "id": "leases.releaseOthers",
+      "type": "flag",
+      "label": "Release other people’s leases",
+      "group": "Work and people",
+      "outsideAllowed": false
+    },
+    {
+      "id": "requests.approve",
+      "type": "flag",
+      "label": "Approve requests",
+      "group": "Work and people",
+      "outsideAllowed": false
+    },
+    {
+      "id": "board.signOff",
+      "type": "flag",
+      "label": "Mark tasks checked",
+      "group": "Work and people",
+      "outsideAllowed": false
     }
   ]
 }
