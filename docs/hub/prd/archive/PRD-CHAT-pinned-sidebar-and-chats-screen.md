@@ -80,8 +80,8 @@ Folded into: [map/chat.md](../../map/chat.md), "Read state, unread and notificat
 - Leave is hidden where the relay refuses it (DMs, archived channels, a default channel for its automatic members,
   the last channel manager) and asks first when the person could not simply join again.
 - The **All chats** badge adds the unread mentions of channels, and every unread message of DMs, that the sidebar
-  does not show. Each tab shows its share, so the tabs add up to it. A mention in a reply thread is not in the
-  relay's counts, so it raises a Needs item but not the badge.
+  does not show. Each tab shows its share, so the tabs add up to it. A mention in a reply thread counts toward the
+  badge like any other mention.
 - Suggestions show only while the person has no pin, only for channels they are in, may join or may ask to join,
   and the screen has no way to dismiss them. The company's default template may replace the list or turn it off
   through `chat.pinSuggestions`.
