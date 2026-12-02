@@ -49,9 +49,8 @@ Skills for contributors are in `.agents/skills/`.
 
 ## Long jobs
 
-A job that must survive a service restart runs as its own user unit (Linux: `systemd-run --user --unit=<name> …`;
-macOS: a launchd job), or as a tracked background task that can be resumed. tmux, nohup and background shells
-started from a Hub thread run inside the service and die with it.
+Background processes an agent starts from a thread (`tmux`, `nohup`, `&`) end when the service restarts. A job that
+must survive runs as its own user unit (Linux: `systemd-run --user --unit=<name> …`; macOS: a launchd job).
 
 ## Product principles
 

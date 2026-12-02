@@ -55,9 +55,7 @@ checkout, say so; do not reconstruct it from memory.
 
 ## Long jobs
 
-A job that must survive a service restart runs as its own user unit (Linux: `systemd-run --user --unit=<name> …`;
-macOS: a launchd job), or as a tracked background task that can be resumed. tmux, nohup and background shells
-started from a Hub thread run inside the service and die with it.
+Jobs that must survive a service restart: see "Long jobs" in `docs/banneret/agent-rules.md`.
 
 ## Check
 
