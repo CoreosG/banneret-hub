@@ -617,10 +617,6 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
-    case "ports":
-    case "task":
-    case "person":
-      return BanneretSurfaces.title(surface);
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -645,6 +641,7 @@ function surfaceTitle(
       }
     }
   }
+  return BanneretSurfaces.title(surface);
 }
 
 function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url: string | null }) {
@@ -722,10 +719,6 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
-    case "ports":
-    case "task":
-    case "person":
-      return BanneretSurfaces.icon(surface);
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -741,6 +734,7 @@ function SurfaceIcon({
         <Smartphone className="size-3 shrink-0" />
       );
   }
+  return BanneretSurfaces.icon(surface);
 }
 
 const SIDE_CHAT_STATE_LABELS = {

@@ -341,19 +341,23 @@ through MCP, not by a person in the app. A person's menu has no such limit.
 
 ### Header controls
 
-The thread title opens the existing thread menu in ordinary and orchestrator threads. **Memory** is offered in designated orchestrator threads
-with access to the notes. **Tool access** opens a dialog with one level per tool source. **Wake settings**
-opens the thread's wake dialog when the relay offers agent handles. A relay with only a shared wake preference
-opens Chat settings at that preference. Personal and relays without wake support omit the item.
+The thread title opens the thread menu in ordinary and orchestrator threads, including side chats, subagents
+and workflow transcripts opened in a pane. **Memory** is offered in designated orchestrator threads with
+access to the notes. **Tool access** opens a dialog with one level per tool source for that thread.
+**Wake settings** opens the thread's wake dialog when the relay offers agent handles. A relay with only a
+shared wake preference opens Chat settings at that preference. Personal and relays without wake support omit
+the item.
 
-**Pause new work** holds new automatic work on the thread's machine. **Stop all** also interrupts its running
-turns after confirmation. The menu asks for the workspace when several are available and no workspace is
-selected. A machine banner with the same scope and an available Stop all takes the place of the menu item.
-Waiting, unsupported and read-only states follow what the machine and connection allow.
+**Pause new work** holds new automatic work on the thread's machine. It uses the machine switch in Personal
+and the selected relay in a company workspace. **Stop all** also interrupts the machine's running turns after
+confirmation. From Personal, the title-menu confirmation offers Personal and the machine's joined company
+workspaces when there are company choices. This choice applies only to the confirmed stop. When the machine
+banner already offers Stop all for the active scope, use that action.
 
-The title shows **Paused** while its automatic work is paused, **Memory** while its panel is open and
-**Tool access** when a tool source is below Read and write. The chips resume work, close Memory and open Tool
-access respectively. [apps/web/src/banneret/chat/ThreadHeader.tsx] [apps/web/src/banneret/Pause.tsx]
+The main title shows **Paused** while automatic work in the active scope is paused. The chip resumes that scope
+and takes the place of Resume on the matching machine banner. **Memory** appears while its panel is open and
+closes it. **Tool access** appears when a source is below Read and write and opens its dialog.
+[apps/web/src/banneret/chat/ThreadHeader.tsx] [apps/web/src/banneret/Pause.tsx]
 See [safety](safety.md), [chat](chat.md) and [memory](memory.md).
 
 ### Subagents

@@ -11,7 +11,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render, stubGlobal } from "../../../test/render";
 import { MemoryStrip } from "../MemoryStrip";
-import { usePause } from "../Pause";
+import { PauseHost, pauseKey, usePause } from "../Pause";
+import { useWorkspacesStore } from "../workspacesStore";
+import { useEnrolmentStore } from "../enrolmentStore";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { keepBrowserStorage } from "../test/browserStorage";
 import {
@@ -22,7 +24,7 @@ import {
   windowRect,
 } from "../test/viewports";
 import { chatRpc } from "./client";
-import { ChatHeader } from "./ThreadHeader";
+import { ChatHeader, EmbeddedThreadTitle } from "./ThreadHeader";
 import "~/index.css";
 
 const fixture = vi.hoisted(() => ({
@@ -30,6 +32,7 @@ const fixture = vi.hoisted(() => ({
   enterprise: vi.fn(),
   rpc: vi.fn(),
   denied: new Set<string>(),
+  machines: [] as EnvironmentId[],
 }));
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
@@ -43,18 +46,24 @@ vi.mock(import("../useEnterpriseFeed"), async (original) => ({
   ...(await original()),
   useEnterpriseFeed: fixture.enterprise,
 }));
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  useConnectedEnvironmentIds: () => fixture.machines,
+}));
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   readThreadShell: ({ threadId, environmentId }) =>
-    ({
-      id: threadId,
-      environmentId,
-      branch: null,
-      worktreePath: null,
-      title: "Release checklist",
-      runtime: null,
-      latestRun: null,
-    }) as ReturnType<typeof import("~/state/entities").readThreadShell>,
+    threadId === "embedded"
+      ? null
+      : ({
+          id: threadId,
+          environmentId,
+          branch: null,
+          worktreePath: null,
+          title: "Release checklist",
+          runtime: null,
+          latestRun: null,
+        } as ReturnType<typeof import("~/state/entities").readThreadShell>),
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
   const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
@@ -75,6 +84,52 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
 const environmentId = EnvironmentId.make("desk");
 const thread = { environmentId, threadId: ThreadId.make("release") };
 const target = { environmentId, relayOrigin: "https://workspace.test" };
+const otherMachine = EnvironmentId.make("studio");
+const embedded = { environmentId, threadId: ThreadId.make("embedded") };
+const otherRelay = "https://second.test";
+
+function pauseScope(active: "company" | null = null) {
+  const priorWorkspaces = useWorkspacesStore.getState();
+  const priorEnrolments = useEnrolmentStore.getState();
+  useWorkspacesStore.setState({
+    activeId: active,
+    byEnvironment: {},
+    local: [
+      {
+        id: "company",
+        kind: "enterprise",
+        name: "First workspace",
+        projectKeys: [],
+        updatedAt: "2026-01-01T00:00:00Z",
+        relay: { origin: target.relayOrigin, displayName: "First workspace" },
+      },
+    ],
+  });
+  useEnrolmentStore.setState({
+    views: {
+      [environmentId]: [
+        {
+          workspaceId: "company",
+          relayOrigin: target.relayOrigin,
+          state: "configured",
+          displayName: "First workspace",
+        },
+        {
+          workspaceId: "second",
+          relayOrigin: otherRelay,
+          state: "configured",
+          displayName: "Second workspace",
+        },
+      ],
+    },
+  });
+  return {
+    [Symbol.dispose]() {
+      useWorkspacesStore.setState(priorWorkspaces, true);
+      useEnrolmentStore.setState(priorEnrolments, true);
+    },
+  };
+}
 const idle: PauseStatus = { paused: false, localPaused: false, held: 0, running: [] };
 const note = {
   key: "release-format",
@@ -95,12 +150,18 @@ async function open({
   status = idle,
   flags = ["agents", "agent_inbox"],
   denied = [] as string[],
+  scope,
+  withEmbedded = false,
+  withPauseHost = false,
 }: {
   memory?: "empty" | "populated" | "none";
   level?: "read" | "read_write";
   status?: PauseStatus;
   flags?: string[];
   denied?: string[];
+  scope?: string;
+  withEmbedded?: boolean;
+  withPauseHost?: boolean;
 } = {}) {
   fixture.denied.clear();
   for (const tag of denied) fixture.denied.add(tag);
@@ -115,7 +176,14 @@ async function open({
         }
       : null,
   );
-  usePause.setState({ [environmentId]: { status } });
+  usePause.setState(
+    {
+      [pauseKey(environmentId, scope)]: { status },
+      [pauseKey(otherMachine, scope)]: { status: { ...idle, paused: true, localPaused: true } },
+    },
+    true,
+  );
+  fixture.machines = withPauseHost ? [environmentId, otherMachine] : [];
   let toolLevel: string = level;
   fixture.rpc
     .mockReset()
@@ -123,6 +191,8 @@ async function open({
       async (tag: string, { input }: { input: { kind?: string; level?: string } }) => {
         const success = (value: unknown) => ({ _tag: "Success", value });
         switch (tag) {
+          case "banneretPause.status":
+            return { _tag: "Failure" };
           case "memory.summary":
             return success(
               memory === "none"
@@ -153,9 +223,10 @@ async function open({
     );
   const screen = await render(
     <div className="flex h-dvh">
+      {withPauseHost && <PauseHost />}
       <aside className="hidden w-64 shrink-0 border-r bg-muted p-4 md:block">Threads</aside>
       <main data-chat-column className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center px-4">
+        <header className="drag-region flex h-12 shrink-0 items-center px-4">
           <ChatHeader
             activeThreadEnvironmentId={environmentId}
             activeThreadId={thread.threadId}
@@ -194,6 +265,11 @@ async function open({
           <textarea aria-label="Message" className="shrink-0 rounded border p-4" />
         </section>
       </main>
+      {withEmbedded && (
+        <aside data-side-chat-pane className="w-80">
+          <EmbeddedThreadTitle thread={embedded} title="Embedded thread" />
+        </aside>
+      )}
     </div>,
   );
   try {
@@ -332,22 +408,17 @@ it("pauses new work from the menu and resumes it from the Paused chip", async ()
   await expect.element(pauseChip()).not.toBeInTheDocument();
   expect(mutations().at(-1)).toEqual([
     "banneretPause.change",
-    { environmentId, input: { kind: "resumeLocal" } },
+    { environmentId, input: { kind: "resume" } },
   ]);
   await expect.element(title()).toHaveFocus();
 });
 
 it("requires a workspace for Stop all and sends only the confirmed request", async () => {
   using _storage = keepBrowserStorage();
-  const relayOrigin = "https://second.test";
+  using _scope = pauseScope();
+  const relayOrigin = otherRelay;
   await using _screen = await open({
-    status: {
-      ...idle,
-      targets: [
-        { ...target, name: "First workspace", supported: true },
-        { relayOrigin, name: "Second workspace", supported: true },
-      ],
-    },
+    status: { ...idle, paused: true, localPaused: true },
   });
   await choose("Stop all…");
   await expect.element(cancel()).toHaveFocus();
@@ -370,6 +441,60 @@ it("requires a workspace for Stop all and sends only the confirmed request", asy
   );
   await expect.element(title()).toHaveFocus();
   await expect.element(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  expect(mutations()).toHaveLength(1);
+});
+
+it("resumes Personal after cancelling a company selection in Stop all", async () => {
+  using _storage = keepBrowserStorage();
+  using _scope = pauseScope();
+  await using _screen = await open({ status: { ...idle, paused: true, localPaused: true } });
+  await choose("Stop all…");
+  await stopDialog().getByRole("combobox", { name: "Workspace" }).selectOptions(otherRelay);
+  await cancel().click();
+  await pauseChip().click();
+  await expect.element(pauseChip()).not.toBeInTheDocument();
+  expect(mutations()).toEqual([
+    ["banneretPause.change", { environmentId, input: { kind: "resume" } }],
+  ]);
+});
+
+it("opens and saves Tool access for the embedded thread", async () => {
+  using _storage = keepBrowserStorage();
+  await using _screen = await open({ withEmbedded: true });
+  const embeddedTitle = page.getByRole("button", { name: "Thread actions for Embedded thread" });
+  await embeddedTitle.click();
+  fixture.rpc.mockClear();
+  await item("Tool access…").click();
+  const levels = dialog("Tool access").getByRole("combobox");
+  await expect.element(levels).toHaveValue("read_write");
+  await levels.selectOptions("read");
+  expect(fixture.rpc).toHaveBeenCalledWith("plugins.levels", {
+    environmentId,
+    input: { threadId: embedded.threadId },
+  });
+  expect(fixture.rpc).toHaveBeenCalledWith("plugins.setLevel", {
+    environmentId,
+    input: { threadId: embedded.threadId, source: "banneret", level: "read" },
+  });
+  await userEvent.keyboard("{Escape}");
+  await expect.element(embeddedTitle).toHaveFocus();
+});
+
+it("keeps the banner Resume on another machine and restores it when the chip is gone", async () => {
+  using _storage = keepBrowserStorage();
+  await using _screen = await open({
+    withPauseHost: true,
+    status: { ...idle, paused: true, localPaused: true },
+  });
+  await expect.element(pauseChip()).toBeVisible();
+  const banners = page.getByRole("region", { name: "Paused agents" });
+  await expect
+    .element(banners.nth(0).getByRole("button", { name: "Resume" }))
+    .not.toBeInTheDocument();
+  await expect.element(banners.nth(1).getByRole("button", { name: "Resume" })).toBeVisible();
+  await _screen.unmount();
+  await using _host = await render(<PauseHost />);
+  await expect.element(banners.nth(0).getByRole("button", { name: "Resume" })).toBeVisible();
 });
 
 it("keeps ordinary thread actions and omits Memory and unsupported Wake settings", async () => {
@@ -420,7 +545,9 @@ it("uses the machine banner's Stop all when it covers the same scope", async () 
 
 it("explains an unavailable pause while retaining Stop all", async () => {
   using _storage = keepBrowserStorage();
+  using _scope = pauseScope("company");
   await using _screen = await open({
+    scope: target.relayOrigin,
     status: { ...idle, targets: [{ ...target, name: "Example workspace", supported: false }] },
   });
   await title().click();
@@ -471,7 +598,10 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
     memory: memoryChip().element(),
     tools: toolChip().element(),
   };
-  for (const [label, element] of Object.entries(controls)) expectInside(element, header, label);
+  for (const [label, element] of Object.entries(controls)) {
+    expectInside(element, header, label);
+    expect(getComputedStyle(element).getPropertyValue("-webkit-app-region"), label).toBe("no-drag");
+  }
   expectNoOverlap(controls);
   const titleEnd = controls.title.getBoundingClientRect().right;
   const firstChip = controls.paused.getBoundingClientRect().left;

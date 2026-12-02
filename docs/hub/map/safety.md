@@ -69,8 +69,8 @@ Sources: [packages/contracts/src/banneretPlugins.ts:7; plugins/levels.ts:74-79; 
   `This thread's tools are parked between turns. Start a turn to call a tool.`
   [plugins/levels.ts:76-77; plugins/proxy.ts:148].
 - **UI:** **Tool access** in the thread title menu opens one row per source, labelled `Workspace tools` or
-  the plugin name, with **None**, **Read** and **Read + write**. The panel says
-  `Shell and files follow this thread's CLI permission mode.` [apps/web/src/banneret/ThreadToolLevels.tsx:34, 49-56, 73].
+  the plugin name, with **None**, **Read** and **Read and write**. The panel says
+  `Shell and file access follow this thread's permission mode.` [apps/web/src/banneret/ThreadToolLevels.tsx:34, 49-56, 73].
 
 **How a tool is classified** [plugins/levels.ts:48-73]. The first rule that matches wins:
 
@@ -281,8 +281,10 @@ discards the message, scrubs its text and shows the reason. A row is removed aft
 its thread is deleted or archived. A blocked company queue retains its order while eligible deliveries from
 other companies drain. The Hub retries a nonempty held queue every 30 seconds.
 
-The thread header, Automatic work settings and command palette use the machine's pause RPCs. The
-`banneret_pause` tool uses the same service for a local company orchestrator and goes through exact-call
+The thread header, Automatic work settings and command palette use the machine's pause RPCs. The client
+keys pause state by machine and, for a company workspace, by relay origin. A Paused chip replaces Resume on
+the banner for that machine and scope. Stop all confirms before interrupting turns. Its workspace choice is
+local to the confirmation and does not change the active scope. The `banneret_pause` tool uses the same service for a local company orchestrator and goes through exact-call
 approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
 check. Stop and Stop all affect only that machine's running turns.
 

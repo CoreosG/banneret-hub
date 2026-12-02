@@ -2,9 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PauseAction, PauseStatus } from "@t3tools/contracts";
 import { PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { Button } from "../components/ui/button";
+import { StopMachineDialog } from "./chat/StopMachineDialog";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -29,21 +30,27 @@ function update(key: string, patch: Entry) {
   usePause.setState((state) => ({ [key]: { ...state[key], ...patch } }));
 }
 
-export async function changePause(id: EnvironmentId, input: PauseAction) {
+export async function changePause(
+  id: EnvironmentId,
+  input: PauseAction,
+  noticeKey = pauseKey(id, input.relayOrigin),
+) {
   const key = pauseKey(id, input.relayOrigin);
   if (usePause.getState()[key]?.busy) return;
-  update(key, { busy: true, error: "", stop: undefined });
+  update(key, { busy: true });
+  update(noticeKey, { error: "", stop: undefined });
   try {
     const result = await runAtomCommand(appAtomRegistry, change, { environmentId: id, input });
     if (result._tag !== "Success") throw new Error();
-    update(key, { status: result.value, stop: result.value.stop });
+    update(key, { status: result.value });
+    if (result.value.stop) update(noticeKey, { stop: result.value.stop });
   } catch {
-    update(key, { error: "Could not change pause on this machine." });
+    update(noticeKey, { error: "Could not change pause on this machine." });
   } finally {
     update(key, { busy: false });
   }
 }
-const unsupported = "This company's relay doesn't support pause yet";
+const unsupportedPause = "This company's relay doesn't support pause yet";
 
 function useSelectedRelay() {
   const workspaces = useWorkspaces();
@@ -54,22 +61,77 @@ function useSelectedRelay() {
   )?.relay?.origin;
 }
 
+const usePauseChipCounts = create<Record<string, number>>(() => ({}));
+
+export function registerPauseChip(key: string) {
+  usePauseChipCounts.setState((counts) => ({ [key]: (counts[key] ?? 0) + 1 }));
+  return () => {
+    usePauseChipCounts.setState((counts) => {
+      const { [key]: count = 0, ...rest } = counts;
+      return count > 1 ? { ...rest, [key]: count - 1 } : rest;
+    }, true);
+  };
+}
+
+function canChangePause(status: PauseStatus | undefined, origin: string | undefined) {
+  const target = status?.targets?.find((company) => company.relayOrigin === origin);
+  return !!status && (origin === undefined || (target?.supported === true && !target.waiting));
+}
+
+function resumeAction(status: PauseStatus | undefined, origin: string | undefined): PauseAction {
+  const target = status?.targets?.find((company) => company.relayOrigin === origin);
+  return origin !== undefined &&
+    status?.localPaused &&
+    (!target?.paused || target.supported !== true)
+    ? { kind: "resumeLocal" }
+    : { kind: "resume", ...(origin !== undefined && { relayOrigin: origin }) };
+}
+
+export function usePauseActions(id: EnvironmentId) {
+  const origin = useSelectedRelay();
+  const key = pauseKey(id, origin);
+  const entry = usePause((state) => state[key]);
+  const readable = useAtomValue(read.permissionAtom(id));
+  const writable = useAtomValue(change.permissionAtom(id));
+  const status = readable ? entry?.status : undefined;
+  const target = status?.targets?.find((company) => company.relayOrigin === origin);
+  const resume = resumeAction(status, origin);
+  const canChange = canChangePause(status, origin);
+  return {
+    key,
+    origin,
+    status,
+    paused: status?.paused === true,
+    disabled: !writable || !!entry?.busy,
+    canChange,
+    resume,
+    canResume: canChange || resume.kind === "resumeLocal",
+    detail: !status
+      ? "Waiting for pause state"
+      : (status.waiting ?? (target?.supported === false ? unsupportedPause : undefined)),
+  };
+}
+
 export function PauseBanner({
   status,
   label,
   disabled,
   origin,
+  hideResume = false,
   onAction,
 }: {
   status: PauseStatus;
   label: string;
   disabled: boolean;
   origin?: string;
+  hideResume?: boolean;
   onAction: (action: PauseAction) => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
+  const stopTrigger = useRef<HTMLButtonElement>(null);
   const target = status.targets?.find((company) => company.relayOrigin === origin);
   const scope = origin === undefined ? {} : { relayOrigin: origin };
-  const localResume = status.localPaused && (!target?.paused || target.supported !== true);
+  const resume = resumeAction(status, origin);
   return (
     <section
       aria-label={status.waiting ? "Waiting for pause state" : "Paused agents"}
@@ -80,27 +142,28 @@ export function PauseBanner({
         <div className="grow">
           <strong>{status.waiting ? "Automatic work is waiting" : "Your agents are paused"}</strong>
           <p>{status.waiting ?? `Automatic work on ${label} waits until you resume.`}</p>
-          {target?.supported === false && <p>{unsupported}</p>}
+          {target?.supported === false && <p>{unsupportedPause}</p>}
         </div>
-        <Button
-          disabled={
-            disabled ||
-            (!localResume && (!status.paused || !!target?.waiting || target?.supported === false))
-          }
-          onClick={() =>
-            onAction(localResume ? { kind: "resumeLocal" } : { kind: "resume", ...scope })
-          }
-        >
-          <PlayIcon />
-          Resume
-        </Button>
+        {!hideResume && (
+          <Button
+            disabled={
+              disabled ||
+              (resume.kind !== "resumeLocal" && (!status.paused || !canChangePause(status, origin)))
+            }
+            onClick={() => onAction(resume)}
+          >
+            <PlayIcon />
+            Resume
+          </Button>
+        )}
       </div>
       <div className="mt-3 flex items-center gap-3 border-t pt-2">
         <strong className="grow">Still running ({status.running.length})</strong>
         <Button
           variant="outline"
           disabled={disabled || !status.running.length}
-          onClick={() => onAction({ kind: "stopAll", ...scope })}
+          ref={stopTrigger}
+          onClick={() => setConfirming(true)}
         >
           Stop all
         </Button>
@@ -120,6 +183,16 @@ export function PauseBanner({
           </Button>
         </div>
       ))}
+      <StopMachineDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        finalFocus={() => stopTrigger.current}
+        stop={
+          disabled || !status.running.length
+            ? undefined
+            : () => onAction({ kind: "stopAll", ...scope })
+        }
+      />
       <div className="mt-2 border-t pt-2">Held while paused · {status.held} held</div>
     </section>
   );
@@ -135,6 +208,7 @@ function MachineBanner({
 }) {
   const key = pauseKey(id, selected);
   const entry = usePause((s) => s[key]);
+  const hasPauseChip = usePauseChipCounts((counts) => Boolean(counts[key]));
   const allowed = useAtomValue(read.permissionAtom(id));
   const writable = useAtomValue(change.permissionAtom(id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
@@ -169,6 +243,7 @@ function MachineBanner({
       {status && (status.paused || status.waiting) && allowed && (
         <PauseBanner
           status={status}
+          hideResume={hasPauseChip}
           {...(selected && { origin: selected })}
           label={label}
           disabled={!writable || !!entry?.busy}
@@ -206,10 +281,10 @@ export function PauseHost() {
   const machines = useEnvironmentIdentities();
   const selected = useSelectedRelay();
   return (
-    <div className="pointer-events-none fixed inset-x-4 top-10 z-40 mx-auto grid max-w-2xl gap-2">
+    <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--workspace-topbar-height)+0.25rem)] z-40 mx-auto grid max-w-2xl gap-2 md:[#root:has([data-banneret-tabs-frame=on])_&]:top-[calc(var(--workspace-topbar-height)*2+0.25rem)]">
       {ids.map((id) => (
         <MachineBanner
-          key={id}
+          key={pauseKey(id, selected)}
           id={id}
           {...(selected && { selected })}
           label={machines.find((m) => m.environmentId === id)?.label ?? id}
@@ -235,26 +310,19 @@ export function PauseControls({
   const confirming = confirmingKey === key;
   const target = entry?.status?.targets?.find((candidate) => candidate.relayOrigin === selected);
   const scope = selected === undefined ? {} : { relayOrigin: selected };
-  const localResume =
-    selected !== undefined && entry?.status?.localPaused && target?.paused !== true;
+  const resume = resumeAction(entry?.status, selected);
   const paused = entry?.status?.paused === true;
   const disabled = !writable || !!entry?.busy;
   const unavailable = target?.supported === false;
-  const canChange =
-    !!entry?.status && (selected === undefined || (target?.supported === true && !target.waiting));
+  const canChange = canChangePause(entry?.status, selected);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {unavailable && <span>{unsupported}</span>}
+      {unavailable && <span>{unsupportedPause}</span>}
       <Button
         variant="outline"
         size={size}
-        disabled={disabled || (!canChange && !localResume)}
-        onClick={() =>
-          void changePause(
-            id,
-            localResume ? { kind: "resumeLocal" } : { kind: paused ? "resume" : "pause", ...scope },
-          )
-        }
+        disabled={disabled || (!canChange && resume.kind !== "resumeLocal")}
+        onClick={() => void changePause(id, paused ? resume : { kind: "pause", ...scope })}
       >
         {paused ? "Resume" : "Pause new work"}
       </Button>

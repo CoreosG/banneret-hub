@@ -1,5 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import type { SideThreadKind } from "@t3tools/client-runtime/side-thread";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { cn } from "../../lib/utils";
+import { linkOriginLabel } from "../linkOriginLabel";
 import { ChatHeader as BaseHeader } from "../../components/chat/ChatHeader";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -12,37 +17,105 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
-import { bannerPauseOrigin, changePause, unsupportedPause, usePauseActions } from "../Pause";
+import { changePause, registerPauseChip, usePauseActions } from "../Pause";
 import { LevelsPanel, useThreadToolLevels } from "../ThreadToolLevels";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { ThreadWakeSettings } from "./AgentSettings";
 import { HeaderActions } from "./headerMenu";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./memoryPanel";
-import { StopMachineDialog } from "./StopMachineDialog";
+import { ThreadStopDialog } from "./ThreadStopDialog";
+import { EmbeddedThreadTitleButton } from "./EmbeddedThreadTitle";
 
 type HeaderProps = ComponentProps<typeof BaseHeader>;
-type DialogKind = "tools" | "wake" | "pause" | "stop";
+type DialogKind = "tools" | "wake" | "stop";
 
-export function ChatHeader(props: HeaderProps) {
-  return props.isServerThread ? (
-    <ThreadHeader
-      key={JSON.stringify([props.activeThreadEnvironmentId, props.activeThreadId])}
+export function ChatHeader({
+  activeThreadLinkOrigin,
+  hidden = false,
+  ...props
+}: HeaderProps & { hidden?: boolean }) {
+  const title = (
+    <BaseHeader
       {...props}
+      activeThreadLinkOrigin={linkOriginLabel(
+        activeThreadLinkOrigin == null ? null : { label: activeThreadLinkOrigin },
+      )}
     />
-  ) : (
-    <BaseHeader {...props} />
+  );
+  if (!props.isServerThread) return title;
+  const thread = { environmentId: props.activeThreadEnvironmentId, threadId: props.activeThreadId };
+  return (
+    <ThreadHeader
+      key={memoryThreadKey(thread)}
+      thread={thread}
+      rightPanelOpen={props.rightPanelOpen}
+      hidden={hidden}
+    >
+      {title}
+    </ThreadHeader>
   );
 }
 
-function ThreadHeader(props: HeaderProps) {
-  const thread = { environmentId: props.activeThreadEnvironmentId, threadId: props.activeThreadId };
+export function EmbeddedThreadTitle({
+  thread,
+  title,
+  available = true,
+}: {
+  thread: ScopedThreadRef;
+  title: string;
+  available?: boolean;
+}) {
+  return available ? (
+    <ThreadHeader key={memoryThreadKey(thread)} thread={thread} embedded>
+      <EmbeddedThreadTitleButton title={title} />
+    </ThreadHeader>
+  ) : (
+    <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
+  );
+}
+
+export function embeddedThreadHeader(
+  active: {
+    environmentId: ScopedThreadRef["environmentId"];
+    id: ScopedThreadRef["threadId"];
+    title: string;
+  },
+  kind: SideThreadKind | null,
+) {
+  if (kind === "side-chat") return null;
+  return (
+    <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+      <EmbeddedThreadTitle
+        thread={{ environmentId: active.environmentId, threadId: active.id }}
+        title={
+          kind === "subagent" || kind === "provider-subagent"
+            ? formatSubagentDisplayTitle(active.title)
+            : active.title
+        }
+      />
+    </header>
+  );
+}
+
+function ThreadHeader({
+  thread,
+  embedded = false,
+  rightPanelOpen = false,
+  hidden = false,
+  children,
+}: {
+  thread: ScopedThreadRef;
+  embedded?: boolean;
+  rightPanelOpen?: boolean;
+  hidden?: boolean;
+  children: ReactNode;
+}) {
   const id = thread.environmentId;
   const key = memoryThreadKey(thread);
   const titleGroup = useRef<HTMLDivElement>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<DialogKind | null>(null);
-  const [picked, setPicked] = useState("");
   const memory = useMemoryAvailability((state) => Boolean(state.threads[key]));
   const memoryOpen = useMemoryPanel((state) => memory && Boolean(state[key]));
   const tools = useThreadToolLevels(thread);
@@ -55,26 +128,14 @@ function ThreadHeader(props: HeaderProps) {
       ? "shared"
       : null;
   const navigate = useNavigate();
-  const pause = usePauseActions(id, picked);
-  const { entry, readable, needsWorkspace, localResume, canChange, disabled, scope, target } =
-    pause;
-  const paused =
-    readable &&
-    (entry?.status?.localPaused ||
-      target?.paused ||
-      (!pause.targets.length && entry?.status?.paused));
-  const bannerOrigin =
-    bannerPauseOrigin(entry?.status, pause.selected) ??
-    (pause.targets.length === 1 ? pause.targets[0]?.relayOrigin : undefined);
-  const bannerStops =
-    readable &&
-    !needsWorkspace &&
-    Boolean((entry?.status?.waiting || entry?.status?.paused) && entry.status.running.length) &&
-    bannerOrigin === scope.relayOrigin;
-  const stop =
-    !disabled && readable && entry?.status && (!needsWorkspace || target)
-      ? () => void changePause(id, { kind: "stopAll", ...scope })
-      : undefined;
+  const pause = usePauseActions(id);
+  const { key: scopeKey, origin, status, paused, canChange, disabled, resume, canResume } = pause;
+  const bannerStops = Boolean((paused || status?.waiting) && status?.running.length);
+  const showPauseChip = paused && !embedded && !hidden;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the visible Resume affordance with the machine banner
+  useLayoutEffect(() => {
+    if (showPauseChip) return registerPauseChip(scopeKey);
+  }, [scopeKey, showPauseChip]);
 
   const titleButton = () =>
     titleGroup.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ?? null;
@@ -83,16 +144,8 @@ function ThreadHeader(props: HeaderProps) {
   const open = (kind: DialogKind, trigger?: HTMLElement) => {
     setOpener(trigger ?? null);
     if (kind === "tools") tools.refresh();
-    setPicked("");
     setDialog(kind);
   };
-  const pauseWork = () => {
-    if (canChange && !disabled) {
-      close();
-      void changePause(id, { kind: "pause", ...scope });
-    }
-  };
-
   const settings = [
     ...(memory
       ? [{ id: "header:memory", label: "Memory…", activate: () => setMemoryPanel(thread, true) }]
@@ -120,18 +173,19 @@ function ThreadHeader(props: HeaderProps) {
         ]
       : []),
   ];
-  const pauseDetail = !entry?.status
-    ? "Waiting for pause state"
-    : (target?.waiting ?? (pause.unavailable ? unsupportedPause : undefined));
   const machine = [
     ...(!paused
       ? [
           {
             id: "header:pause",
-            label: needsWorkspace ? "Pause new work…" : "Pause new work",
-            disabled: !readable || disabled || !entry?.status || (!needsWorkspace && !canChange),
-            ...(pauseDetail ? { detail: pauseDetail } : {}),
-            activate: () => (needsWorkspace ? open("pause") : pauseWork()),
+            label: "Pause new work",
+            disabled: disabled || !canChange,
+            ...(pause.detail ? { detail: pause.detail } : {}),
+            activate: () =>
+              void changePause(id, {
+                kind: "pause",
+                ...(origin !== undefined && { relayOrigin: origin }),
+              }),
           },
         ]
       : []),
@@ -141,26 +195,13 @@ function ThreadHeader(props: HeaderProps) {
             id: "header:stop",
             label: "Stop all…",
             destructive: true,
-            disabled: !readable || disabled || !entry?.status,
+            disabled: disabled || !status,
             activate: () => open("stop"),
           },
         ]
       : []),
   ];
-  const workspaceChoice = needsWorkspace && (
-    <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
-      Workspace
-      <select value={picked} onChange={(event) => setPicked(event.currentTarget.value)}>
-        <option value="">Choose a workspace</option>
-        {pause.targets.map(({ relayOrigin, name }) => (
-          <option key={relayOrigin} value={relayOrigin}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-  const hasChips = paused || memoryOpen || limited;
+  const hasChips = showPauseChip || memoryOpen || limited;
 
   return (
     <HeaderActions
@@ -171,14 +212,17 @@ function ThreadHeader(props: HeaderProps) {
     >
       <div
         ref={titleGroup}
-        className={
-          hasChips
-            ? `flex min-w-0 flex-1 items-center gap-1 [&>div:first-child]:flex-initial [&>div:first-child]:pr-0 ${props.rightPanelOpen ? "pr-10" : "pr-24"}`
-            : "contents"
-        }
+        className={cn(
+          embedded || hasChips ? "flex min-w-0 flex-1 items-center gap-1" : "contents",
+          !embedded &&
+            hasChips && [
+              "[&>div:first-child]:flex-initial [&>div:first-child]:pr-0",
+              rightPanelOpen ? "pr-10" : "pr-24",
+            ],
+        )}
       >
-        <BaseHeader {...props} />
-        {paused && (
+        {children}
+        {showPauseChip && (
           <Badge
             size="sm"
             variant="warning"
@@ -186,16 +230,13 @@ function ThreadHeader(props: HeaderProps) {
               <button
                 type="button"
                 className="[-webkit-app-region:no-drag]"
-                disabled={disabled || (!localResume && !canChange)}
+                disabled={disabled || !canResume}
               />
             }
             aria-label="Paused. Resume automatic work"
             onClick={() => {
               titleButton()?.focus({ preventScroll: true });
-              void changePause(
-                id,
-                localResume ? { kind: "resumeLocal" } : { kind: "resume", ...scope },
-              );
+              void changePause(id, resume);
             }}
           >
             Paused
@@ -261,31 +302,15 @@ function ThreadHeader(props: HeaderProps) {
           </DialogPanel>
         </DialogPopup>
       </Dialog>
-      <Dialog open={dialog === "pause"} onOpenChange={(next) => !next && close()}>
-        <DialogPopup finalFocus={finalFocus} bottomStickOnMobile={false}>
-          <DialogHeader>
-            <DialogTitle>Pause new work</DialogTitle>
-          </DialogHeader>
-          <DialogPanel>
-            {workspaceChoice}
-            {pauseDetail && <p role="status">{pauseDetail}</p>}
-          </DialogPanel>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-            <Button disabled={!readable || disabled || !canChange} onClick={pauseWork}>
-              Pause new work
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
-      <StopMachineDialog
+      <ThreadStopDialog
+        key={scopeKey}
+        id={id}
+        origin={origin}
         open={dialog === "stop"}
         onClose={close}
-        stop={stop}
+        disabled={disabled || !status}
         finalFocus={finalFocus}
-      >
-        {workspaceChoice}
-      </StopMachineDialog>
+      />
     </HeaderActions>
   );
 }

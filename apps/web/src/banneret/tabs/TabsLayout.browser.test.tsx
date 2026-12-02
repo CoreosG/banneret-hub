@@ -420,6 +420,50 @@ async function expectMenuFits(items: ReadonlyArray<string> = ITEMS) {
   });
 }
 
+describe("tab menu actions in a row", () => {
+  it("runs every action from the keyboard and the pointer, down to the last tab", async () => {
+    await openTabs("/today", "/board", "/feed");
+    await go("/map");
+    await vi.waitFor(() => expect(activeTab().dataset.preview).toBe(""));
+    activeTab().focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await expectMenuFits();
+    await menuItem("Keep").click();
+    await vi.waitFor(() => expect(activeTab().dataset.preview).toBeUndefined());
+    const today = tabNamed("Today");
+    await choose(today, "Pin");
+    await vi.waitFor(() => expect(today.dataset.pinned).toBe(""));
+    await vi.waitFor(expectLayout);
+    await choose(today, "Unpin");
+    await vi.waitFor(() => expect(today.dataset.pinned).toBeUndefined());
+    const copied: string[] = [];
+    using _writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementation(async (text) => {
+        copied.push(text);
+      });
+    await choose(today, "Copy link");
+    await vi.waitFor(() => expect(copied).toEqual([`${window.location.origin}/today`]));
+    await choose(tabNamed("Board"), "Close to the right");
+    await vi.waitFor(() => {
+      expect(tabs()).toHaveLength(2);
+      expect(router.state.location.pathname).toBe("/board");
+    });
+    await choose(tabNamed("Today"), "Close others");
+    await vi.waitFor(() => {
+      expect(tabs()).toHaveLength(1);
+      expect(router.state.location.pathname).toBe("/today");
+    });
+    // Closing the last tab goes home, where the app may open a draft with a tab of its own.
+    const only = activeTab();
+    await choose(only, "Close");
+    await vi.waitFor(() => {
+      expect(only.isConnected).toBe(false);
+      expect(router.state.location.pathname).not.toBe("/today");
+    });
+  });
+});
+
 forEachViewport("every tab's close button stays in reach", async (at) => {
   await using _tabs = ownTabs();
   await openTabs(threadPath(THREAD.id), "/today", "/map");
@@ -472,50 +516,6 @@ forEachViewport("the whole tab menu fits at the window's right edge", async (at)
   await at.screenshot();
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-});
-
-describe("tab menu actions in a row", () => {
-  it("runs every action from the keyboard and the pointer, down to the last tab", async () => {
-    await openTabs("/today", "/board", "/feed");
-    await go("/map");
-    await vi.waitFor(() => expect(activeTab().dataset.preview).toBe(""));
-    activeTab().focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await expectMenuFits();
-    await menuItem("Keep").click();
-    await vi.waitFor(() => expect(activeTab().dataset.preview).toBeUndefined());
-    const today = tabNamed("Today");
-    await choose(today, "Pin");
-    await vi.waitFor(() => expect(today.dataset.pinned).toBe(""));
-    await vi.waitFor(expectLayout);
-    await choose(today, "Unpin");
-    await vi.waitFor(() => expect(today.dataset.pinned).toBeUndefined());
-    const copied: string[] = [];
-    using _writeText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockImplementation(async (text) => {
-        copied.push(text);
-      });
-    await choose(today, "Copy link");
-    await vi.waitFor(() => expect(copied).toEqual([`${window.location.origin}/today`]));
-    await choose(tabNamed("Board"), "Close to the right");
-    await vi.waitFor(() => {
-      expect(tabs()).toHaveLength(2);
-      expect(router.state.location.pathname).toBe("/board");
-    });
-    await choose(tabNamed("Today"), "Close others");
-    await vi.waitFor(() => {
-      expect(tabs()).toHaveLength(1);
-      expect(router.state.location.pathname).toBe("/today");
-    });
-    // Closing the last tab goes home, where the app may open a draft with a tab of its own.
-    const only = activeTab();
-    await choose(only, "Close");
-    await vi.waitFor(() => {
-      expect(only.isConnected).toBe(false);
-      expect(router.state.location.pathname).not.toBe("/today");
-    });
-  });
 });
 
 forEachViewport("Tool access dialog fits the chat window", async (at) => {
