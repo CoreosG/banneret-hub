@@ -3029,41 +3029,44 @@ describe("team", () => {
     expect(sessions?.[0]?.waiting).toBeUndefined();
   });
 
-  it.skipIf(external)(
-    "lists only working and waiting agents in Today's working block, each with when it entered its state (pending relay, Today data gaps R1 and R3)",
-    async () => {
-      // Its own relay: the other cases here keep their machines on the shared one.
-      await onOwnFake({}, async () => {
-        const template = exampleActivity()[0]!;
-        const byLogin = new Map<string, string>();
-        const send = async (state: string, extra: Record<string, unknown> = {}) => {
-          const machine = await enrol();
-          byLogin.set(machine.login, state);
-          await sendFacts(machine, [
-            { ...template, sessionId: "s_" + randomText(8), state, processRunning: true, ...extra },
-          ]);
-          return machine;
-        };
-        // One session per machine, so the case also holds for a relay that groups rows per session.
-        const reader = await send("working");
-        await send("waiting", { waiting: "question" });
-        await send("idle");
-        await send("stopped", { processRunning: false, stopReason: "usage_limit" });
-        const quiet = await send("working");
-        await client.control("/machines/age", { machineId: quiet.machineId, seconds: 120 });
-        const reply = await call(reader, "GET", "/relay/v1/today");
-        expectSchema("Today", reply.body);
-        const items = (
-          reply.body as {
-            working: { items: Array<{ person: { login: string }; state: string; since?: string }> };
-          }
-        ).working.items.filter((item) => byLogin.has(item.person.login));
-        // Idle, stopped and not-heard-from agents are left out.
-        expect(items.map((item) => item.state).toSorted()).toEqual(["waiting", "working"]);
-        for (const item of items) expect(item.since, item.person.login).toBeDefined();
-      });
-    },
-  );
+  it("lists only working and waiting agents in Today's working block, each with when it entered its state", async () => {
+    const template = exampleActivity()[0]!;
+    const byLogin = new Map<string, string>();
+    const send = async (state: string, extra: Record<string, unknown> = {}) => {
+      const machine = await enrol();
+      byLogin.set(machine.login, state);
+      // Heard just now: a relay lists the newest activity first and caps the block, and the shared relay
+      // already holds many sessions.
+      await sendFacts(machine, [
+        {
+          ...template,
+          sessionId: "s_" + randomText(8),
+          state,
+          processRunning: true,
+          lastSeenAt: client.now(),
+          ...extra,
+        },
+      ]);
+      return machine;
+    };
+    // One session per machine, so the case also holds for a relay that groups rows per session.
+    const reader = await send("working");
+    await send("waiting", { waiting: "question" });
+    await send("idle");
+    await send("stopped", { processRunning: false, stopReason: "usage_limit" });
+    const quiet = await send("working");
+    await client.control("/machines/age", { machineId: quiet.machineId, seconds: 120 });
+    const reply = await call(reader, "GET", "/relay/v1/today");
+    expectSchema("Today", reply.body);
+    const items = (
+      reply.body as {
+        working: { items: Array<{ person: { login: string }; state: string; since?: string }> };
+      }
+    ).working.items.filter((item) => byLogin.has(item.person.login));
+    // Idle, stopped and not-heard-from agents are left out.
+    expect(items.map((item) => item.state).toSorted()).toEqual(["waiting", "working"]);
+    for (const item of items) expect(item.since, item.person.login).toBeDefined();
+  });
 
   it("keeps since while the state holds, and moves it when the state changes", async () => {
     const machine = await enrol();
@@ -8356,37 +8359,34 @@ describe("chat contract", () => {
     expect(await meIn(reader, id)).toMatchObject({ muted: true, mentions: 1 });
   });
 
-  it.skipIf(external !== undefined)(
-    "counts a mention in a reply thread as a mention of the conversation, and no unread message",
-    async () => {
-      const creator = await enrol(),
-        reader = await enrol();
-      const id = await teamChannel(creator),
-        path = "/relay/v1/chat/conversations/" + id;
-      await call(reader, "PUT", path + "/members/" + (await personOf(reader)));
-      const post = async (body: object) =>
-        (
-          await call(creator, "POST", "/relay/v1/chat/messages", {
-            conversationId: id,
-            key: randomText(5),
-            ...body,
-          })
-        ).body as { id: string; seq: number };
-      const root = await post({ text: "Status of the release" });
-      const reply = await post({
-        text: "@" + reader.login + " this one is yours",
-        threadRootId: root.id,
-      });
-      // The root is the one unread message; the reply raises the mention count only.
-      expect(await meIn(reader, id)).toMatchObject({ unread: 1, mentions: 1 });
-      await call(reader, "POST", "/relay/v1/chat/read", {
-        conversationId: id,
-        threadRootId: root.id,
-        seq: reply.seq,
-      });
-      expect(await meIn(reader, id)).toMatchObject({ unread: 1, mentions: 0 });
-    },
-  );
+  it("counts a mention in a reply thread as a mention of the conversation, and no unread message", async () => {
+    const creator = await enrol(),
+      reader = await enrol();
+    const id = await teamChannel(creator),
+      path = "/relay/v1/chat/conversations/" + id;
+    await call(reader, "PUT", path + "/members/" + (await personOf(reader)));
+    const post = async (body: object) =>
+      (
+        await call(creator, "POST", "/relay/v1/chat/messages", {
+          conversationId: id,
+          key: randomText(5),
+          ...body,
+        })
+      ).body as { id: string; seq: number };
+    const root = await post({ text: "Status of the release" });
+    const reply = await post({
+      text: "@" + reader.login + " this one is yours",
+      threadRootId: root.id,
+    });
+    // The root is the one unread message; the reply raises the mention count only.
+    expect(await meIn(reader, id)).toMatchObject({ unread: 1, mentions: 1 });
+    await call(reader, "POST", "/relay/v1/chat/read", {
+      conversationId: id,
+      threadRootId: root.id,
+      seq: reply.seq,
+    });
+    expect(await meIn(reader, id)).toMatchObject({ unread: 1, mentions: 0 });
+  });
 
   it.skipIf(external)("offers no pin calls with pins off, and sends its suggestions", async () => {
     await onOwnFake({ chat: { pins: false, pinSuggestions: ["general"] } }, async () => {

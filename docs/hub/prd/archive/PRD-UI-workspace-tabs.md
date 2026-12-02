@@ -57,7 +57,7 @@ Folded into: [map/ui-layout.md](../../map/ui-layout.md), "Tabs show: Workspaces"
 
 ## Out of scope
 
-- The Chats screen and pinned channel rows ([PRD-CHAT-pinned-sidebar-and-chats-screen](../PRD-CHAT-pinned-sidebar-and-chats-screen.md)).
+- The Chats screen and pinned channel rows ([PRD-CHAT-pinned-sidebar-and-chats-screen](PRD-CHAT-pinned-sidebar-and-chats-screen.md)).
 - Moving a thread between workspaces ([PRD-ORCH-move-thread-to](../PRD-ORCH-move-thread-to.md)).
 
 ## Open points

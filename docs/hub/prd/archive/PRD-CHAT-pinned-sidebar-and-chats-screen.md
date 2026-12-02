@@ -2,16 +2,17 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built in the Hub; the relay does not store pins yet (R9).
+Approved PRD · 2026-12-01. Built.
+
+Folded into: [map/chat.md](../../map/chat.md), "Read state, unread and notifications" and "Interactions".
 
 ## Current behaviour
 
 - Built in the Hub: pins, the sidebar's **All chats** row and pinned rows, the Chats screen, mute, leave, browse,
-  archive and the badges. [map/chat.md](../map/chat.md) describes them.
+  archive and the badges. [map/chat.md](../../map/chat.md) describes them.
 - The Hub offers no pin control to a relay that does not send the chat flag `pins`, and the sidebar then holds
   **All chats** alone.
-- Not built: the relay stores no pins. Its per-person channel preferences hold only the notification level and mute,
-  and it refuses notification settings for a DM. [relay chat/store.go:137] [relay chat/dms.go:86-104]
+- The relay stores each person's pins and sends them as `me.pin`. [relay chat/pins.go:5-30]
 - An unread mention in any channel, muted or not, makes a `mention` Needs item. Muting stops only the live alert.
   [relay chat/inbox.go:16-27, 176-181]
 
@@ -32,12 +33,12 @@ Approved PRD · 2026-12-01. Built in the Hub; the relay does not store pins yet 
    messages the person adds. The Chats screen may suggest channels to pin (each default channel, and the channel
    mapped to the person's board); nothing is pinned until the person pins it.
 7. **R7 Layout.** The Chats screen follows the Hub layout rules: one screen, panels scroll internally.
-   See [ui-layout.md](../map/ui-layout.md).
+   See [ui-layout.md](../../map/ui-layout.md).
 8. **R8 Settings.** The DM and agent settings that sat at the foot of the sidebar are in Settings → Chat. The
    sidebar holds no settings.
 9. **R9 Relay.** The relay stores each person's pins beside their notification preference and sends them as
-   `me.pin`, with the chat flag `pins` and the calls in [relay-v1/README.md](../../banneret/relay-v1/README.md),
-   "Pinned conversations". It may send `chat.pinSuggestions`. Until it does, R1 and R6 are not live.
+   `me.pin`, with the chat flag `pins` and the calls in [relay-v1/README.md](../../../banneret/relay-v1/README.md),
+   "Pinned conversations". It may send `chat.pinSuggestions`.
 
 ## Acceptance criteria
 
@@ -93,8 +94,8 @@ None.
 
 ## Folds into
 
-[map/chat.md](../map/chat.md), "Read state, unread and notifications" and "Interactions". The map holds the Hub's
-behaviour now; this PRD stays until the relay stores pins (R9).
+[map/chat.md](../../map/chat.md), "Read state, unread and notifications" and "Interactions". The map holds the Hub's
+behaviour.
 
 ## Sources
 

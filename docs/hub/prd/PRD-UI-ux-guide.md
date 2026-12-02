@@ -95,7 +95,7 @@ reference)
 - A new visual identity.
 - The redesigns themselves: [PRD-UI-team-and-office-redesign](PRD-UI-team-and-office-redesign.md),
   [PRD-UI-today-data-gaps](PRD-UI-today-data-gaps.md), workspace tabs ([map/ui-layout.md](../map/ui-layout.md)),
-  [PRD-CHAT-pinned-sidebar-and-chats-screen](PRD-CHAT-pinned-sidebar-and-chats-screen.md), the roles editor
+  [the pinned sidebar and Chats screen](../map/chat.md), the roles editor
   (CHAT), orchestrator onboarding ([PRD-ORCH-onboarding](PRD-ORCH-onboarding.md)).
 
 ## Open points

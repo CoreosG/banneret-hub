@@ -205,7 +205,6 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | PRD                                                                                               | Title                                                                                   |
 | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | [PRD-CHAT-neutral-chat-policy](prd/PRD-CHAT-neutral-chat-policy.md)                               | Chat policy becomes configuration                                                       |
-| [PRD-CHAT-pinned-sidebar-and-chats-screen](prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)       | Pinned chats in the sidebar, everything else on a Chats screen                          |
 | [PRD-MACH-desktop-attaches-to-service](prd/PRD-MACH-desktop-attaches-to-service.md)               | the desktop app uses a running background service                                       |
 | [PRD-MACH-prerelease-then-latest](prd/PRD-MACH-prerelease-then-latest.md)                         | new releases start as prereleases; only Latest reaches people                           |
 | [PRD-MACH-restart-keeps-background-jobs](prd/PRD-MACH-restart-keeps-background-jobs.md)           | a service restart keeps, or warns about, agents' background jobs                        |

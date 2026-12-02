@@ -2,7 +2,7 @@
 
 **Status:** Approved · 2026-12-01
 
-> Reflects fork `3435387e59` and relay `f88fcedbe`. Map = shipped and approved.
+> Reflects fork `3435387e59` and relay `6e72d84e3`. Map = shipped and approved.
 
 ## What it is
 
@@ -183,7 +183,7 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 - **Unread and mention counts** are counted from the cursor, excluding the reader's own and deleted messages. The
   unread count covers top-level messages only. The mention count covers top-level messages and reply threads: a
   mention of the person in a reply counts, against that thread's own cursor, the same as a top-level one.
-  [relay-v1/README.md:1032-1039]
+  The mention count includes muted conversations. [relay chat/conversations.go:100-109] [relay-v1/README.md:1032-1039]
 - **Channel notification level** per member: `all`, `mentions` (default) or `nothing`, plus `muted`. The level and
   `muted` are separate: muting keeps the level, and a level change keeps `muted`. A DM has neither and always
   notifies. [relay chat/store.go:137] [relay chat/dms.go:86-104]
@@ -194,7 +194,7 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
   person's own preference, kept on the relay with the notification preference so it follows them across machines,
   and never on the device. It records an order (the order pinned) and no time. Leaving a channel, removal and a lost
   admission end its pin; archiving keeps it. A relay offers pins with the chat flag `pins`; without it the Hub offers
-  no pin control. [relay-v1/README.md:1128-1157] [apps/web/src/banneret/chat/chats.logic.ts:24-26, 85-87]
+  no pin control. [relay chat/pins.go:5-30] [relay-v1/README.md:1128-1157] [apps/web/src/banneret/chat/chats.logic.ts:24-26, 85-87]
 - **Who gets a live alert** for a new message: DM participants; mentioned people; followers of the reply thread; and
   members with level `all`; never the author, never on system or progress lines. [relay chat/inbox.go:116-200]
 - **Needs you (chat items).** Unread DMs and unread explicit mentions become `agent_message` and `mention` items,
@@ -488,11 +488,6 @@ A company's own values are its configuration, not part of this map.
 
 ## Known gaps
 
-- The shipped relay stores no pins and sends neither `pins` nor `pinSuggestions`, so the Hub offers no pin control and
-  the sidebar holds All chats alone until it does. → [PRD-CHAT-pinned-sidebar-and-chats-screen](../prd/PRD-CHAT-pinned-sidebar-and-chats-screen.md)
-- The shipped relay counts a conversation's mentions over top-level messages only [relay chat/conversations.go:87-92],
-  so a mention inside a reply thread raises its Needs item but not the All chats badge until the relay counts it.
-  → no PRD.
 - The wake default is `everyone`, and under `everyone` a message (a plain mention included) from a person whose
   role has `agents.wakeOthers` wakes another owner's agent [relay chat/deliveries.go:106-112]. A mention across
   owners should be inbox-only and waking should ship off (`owner`) ([CHAT-03](../decisions/CHAT-03-waking-optional.md)). →
