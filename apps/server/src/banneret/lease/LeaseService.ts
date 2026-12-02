@@ -31,6 +31,7 @@ import {
   IssueOperationError,
   IssueUnavailableError,
   type LeaseFoldResult,
+  type OrchestratorSelection,
   TASK_LEASE_WS_METHODS,
   TaskLeaseError,
   type TaskLeaseRef,
@@ -979,7 +980,8 @@ export const rpcHandlers = {
     },
     Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
   ),
-  [TASK_LEASE_WS_METHODS.orchestrator]: Orchestrator.selection,
+  [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
+    Orchestrator.selection(input),
   [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
     input: TaskLeaseRef,
   ) {
