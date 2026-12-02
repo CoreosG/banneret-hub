@@ -123,7 +123,7 @@ const NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
 ];
 
 const block = { state: "ok", items: [], notMeasured: [] };
-const TODAY: BanneretFeedToday = {
+const TODAY = {
   generatedAt: "2026-11-26T10:00:00.000Z",
   needsYou: { ...block, items: NEEDS, nextCursor: null },
   shipped: {
@@ -156,7 +156,7 @@ const TODAY: BanneretFeedToday = {
       },
     ],
   },
-};
+} satisfies BanneretFeedToday;
 
 const snapshot = (
   sections: string[],
