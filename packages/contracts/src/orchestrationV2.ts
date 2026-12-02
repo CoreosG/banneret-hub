@@ -3890,6 +3890,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    folder: Schema.optional(TrimmedNonEmptyString),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

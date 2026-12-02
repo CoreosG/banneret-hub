@@ -1,0 +1,46 @@
+// Banneret Hub: the workspaces that can hold orchestrators. Personal always can; a company
+// workspace can once it has a relay. A named Solo workspace cannot.
+import * as Effect from "effect/Effect";
+
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { enterpriseRelayOf, ownerOf, ownersByKey, type FactsProject } from "./relay/Facts.ts";
+import * as Workspaces from "./Workspaces.ts";
+
+/** The key under which `orchestrators.json` holds a person's Personal designations. */
+export const PERSONAL_KEY = "personal";
+
+export interface DesignationScope {
+  readonly key: string;
+  readonly name: string;
+  /** Absent for Personal. */
+  readonly relayOrigin: string | undefined;
+  /** Whether a project belongs to this workspace. No project (scratch) is not asked here. */
+  readonly contains: (project: FactsProject) => boolean;
+}
+
+export const loadScopes = Effect.fn("BanneretOrchestrator.loadScopes")(function* () {
+  const { workspaces } = yield* Workspaces.list();
+  const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const owners = ownersByKey(workspaces);
+  const personal: DesignationScope = {
+    key: PERSONAL_KEY,
+    name: "Personal",
+    relayOrigin: undefined,
+    contains: (project) => ownerOf(owners, project, environmentId) === undefined,
+  };
+  const companies = workspaces.flatMap((workspace): DesignationScope[] =>
+    workspace.deleted || workspace.kind !== "enterprise" || !workspace.relay
+      ? []
+      : [
+          {
+            key: workspace.id,
+            name: workspace.name,
+            relayOrigin: workspace.relay.origin,
+            contains: (project) =>
+              enterpriseRelayOf({ workspaces, project, environmentId })?.origin ===
+              workspace.relay?.origin,
+          },
+        ],
+  );
+  return [personal, ...companies];
+});

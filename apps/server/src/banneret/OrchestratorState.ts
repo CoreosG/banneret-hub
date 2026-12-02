@@ -1,9 +1,17 @@
 import { OrchestratorDesignations } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import type { ThreadId } from "@t3tools/contracts";
+import * as ServerConfig from "../config.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
+
+/** One lock for every change to the designations file, and for every move that rewrites it. */
+export const designationLock = Semaphore.makeUnsafe(1);
 
 const fileSchema = Schema.fromJsonString(Schema.Record(Schema.String, OrchestratorDesignations));
 const decode = Schema.decodeEffect(fileSchema);
@@ -31,4 +39,63 @@ export const saveDesignations = Effect.fn(function* (
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: next }));
   yield* fs.rename(file + ".new", file);
+});
+
+/** Takes every role a thread holds out of one workspace's designations, or of all of them. */
+export const dropThreadRoles = Effect.fn("BanneretOrchestrator.dropThreadRoles")(function* (
+  threadId: ThreadId,
+  keeps: (workspace: string, role: "main" | { readonly project: string }) => boolean = () => false,
+) {
+  const all = yield* readDesignations;
+  for (const [workspace, state] of Object.entries(all)) {
+    const main = state.main === threadId && !keeps(workspace, "main");
+    const projects = Object.entries(state.projects).filter(
+      ([project, id]) => id === threadId && !keeps(workspace, { project }),
+    );
+    if (!main && projects.length === 0) continue;
+    yield* saveDesignations(workspace, {
+      main: main ? null : state.main,
+      projects: Object.fromEntries(
+        Object.entries(state.projects).filter(
+          ([project]) => !projects.some(([p]) => p === project),
+        ),
+      ),
+    });
+  }
+});
+
+/** Where the designated threads come from instead of the file; only tests set it. */
+export const DesignationsSource = Context.Reference<Effect.Effect<ReadonlySet<ThreadId>> | null>(
+  "t3/banneret/DesignationsSource",
+  { defaultValue: () => null },
+);
+
+/**
+ * Built once, with the services at hand: a reader of the threads that hold an orchestrator role.
+ * T3's automatic settlement leaves them alone: a person settles an orchestrator by hand, or answers
+ * Settle when replacing it. Where the server's files cannot be read, none is excluded, since a
+ * missed exclusion is the lesser harm.
+ */
+export const designatedThreads = Effect.gen(function* () {
+  const source = yield* DesignationsSource;
+  if (source !== null) return source;
+  const services = yield* Effect.context<never>();
+  const config = Context.getOption(services, ServerConfig.ServerConfig);
+  const fs = Context.getOption(services, FileSystem.FileSystem);
+  const path = Context.getOption(services, Path.Path);
+  return Effect.gen(function* () {
+    const held = new Set<ThreadId>();
+    if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return held;
+    const all = yield* readDesignations.pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config.value),
+      Effect.provideService(FileSystem.FileSystem, fs.value),
+      Effect.provideService(Path.Path, path.value),
+      Effect.orElseSucceed(() => ({})),
+    );
+    for (const state of Object.values(all)) {
+      if (state.main) held.add(state.main);
+      for (const id of Object.values(state.projects)) held.add(id);
+    }
+    return held as ReadonlySet<ThreadId>;
+  });
 });

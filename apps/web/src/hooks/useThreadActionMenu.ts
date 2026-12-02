@@ -1,3 +1,4 @@
+import { withBanneretItems } from "../banneret/sidebarSeams";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
@@ -368,7 +369,7 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    return withBanneretItems(threadRef, items, run);
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

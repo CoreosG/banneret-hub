@@ -56,6 +56,7 @@ import { handoffNote } from "../chat/handoffNote.ts";
 import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
+import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
 
 const maskTokens = (value: string) =>
   value.replace(
@@ -175,6 +176,21 @@ const make = Effect.gen(function* () {
   const callerThread = Effect.map(
     McpInvocationContext.McpInvocationContext,
     (scope) => scope.thread,
+  );
+
+  const threadContext =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof moveHandler> | ReturnType<typeof orchestratorHandler>>
+    >();
+  const callerThreadId = Effect.flatMap(callerThread, (thread) =>
+    thread === undefined
+      ? Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A Hub thread is required.",
+          }),
+        )
+      : Effect.succeed(thread.threadId),
   );
 
   /** The company the calling thread works for, read now. */
@@ -348,6 +364,24 @@ const make = Effect.gen(function* () {
         const key = yield* access.open((s) => String(s.proposeSkill(text, scope, why).key));
         return { key, status: "proposed" as const };
       }),
+    ),
+    banneret_thread_move: McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        callerThreadId.pipe(
+          Effect.flatMap((caller) => moveHandler(caller, input)),
+          Effect.mapError(reason),
+          Effect.provideContext(threadContext),
+        ),
+    ),
+    banneret_orchestrator: McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        callerThreadId.pipe(
+          Effect.flatMap((caller) => orchestratorHandler(caller, input)),
+          Effect.mapError(reason),
+          Effect.provideContext(threadContext),
+        ),
     ),
     banneret_pause: McpToolAccess.actsAsCaller(() =>
       Effect.gen(function* () {

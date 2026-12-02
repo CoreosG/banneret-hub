@@ -22,6 +22,7 @@ import { ServerConfig } from "../../config.ts";
 import { idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
@@ -223,6 +224,7 @@ const noHandoff = Layer.mergeAll(
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
   Layer.mock(ServerSettingsService)({}),
   Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(ScheduledTaskService)({}),
 );
 
 const setUp = (name: string, links: ThreadIssueLink[] = []) =>

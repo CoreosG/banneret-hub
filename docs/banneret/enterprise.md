@@ -161,7 +161,7 @@ For **A new sandbox**, Take opens a hand-off to your orchestrator before any cla
 
 A successful Take sends the task to your orchestrator. Choose **Open** to follow it, or check **Just claim it** before confirming to skip the message. You can choose where to work later or ask your agent to move an ongoing task to another machine.
 
-Each machine remembers one main orchestrator per company and one project orchestrator per project in that company. Use the thread menu to designate a thread, retire the main orchestrator, demote a project orchestrator, or choose a replacement. The company sidebar pins the main thread above Today and marks project orchestrators beside their titles.
+Each machine remembers one main orchestrator per company and one project orchestrator per project in that company. Use the thread menu's **Orchestrator** submenu to designate a thread, retire the main orchestrator, demote a project orchestrator, or choose a replacement. The company sidebar pins the main thread above Today and marks project orchestrators beside their titles.
 
 | State on the selected machine                  | Event                     | Result                                                                                                                            |
 | ---------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |

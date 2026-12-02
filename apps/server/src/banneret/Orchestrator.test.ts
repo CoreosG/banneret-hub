@@ -32,6 +32,7 @@ import {
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { clearThreadDesignations, selection, sendTask } from "./Orchestrator.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -92,6 +93,7 @@ it.effect(
         ensureScratchProject: Effect.succeed({ projectId: scratch }),
         isScratchProject: (id) => Effect.succeed(id === scratch),
       }),
+      Layer.mock(ScheduledTaskService)({}),
       Layer.mock(ProviderRegistry)({ getProviders: Effect.sync(() => providers) }),
       Layer.mock(ServerSettingsService)({
         getSettings: Effect.sync(() => ({
@@ -125,6 +127,7 @@ it.effect(
         action: "set",
         relayOrigin,
         threadId,
+        replace: "keep",
         ...(project ? { projectId: project } : {}),
       });
     const take = LeaseService.rpcHandlers[TASK_LEASE_WS_METHODS.take];
@@ -249,6 +252,7 @@ function modelWorld(options: {
       ensureScratchProject: Effect.succeed({ projectId: scratch }),
       isScratchProject: (id) => Effect.succeed(id === scratch),
     }),
+    Layer.mock(ScheduledTaskService)({}),
     Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed(options.providers) }),
     Layer.mock(ServerSettingsService)({
       getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, ...options.settings }),

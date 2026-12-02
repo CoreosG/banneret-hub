@@ -30,6 +30,7 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { taskPrompts } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
+import { threadToolNames } from "./threadTools.ts";
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 /** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
@@ -100,6 +101,8 @@ const offeredOnly = McpServer.visibility(
         const caller = Option.getOrUndefined(scope);
         const thread = caller?.thread;
         if (!caller || !thread) return false;
+        // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
+        if (threadToolNames.includes(target)) return true;
         if (target === "banneret_pause")
           return yield* mayPause(thread.threadId, caller.environmentId).pipe(
             Effect.provideContext(memoryContext),

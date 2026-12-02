@@ -16,47 +16,38 @@ import * as Option from "effect/Option";
 import { resolveNewThreadModel } from "../../../web/src/banneret/newThreadModel.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
-import { emptyDesignations, readDesignations, saveDesignations } from "./OrchestratorState.ts";
+import {
+  designationLock,
+  dropThreadRoles,
+  emptyDesignations,
+  readDesignations,
+  saveDesignations,
+} from "./OrchestratorState.ts";
+import { loadScopes } from "./OrchestratorScope.ts";
+import { moveLocked } from "./ThreadMove.ts";
+import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import { projectKeyFromRemote } from "./relay/projectKey.ts";
 import * as Effect from "effect/Effect";
 
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { enterpriseRelayOf } from "./relay/Facts.ts";
 import { BanneretEnrolment, relayHash } from "./relay/Enrolment.ts";
-import * as Workspaces from "./Workspaces.ts";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
-const lock = Semaphore.makeUnsafe(1);
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
 const isTaskLeaseError = Schema.is(TaskLeaseError);
 export const isNoModel = (error: unknown): error is TaskLeaseError =>
   isTaskLeaseError(error) && error.reason === "no_model";
 
 export const clearThreadDesignations = (threadId: ThreadId) =>
-  lock.withPermits(1)(
-    Effect.gen(function* () {
-      const all = yield* readDesignations;
-      for (const [workspace, state] of Object.entries(all)) {
-        if (state.main !== threadId && !Object.values(state.projects).includes(threadId)) continue;
-        yield* saveDesignations(workspace, {
-          main: state.main === threadId ? null : state.main,
-          projects: Object.fromEntries(
-            Object.entries(state.projects).filter(([, id]) => id !== threadId),
-          ),
-        });
-      }
-    }),
-  );
+  designationLock.withPermits(1)(dropThreadRoles(threadId));
 
 export const lifecycle = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -121,62 +112,106 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
 });
 const select = Effect.fn("BanneretOrchestrator.select")(function* (input: OrchestratorSelection) {
   const { relayOrigin } = input;
-  const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
-  if (view.state !== "configured" || !view.me)
-    return yield* unavailable("Join this company on this machine first.");
-  const { workspaces } = yield* Workspaces.list();
-  const workspace = workspaces.find(
-    (w) => !w.deleted && w.kind === "enterprise" && w.relay?.origin === relayOrigin,
-  );
-  if (!workspace) return yield* unavailable("Choose a company workspace.");
-  const all = yield* readDesignations;
-  const state = all[workspace.id] ?? emptyDesignations;
+  const scopes = yield* loadScopes();
+  const company = relayOrigin !== undefined;
+  let displayName: string | undefined;
+  if (company) {
+    const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
+    if (view.state !== "configured" || !view.me)
+      return yield* unavailable("Join this company on this machine first.");
+    displayName = view.displayName;
+  }
+  const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
+  if (!scope || (input.action === "ensure" && !company))
+    return yield* unavailable("Choose a company workspace.");
   const threads = yield* ThreadManagementService;
-  const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
-  const projects = (yield* (yield* ProjectService).listShells()).filter(
-    (project) => enterpriseRelayOf({ workspaces, project, environmentId })?.origin === relayOrigin,
-  );
+  const projects = yield* (yield* ProjectService).listShells();
   const folders = yield* ManagedProjectFolders;
-  const valid = Effect.fn(function* (id: ThreadId, projectId?: string) {
+  const active = Effect.fn(function* (id: ThreadId) {
     const thread = yield* threads.getThreadShell(id);
-    if (
-      !thread ||
-      thread.archivedAt ||
-      thread.deletedAt ||
-      thread.settledAt ||
-      thread.settledOverride === "settled"
-    )
-      return false;
-    if (!projectId && (yield* folders.isScratchProject(thread.projectId))) return true;
-    return projects.some(
-      (project) => project.id === thread.projectId && (!projectId || projectId === project.id),
-    );
+    return thread &&
+      !thread.archivedAt &&
+      !thread.deletedAt &&
+      !thread.settledAt &&
+      thread.settledOverride !== "settled"
+      ? thread
+      : null;
   });
-  const currentProjects: Record<string, ThreadId> = {};
-  for (const [id, thread] of Object.entries(state.projects))
-    if (yield* valid(thread, id)) currentProjects[id] = thread;
-  let main = state.main && (yield* valid(state.main)) ? state.main : null;
+  // The place a thread is: No project, or a project of this workspace.
+  const inside = Effect.fn(function* (projectId: ProjectId) {
+    if (yield* folders.isScratchProject(projectId)) return true;
+    const project = projects.find((candidate) => candidate.id === projectId);
+    return project !== undefined && scope.contains(project);
+  });
+  const valid = Effect.fn(function* (id: ThreadId, projectId?: string) {
+    const thread = yield* active(id);
+    if (!thread) return false;
+    if (!projectId) return yield* inside(thread.projectId);
+    return thread.projectId === projectId && (yield* inside(thread.projectId));
+  });
+  const read = Effect.fn(function* () {
+    const all = yield* readDesignations;
+    const state = all[scope.key] ?? emptyDesignations;
+    const currentProjects: Record<string, ThreadId> = {};
+    for (const [id, thread] of Object.entries(state.projects))
+      if (yield* valid(thread, id)) currentProjects[id] = thread;
+    return {
+      all,
+      state,
+      currentProjects,
+      main: state.main && (yield* valid(state.main)) ? state.main : null,
+    };
+  });
+  let { all, state, currentProjects, main } = yield* read();
+  let old: ThreadId | null = null;
+  if (input.action === "set" && input.threadId) {
+    const id = input.threadId;
+    const thread = yield* active(id);
+    const slotHolder = input.projectId ? currentProjects[input.projectId] : main;
+    old = slotHolder && slotHolder !== id ? slotHolder : null;
+    if (!(yield* valid(id, input.projectId))) {
+      const movable = thread && !input.projectId && !(yield* inside(thread.projectId));
+      if (!movable) return yield* unavailable("Choose an active thread in this workspace.");
+      if (!input.moveIn) return yield* unavailable(`Move this thread into ${scope.name} first.`);
+    }
+    const heldElsewhere = Object.entries(all).find(
+      ([key, held]) => key !== scope.key && held.main === id,
+    );
+    if (!input.projectId && heldElsewhere)
+      return yield* unavailable(
+        `Retire this thread as main orchestrator for ${scopes.find((s) => s.key === heldElsewhere[0])?.name ?? "the other workspace"} first.`,
+      );
+    if (old) {
+      const oldThread = yield* threads.getThreadShell(old);
+      if (!input.replace)
+        return yield* unavailable(
+          `Choose whether to settle ${oldThread?.title ?? "the current orchestrator"}.`,
+        );
+      if (input.replace === "settle") {
+        const records = yield* threads.getThreadRecords(old, ["runs", "runtimeRequests"], {
+          turnItemTypes: [],
+        });
+        if (threadHasUnfinishedWork(records))
+          return yield* unavailable(
+            `${oldThread?.title ?? "The current orchestrator"} is still working. Finish or stop it first, or keep both.`,
+          );
+      }
+    }
+    if (!(yield* valid(id, input.projectId))) yield* moveLocked({ threadId: id, projectId: null });
+    ({ all, state, currentProjects, main } = yield* read());
+  }
   if (input.action === "set") {
-    if (input.threadId && !(yield* valid(input.threadId, input.projectId)))
-      return yield* unavailable("Choose an active thread in this workspace.");
     if (input.projectId) {
       if (input.threadId) currentProjects[input.projectId] = input.threadId;
       else delete currentProjects[input.projectId];
-    } else {
-      if (
-        input.threadId &&
-        Object.entries(all).some(([id, s]) => id !== workspace.id && s.main === input.threadId)
-      )
-        return yield* unavailable("Clear this thread's other company designation first.");
-      main = input.threadId;
-    }
+    } else main = input.threadId;
   }
   if (input.action === "ensure" && !main) {
     const { projectId } = yield* folders.ensureScratchProject;
     const commandId = CommandId.make(yield* (yield* SecureRandom.SecureRandom).uuidV4());
     const thread = yield* launchThread(
       projectId,
-      `${view.displayName ?? "Company"} orchestrator`,
+      `${displayName ?? "Company"} orchestrator`,
       commandId,
     );
     main = thread.threadId;
@@ -187,12 +222,30 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (input: Orches
     main !== state.main ||
     Object.keys(currentProjects).length !== Object.keys(state.projects).length
   )
-    yield* saveDesignations(workspace.id, next);
+    yield* saveDesignations(scope.key, next);
+  if (input.action === "set" && old && input.replace === "settle") {
+    const oldThread = yield* threads.getThreadShell(old);
+    yield* threads
+      .dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(
+          `orchestrator-replace:${yield* (yield* SecureRandom.SecureRandom).uuidV4()}`,
+        ),
+        threadId: old,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          unavailable(
+            `The new orchestrator is set, but ${oldThread?.title ?? "the old one"} could not be settled. ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        ),
+      );
+  }
   return next;
 });
 
 export const selection = (input: OrchestratorSelection) =>
-  lock
+  designationLock
     .withPermits(1)(select(input))
     .pipe(Effect.mapError((error) => (isNoModel(error) ? error : unavailable(error.message))));
 

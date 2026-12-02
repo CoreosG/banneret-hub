@@ -3,3 +3,4 @@ export * from "./workspaceFiles.ts";
 export * from "./banneretPorts.ts";
 export * from "./banneretWorkspaces.ts";
 export * from "./banneretRelay.ts";
+export * from "./banneretThreadMove.ts";

@@ -181,12 +181,20 @@ const WsTaskLeaseWithdrawRpc = Rpc.make(TASK_LEASE_WS_METHODS.withdraw, {
 
 /** Spread into `WsRpcGroup` (through the relay group). */
 export const OrchestratorSelection = Schema.Union([
-  Schema.Struct({ relayOrigin: Schema.NonEmptyString, action: Schema.Literals(["get", "ensure"]) }),
   Schema.Struct({
-    relayOrigin: Schema.NonEmptyString,
+    /** The company's relay. Absent means the Personal workspace, which only `get` and `set` serve. */
+    relayOrigin: Schema.optional(Schema.NonEmptyString),
+    action: Schema.Literals(["get", "ensure"]),
+  }),
+  Schema.Struct({
+    relayOrigin: Schema.optional(Schema.NonEmptyString),
     action: Schema.Literal("set"),
     projectId: Schema.optional(ProjectId),
     threadId: Schema.NullOr(ThreadId),
+    /** Required when the slot already holds another thread: settle that thread, or keep it as an ordinary one. */
+    replace: Schema.optional(Schema.Literals(["settle", "keep"])),
+    /** Move a thread from outside the workspace into No project first; without it that thread is refused. */
+    moveIn: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type OrchestratorSelection = typeof OrchestratorSelection.Type;

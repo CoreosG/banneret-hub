@@ -6,86 +6,110 @@
 >
 > The section "Default model for a new orchestrator thread", and the rows that name `no_model`, cite fork
 > `3435387e59`.
+>
+> "Moving a thread", "Agent tools", "How a person designates, retires, replaces and archives", the replace,
+> Personal and settlement rows of "Designation slot", and the Personal paragraph cite fork `1d2eed640d`.
 
 ## What it is
 
-An orchestrator is an ordinary T3 thread that a person designates for a role in a company workspace.
-There are two roles:
+An orchestrator is an ordinary T3 thread that a person designates for a role in a workspace. Each person has at
+most one of each role per workspace, in Personal and in each company workspace:
 
-- **Main orchestrator:** one per company workspace on this machine. It may live in a company project or in a No
-  project (scratch) folder. It receives tasks the person takes and routes them.
-- **Project orchestrator:** one per project of that company. It receives tasks for that project's repository.
+- **Main orchestrator:** one per workspace. It may live in a project of that workspace or in a No project
+  (scratch) folder. It receives tasks the person takes and routes them.
+- **Project orchestrator:** one per project, optional. It receives tasks for that project's repository.
 
 Designation is a local record on the machine. Nothing about it is sent to the relay. The thread itself stays a
 normal T3 thread: same composer, same provider session, same settle and archive actions. Designation adds
-behaviour around it: it receives tasks on Take, it gets the company tools even in a No project folder (main only),
-and it gets the memory and workflow-review features that belong to orchestrators.
+behaviour around it: it receives tasks on Take, it gets the company tools even in a No project folder (main of a
+company only), it gets the memory and workflow-review features that belong to orchestrators, and T3's automatic
+settlement never settles it.
+
+A thread can also move to another project or workspace, keeping its id and history, or be copied there when a move
+would leave its own folder behind. See "Moving a thread".
 
 Company personas (company-wide agents assumed by one person at a time) do not exist; see
 [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 
 ## Parts
 
-| Part                                 | Where                                                | What it does                                                                                                                                                     |
-| ------------------------------------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Designation store                    | app server, `<stateDir>/banneret/orchestrators.json` | Holds `{ main, projects }` per workspace id [apps/server/src/banneret/OrchestratorState.ts:11-16] [apps/server/src/banneret/Workspaces.ts:21-25]                 |
-| Selection service                    | app server, `Orchestrator.ts`                        | `get`, `set`, `ensure` under one process-wide lock [apps/server/src/banneret/Orchestrator.ts:116-191]                                                            |
-| Designation cleaner                  | app server, `Orchestrator.ts`                        | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:41-55, 67-83]                                 |
-| Task sender                          | app server, `Orchestrator.ts`                        | Sends a taken or handed-off task to the right orchestrator thread [apps/server/src/banneret/Orchestrator.ts:201-260]                                             |
-| Thread-list marker                   | app server, `OrchestratorThreadList.ts`              | Adds `projectOrchestratorFor: <relay origin>` to designated threads in the upstream thread list tools [apps/server/src/banneret/OrchestratorThreadList.ts:28-50] |
-| Company-thread check                 | app server, `agents/AgentRelays.ts`                  | Treats a designated No project main as a thread of that company [apps/server/src/banneret/agents/AgentRelays.ts:113-123]                                         |
-| Role flags for memory, pause, skills | app server, `plugins/workspace.ts`                   | Computes `main` and `orchestrator` for a thread [apps/server/src/banneret/plugins/workspace.ts:20-31]                                                            |
-| Web store                            | web, `orchestratorStore.ts`                          | Caches designations per machine and relay; runs the RPC; builds the thread-menu items [apps/web/src/banneret/orchestratorStore.ts:45-182]                        |
-| Sidebar row                          | web, `EnterpriseSidebarRows.tsx`                     | "Main orchestrator" row above Today [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-127]                                                                    |
-| Project marker                       | web, `OrchestratorMarker.tsx`                        | "Project orchestrator" beside a designated thread's title [apps/web/src/banneret/OrchestratorMarker.tsx:23-41]                                                   |
-| RPC contract                         | contracts                                            | `leases.orchestrator`, payload `OrchestratorSelection`, result `OrchestratorDesignations` [packages/contracts/src/taskLeases.ts:14, 180-195, 207-210]            |
+| Part                                 | Where                                                    | What it does                                                                                                                                                                                                               |
+| ------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Designation store                    | app server, `<stateDir>/banneret/orchestrators.json`     | Holds `{ main, projects }` per workspace key: a company workspace's id, or `personal` [apps/server/src/banneret/OrchestratorState.ts:11-40] [apps/server/src/banneret/OrchestratorScope.ts:10]                             |
+| Workspace scopes                     | app server, `OrchestratorScope.ts`                       | Personal, and each company workspace with a relay; says whether a project belongs to each [apps/server/src/banneret/OrchestratorScope.ts:21-50]                                                                            |
+| Selection service                    | app server, `Orchestrator.ts`                            | `get`, `set`, `ensure` under one process-wide lock; `set` carries the answer to "replace?" and the move into No project [apps/server/src/banneret/Orchestrator.ts:113-245]                                                 |
+| Designation cleaner                  | app server, `OrchestratorState.ts`                       | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                     |
+| Settlement skip                      | app server, `ThreadSettlementService.ts`                 | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100]                          |
+| Thread move service                  | app server, `ThreadMove.ts`                              | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                                                   |
+| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts` | `banneret_thread_move` and `banneret_orchestrator`, offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts] |
+| Task sender                          | app server, `Orchestrator.ts`                            | Sends a taken or handed-off task to the right orchestrator thread [apps/server/src/banneret/Orchestrator.ts:201-260]                                                                                                       |
+| Thread-list marker                   | app server, `OrchestratorThreadList.ts`                  | Adds `projectOrchestratorFor: <relay origin>` to designated threads in the upstream thread list tools [apps/server/src/banneret/OrchestratorThreadList.ts:28-50]                                                           |
+| Company-thread check                 | app server, `agents/AgentRelays.ts`                      | Treats a designated No project main as a thread of that company [apps/server/src/banneret/agents/AgentRelays.ts:113-123]                                                                                                   |
+| Role flags for memory, pause, skills | app server, `plugins/workspace.ts`                       | Computes `main` and `orchestrator` for a thread [apps/server/src/banneret/plugins/workspace.ts:20-31]                                                                                                                      |
+| Web store                            | web, `orchestratorStore.ts`                              | Caches designations per machine and workspace (Personal has an empty relay origin); runs the RPC [apps/web/src/banneret/orchestratorStore.ts:45-78]                                                                        |
+| Thread menu                          | web, `threadMenu.ts`                                     | Builds the Banneret items of the thread menu for the sidebar, the chat header and the command palette [apps/web/src/banneret/threadMenu.ts:88-262]                                                                         |
+| Question dialog                      | web, `ThreadMoveHost.tsx`, `threadMoveStore.ts`          | One dialog for every question a move or a designation asks; mounted once [apps/web/src/banneret/ThreadMoveHost.tsx:45-85] [apps/web/src/banneret/threadMoveStore.ts:41-75]                                                 |
+| Sidebar row                          | web, `EnterpriseSidebarRows.tsx`                         | "Main orchestrator" row above Today [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-127]                                                                                                                              |
+| Project marker                       | web, `OrchestratorMarker.tsx`                            | "Project orchestrator" beside a designated thread's title [apps/web/src/banneret/OrchestratorMarker.tsx:23-41]                                                                                                             |
+| RPC contract                         | contracts                                                | `leases.orchestrator`, payload `OrchestratorSelection`, result `OrchestratorDesignations` [packages/contracts/src/taskLeases.ts:14, 180-195, 207-210]                                                                      |
 
 ## Behaviour
 
-### Designation slot (one per machine, per company workspace, per role)
+### Designation slot (one per machine, per workspace, per role)
 
-The role key is `main`, or a project id for a project orchestrator. Persistent state is the JSON file. The web
-keeps a cache only.
+The role key is `main`, or a project id for a project orchestrator. The workspace key is a company workspace's id,
+or `personal`. Persistent state is the JSON file. The web keeps a cache only.
 
-| State             | Event                                                                    | Next state      | Notes and source                                                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Empty             | `set` with a valid thread                                                | Designated(t)   | [Orchestrator.ts:153-167]                                                                                                                                                                |
-| Designated(t)     | `set` with another valid thread u                                        | Designated(u)   | The old thread t is left as it was. It is not settled, archived or asked about [Orchestrator.ts:156-166]                                                                                 |
-| Designated(t)     | `set` with `threadId: null` (Retire main, Demote project)                | Empty           | [Orchestrator.ts:157-158, 165] [orchestratorStore.ts:101]                                                                                                                                |
-| Empty (main only) | `ensure`                                                                 | Designated(new) | Launches a new thread in the machine's scratch project, titled `<company display name> orchestrator` (`Company orchestrator` if the relay has no display name) [Orchestrator.ts:168-177] |
-| Empty (main only) | `ensure` when the machine has no model                                   | Empty           | No thread is launched and nothing is saved. The error is `no_model` [apps/server/src/banneret/Orchestrator.ts:104-108]                                                                   |
-| Designated(t)     | t settled, archived or deleted (by hand or by T3's automatic settlement) | Empty           | Every role t holds, in every workspace, is cleared [Orchestrator.ts:41-55, 71-77]                                                                                                        |
-| Designated(t)     | any `get`, `set` or `ensure`, and t is no longer valid                   | Empty, saved    | Lazy check on read [Orchestrator.ts:149-152, 178-184]                                                                                                                                    |
-| Any               | Restart                                                                  | same            | Read from the file. Nothing is in memory on the server [OrchestratorState.ts:17-23]                                                                                                      |
+| State             | Event                                                                 | Next state      | Notes and source                                                                                                                                                                                                  |
+| ----------------- | --------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Empty             | `set` with a valid thread                                             | Designated(t)   | [Orchestrator.ts:113-245]                                                                                                                                                                                         |
+| Empty             | `set` with an active thread from outside the workspace, `moveIn` true | Designated(t)   | The thread moves into No project first, then is set; see "Moving a thread" [Orchestrator.ts:200]                                                                                                                  |
+| Designated(t)     | `set` with another valid thread u, `replace: "settle"`                | Designated(u)   | Then t is settled. Nothing changes if t still has unfinished work [Orchestrator.ts:186-200, 226-244]                                                                                                              |
+| Designated(t)     | `set` with another valid thread u, `replace: "keep"`                  | Designated(u)   | t stays an ordinary active thread [Orchestrator.ts:186-200]                                                                                                                                                       |
+| Designated(t)     | `set` with another valid thread u and no `replace`                    | Designated(t)   | Refused: "Choose whether to settle `<title>`." The web asks Settle, Keep both or Cancel first [Orchestrator.ts:186-190]                                                                                           |
+| Designated(t)     | `set` with `threadId: null` (Retire main, Demote project)             | Empty           | t stays an ordinary active thread                                                                                                                                                                                 |
+| Empty (main only) | `ensure`                                                              | Designated(new) | Launches a new thread in the machine's scratch project, titled `<company display name> orchestrator` (`Company orchestrator` if the relay has no display name). Company workspaces only [Orchestrator.ts:213-222] |
+| Empty (main only) | `ensure` when the machine has no model                                | Empty           | No thread is launched and nothing is saved. The error is `no_model` [apps/server/src/banneret/Orchestrator.ts:82-100]                                                                                             |
+| Designated(t)     | t settled, archived or deleted (by hand)                              | Empty           | Every role t holds, in every workspace, is cleared [Orchestrator.ts:49-50, 67-83]                                                                                                                                 |
+| Designated(t)     | T3's automatic settlement sweep                                       | Designated(t)   | t is not a candidate, whatever its settings say [ThreadSettlementService.ts:361, 384-389]                                                                                                                         |
+| Designated(t)     | t moved out of the workspace                                          | Empty           | A main role ends when the thread lands in a project that is not of the workspace; a project role ends when it lands in another project [ThreadMove.ts:253-262]                                                    |
+| Designated(t)     | any `get`, `set` or `ensure`, and t is no longer valid                | Empty, saved    | Lazy check on read [Orchestrator.ts:140-160]                                                                                                                                                                      |
+| Any               | Restart                                                               | same            | Read from the file. Nothing is in memory on the server [OrchestratorState.ts:17-23]                                                                                                                               |
 
-A thread is **valid** for a slot when all of these hold [Orchestrator.ts:134-148]:
+A thread is **valid** for a slot when all of these hold [Orchestrator.ts:128-139]:
 
 - it exists and is not archived, deleted, settled, or marked "settled" by override;
-- for `main`: it is in a scratch (No project) folder, or in a project of this company;
+- for `main`: it is in a scratch (No project) folder, or in a project of this workspace. A project of Personal is
+  one that no workspace claims; a named Solo workspace holds no orchestrators;
 - for a project slot: it is in that same project.
 
 **Invariants**
 
-- A thread is the main orchestrator of at most one company workspace. Setting it for a second one fails with
-  "Clear this thread's other company designation first." [Orchestrator.ts:160-164]
-- A thread may hold the main role and a project role at the same time. The menu then offers "Choose another main
-  orchestrator…" and "Choose another project orchestrator…" [orchestratorStore.ts:131].
+- A thread is the main orchestrator of at most one workspace, Personal included. Setting it for a second one fails
+  with "Retire this thread as main orchestrator for `<workspace>` first." [Orchestrator.ts:178-184]
+- A thread may hold the main role and a project role at the same time.
 - Writes are atomic: the file is written to `orchestrators.json.new`, then renamed [OrchestratorState.ts:32-33].
-- One server-wide semaphore serialises every selection and every clean-up [Orchestrator.ts:38, 41-42, 188-191].
+- One server-wide semaphore serialises every selection, every clean-up and every move [OrchestratorState.ts:11]
+  [Orchestrator.ts:247-250].
 - The web drops a `get` result that arrives after a newer `set`, using a per-relay revision counter
   [orchestratorStore.ts:54-66].
+- A replace that settles checks the old thread first and changes nothing when it is still working. If the settle
+  itself fails after the new one is set, the error says so and the new designation stands [Orchestrator.ts:226-244].
 
 **Preconditions and errors.** All are `TaskLeaseError` with `reason: "unavailable"`, except a missing model
-[apps/server/src/banneret/Orchestrator.ts:104-108].
+[apps/server/src/banneret/Orchestrator.ts:82-100].
 
-| Condition                                        | Message                                                       | Source                                             |
-| ------------------------------------------------ | ------------------------------------------------------------- | -------------------------------------------------- |
-| This machine has not joined the company's relay  | Join this company on this machine first.                      | [Orchestrator.ts:119-120]                          |
-| No Enterprise workspace uses that relay          | Choose a company workspace.                                   | [Orchestrator.ts:125]                              |
-| `set` with an invalid thread                     | Choose an active thread in this workspace.                    | [Orchestrator.ts:154-155]                          |
-| Thread is already another workspace's main       | Clear this thread's other company designation first.          | [Orchestrator.ts:164]                              |
-| `ensure` or a new-thread hand-off finds no model | No model is available on this machine. (`reason: "no_model"`) | [apps/server/src/banneret/Orchestrator.ts:104-108] |
-| Take finds no orchestrator thread to open        | The orchestrator thread could not be opened.                  | [Orchestrator.ts:222]                              |
+| Condition                                              | Message                                                            | Source                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------- |
+| This machine has not joined the company's relay        | Join this company on this machine first.                           | [Orchestrator.ts:117-123]                         |
+| No workspace uses that relay                           | Choose a company workspace.                                        | [Orchestrator.ts:125-126]                         |
+| `set` with an invalid thread                           | Choose an active thread in this workspace.                         | [Orchestrator.ts:172-173]                         |
+| `set` with a thread outside the workspace, no `moveIn` | Move this thread into `<workspace>` first.                         | [Orchestrator.ts:175]                             |
+| Thread is already another workspace's main             | Retire this thread as main orchestrator for `<workspace>` first.   | [Orchestrator.ts:182]                             |
+| The slot holds another thread, no `replace`            | Choose whether to settle `<title>`.                                | [Orchestrator.ts:188]                             |
+| `replace: "settle"` and the old thread is working      | `<title>` is still working. Finish or stop it first, or keep both. | [Orchestrator.ts:196]                             |
+| `ensure` or a new-thread hand-off finds no model       | No model is available on this machine. (`reason: "no_model"`)      | [apps/server/src/banneret/Orchestrator.ts:82-100] |
+| Take finds no orchestrator thread to open              | The orchestrator thread could not be opened.                       | [Orchestrator.ts:262]                             |
 
 The web shows a failed `set` or `ensure` as a toast titled "Could not select the orchestrator", with the error's
 message as its description and no error class name [apps/web/src/banneret/orchestratorStore.ts:32-44]. A failed `get`
@@ -99,25 +123,85 @@ orchestrator thread: the result carries `handoffFailure: "no_model"` and the cla
 shows the toast too, and the card keeps its status [apps/web/src/banneret/chat/HandoffCards.tsx:179-183]. The
 background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.ts:154].
 
-### How a person designates, retires and replaces
+### How a person designates, retires, replaces and archives
 
-The thread menu gains these items when the thread's project belongs to a company workspace with a relay and the
-client holds the orchestration-operate scope [orchestratorStore.ts:78-87, 165-182] [apps/web/src/components/Sidebar.tsx:2725]:
+The thread menu gains two items for every thread, when the client holds the orchestration-operate scope: **Move to…**
+and **Orchestrator**, one submenu that holds all the items below. The sidebar's context menu, the chat header's thread
+menu and the command palette's thread actions build them from one function, so each lists the same items [apps/web/src/banneret/threadMenu.ts:88-262]
+[apps/web/src/components/Sidebar.tsx:2725] [apps/web/src/hooks/useThreadActionMenu.ts:372]:
 
-| Thread is…                                 | Item                                                                             | Effect                                  |
-| ------------------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------- |
-| not the main                               | Use as my main orchestrator for `<company>`                                      | `set` main to this thread               |
-| the main                                   | Retire as main orchestrator                                                      | `set` main to null                      |
-| the main                                   | Choose another… (submenu of active threads in the company or in scratch folders) | `set` main to the picked thread         |
-| in a company project, not its orchestrator | Use as this project's orchestrator                                               | `set` that project to this thread       |
-| the project orchestrator                   | Demote (stop being this project's orchestrator)                                  | `set` that project to null              |
-| the project orchestrator                   | Choose another… (submenu of active threads in that project)                      | `set` that project to the picked thread |
+| Thread is…                                                     | Item                                                                                                   | Effect                                                           |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| any (one item for Personal and one per company)                | Make my main orchestrator for `<workspace>`                                                            | `set` main for that workspace to this thread                     |
+| the main of that workspace                                     | Retire as main orchestrator for `<workspace>`                                                          | `set` main to null; the thread stays                             |
+| the main of that workspace                                     | Replace main orchestrator for `<workspace>`… (active threads of that workspace and No project threads) | `set` main to the picked thread, with the question below         |
+| in a project of Personal or of a company, not its orchestrator | Use as this project's orchestrator                                                                     | `set` that project to this thread                                |
+| the project orchestrator                                       | Demote (stop being this project's orchestrator)                                                        | `set` that project to null                                       |
+| the project orchestrator                                       | Replace this project's orchestrator… (active threads in that project)                                  | `set` that project to the picked thread, with the question below |
+| a designated orchestrator                                      | Archive orchestrator (T3's Archive item, renamed)                                                      | Archives the thread, which clears its roles                      |
 
-Labels: [orchestratorStore.ts:136-148]. The submenu leaves out archived and settled threads
-[orchestratorStore.ts:105-113]. For a No project thread, the menu uses the active workspace in the switcher
-[orchestratorStore.ts:84].
+The submenu leaves out archived and settled threads. A thread outside the workspace may be designated main: the
+web asks first, and the server moves it into No project.
 
-Settle, Archive and Delete are T3's own thread actions. They end the role through the cleaner above.
+**The question.** Designating a thread while the slot holds another asks **Settle the current orchestrator
+`<title>`?** with **Settle**, **Keep both** and **Cancel** (Cancel and Escape close it and change nothing). The same
+question covers a project slot. When the thread comes from outside the workspace, the dialog also says it moves
+to No project first and names each role the move ends. A thread that cannot move (it has a worktree, or files in
+its folder) is refused with the reason, and the person is told to copy it into the workspace first. With the slot
+empty and the thread inside the workspace, nothing is asked.
+
+Settle and Delete are T3's own thread actions. Settle, Archive and Delete end the role through the cleaner above.
+
+### Moving a thread
+
+The thread menu's **Move to…** lists **No project** (not for a thread already in it), then every project of this
+machine by workspace: Personal first, then the other workspaces by name, with a header per workspace when there is
+more than one (the command palette lists a header as a disabled row). The thread's current project is shown ticked and cannot be picked. Archived projects are left out
+[apps/web/src/banneret/threadMove.logic.ts:20-48]. The move is also a service method with three WS calls and one
+agent tool (`banneret_thread_move`), so people and agents get the same rules.
+
+`plan` decides, and `move` and `copy` act on what `plan` decides [apps/server/src/banneret/ThreadMove.ts:141-172]:
+
+| Thread is…                                                                             | `plan` says | Reason or effect                                                                                                                          |
+| -------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| archived                                                                               | refused     | Restore this thread before moving it.                                                                                                     |
+| already in the target, and nothing of an earlier move is left                          | refused     | This thread is already there.                                                                                                             |
+| already in the target, but its scheduled tasks or a role did not follow                | move        | Asking again finishes the move: the tasks move, the roles end                                                                             |
+| in its old project, with the target's folder already its own (an earlier move stopped) | move        | Asking again skips the folder step and finishes. The target's folder is the project's root, or the No project folder made for this thread |
+| in a worktree, or in a No project folder that holds files                              | copy        | A move would leave its own folder behind. In a No project folder, `node_modules` does not count. Only files count, not a running process  |
+| in a project's own folder, or in an empty No project folder, and working               | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                             |
+| in a project's own folder, or in an empty No project folder, and idle                  | move        | Keeps its id, history and provider session record                                                                                         |
+
+The copy rule looks at the thread's **own** folder only. Uncommitted changes in a project's shared root belong to
+every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
+
+`plan` also lists the roles a move ends. A main role ends when the target is neither No project nor a project of
+that workspace; a project role ends when the target is another project [ThreadMove.ts:84-117]. The web asks before
+any move or copy, and the question names each ended role: "This thread stops being your main orchestrator for
+`<workspace>`." or "This thread stops being the orchestrator of `<project>`." [apps/web/src/banneret/threadMove.logic.ts:50-80].
+
+A **move** changes the thread's folder, then its project, then its scheduled tasks, under the designation lock
+[ThreadMove.ts]. Every state below is one that the same move, asked again, continues from:
+
+| State                                  | Event                                                                                                 | Next state                                                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| A: old project, old folder             | folder command (`thread.metadata.update`: folder = target root or a new No project folder, no branch) | B; live provider sessions end and the next turn continues from a summary of the conversation             |
+| B: old project, the target's folder    | project command (`thread.project.adopt-folder`)                                                       | C: target project; the thread's folder is the project root, or its own No project folder                 |
+| A                                      | project command fails                                                                                 | A: the old folder and branch are written back, and the error is shown                                    |
+| B (a move that stopped here)           | project command fails                                                                                 | B: the old folder is no longer known, so nothing is written back; asking again tries the project command |
+| B                                      | the server stops before the project command                                                           | B; asking again skips the folder command (and makes no second No project folder) and finishes            |
+| C: target project, tasks not yet moved | scheduled tasks of the thread move to the target project                                              | D: done                                                                                                  |
+| C                                      | the task move fails, or the server stops before it                                                    | C; the error says the thread moved but its tasks did not. Asking again moves them, and ends the roles    |
+
+A thread in a worktree never takes this path. A **copy** forks the thread from its latest stable run (the original
+shows a "Conversation fork" divider that opens the copy), then moves the fork with the same steps; a fork that
+cannot be placed is deleted. The copy starts a turn from the portable hand-off of the original's context
+[docs/user/portable-handoffs.md]. The original stays where it is. A move lands in the project's root; a project's
+own setting for new worktrees is not applied.
+
+When a designation needs a thread from outside its workspace, `set` with `moveIn` runs the same move into No
+project, under the lock it already holds, and refuses when `plan` says copy or refused
+[Orchestrator.ts:200].
 
 ### The sidebar row
 
@@ -125,7 +209,7 @@ In a company workspace the sidebar shows a **Main orchestrator** row above Today
 [EnterpriseSidebarRows.tsx:107-127]. Its label is the designated thread's title, or "Main orchestrator" when
 there is none or it is no longer active [EnterpriseSidebarRows.tsx:125]. Clicking it runs `ensure` and opens the
 thread, creating one if needed [EnterpriseSidebarRows.tsx:109-121]. The row is hidden for people whose admission
-is `outside` [EnterpriseSidebarRows.tsx:107]. The web refreshes the designation when the cached main thread is
+is `outside` [EnterpriseSidebarRows.tsx:107]. Personal has no row. The web refreshes the designation when the cached main thread is
 settled or archived in another window [OrchestratorMarker.tsx:7-21].
 
 ### What designation changes for the thread
@@ -139,6 +223,36 @@ settled or archived in another window [OrchestratorMarker.tsx:7-21].
 | `banneret_pause` tool                                             | yes                                        | yes                                     | [apps/server/src/banneret/agents/pause.ts:5-13]; see [safety](safety.md)                                          |
 | Receiving target for imported memory                              | yes                                        | yes                                     | `memory.targets` lists every designated thread [apps/server/src/banneret/lease/LeaseService.ts:854-862]           |
 | Listed with `projectOrchestratorFor` in thread tools              | no                                         | yes                                     | [OrchestratorThreadList.ts:35-48]                                                                                 |
+| Left alone by T3's automatic settlement                           | yes                                        | yes                                     | [ThreadSettlementService.ts:361, 384-389]                                                                         |
+
+**Personal.** A Personal main or project orchestrator gets the settlement skip and the thread menu items only. The
+memory strip, review cards, workflow review, `banneret_pause`, the reminder watcher, the `projectOrchestratorFor`
+marker and `memory.targets` follow company designations: each reads the thread's company from its project or from a
+company's designation, and a Personal thread has none [apps/server/src/banneret/plugins/workspace.ts:20-31]
+[apps/server/src/banneret/OrchestratorThreadList.ts:28-50] [apps/server/src/banneret/lease/LeaseService.ts:860-870]. The company agent tools in a No project
+folder follow the company's main only [apps/server/src/banneret/agents/AgentRelays.ts:113-123].
+
+### Agent tools
+
+Every thread is offered two tools, whatever its workspace. Both write, so a thread's tool access level decides
+whether it may use them: a read-only thread cannot. A thread that came from a linked environment or a guest link
+is refused. Each call also checks the thread it acts on, as `t3_thread_transfer` does, so a thread cannot act on
+one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts]
+[apps/server/src/banneret/agents/handlers.ts:368-390]:
+
+| Tool                    | Input                                                                                                                                                                                                | Effect                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                   | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                        |
+| `banneret_orchestrator` | `action` get, set or clear; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get`; `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it. `replace` can only be keep: an agent never settles a thread, its person does |
+
+An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
+for a No project thread, the one it is main orchestrator of, else Personal; a thread of a named Solo workspace has
+none and can only use No project. `banneret_thread_move` refuses a target project of another workspace, for `plan`
+and `copy` as well as `move`, and `banneret_orchestrator` refuses another workspace, `get` included, with "Agents work
+in their own workspace (`<name>`) and No project only." A copy an agent asks for is recorded as made by an agent
+through MCP, not by a person in the app. A person's menu has no such limit.
+
+[apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 
 ### Header controls
 
@@ -230,35 +344,37 @@ person's role [agents/AgentRelays.ts:47-65].
 
 ### Thread moves that exist today
 
-No action moves a thread to another project or workspace. What ships:
+Besides "Moving a thread", what ships:
 
-| Mechanism                                         | What moves                                                                | Limits                                                                                                         | Source                                                                                                           |
-| ------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Turn into project (`thread.project.adopt-folder`) | A scratch thread becomes a thread of a new project at the same folder     | No unfinished work; the target project's root must equal the thread's current folder; worktree path is cleared | [apps/server/src/orchestration-v2/Orchestrator.ts:6008-6030] [docs/user/thread-sidebar.md:17]                    |
-| `t3_thread_transfer` `fork`                       | Copies context into a new thread with the same setup, same project        | No project change                                                                                              | [apps/server/src/mcp/toolkits/thread/tools.ts:169-194] [apps/server/src/mcp/toolkits/thread/handlers.ts:204-213] |
-| `t3_thread_transfer` `merge_back`                 | Merges context into a related thread in the same project                  | Same project only                                                                                              | [mcp/toolkits/thread/tools.ts:172]                                                                               |
-| `t3_worktree_handoff`                             | Moves this thread into a new worktree and branch                          | Same project; ends the live session                                                                            | [apps/server/src/mcp/toolkits/worktree/tools.ts:28-40]                                                           |
-| Portable hand-off                                 | Budgeted history to a new provider session (provider switch, fork)        | History cap `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP`, default 16000                                                  | [docs/user/portable-handoffs.md:3-20]                                                                            |
-| `banneret_move_task` prompt                       | A task's work (branch, Goal/Done/Next) to another machine, not the thread | Company tasks only                                                                                             | [docs/banneret/agents.md:347] [agents/startTask.ts:12, 23]                                                       |
-| `delegate_task` to a linked machine               | Starts a new thread there                                                 | New thread, not a move                                                                                         | [docs/user/subagents.md:9, 21]                                                                                   |
+| Mechanism                                         | What moves                                                                                                                      | Limits                                                                                                                                    | Source                                                                                                           |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Turn into project (`thread.project.adopt-folder`) | A scratch thread becomes a thread of a new project at the same folder; Move to… uses the same command after changing the folder | No unfinished work; the target project's root must equal the thread's current folder, or `folder` names the thread's folder in the target | [apps/server/src/orchestration-v2/Orchestrator.ts:5985-6040] [docs/user/thread-sidebar.md:17]                    |
+| `t3_thread_transfer` `fork`                       | Copies context into a new thread with the same setup, same project                                                              | No project change                                                                                                                         | [apps/server/src/mcp/toolkits/thread/tools.ts:169-194] [apps/server/src/mcp/toolkits/thread/handlers.ts:204-213] |
+| `t3_thread_transfer` `merge_back`                 | Merges context into a related thread in the same project                                                                        | Same project only                                                                                                                         | [mcp/toolkits/thread/tools.ts:172]                                                                               |
+| `t3_worktree_handoff`                             | Moves this thread into a new worktree and branch                                                                                | Same project; ends the live session                                                                                                       | [apps/server/src/mcp/toolkits/worktree/tools.ts:28-40]                                                           |
+| Portable hand-off                                 | Budgeted history to a new provider session (provider switch, fork)                                                              | History cap `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP`, default 16000                                                                             | [docs/user/portable-handoffs.md:3-20]                                                                            |
+| `banneret_move_task` prompt                       | A task's work (branch, Goal/Done/Next) to another machine, not the thread                                                       | Company tasks only                                                                                                                        | [docs/banneret/agents.md:347] [agents/startTask.ts:12, 23]                                                       |
+| `delegate_task` to a linked machine               | Starts a new thread there                                                                                                       | New thread, not a move                                                                                                                    | [docs/user/subagents.md:9, 21]                                                                                   |
 
 "Threads from older T3 Code versions" is a one-time database migration, not a move [docs/user/thread-migration.md:1-8].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                         | Kind           | Shipped value                                                                                                        | Where it is set            | Source                                                                                                         |
-| --------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Roles                                   | mechanism      | main (one per company workspace), project (one per project)                                                          | code                       | [OrchestratorState.ts:11]                                                                                      |
-| Scope of a designation                  | mechanism      | this machine only                                                                                                    | file on the machine        | [OrchestratorState.ts:12-16]                                                                                   |
-| Workspaces that can have orchestrators  | mechanism      | company (Enterprise) workspaces with a joined relay; none in Personal                                                | code                       | [Orchestrator.ts:119-125], gap                                                                                 |
-| Clear role on settle, archive, delete   | mechanism      | on                                                                                                                   | code                       | [Orchestrator.ts:71-77]                                                                                        |
-| T3 automatic settlement of idle threads | default (T3)   | after 7 days, also for orchestrators                                                                                 | Settings → Threads         | [packages/contracts/src/settings.ts:99] [apps/server/src/orchestration-v2/ThreadSettlementService.ts:185], gap |
-| Take sends the task to an orchestrator  | default        | on ("Just claim it" unchecked)                                                                                       | Take dialog                | [LeaseControls.tsx:336]                                                                                        |
-| Where an accepted hand-off continues    | default        | the project orchestrator                                                                                             | hand-off dialog            | [LeaseControls.tsx:335, 399]                                                                                   |
-| Delivery of the task message            | mechanism      | queued behind the running turn                                                                                       | code                       | [Orchestrator.ts:255]                                                                                          |
-| New orchestrator thread title           | default        | `<company> orchestrator`                                                                                             | code                       | [Orchestrator.ts:173]                                                                                          |
-| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts:75-99]                                                                |
-| Sidebar row for outside collaborators   | policy in code | hidden                                                                                                               | code                       | [EnterpriseSidebarRows.tsx:107], gap                                                                           |
+| Setting or rule                         | Kind           | Shipped value                                                                                                        | Where it is set            | Source                                                                                                             |
+| --------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Roles                                   | mechanism      | main (one per company workspace), project (one per project)                                                          | code                       | [OrchestratorState.ts:11]                                                                                          |
+| Scope of a designation                  | mechanism      | this machine only                                                                                                    | file on the machine        | [OrchestratorState.ts:12-16]                                                                                       |
+| Workspaces that can have orchestrators  | mechanism      | Personal, and company (Enterprise) workspaces with a joined relay                                                    | code                       | [OrchestratorScope.ts:21-50]                                                                                       |
+| Clear role on settle, archive, delete   | mechanism      | on                                                                                                                   | code                       | [Orchestrator.ts:67-83]                                                                                            |
+| Replacing a designated thread           | mechanism      | asks Settle, Keep both or Cancel; never settles without an answer                                                    | code                       | [Orchestrator.ts:186-200]                                                                                          |
+| A move lands in                         | mechanism      | the target project's root, or a new folder in No project                                                             | code                       | [ThreadMove.ts:175-235]                                                                                            |
+| T3 automatic settlement of idle threads | default (T3)   | after 7 days, except designated orchestrators, which it never settles                                                | Settings → Threads         | [packages/contracts/src/settings.ts:99] [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] |
+| Take sends the task to an orchestrator  | default        | on ("Just claim it" unchecked)                                                                                       | Take dialog                | [LeaseControls.tsx:336]                                                                                            |
+| Where an accepted hand-off continues    | default        | the project orchestrator                                                                                             | hand-off dialog            | [LeaseControls.tsx:335, 399]                                                                                       |
+| Delivery of the task message            | mechanism      | queued behind the running turn                                                                                       | code                       | [Orchestrator.ts:255]                                                                                              |
+| New orchestrator thread title           | default        | `<company> orchestrator`                                                                                             | code                       | [Orchestrator.ts:173]                                                                                              |
+| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts:75-99]                                                                    |
+| Sidebar row for outside collaborators   | policy in code | hidden                                                                                                               | code                       | [EnterpriseSidebarRows.tsx:107], gap                                                                               |
 
 ## Known gaps
 
@@ -268,13 +384,12 @@ No action moves a thread to another project or workspace. What ships:
   [apps/web/src/lib/seedDraftModelSelection.ts:23-37] [apps/web/src/components/ChatView.tsx:852-862] →
   [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md) R1.
 - Opening the Main orchestrator row, and a Take with no orchestrator, create a main orchestrator without asking;
-  no onboarding card → [PRD-ORCH-onboarding](../prd/PRD-ORCH-onboarding.md).
-- No "Move to…" for threads between projects or workspaces → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md).
-- Designation is per machine and Enterprise-only; it should be per person per workspace, Personal included →
-  [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R7–R8.
-- Replacing an orchestrator never asks whether to settle the old one; no Archive orchestrator item; T3's automatic
-  settlement settles idle orchestrators and clears their role →
-  [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R10–R13.
+  no onboarding card; Personal has no row → [PRD-ORCH-onboarding](../prd/PRD-ORCH-onboarding.md).
+- Designation is per machine. A person with three machines can have three main orchestrators in one company; the
+  relay does not hold the person's designation → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md).
+- A move lands in the project's root even when the project's settings ask for a worktree for new threads
+  → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R2.
+- Mobile has no orchestrator or Move to… item, as before.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - Company personas are not built. The relay's old personas package is wired with an empty catalogue, so it serves
   no persona [relay cmd/hub/phase3.go:189-190], and does not fit the design in

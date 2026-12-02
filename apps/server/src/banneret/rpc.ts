@@ -9,6 +9,7 @@ import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
+import * as ThreadMove from "./ThreadMove.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
 export const handlers = Effect.fnUntraced(function* (
@@ -23,6 +24,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,
+    ...ThreadMove.rpcHandlers,
     ...LeaseService.sessionHandlers(currentSessionId, serverAuth),
   };
 });

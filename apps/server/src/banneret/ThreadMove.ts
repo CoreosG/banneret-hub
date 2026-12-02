@@ -1,0 +1,374 @@
+// Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
+// A move is three steps, each one that the same move asked again can start from: the folder, the
+// project, then the thread's scheduled tasks. A failure of the project step puts the folder back.
+import {
+  BANNERET_THREAD_MOVE_WS_METHODS,
+  BanneretThreadMoveError,
+  CommandId,
+  ProjectId,
+  ThreadId,
+  type EndedOrchestratorRole,
+  type OrchestrationV2ThreadShell,
+  type ThreadMoveInput,
+  type ThreadMovePlan,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { designationLock, dropThreadRoles, readDesignations } from "./OrchestratorState.ts";
+import { loadScopes } from "./OrchestratorScope.ts";
+
+const refuse = (message: string) => new BanneretThreadMoveError({ message });
+
+/** The text a person should read for a failed command. */
+const reasonOf = (error: unknown): string => {
+  if (typeof error === "object" && error !== null) {
+    const cause = (error as { readonly cause?: unknown }).cause;
+    if (typeof cause === "string") return cause;
+    const message = (error as { readonly message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return String(error);
+};
+
+const failed = (what: string) => (error: unknown) => refuse(`${what} ${reasonOf(error)}`);
+
+interface Target {
+  /** The project the thread lands in; for No project, the machine's scratch project. */
+  readonly projectId: ProjectId;
+  readonly scratch: boolean;
+  readonly workspaceRoot: string;
+  readonly title: string;
+}
+
+const resolveTarget = Effect.fn("BanneretThreadMove.resolveTarget")(function* (
+  projectId: ProjectId | null,
+  create: boolean,
+) {
+  const projects = yield* ProjectService;
+  const folders = yield* ManagedProjectFolders;
+  const scratchProjectId =
+    projectId !== null && (yield* folders.isScratchProject(projectId))
+      ? projectId
+      : projectId === null
+        ? create
+          ? (yield* folders.ensureScratchProject.pipe(
+              Effect.mapError(() => refuse("No project is not available on this machine.")),
+            )).projectId
+          : null
+        : null;
+  const id = projectId ?? scratchProjectId;
+  if (id === null) return null;
+  const project = yield* projects
+    .getById(id)
+    .pipe(Effect.mapError(() => refuse("Could not read the project.")));
+  if (Option.isNone(project) || project.value.deletedAt !== null)
+    return yield* refuse("That project no longer exists.");
+  return {
+    projectId: id,
+    scratch: scratchProjectId !== null,
+    workspaceRoot: project.value.workspaceRoot,
+    title: scratchProjectId !== null ? "No project" : project.value.title,
+  } satisfies Target;
+});
+
+/** The roles this thread holds that the move would end, named for people. */
+const endedRolesOf = Effect.fn("BanneretThreadMove.endedRoles")(function* (
+  threadId: ThreadId,
+  target: { readonly projectId: ProjectId | null; readonly scratch: boolean },
+) {
+  const all = yield* readDesignations;
+  const scopes = yield* loadScopes();
+  const projects = yield* (yield* ProjectService).listShells();
+  const targetShell = projects.find((project) => project.id === target.projectId);
+  const ended: EndedOrchestratorRole[] = [];
+  for (const [key, state] of Object.entries(all)) {
+    const scope = scopes.find((candidate) => candidate.key === key);
+    if (
+      state.main === threadId &&
+      !target.scratch &&
+      !(targetShell && scope?.contains(targetShell))
+    )
+      ended.push({ role: "main", workspace: scope?.name ?? key });
+    for (const [projectId, holder] of Object.entries(state.projects)) {
+      if (holder !== threadId || projectId === target.projectId) continue;
+      ended.push({
+        role: "project",
+        project: projects.find((project) => project.id === projectId)?.title ?? "its project",
+      });
+    }
+  }
+  return ended;
+});
+
+const readThread = Effect.fn("BanneretThreadMove.readThread")(function* (threadId: ThreadId) {
+  const thread = yield* (yield* ThreadManagementService)
+    .getThreadShell(threadId)
+    .pipe(Effect.mapError(failed("Could not read the thread.")));
+  if (!thread || thread.deletedAt) return yield* refuse("That thread no longer exists.");
+  return thread;
+});
+
+/**
+ * Whether the thread has a folder of its own that a move would leave behind: a worktree, or a No
+ * project folder with files in it. Installed packages do not count, and a folder that is gone holds
+ * nothing. A folder that cannot be read counts as holding files.
+ */
+const ownFolderReason = Effect.fn("BanneretThreadMove.ownFolderReason")(function* (
+  thread: OrchestrationV2ThreadShell,
+) {
+  if (thread.worktreePath === null) return null;
+  if (!(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId)))
+    return "This thread works in a worktree.";
+  const fs = yield* FileSystem.FileSystem;
+  const folder = thread.worktreePath;
+  if (!(yield* fs.exists(folder).pipe(Effect.orElseSucceed(() => true)))) return null;
+  const names = yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => [folder]));
+  return names.some((name) => name !== "node_modules")
+    ? "This thread has files in its folder."
+    : null;
+});
+
+/** How far a move of this thread to the target got: nothing, the folder, or the project too. */
+type Progress = "start" | "folder" | "project";
+
+/**
+ * Reads the state of an earlier move that stopped. The target is null for No project when it does
+ * not exist yet. A thread whose folder is already the target's root (or a No project folder made for
+ * this thread) while its project is still the old one stopped between the folder and the project step.
+ */
+const progressOf = Effect.fn("BanneretThreadMove.progressOf")(function* (
+  thread: OrchestrationV2ThreadShell,
+  target: Target | null,
+) {
+  const folders = yield* ManagedProjectFolders;
+  const there =
+    target !== null && !target.scratch
+      ? thread.projectId === target.projectId
+      : yield* folders.isScratchProject(thread.projectId);
+  if (there) return "project";
+  const folder = thread.worktreePath;
+  if (folder === null) return "start";
+  if (target !== null && !target.scratch)
+    return folder === target.workspaceRoot ? "folder" : "start";
+  const root = Option.getOrUndefined(yield* folders.scratchRoot);
+  if (root === undefined) return "start";
+  const path = yield* Path.Path;
+  const mark = thread.id
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(-8);
+  return path.dirname(path.resolve(folder)) === path.resolve(root) &&
+    path.basename(folder).includes(mark)
+    ? "folder"
+    : "start";
+});
+
+/** Whether a task bound to the thread still points at another project than the thread's. */
+const tasksBehind = Effect.fn("BanneretThreadMove.tasksBehind")(function* (
+  thread: OrchestrationV2ThreadShell,
+) {
+  const { tasks } = yield* (yield* ScheduledTaskService)
+    .list()
+    .pipe(Effect.mapError(failed("Could not read the thread's scheduled tasks.")));
+  return tasks.some((task) => task.threadId === thread.id && task.projectId !== thread.projectId);
+});
+
+/** What a move would do, decided the way `move` decides it. */
+export const plan = Effect.fn("BanneretThreadMove.plan")(function* (input: ThreadMoveInput) {
+  const thread = yield* readThread(input.threadId);
+  const target = yield* resolveTarget(input.projectId, false);
+  const base = { endedRoles: [] } as const;
+  const refused = (reason: string): ThreadMovePlan => ({ mode: "refused", reason, ...base });
+  if (thread.archivedAt) return refused("Restore this thread before moving it.");
+  const progress = yield* progressOf(thread, target);
+  const endedRoles = yield* endedRolesOf(input.threadId, {
+    projectId: target?.projectId ?? null,
+    scratch: target?.scratch ?? input.projectId === null,
+  });
+  // In the target already: a move that stopped before its tasks or roles moved is still to finish.
+  if (progress === "project")
+    return endedRoles.length > 0 || (yield* tasksBehind(thread))
+      ? ({ mode: "move", endedRoles } as ThreadMovePlan)
+      : refused("This thread is already there.");
+  if (progress === "start" && (yield* ownFolderReason(thread)) !== null)
+    return { mode: "copy", endedRoles } as ThreadMovePlan;
+  const records = yield* (yield* ThreadManagementService)
+    .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+    .pipe(Effect.mapError(failed("Could not read the thread.")));
+  if (threadHasUnfinishedWork(records))
+    return {
+      mode: "refused",
+      reason: "Finish or stop the current turn first.",
+      endedRoles,
+    } as ThreadMovePlan;
+  return { mode: "move", endedRoles } as ThreadMovePlan;
+});
+
+/**
+ * Takes a thread from where `progress` says it is to the target: folder, project, then its scheduled
+ * tasks. A failed project step puts the old folder back only from "start", where it is still known.
+ * Any designation clean-up is the caller's.
+ */
+const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
+  thread: OrchestrationV2ThreadShell,
+  target: Target,
+  progress: Progress,
+) {
+  const threads = yield* ThreadManagementService;
+  const random = yield* SecureRandom.SecureRandom;
+  const command = (label: string) =>
+    random.uuidV4().pipe(Effect.map((id) => CommandId.make(`thread-move:${label}:${id}`)));
+  if (progress !== "project") {
+    const folders = yield* ManagedProjectFolders;
+    // Where the thread works once it is in the project: its own new folder in No project, else the
+    // project's root. A thread stopped after the folder step already holds it.
+    const folder =
+      progress === "folder"
+        ? (thread.worktreePath ?? undefined)
+        : target.scratch
+          ? Option.getOrUndefined(
+              yield* folders.folderForThread({
+                projectId: target.projectId,
+                threadId: thread.id,
+                text: thread.title,
+              }),
+            )
+          : target.workspaceRoot;
+    if (folder === undefined) return yield* refuse("No project is not available on this machine.");
+    const setFolder = (worktreePath: string | null, branch: string | null) =>
+      command("folder").pipe(
+        Effect.flatMap((commandId) =>
+          threads.dispatch({
+            type: "thread.metadata.update",
+            commandId,
+            threadId: thread.id,
+            worktreePath,
+            branch,
+          }),
+        ),
+      );
+    if (progress === "start")
+      yield* setFolder(folder, null).pipe(Effect.mapError(failed("Could not move the thread.")));
+    yield* command("project").pipe(
+      Effect.flatMap((commandId) =>
+        threads.dispatch({
+          type: "thread.project.adopt-folder",
+          commandId,
+          threadId: thread.id,
+          projectId: target.projectId,
+          ...(target.scratch ? { folder } : {}),
+        }),
+      ),
+      Effect.catch((error) =>
+        (progress === "start"
+          ? setFolder(thread.worktreePath, thread.branch).pipe(Effect.ignore)
+          : Effect.void
+        ).pipe(Effect.andThen(Effect.fail(failed("Could not move the thread.")(error)))),
+      ),
+    );
+  }
+  yield* (yield* ScheduledTaskService)
+    .moveThreadTasks({ threadIds: [thread.id], projectId: target.projectId })
+    .pipe(Effect.mapError(failed("The thread moved, but its scheduled tasks did not.")));
+});
+
+/**
+ * Moves a thread. The caller holds the designation lock. Ends the roles the move takes away.
+ * Fails unless `plan` says `move`.
+ */
+export const moveLocked = Effect.fn("BanneretThreadMove.moveLocked")(function* (
+  input: ThreadMoveInput,
+) {
+  const result = yield* plan(input);
+  if (result.mode === "copy")
+    return yield* refuse(
+      "This thread has work in its own folder. Copy it into the project instead.",
+    );
+  if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
+  const thread = yield* readThread(input.threadId);
+  const target = yield* resolveTarget(input.projectId, true);
+  if (target === null) return yield* refuse("That project no longer exists.");
+  yield* relocate(thread, target, yield* progressOf(thread, target));
+  const scopes = yield* loadScopes();
+  const projects = yield* (yield* ProjectService).listShells();
+  const shell = projects.find((project) => project.id === target.projectId);
+  yield* dropThreadRoles(thread.id, (workspace, role) =>
+    role === "main"
+      ? target.scratch ||
+        (shell !== undefined &&
+          scopes.find((scope) => scope.key === workspace)?.contains(shell) === true)
+      : role.project === target.projectId,
+  ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
+  return { threadId: thread.id };
+});
+
+export const move = (input: ThreadMoveInput) => designationLock.withPermits(1)(moveLocked(input));
+
+const deleteCopy = Effect.fn("BanneretThreadMove.deleteCopy")(function* (threadId: ThreadId) {
+  const random = yield* SecureRandom.SecureRandom;
+  yield* (yield* ThreadManagementService).dispatch({
+    type: "thread.delete",
+    commandId: CommandId.make(`thread-copy-undo:${yield* random.uuidV4()}`),
+    threadId,
+  });
+});
+
+/**
+ * A new thread in the project, started with the portable hand-off of this thread's context. The
+ * original stays as it is and shows a line that links to the copy.
+ */
+export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
+  input: ThreadMoveInput,
+  /** Who asked: the thread's person in the app, or an agent through its tool. */
+  asker: "person" | "agent" = "person",
+) {
+  const thread = yield* readThread(input.threadId);
+  if (thread.archivedAt) return yield* refuse("Restore this thread before copying it.");
+  const target = yield* resolveTarget(input.projectId, true);
+  if (target === null) return yield* refuse("That project no longer exists.");
+  if (thread.projectId === target.projectId) return yield* refuse("This thread is already there.");
+  const random = yield* SecureRandom.SecureRandom;
+  const commandId = CommandId.make(`thread-copy:${yield* random.uuidV4()}`);
+  const copyId = ThreadId.make(`${commandId}:copy`);
+  yield* (yield* ThreadManagementService)
+    .dispatch({
+      type: "thread.fork",
+      commandId,
+      sourceThreadId: thread.id,
+      targetThreadId: copyId,
+      sourcePoint: { type: "latest_stable" },
+      title: thread.title,
+      createdBy: asker === "agent" ? "agent" : "user",
+      creationSource: asker === "agent" ? "mcp" : "web",
+    })
+    .pipe(Effect.mapError(failed("Could not copy the thread.")));
+  const created = yield* readThread(copyId);
+  yield* relocate(created, target, "start").pipe(
+    // A copy that stays in the old project would be a stray duplicate, so remove it.
+    Effect.tapError(() => deleteCopy(copyId).pipe(Effect.ignore)),
+  );
+  return { threadId: copyId };
+});
+
+const isMoveError = Schema.is(BanneretThreadMoveError);
+/** Whatever went wrong below, a person sees one error with its reason. */
+const asMoveError = (error: unknown) => (isMoveError(error) ? error : refuse(reasonOf(error)));
+
+export const rpcHandlers = {
+  [BANNERET_THREAD_MOVE_WS_METHODS.plan]: (input: ThreadMoveInput) =>
+    plan(input).pipe(Effect.mapError(asMoveError)),
+  [BANNERET_THREAD_MOVE_WS_METHODS.move]: (input: ThreadMoveInput) =>
+    move(input).pipe(Effect.mapError(asMoveError)),
+  [BANNERET_THREAD_MOVE_WS_METHODS.copy]: (input: ThreadMoveInput) =>
+    copy(input).pipe(Effect.mapError(asMoveError)),
+};

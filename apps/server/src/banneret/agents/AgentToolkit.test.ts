@@ -81,6 +81,10 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { threadToolNames } from "./threadTools.ts";
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as CommentEdits from "../lease/CommentEdits.ts";
 import * as LeaseService from "../lease/LeaseService.ts";
 import {
@@ -223,6 +227,12 @@ const localLayer = (baseDir: string) =>
     threadIssuesLayer,
     projectsLayer,
     providersLayer,
+    Layer.mock(ScheduledTaskService)({}),
+    Layer.mock(ThreadLaunchService)({}),
+    ServerSettings.layerTest(),
+    Layer.mock(ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(EnvironmentId.make(ENVIRONMENT)),
+    }),
     Layer.succeed(ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make(ENVIRONMENT)),
     }),
@@ -715,11 +725,13 @@ describe("agent toolkit listing", () => {
             "banneret_memory_search",
             "banneret_memory_use",
             "banneret_needs",
+            "banneret_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_skills_propose",
             "banneret_task",
             "banneret_team",
+            "banneret_thread_move",
             "upstream_tool",
           ]
         `);
@@ -762,8 +774,10 @@ describe("agent toolkit listing", () => {
             "banneret_lease_take",
             "banneret_lease_withdraw",
             "banneret_needs",
+            "banneret_orchestrator",
             "banneret_task",
             "banneret_team",
+            "banneret_thread_move",
             "upstream_tool",
           ]
         `);
@@ -832,10 +846,12 @@ describe("agent toolkit listing", () => {
             "banneret_memory_search",
             "banneret_memory_use",
             "banneret_needs",
+            "banneret_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_skills_propose",
             "banneret_team",
+            "banneret_thread_move",
             "upstream_tool",
           ]
         `);
@@ -1088,7 +1104,7 @@ describe("agent toolkit listing", () => {
         yield* hub.setMemory(true);
         yield* hub.configureKnowledge;
         const company = yield* (yield* mcpSessions)("company");
-        expect(yield* company.tools).toEqual(["upstream_tool"]);
+        expect(yield* company.tools).toEqual([...threadToolNames].sort().concat("upstream_tool"));
         expect(yield* company.resources).toEqual([JOIN_URI]);
         const read = (yield* company.read).result!.contents as ReadonlyArray<{ text: string }>;
         expect(read[0]!.text).toContain("Tasks and claims: not used at Example Company.");
@@ -1106,7 +1122,7 @@ describe("agent toolkit listing", () => {
         yield* setMemory(true);
         const company = yield* (yield* mcpSessions)("company");
         expect(yield* company.tools).toEqual(
-          [...memoryNames, ...skillNames, "upstream_tool"].sort(),
+          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
         );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -1141,6 +1157,7 @@ describe("agent toolkit listing", () => {
             ...skillNames,
             "banneret_kb_search",
             ...BANNERET_AGENT_TOOLS.filter((name) => name !== "banneret_lease_withdraw"),
+            ...threadToolNames,
             "upstream_tool",
           ];
           expect(yield* company.tools).toEqual(
@@ -1188,17 +1205,23 @@ describe("agent toolkit listing", () => {
         const session = yield* mcpSessions;
         yield* setMemory(true);
         const solo = yield* session("solo");
-        expect(yield* solo.tools).toEqual([...memoryNames, ...skillNames, "upstream_tool"].sort());
+        expect(yield* solo.tools).toEqual(
+          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+        );
         yield* setMemory(false);
-        expect(yield* solo.tools).toEqual([...skillNames, "upstream_tool"].sort());
+        expect(yield* solo.tools).toEqual(
+          [...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+        );
         yield* setSoloSkills(false);
-        expect(yield* solo.tools).toEqual(["upstream_tool"]);
+        expect(yield* solo.tools).toEqual([...threadToolNames].sort().concat("upstream_tool"));
         expect(yield* solo.resources).toEqual([]);
         expect((yield* solo.call("banneret_skills_list", {})).error).toBeDefined();
         const company = yield* session("company");
         expect(yield* company.tools).toEqual(expect.arrayContaining([...skillNames]));
         yield* setSoloSkills(true);
-        expect(yield* solo.tools).toEqual([...skillNames, "upstream_tool"].sort());
+        expect(yield* solo.tools).toEqual(
+          [...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+        );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1244,6 +1267,7 @@ describe("agent toolkit listing", () => {
               ...memoryNames,
               ...skillNames,
               ...BANNERET_AGENT_TOOLS.filter((name) => name !== "banneret_lease_withdraw"),
+              ...threadToolNames,
               "upstream_tool",
             ].sort(),
           );
@@ -1425,6 +1449,11 @@ describe("agent toolkit listing", () => {
             { paused: true },
           );
           expect((yield* company.call("banneret_pause", {})).error).toBeDefined();
+          // Orchestrator roles are the person's own; an agent acts in its own workspace only (the
+          // workspaces' rules are in ThreadMove.test.ts), and a thread of a named Solo workspace has none.
+          expect(
+            JSON.stringify((yield* solo.call("banneret_orchestrator", { action: "get" })).result),
+          ).toContain("This thread belongs to no workspace, so it can only use No project.");
           expect(JSON.stringify((yield* scratchMain.read).result)).toContain("Private memory.");
           expect((yield* scratchMain.prompts).map((p) => p.name)).toContain("banneret_route_task");
           asked.length = 0;
@@ -1432,7 +1461,7 @@ describe("agent toolkit listing", () => {
             const other = yield* session(token);
             const offered = ["broken", "unjoined"].includes(token) ? [] : skillNames;
             expect(yield* other.tools).toEqual(
-              [...memoryNames, ...offered, "upstream_tool"].sort(),
+              [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort(),
             );
             expect(yield* other.prompts).toEqual([]);
             expect((yield* other.prompt("banneret_start_task")).error).toBeDefined();
@@ -1510,7 +1539,9 @@ describe("agent toolkit listing", () => {
           Effect.flatMap((response) => response.json),
         )) as { result: { capabilities: { tools?: { listChanged?: boolean } } } };
         expect(discover.result.capabilities.tools?.listChanged).toBe(true);
-        expect(yield* toolNames).toEqual([...memoryNames, ...skillNames, "upstream_tool"].sort());
+        expect(yield* toolNames).toEqual(
+          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+        );
 
         const notices = yield* post("subscriptions/listen", {
           notifications: { toolsListChanged: true },
@@ -1538,6 +1569,7 @@ describe("agent toolkit listing", () => {
             ...memoryNames,
             ...skillNames,
             ...BANNERET_AGENT_TOOLS.filter((name) => name !== "banneret_lease_withdraw"),
+            ...threadToolNames,
             "upstream_tool",
           ].sort(),
         );
@@ -2272,6 +2304,7 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_sandbox_cancel",
       "banneret_pause",
       "banneret_kb_search",
+      ...threadToolNames,
       ...skillNames,
       ...memoryNames,
     ];

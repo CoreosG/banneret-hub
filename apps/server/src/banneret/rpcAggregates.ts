@@ -15,4 +15,7 @@ export const rpcAggregates = {
   "server.banneretWorktreeNeeds": "vcs",
   "server.banneretWorktreeResolve": "vcs",
   "server.banneretWorktreeDisk": "vcs",
+  "server.banneretThreadMovePlan": "orchestration",
+  "server.banneretThreadMove": "orchestration",
+  "server.banneretThreadCopy": "orchestration",
 } as const;

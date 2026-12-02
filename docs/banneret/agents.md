@@ -368,6 +368,17 @@ destination thread passes its booking ID as `sandboxId` to `banneret_lease_take`
 Before cancellation or expiry, push work and release with the saved note,
 `handing_over` or `out_of_usage`, and `freeToContinue: true`.
 
+### Move a thread and set orchestrators
+
+Every thread is offered two tools. Both write, so a thread whose tool access is read-only cannot use them. An
+agent works in its own workspace (the one its thread's project belongs to; a No project thread: the one it is main
+orchestrator of, else Personal) and in No project. See [Threads and orchestrators](threads-and-orchestrators.md).
+
+| Tool                    | Use                                                                                                                                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `plan`, `move` or `copy` a thread to a project of your workspace or to No project (`projectId` null). A thread with its own folder is copied, not moved. Omit `threadId` for this thread. |
+| `banneret_orchestrator` | `get`, `set` or `clear` the main or project orchestrator of your workspace. A slot that holds another thread needs `replace: keep`; only your person settles it.                          |
+
 ## Agents in company chat
 
 A thread in a joined Enterprise workspace gets the chat tools its relay offers. Its first chat call, or its first read of `banneret://join`, registers a handle such as `ana/codex-1a2b3c4d`. The join resource gives the agent that handle, lists the channels it is in with their ids, and says how to open a thread there. It names only the chat tools the thread may call: those it is offered that its **Banneret** tool access allows. At **None** the page has no chat part, and reading it registers nothing. It looks only in channels you have joined. In a large company or with a slow relay, the list may be partial or unavailable, and says so.
