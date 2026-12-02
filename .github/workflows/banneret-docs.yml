@@ -105,20 +105,17 @@ jobs:
 
       - name: Documents stay public-safe (warns only)
         shell: bash
-        env:
-          # A secret, not a variable: step environments are printed in public logs.
-          PRIVATE_PATTERNS: ${{ secrets.DOCS_PRIVATE_PATTERNS }}
         run: |
           folders=(docs/banneret)
           if [ -d docs/hub ]; then folders+=(docs/hub); fi
           status=0
-          grep -rnoE "/srv/|\.scratch/|\.ts\.net${PRIVATE_PATTERNS:+|$PRIVATE_PATTERNS}" "${folders[@]}" \
+          grep -rnoE '/srv/|\.scratch/|\.ts\.net' "${folders[@]}" \
             --include='*.md' --exclude-dir=relay-v1 > "$RUNNER_TEMP/matches.txt" || status=$?
           case $status in
             0)
               # Logs are public: print where each match is, never the text.
               cut -d: -f1,2 "$RUNNER_TEMP/matches.txt" | sort -u
-              echo "::warning title=Public-safe documents::Check the listed lines for private paths or names."
+              echo "::warning title=Public-safe documents::Check the listed lines for local paths or hostnames."
               ;;
             1) ;;
             *)

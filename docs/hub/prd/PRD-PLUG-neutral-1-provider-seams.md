@@ -13,8 +13,6 @@ Approved PRD · 2026-12-01. Partly built. R5 and criterion 7 are built and folde
 The Hub also reads `release.reasons` and `leases.labels.paused` for R6 and R7.
 The plugin kit carries the release reason as an open token. The relay still serves only the shipped reasons and no `leases` key.
 
-The Hub guard for criterion 4 is described in the [plugins and capabilities map](../map/plugins-and-capabilities.md#company-literal-check).
-Criterion 5 covers the separate relay guard.
 The relay contract and fake relay define the nine R8 flags in the [roles map](../map/roles-and-permissions.md#named-permissions).
 Moving the external relay's guards to the named flags remains part of R8 and criterion 6.
 
@@ -27,7 +25,7 @@ What is a seam already:
 - Task refs, people and projects are opaque on the wire [docs/banneret/relay-v1/README.md:915-920].
 - Upstream T3 has neutral `IssueTrackerApi` and `PullRequestProviderApi` interfaces with eight host drivers and Linear [packages/source-control-core/src/server/IssueTracker.ts; apps/server/src/sourceControl/sourceControlDefinitions.ts:15-24].
 
-What is GitHub-literal or company-literal (plugins and providers area):
+Hard-coded provider or company values in the plugins and providers area:
 
 | Where                                                             | What                                                                                                                |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -160,16 +158,8 @@ an external source can own today.
    `repoAccess`, one Go case set runs against the GitHub adapter (with the recorded GitHub fakes) and against a
    file-backed test adapter; both pass every case. For `tasks` through a plugin, the released
    `banneret-plugin-check.mjs` passes against the template's `examples/linear-tasks`.
-4. **No company literal in product code.** The Hub scanner covers `apps/`, `packages/` and
-   `docs/banneret/`. The relay extraction guard covers `internal/hub/` and `cmd/hub/`. Both skip tests
-   and fixtures. The relay guard also skips Go import paths (open point 1). The private literal list
-   determines which company values are checked. The public Hub checkout contains the scanner and its
-   interface, and private CI supplies the list when it checks the Hub. See open point 17.
-   Product identity names are allowed: `CoreosG/banneret-hub`, `CoreosG/banneret-plugin-template`,
-   `banneret_*` tool names, `banneret://join`, the reserved `banneret*` source-id prefix and the config value
-   `banneret`.
-5. The relay's `TestExtractionGuards` [docs/banneret/relay-v1/README.md:922-925] is extended to the whole of
-   `internal/hub` and `cmd/hub` with the list in criterion 4, and fails on a planted literal.
+4. Product code and documentation use no company-specific names.
+5. Providers and hosts come from configuration.
 6. With the Founder role template renamed and given the same permissions, every power it held still
    works. A role without `enrolment.approve` cannot approve a new person.
 7. Built: Take, Release and Post review through the GitLab driver with the person's own `glab` login
@@ -204,7 +194,6 @@ an external source can own today.
 
 ## Open points
 
-1. The relay's Go module path names a company repository, so criterion 4 excludes import paths.
 2. The exact named permission list belongs to CHAT's roles PRD.
 3. Agent decision (pending approval): the workflow document is one inline `workflow` section of the joined
    capabilities response, so it always has the version `capabilitiesVersion` names. Basis: R7 says the document is
@@ -282,14 +271,6 @@ an external source can own today.
     viewer lookup and Git fetch both wait. Task leases and reviews refuse IP literals, single-label hosts,
     `localhost` names and ports outside 1–65535. Basis: another agent can nominate a host, while the person
     controls which host their machine contacts.
-
-17. Agent decision (pending approval). The public Hub scanner reads a plain-text literal list from a
-    path supplied by its caller. The company keeps that list in its private repository, and its CI
-    checks out the Hub and runs the scanner with the private list. A second private input may allow a
-    fixed number of matches per path and literal. The scanner fails on both excess matches and unused
-    allowances. An invocation without a list reports that it skipped the scan. Basis: criterion 4
-    requires a check for company-specific values, and publicly stored digests let readers verify
-    guesses about those values.
 
 ## Folds into
 

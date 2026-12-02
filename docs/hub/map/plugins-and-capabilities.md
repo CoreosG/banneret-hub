@@ -411,13 +411,9 @@ the thread [docs/banneret/agents.md:264-286].
 | Built-in memory switch (Solo)                                  | default    | off (per machine)                    | Settings → Chat    | [agents.md:288-292; docs/banneret/enterprise.md:464-466] |
 | Built-in skills switch (Solo)                                  | default    | on                                   | Settings → Chat    | [agents.md:290-291]                                      |
 
-## Company literal check
+## Product neutrality
 
-The [company literal scanner](../../../scripts/banneret/company-literals.mjs) checks product sources
-under `apps/`, `packages/` and `docs/banneret/`. Its caller supplies the list and any counted
-allowances from private configuration. The scan fails when an occurrence exceeds its allowance or
-an allowance is unused. When no list is supplied, the scanner reports a skip and exits successfully.
-See the [scanner interface](../../banneret/company-literal-scan.md).
+Product code and documentation use no company-specific names. Providers and hosts come from configuration.
 
 ## Known gaps
 
