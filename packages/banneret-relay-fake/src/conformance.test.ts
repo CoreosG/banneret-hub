@@ -9691,9 +9691,17 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
         machineId: sender.machineId,
       });
       expectSchema("ChatHandle", handle.body);
+      const targetHandle = "h_" + randomText(8);
+      const target = await call(receiver, "PUT", chat + "/handles/" + targetHandle, {
+        name: "reader",
+        threadRef: targetHandle,
+        provider: "codex",
+        machineId: receiver.machineId,
+      });
+      expectSchema("ChatHandle", target.body);
       const ask = {
         asHandle,
-        to: { kind: "person", person: receiverId },
+        to: { kind: "agent", handle: targetHandle },
         question: "Can you check this?",
       };
       const makePost = (conversationId: string, value: string) => ({
@@ -9709,9 +9717,20 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
       );
       expectSchema("ChatMessage", root.body);
       const threadRootId = (root.body as { id: string }).id;
-      const question = await call(sender, "POST", chat + "/asks", { ...ask, key: randomText(8) });
+      const question = await call(sender, "POST", chat + "/asks", {
+        ...ask,
+        threadRootId,
+        key: randomText(8),
+      });
       expectSchema("ChatAsk", question.body);
-      const answerPath = chat + "/asks/" + (question.body as { id: string }).id + "/answer";
+      const askPath = chat + "/asks/" + (question.body as { id: string }).id;
+      const opened = await call(receiver, "POST", askPath + "/decision", { allow: "once" });
+      expect(opened.body).toMatchObject({ state: "open", receipts: [] });
+      const answerPath = askPath + "/answer";
+      const asksBefore = await allRows(receiver, chat + "/asks", "ChatAsks");
+      const threadPath = chat + "/threads/" + threadRootId;
+      const threadBefore = await call(sender, "GET", threadPath);
+      expect(threadBefore.body).toMatchObject({ root: { text: "Review notes" } });
       const readChanges = async (machine: Enrolled) => {
         const reply = await call(machine, "GET", chat + "/changes?after=0&limit=100");
         expect(reply.status).toBe(200);
@@ -9750,17 +9769,33 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
       });
       await refuse(sender, "POST", chat + "/asks", {
         ...ask,
+        threadRootId,
         choices: [text, "Later"],
         key: randomText(8),
       });
-      await refuse(receiver, "POST", answerPath, { text });
+      const receipt = { tokens: 10, seconds: 2, tools: [text] };
+      await refuse(sender, "POST", chat + "/asks", {
+        ...ask,
+        threadRootId,
+        receipt: { ...receipt, handle: asHandle },
+        key: randomText(8),
+      });
+      await refuse(receiver, "POST", answerPath, { asHandle: targetHandle, text });
+      await refuse(receiver, "POST", answerPath, {
+        asHandle: targetHandle,
+        text: "Checked.",
+        receipt: { ...receipt, handle: targetHandle },
+      });
+      expect(await allRows(receiver, chat + "/asks", "ChatAsks")).toEqual(asksBefore);
       expect(await Promise.all([readChanges(sender), readChanges(receiver)])).toEqual(before);
 
-      const thread = await call(sender, "GET", chat + "/threads/" + threadRootId);
-      expect(thread.body).toMatchObject({ root: { text: "Review notes" }, items: [] });
+      expect((await call(sender, "GET", threadPath)).body).toEqual(threadBefore.body);
       const dmMessages = await call(receiver, "GET", chat + "/conversations/" + dmId + "/messages");
       expect(dmMessages.body).toMatchObject({ items: [] });
-      expect((await call(receiver, "POST", answerPath, { text: "Checked." })).status).toBe(200);
+      expect(
+        (await call(receiver, "POST", answerPath, { asHandle: targetHandle, text: "Checked." }))
+          .status,
+      ).toBe(200);
     });
   });
 
@@ -9776,11 +9811,20 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
         },
       ],
     };
-    await onOwnFake({ approvalRequests }, async () => {
+    const secret = randomText(24);
+    const logs: string[] = [];
+    const log = (line: string) => logs.push(line);
+    const chatConfig = {
+      enabled: false,
+      secretScan: { patterns: [{ id: "fixture", pattern: secret, ignoreCase: false }] },
+    };
+    await onOwnFake({ approvalRequests, chat: chatConfig, log }, async () => {
       const admin = await enrol();
-      expect(
-        (await capabilities(admin)).sections.find(({ kind }) => kind === "needs")?.flags,
-      ).toContain("approval_requests");
+      const signed = await capabilities(admin);
+      expect(signed.chat).toBeUndefined();
+      expect(signed.sections.find(({ kind }) => kind === "needs")?.flags).toContain(
+        "approval_requests",
+      );
       const customRole = "release_reviewer";
       expect(
         (
@@ -9800,9 +9844,19 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
       const oldHead = randomText(20);
       const newHead = randomText(20);
       const changeUrl = "https://github.com/example-org/example-app/pull/42";
+      const taskUrl = "https://tracker.example.org/team/issue/123";
+      const askerUrl = "https://tracker.example.org/users/release-staff";
       const seed = (headSha: string) =>
         client.control("/board/seed", {
-          tasks: [{ id: taskId, projectKey, prs: [{ number: 42, headSha }] }],
+          tasks: [
+            {
+              id: taskId,
+              taskUrl,
+              askerUrls: { [staff.login]: askerUrl },
+              projectKey,
+              prs: [{ number: 42, headSha }],
+            },
+          ],
         });
       await seed(oldHead);
       const input = {
@@ -9812,17 +9866,40 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
         changeUrl,
         head: oldHead,
         steps: ["Publish the release"],
-        evidence: [changeUrl + "/files"],
+        evidence: [changeUrl + "/files", taskUrl + "/evidence"],
         risks: "Rollout may need a pause.",
       };
-      const submit = async (risks = input.risks) => {
-        const reply = await call(staff, "POST", approvals, { ...input, risks });
+      const readNeeds = () => allRows<{ id: string }>(first, base + "/needs", "NeedsPage");
+      const needsBefore = await readNeeds();
+      expectError(
+        await call(staff, "POST", approvals, { ...input, risks: secret }),
+        400,
+        "secret_detected",
+      );
+      expect((await call(first, "GET", approvals)).body).toEqual({ items: [] });
+      expect(await readNeeds()).toEqual(needsBefore);
+      expectError(
+        await call(first, "GET", approvals + "/" + secret + "?taskId=" + secret),
+        404,
+        "not_found",
+      );
+      expect(logs.at(-1)).toBe("fake relay: GET /relay/v1/approval-requests/{id} -> not_found");
+      expectError(
+        await call(staff, "POST", approvals, { ...input, evidence: [taskUrl + "4"] }),
+        400,
+        "malformed",
+      );
+      const submit = async (person: Enrolled, risks = input.risks) => {
+        const reply = await call(person, "POST", approvals, { ...input, risks });
         expect(reply.status, JSON.stringify(reply.body)).toBe(200);
         expectSchema("ApprovalRequest", reply.body);
         return reply.body as { id: string; fingerprint: string };
       };
-      const request = await submit();
-      const waiting = await submit("Follow-up release may need a pause.");
+      const request = await submit(staff);
+      expect(request).toMatchObject({ taskUrl, askerUrl });
+      const waiting = await submit(first, "Follow-up release may need a pause.");
+      expect(waiting).toMatchObject({ taskUrl });
+      expect(waiting).not.toHaveProperty("askerUrl");
       const path = approvals + "/" + request.id;
       const list = await call(first, "GET", approvals + "?taskId=" + taskId + "&limit=1");
       expectSchema("ApprovalRequestPage", list.body);
@@ -9863,12 +9940,12 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
       );
       const results = await Promise.all([
         call(first, "POST", path + "/decide", decide),
-        call(second, "POST", path + "/decide", decide),
+        call(second, "POST", path + "/decide", { ...decide, outcome: "declined" }),
       ]);
       const winner = results[0]!.status === 200 ? first : second;
       const receipt = results.find(({ status }) => status === 200)!;
       const loser = results.find(({ status }) => status !== 200)!;
-      const outcome = "approved";
+      const outcome = winner === first ? "approved" : "declined";
       expectSchema("ApprovalRequest", receipt.body);
       expect(receipt.body).toMatchObject({
         decision: { decider: { login: winner.login }, outcome, fingerprint: request.fingerprint },
@@ -9884,11 +9961,17 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
       });
 
       await seed(newHead);
-      expect(await needs(first, request.id)).toMatchObject({ kind: "approval_request" });
-      expect((await call(second, "GET", path)).body).toMatchObject({
-        decision: { decider: { login: winner.login } },
-        staleAt: expect.any(String),
+      const decidedAfterPush = await call(second, "GET", path);
+      expect(decidedAfterPush.body).toMatchObject({
+        decision: { outcome, decider: { login: winner.login } },
       });
+      if (outcome === "approved") {
+        expect(await needs(first, request.id)).toMatchObject({ kind: "approval_request" });
+        expect(decidedAfterPush.body).toHaveProperty("staleAt", expect.any(String));
+      } else {
+        expect(await needs(first, request.id)).toBeUndefined();
+        expect(decidedAfterPush.body).not.toHaveProperty("staleAt");
+      }
       const waitingPath = approvals + "/" + waiting.id;
       expectError(
         await call(first, "POST", waitingPath + "/decide", {

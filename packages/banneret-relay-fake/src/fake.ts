@@ -248,6 +248,7 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> 
   readonly chat?:
     | boolean
     | {
+        readonly enabled?: boolean;
         readonly agentAskPolicyPatch?: boolean;
         readonly secretScan?: { publishPatterns?: boolean; patterns: readonly ChatSecretPattern[] };
         readonly defaultChannels?: readonly string[];
@@ -579,6 +580,8 @@ interface BoardConfig {
 interface BoardTask {
   readonly id: string;
   readonly title: string;
+  readonly taskUrl?: string;
+  readonly askerUrls?: ReadonlyMap<string, string>;
   /** The id of the board that shows the task. */
   readonly board: string;
   column: string;
@@ -942,12 +945,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
   if (options.pool && spec.check("PoolConfig", options.pool))
     throw new Error("Invalid pool configuration.");
+  const configuredChat = typeof options.chat === "object" ? options.chat : undefined;
+  const ownsChatByDefault =
+    options.chat === true || (configuredChat !== undefined && configuredChat.enabled !== false);
   let owners: RelayOwners = options.owners ?? {
     tasks: { owner: "banneret", leases: "banneret" },
     skills: { owner: "banneret" },
     memory: { owner: "banneret" },
     search: { owner: "banneret" },
-    chat: { owner: options.chat ? "banneret" : "off" },
+    chat: { owner: ownsChatByDefault ? "banneret" : "off" },
     health: { owner: options.healthSources?.length ? "banneret" : "off" },
     changes: { owner: "banneret" },
     identity: { owner: "banneret" },
@@ -968,8 +974,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const invalid = spec.check("Workflow", workflow) ?? ownershipProblem(owners, pluginSources);
   if (invalid) throw new Error(invalid);
   const chatEnabled = owners.chat.owner === "banneret";
-  const chatConfig = chatEnabled && typeof options.chat === "object" ? options.chat : undefined;
-  const secretScan = chatConfig?.secretScan;
+  const chatConfig = chatEnabled ? configuredChat : undefined;
+  const secretScan = configuredChat?.secretScan;
   const patterns = secretScan?.patterns ?? [];
   const secretPatterns: ChatSecretPatterns = {
     version: "sha256:" + sha256Hex(Buffer.from(JSON.stringify(patterns))),
@@ -980,9 +986,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     new Set(patterns.map(({ id }) => id)).size !== patterns.length
   )
     throw new Error("Invalid fake secret scan fixture.");
-  const secretMatchers = patterns.map(
-    ({ pattern, ignoreCase }) => new RegExp(pattern, ignoreCase ? "i" : ""),
-  );
+  const secretMatchers = patterns.map(({ pattern, ignoreCase }) => {
+    try {
+      return new RegExp(pattern, ignoreCase ? "i" : "");
+    } catch {
+      throw new Error("Invalid fake secret scan fixture.");
+    }
+  });
   const scanSecrets = (...fields: readonly unknown[]) => {
     const visit = (value: unknown): boolean => {
       if (typeof value === "string") return secretMatchers.some((pattern) => pattern.test(value));
@@ -1916,6 +1926,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const approvalTask = ({ taskId, projectKey }: ApprovalRequestInput) =>
     boardTasks.find((task) => task.id === taskId && task.projectKey === projectKey);
+  const approvalTaskUrl = (task: BoardTask) =>
+    task.taskUrl ?? taskRefView(task, boardTasks.indexOf(task)).ref.url;
   const approvalChange = (task: BoardTask, url: string) =>
     task.prs.find((change) => change.state === "open" && prUrl(change.number) === url);
   const canSeeApproval = (viewer: Person, record: StoredApproval) => {
@@ -1933,7 +1945,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const decider = record.decision && people.get(record.decision.decider.id);
       if (
         change?.headSha !== record.head ||
-        (task && taskRefView(task, boardTasks.indexOf(task)).ref.url !== record.taskUrl) ||
+        (task && approvalTaskUrl(task) !== record.taskUrl) ||
         (record.decision && (!decider || !canApproveRequest(decider, record)))
       )
         approvalRecords.set(id, { ...record, staleAt: iso(Date.now()) });
@@ -3981,12 +3993,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     body: unknown,
     headers: Record<string, string> = {},
   ) => {
-    const problem = spec.check(schema, body);
-    if (problem !== null) {
-      log(`fake relay: invalid ${schema} response: ${problem}`);
-      sendError(response, new RelayError("internal", "The fake relay built an invalid response."));
-      return;
-    }
+    if (spec.check(schema, body) !== null)
+      throw new RelayError("internal", "The fake relay built an invalid response.");
     response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(JSON.stringify(body));
   };
@@ -4426,17 +4434,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             "approval_head_changed",
             "The change no longer matches this request.",
           );
-        const taskUrl = taskRefView(task, boardTasks.indexOf(task)).ref.url;
+        const taskUrl = approvalTaskUrl(task);
         const repoUrl = new URL(input.changeUrl);
-        const repoPath = repoUrl.pathname.split("/pull/")[0]!;
+        repoUrl.pathname = repoUrl.pathname.split("/pull/")[0]!;
+        const evidenceScopes = [repoUrl, new URL(taskUrl)];
         if (
           !input.evidence.every((value) => {
             const link = new URL(value);
             return (
-              link.origin === repoUrl.origin &&
               !link.username &&
               !link.password &&
-              (link.pathname === repoPath || link.pathname.startsWith(repoPath + "/"))
+              evidenceScopes.some((scope) => {
+                const path = scope.pathname.replace(/\/+$/, "");
+                return (
+                  link.origin === scope.origin &&
+                  (link.pathname === path || link.pathname.startsWith(path + "/"))
+                );
+              })
             );
           })
         )
@@ -4444,6 +4458,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const { type: typeId, projectKey, taskId, changeUrl, head, steps, evidence, risks } = input;
         const stepsDigest = sha256Hex(Buffer.from(JSON.stringify(steps)));
         const asker = personRef(person);
+        const askerUrl = task.askerUrls?.get(asker.login);
         const binding = {
           type: typeId,
           projectKey,
@@ -4460,7 +4475,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const encoded = Buffer.from(JSON.stringify(binding));
         if (encoded.length > 20000)
           throw new RelayError("malformed", "The approval binding is too large.");
-        scanSecrets(binding, asker.login);
+        scanSecrets(binding, asker.login, askerUrl);
         const fingerprint = sha256Hex(encoded);
         const existing = approvalRecords.get(fingerprint);
         if (existing) return send(existing);
@@ -4476,7 +4491,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           taskUrl,
           stepsDigest,
           asker,
-          askerUrl: new URL("/" + asker.login, repoUrl).href,
+          ...(askerUrl !== undefined && { askerUrl }),
           createdAt: at,
           ...(auto && { decision: { outcome: "approved", decider: asker, fingerprint, at } }),
         });
@@ -4985,6 +5000,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             scanSecrets(
               "none" in input ? input.reason : input.text,
               "choice" in input ? input.choice : undefined,
+              input.receipt?.tools,
             );
             if ("none" in input)
               return send("ChatAsk", move({ state: "unanswered", reason: input.reason }));
@@ -5454,6 +5470,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ask?.context,
           ask?.doneWhen,
           ask?.choices,
+          ask?.receipt?.tools,
         );
         if (progress && Buffer.byteLength(JSON.stringify(progress.steps ?? [])) > 4096)
           throw new RelayError("too_large", "The progress steps are too large.");
@@ -7548,6 +7565,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const boardIds = new Set(seededBoards.map((board) => board.id));
       const now = Date.now();
       const before = approvalViews();
+      const trackerUrl = (value: unknown) => {
+        if (typeof value !== "string" || value.length > 2000 || !URL.canParse(value))
+          throw new RelayError("malformed", "Expected a valid tracker URL.");
+        return value;
+      };
       boardTasks = list.map((raw: Record<string, unknown>) => {
         const login = raw.holder === undefined ? null : String(raw.holder);
         const known = login === null ? undefined : peopleByLogin.get(login);
@@ -7571,9 +7593,21 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const board = raw.board === undefined ? seededBoards[0]!.id : String(raw.board);
         if (!boardIds.has(board))
           throw new RelayError("malformed", `Task ${String(raw.id)} names an unknown board.`);
+        const askerUrls = raw.askerUrls;
+        if (
+          askerUrls !== undefined &&
+          (askerUrls === null || typeof askerUrls !== "object" || Array.isArray(askerUrls))
+        )
+          throw new RelayError("malformed", "Expected a map of tracker URLs by login.");
         return {
           id: String(raw.id),
           title: String(raw.title ?? raw.id),
+          ...(raw.taskUrl !== undefined && { taskUrl: trackerUrl(raw.taskUrl) }),
+          ...(askerUrls !== undefined && {
+            askerUrls: new Map(
+              Object.entries(askerUrls).map(([login, url]) => [login, trackerUrl(url)]),
+            ),
+          }),
           board,
           column: String(raw.column ?? "free"),
           status: String(raw.status ?? "planned"),
@@ -7861,8 +7895,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         cause instanceof RelayError
           ? cause
           : new RelayError("internal", "The fake relay failed.", undefined);
-      if (!(cause instanceof RelayError)) log(`fake relay: ${String(cause)}`);
-      else log(`fake relay: ${request.method} ${target} -> ${error.code}`);
+      const template = path.startsWith(`${PREFIX}/`)
+        ? PREFIX + (spec.routeTemplate(path.slice(PREFIX.length)) ?? "/{route}")
+        : path.startsWith(`${CONTROL_PREFIX}/`)
+          ? CONTROL_PREFIX + "/{route}"
+          : "/{route}";
+      log(`fake relay: ${request.method} ${template} -> ${error.code}`);
       if (response.headersSent) response.end();
       else sendError(response, error);
     });

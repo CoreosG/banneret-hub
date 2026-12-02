@@ -79,8 +79,8 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 | Relay chat writes                                                                                            | Refused before storage or chat events with 400 `secret_detected`, a generic message, and no match details | relay list      | [Chat secret scan](../../banneret/relay-v1/README.md#chat-secret-scan)                                       |
 
 The relay contract covers text and structured content in posts, edits, replies, DMs, progress updates,
-asks and answers, including draft edits and decline reasons. A signed chat section with `secret_scan` carries
-`chat.secretPatternVersion` and enables `GET /chat/secret-patterns`. The route serves the effective RE2 list
+asks and answers, including receipt tool names, draft edits and decline reasons. A signed chat section with
+`secret_scan` carries `chat.secretPatternVersion` and enables `GET /chat/secret-patterns`. The route serves the effective RE2 list
 only to joined clients. A company can extend the built-in list or disable individual entries through
 `chat.secretScan.patternsFile` and publishes the effective list when it does. Discovery is optional for the
 built-in list. Relay chat scanning runs independently of discovery.

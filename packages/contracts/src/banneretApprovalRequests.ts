@@ -9,6 +9,7 @@ export const APPROVAL_REQUEST_NEEDS_TITLE = "An approval request needs your atte
 export const ApprovalFingerprint = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 const boundedText = (limit: number) => Schema.NonEmptyString.check(Schema.isMaxLength(limit));
 const uri = boundedText(2000).check(Schema.makeFilter((value) => URL.canParse(value)));
+const utf8 = new TextEncoder();
 const upTo50 = <S extends Schema.Top>(item: S) =>
   Schema.Array(item).check(Schema.isMinLength(1), Schema.isMaxLength(50));
 
@@ -19,13 +20,17 @@ export const ApprovalRequestInput = Schema.Struct({
   changeUrl: uri,
   head: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
   steps: upTo50(
-    boundedText(2000).check(
-      Schema.makeFilter((step) => new TextEncoder().encode(step).length <= 2000),
-    ),
+    boundedText(2000).check(Schema.makeFilter((step) => utf8.encode(step).length <= 2000)),
   ),
   evidence: upTo50(uri.check(Schema.isPattern(/^https:\/\/[^?#]+(?:#.*)?$/))),
   risks: Schema.NonEmptyString,
-});
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      utf8.encode(JSON.stringify(input)).length <= 20_000 ||
+      "Expected a compact approval request of at most 20,000 UTF-8 bytes",
+  ),
+);
 export type ApprovalRequestInput = typeof ApprovalRequestInput.Type;
 
 const outcome = Schema.Literals(["approved", "declined"]);

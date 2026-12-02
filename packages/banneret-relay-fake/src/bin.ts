@@ -19,9 +19,7 @@ const { values } = NodeUtil.parseArgs({
   },
 });
 
-const settings: {
-  chat?: { enabled?: boolean } & Extract<FakeRelayOptions["chat"], object>;
-} & Pick<
+const settings: { chat?: Extract<FakeRelayOptions["chat"], object> } & Pick<
   FakeRelayOptions,
   | "owners"
   | "sources"
@@ -51,10 +49,9 @@ const relay = await startFakeRelay({
   ...(settings.criticalRecipients && { criticalRecipients: settings.criticalRecipients }),
   ...(settings.alarmDatabase && { alarmDatabase: settings.alarmDatabase }),
   ...(settings.approvalRequests && { approvalRequests: settings.approvalRequests }),
-  chat: (values.chat || settings.chat?.enabled === true) && {
+  chat: {
     ...settings.chat,
-    ...(settings.chat?.boards && { boards: settings.chat.boards }),
-    defaultChannels: settings.chat?.defaultChannels ?? ["general"],
+    enabled: values.chat || settings.chat?.enabled === true,
   },
   port: Number(values.port),
   host: values.host,

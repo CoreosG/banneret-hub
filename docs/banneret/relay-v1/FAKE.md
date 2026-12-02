@@ -61,8 +61,8 @@ under `me.namedPermissions`. Pool management and host pairing use `pool.manage`.
 `chat.deleteOthers`. In direct messages, authors can delete their own messages. Where Health is
 visible, `health.details` shows items marked not measured and `alarms.critical` selects recipients when
 no list is configured. The fake accepts the flag for new-member approval, approval requests and shared
-usage in roles. Member pairing decisions use the test control surface, and general approval requests and
-shared-usage reads have no fake endpoints.
+usage in roles. Member pairing decisions use the test control surface. General approval requests use the
+flag-gated [approval request routes](README.md#approval-requests). Shared-usage reads have no fake endpoints.
 
 With chat on, the fake advertises `agent_ask_policy_patch` and supports scoped settings edits at
 `PATCH /relay/v1/chat/me/settings`. Set `chat: { agentAskPolicyPatch: false }` to exercise a relay
@@ -251,15 +251,17 @@ against the in-process fake. The published ChatSettings GET/PUT cases also run a
 
 ### Chat secret scan and approval requests
 
-With chat enabled, pass `chat.secretScan.patterns` to `startFakeRelay` or in the fake's JSON config. Use
+Pass `chat.secretScan.patterns` to `startFakeRelay` or in the fake's JSON config. Use
 synthetic test data. The fake applies these patterns before chat storage and events, and before approval
-request storage. It uses JavaScript regular expressions for fixtures. With
-`chat.secretScan.publishPatterns: true`, signed chat capabilities advertise `secret_scan` and the pattern
-version. Discovery stays off by default. The matcher applies even when discovery is off.
+request storage even with `chat.enabled: false`. It uses JavaScript regular expressions for fixtures and
+rejects invalid expressions with a fixed startup error. With chat enabled and `chat.secretScan.publishPatterns: true`,
+signed chat capabilities advertise `secret_scan` and the pattern version. Discovery stays off by default.
 
 Enable the approval request routes with `approvalRequests.enabled` and supply the request types in
 `approvalRequests.types`. The types default to empty. Seed a task with its `projectKey` and a linked open change
-with `headSha` using `/conformance/v1/board/seed`. Reseed the same task and change with a different head to
+with `headSha` using `/conformance/v1/board/seed`. A seeded task may supply its tracker `taskUrl` and
+`askerUrls` keyed by login. Without an entry for the asker, the response omits `askerUrl`. Evidence can link
+to the repository or to the task. Reseed the same task and change with a different head to
 simulate a push. The fake keeps approval records in memory for its lifetime and uses the seeded board as its
 provider. The first decision and stale timestamp are retained for subsequent calls on that fake.
 

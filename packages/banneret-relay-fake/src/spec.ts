@@ -172,6 +172,7 @@ export interface SpecValidator {
   readonly schemaNames: ReadonlyArray<string>;
   /** Null when `value` is valid, otherwise the first errors in plain words. */
   readonly check: (name: string, value: unknown) => string | null;
+  readonly routeTemplate: (path: string) => string | undefined;
 }
 
 const describe = (errors: ReadonlyArray<ErrorObject> | null | undefined) =>
@@ -233,6 +234,10 @@ export function ownershipError({
 
 export const loadSpec = (): SpecValidator => {
   const doc = readOpenApi();
+  const paths = doc.paths as Record<string, unknown>;
+  const templates = Object.keys(paths)
+    .filter((path) => path.includes("{"))
+    .map((path) => ({ path, segments: path.split("/") }));
   const components = doc.components as { schemas: Record<string, unknown> };
   const schemas = components.schemas;
   const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -261,6 +266,15 @@ export const loadSpec = (): SpecValidator => {
   }
   return {
     schemaNames: [...compiled.keys()],
+    routeTemplate: (path) => {
+      if (Object.hasOwn(paths, path)) return path;
+      const parts = path.split("/");
+      return templates.find(
+        ({ segments }) =>
+          segments.length === parts.length &&
+          segments.every((segment, i) => segment === parts[i] || segment.startsWith("{")),
+      )?.path;
+    },
     check: (name, value) => {
       const validate = compiled.get(name);
       if (!validate) throw new Error(`relay-v1 has no schema ${name}`);

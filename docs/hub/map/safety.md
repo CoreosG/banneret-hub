@@ -402,8 +402,10 @@ decision when the ingesting account holds the permission and its role is in the 
 Signed `/approval-requests` supports ingest and list. Signed `/approval-requests/{id}` reads the full record
 and `/approval-requests/{id}/decide` records an outcome. The relay scope-checks the task and repository,
 resolves links through configured providers and binds the request to its exact head, steps hash and
-fingerprint. The first eligible decision is immutable and records who decided, when and the fingerprint.
-A second decision on the same binding returns 409 `approval_already_decided` with the first decider.
+fingerprint. The compact request and stored binding each have a 20,000 UTF-8 byte limit. The relay scans
+requests for secrets even with chat off. The first eligible decision is immutable and records who decided,
+when and the fingerprint. A second decision on the same binding returns 409 `approval_already_decided`
+with the first decider and outcome.
 A moved head makes the binding stale. A decision attempt on a stale undecided request returns 409
 `approval_head_changed`. A reader without the type's deciding permission receives 403
 `role_permission_missing` when deciding. Scope refusals return 404.

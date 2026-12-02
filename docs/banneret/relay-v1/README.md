@@ -897,8 +897,8 @@ The relay checks the current task and change against the configured providers. I
 the signed account and resolves `taskUrl` and any `askerUrl` through the configured work tracker. Evidence
 uses HTTPS without a query string and lies under the repository URL or the task URL. Steps and evidence are
 limited to 50 entries each. A step is at most 2,000 UTF-8 bytes. The compact request and its recorded binding
-are each limited to 20,000 UTF-8 bytes and checked for secrets. Writes take one closed JSON object. Unknown,
-duplicated, null and missing required members are refused.
+are each limited to 20,000 UTF-8 bytes and checked for secrets using the effective patterns, even when chat
+is off. Writes take one closed JSON object. Unknown, duplicated, null and missing required members are refused.
 
 The relay hashes the ordered steps and computes an opaque binding fingerprint, also used as the request id.
 The binding covers the type, repository, task, task URL, change identity and URL, head, steps, evidence, risks
@@ -1183,7 +1183,8 @@ pause changes only to relays that advertise the resource. The published GET and 
 The relay validates one strict JSON document and scans the decoded content of posts, edits, replies, DMs,
 progress updates, asks, answers and edits to draft answers or decline reasons before storing chat data or
 publishing chat events. It checks text, card titles, fields and links, progress text and steps, ask questions,
-context and completion conditions, choices and answer text or reasons. A match returns HTTP 400 with
+context and completion conditions, choices, answer text or reasons, and tool names in ask and answer
+receipts. A match returns HTTP 400 with
 `error.code` equal to `secret_detected`, a generic message, `retryable: false` and no details. The relay keeps
 the matched content out of storage, logs and events. Send edited content as a fresh signed request.
 
@@ -1192,6 +1193,9 @@ list. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{ve
 version. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
 empty. Clients treat the version as opaque and fetch the list again when it changes. Public capabilities omit
 the version. An enrolled caller gets HTTP 404 when discovery is off.
+
+Older clients that validate against the previous closed chat-flag enum reject `secret_scan`. Relays should
+enable its advertisement only after deploying Hubs at this version or later.
 
 Scanning is on whenever relay chat is enabled. Discovery is optional for the built-in list. A relay that
 configures company additions or disables built-ins publishes the effective list to joined Hubs by enabling

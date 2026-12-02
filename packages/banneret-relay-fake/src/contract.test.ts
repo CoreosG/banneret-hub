@@ -527,6 +527,16 @@ it("keeps local resource samples out of relay payloads and quotas under me", () 
 });
 
 describe("approval requests and chat secret discovery", () => {
+  it("caps compact approval requests at 20,000 UTF-8 bytes", () => {
+    const input = { ...(readExample("approval-request-input.json") as object), risks: "" };
+    const room = 20_000 - Buffer.byteLength(JSON.stringify(input));
+    const risks = "é".repeat(Math.floor(room / 2)) + "a".repeat(room % 2);
+    expect(spec.check("ApprovalRequestInput", { ...input, risks })).toBeNull();
+    expect(spec.check("ApprovalRequestInput", { ...input, risks: risks + "a" })).toContain(
+      "x-maxJsonBytes",
+    );
+  });
+
   it("pairs secret discovery with the signed chat pattern version", () => {
     const capabilities = readExample("capabilities.json") as {
       chat: Record<string, unknown>;
