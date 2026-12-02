@@ -4,6 +4,7 @@ import { approvalLifecycle } from "../plugins/approvals.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { levelFor, toolkitSource, parkedMessage, allows, denied } from "../plugins/levels.ts";
+import { featureEnabled } from "../Features.ts";
 import { pauseRelayOrigin } from "./pause.ts";
 import { defaults, skillCatalog } from "../skills/catalog.ts";
 import * as Schema from "effect/Schema";
@@ -112,19 +113,36 @@ const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
     const relays = yield* AgentRelays.BanneretAgentRelays;
     const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
-    return ({ target }: McpServer.MiddlewareOptions) =>
+    return ({ target, method }: McpServer.MiddlewareOptions) =>
       Effect.gen(function* () {
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
         const caller = Option.getOrUndefined(scope);
         const thread = caller?.thread;
         if (!caller || !thread) return false;
         // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
+        if (target === "banneret_orchestrator") {
+          if (method === "tools/call") return true;
+          const origin = yield* Effect.suspend(() => relays.workspaceRelay(thread.threadId)).pipe(
+            Effect.catchCause(() => Effect.undefined),
+          );
+          return yield* featureEnabled("orchestrators", origin ?? undefined);
+        }
         if (threadToolNames.includes(target)) return true;
         if (target === "banneret_pause")
           return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
             Effect.provideContext(memoryContext),
-            Effect.map((origin) => origin !== undefined),
+            Effect.flatMap((origin) =>
+              origin === undefined
+                ? Effect.succeed(false)
+                : method === "tools/call"
+                  ? Effect.succeed(true)
+                  : featureEnabled("pause", origin).pipe(Effect.provideContext(memoryContext)),
+            ),
           );
+        if (target === "banneret_team" && method === "tools/call") {
+          const relay = yield* relays.forThread(thread.threadId);
+          if (relay && !(yield* featureEnabled("teamOffice", relay.relayOrigin))) return true;
+        }
         const serves = (capability: "memory" | "skills" | "search") =>
           hubServes(thread.threadId, caller.environmentId, capability).pipe(
             Effect.provideContext(memoryContext),

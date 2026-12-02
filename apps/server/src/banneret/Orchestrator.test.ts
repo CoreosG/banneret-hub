@@ -1,3 +1,4 @@
+import { Features } from "./Features.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -427,5 +428,28 @@ it.effect("a new-thread hand-off into a project uses that project's model", () =
         { projectId: world.repo, modelSelection: model("claudeAgent", "claude-default") },
       ]);
     }),
+  );
+});
+
+it.effect("stops automatic routing before reading or starting an orchestrator", () => {
+  const world = modelWorld({ providers: [] });
+  return world.run(
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        sendTask(ref, {
+          title: "Work",
+          url: "https://github.com/example/project/issues/1",
+          note: null,
+          claim: "test",
+        }),
+      );
+      expect(error).toMatchObject({ reason: "no_orchestrator" });
+      expect(world.launched).toEqual([]);
+    }).pipe(
+      Effect.provideService(Features, {
+        ...Features.defaultValue(),
+        enabled: () => Effect.succeed(false),
+      }),
+    ),
   );
 });

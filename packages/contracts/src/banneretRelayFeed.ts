@@ -214,7 +214,10 @@ const read = <S extends Schema.Top>(value: S) =>
     problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
   });
 
-export const BanneretFeedTodayRead = read(BanneretFeedToday);
+export const BanneretFeedTodayRead = Schema.Struct({
+  ...read(BanneretFeedToday).fields,
+  code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
+});
 export type BanneretFeedTodayRead = typeof BanneretFeedTodayRead.Type;
 export const BanneretFeedNeedsRead = read(BanneretFeedNeedsPage);
 export type BanneretFeedNeedsRead = typeof BanneretFeedNeedsRead.Type;

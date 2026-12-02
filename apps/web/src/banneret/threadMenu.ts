@@ -26,6 +26,7 @@ import { readEnvironment } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
+import { readFeature } from "./featuresStore";
 import { openSetupCard } from "./orchestratorSetupStore";
 import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { moveGroups } from "./threadMove.logic";
@@ -73,9 +74,11 @@ export const designationsOf = (scope: Scope) =>
 /** Reads this machine's designations, so the menu shows who holds each role now. */
 export async function refreshDesignations(environmentId: EnvironmentId) {
   await Promise.all(
-    scopesOf(environmentId, currentWorkspaces()).map((scope) =>
-      selectOrchestrator(scope.target, { action: "get", relayOrigin: scope.target.relayOrigin }),
-    ),
+    scopesOf(environmentId, currentWorkspaces())
+      .filter((scope) => readFeature(environmentId, scope.workspaceId, "orchestrators"))
+      .map((scope) =>
+        selectOrchestrator(scope.target, { action: "get", relayOrigin: scope.target.relayOrigin }),
+      ),
   );
 }
 
@@ -146,7 +149,9 @@ export function banneretThreadMenu(
     : null;
   if (!thread || !project) return null;
   const workspaces = currentWorkspaces();
-  const scopes = scopesOf(ref.environmentId, workspaces);
+  const scopes = scopesOf(ref.environmentId, workspaces).filter((scope) =>
+    readFeature(ref.environmentId, scope.workspaceId, "orchestrators"),
+  );
   const workspaceOf = (candidate: NonNullable<typeof project>) =>
     workspaceIdForProject(candidate, workspaces);
 
@@ -329,7 +334,8 @@ export function banneretThreadMenu(
   }
   for (const scope of scopes)
     holdsRole ||= Object.values(designationsOf(scope).projects).includes(ref.threadId);
-  items.push({ id: "banneret-orchestrator", label: "Orchestrator", children: roles });
+  if (roles.length > 0)
+    items.push({ id: "banneret-orchestrator", label: "Orchestrator", children: roles });
 
   return {
     items,

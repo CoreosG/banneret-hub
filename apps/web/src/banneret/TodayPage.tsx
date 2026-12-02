@@ -26,6 +26,7 @@ import { ScrollArea } from "../components/ui/scroll-area";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { useActiveFeature } from "./featuresStore";
 import { FeedStatus } from "./FeedParts";
 import { notMeasuredReason, offersSection } from "./relayFeed.logic";
 import { refreshToday } from "./relayFeedStore";
@@ -258,16 +259,31 @@ function RefreshButton(props: { readonly target: Parameters<typeof refreshToday>
 }
 
 export function TodayPage() {
+  const enabled = useActiveFeature("today");
   const enterprise = useEnterpriseFeed();
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening Today (of this workspace's company) is the one read that counts as a visit
   useEffect(() => {
-    if (environmentId !== null && relayOrigin !== null) {
+    if (enabled && environmentId !== null && relayOrigin !== null) {
       void refreshToday({ environmentId, relayOrigin }, true);
     }
-  }, [environmentId, relayOrigin]);
+  }, [enabled, environmentId, relayOrigin]);
+
+  if (!enabled)
+    return (
+      <FeedFrame title="Today">
+        <QuietLine
+          fact="Today is off in this workspace."
+          action={
+            <Link to="/settings/banneret" hash="today">
+              Banneret settings
+            </Link>
+          }
+        />
+      </FeedFrame>
+    );
 
   if (enterprise === null) {
     return (

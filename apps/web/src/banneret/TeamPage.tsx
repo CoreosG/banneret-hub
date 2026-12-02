@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+import { useActiveFeature } from "./featuresStore";
 import type { ReactNode } from "react";
 import { FeedStatus } from "./FeedParts";
 import { offersSection } from "./relayFeed.logic";
@@ -18,6 +20,22 @@ function PageColumn(props: { readonly children: ReactNode }) {
 
 export function TeamPage() {
   const enterprise = useEnterpriseFeed();
+  const enabled = useActiveFeature("teamOffice");
+  if (!enabled)
+    return (
+      <TeamFrame>
+        <PageColumn>
+          <QuietLine
+            fact="Team office is off in this workspace."
+            action={
+              <Link to="/settings/banneret" hash="teamOffice">
+                Banneret settings
+              </Link>
+            }
+          />
+        </PageColumn>
+      </TeamFrame>
+    );
   if (enterprise === null) {
     return (
       <TeamFrame>

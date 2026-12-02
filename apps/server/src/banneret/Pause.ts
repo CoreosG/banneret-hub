@@ -17,6 +17,7 @@ import {
   ACTIVE_RUN_STATUSES,
   ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { featureEnabled } from "./Features.ts";
 import { makeThreadRelayResolvers } from "./agents/AgentRelays.ts";
 import { admission, makePauseStore } from "./PauseStore.ts";
 import { changeRelayPause } from "./RelayPause.ts";
@@ -134,6 +135,15 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
         Effect.onError(() => store.set(wasPaused)),
       );
       return yield* status();
+    }
+    if (
+      (action.kind === "pause" || action.kind === "stop" || action.kind === "stopAll") &&
+      !(yield* featureEnabled("pause", action.relayOrigin))
+    ) {
+      return yield* new PauseError({
+        code: "feature_unavailable",
+        message: "Pause is off in this workspace.",
+      });
     }
     const stopping = action.kind === "stop" || action.kind === "stopAll";
     const selection = yield* Effect.result(select(action.relayOrigin));

@@ -42,6 +42,18 @@ The relay as a server is in [relay.md](relay.md). Its stored tables and `hub.jso
 
 ## Behaviour
 
+### Feature choices
+
+The local service stores the five [workspace feature switches](ui-layout.md#workspace-feature-switches)
+in `banneret/features.json` in its state directory. A choice names a workspace, feature and boolean
+value. Company choices use the member ID from that machine's enrolment. Personal choices have no
+workspace or member ID and require no relay.
+
+All five switches default to on where supported. Turning a switch off keeps the underlying data and
+the feature's own preferences. The service publishes saved choices to clients through
+`server.banneretFeaturesWatch`. Changing a choice through `server.banneretFeaturesSet` needs Settings write
+access. The setting is local to the service on the selected machine.
+
 ### Workspace record
 
 | Field         | Meaning                                                                          | Source                                                     |

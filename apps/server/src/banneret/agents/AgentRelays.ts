@@ -1,3 +1,4 @@
+import { Features } from "../Features.ts";
 // Banneret Hub: which company an agent thread works for (docs/banneret/agents.md). A thread does when its
 // project belongs to an Enterprise workspace whose relay this machine has joined. Everything here is read from
 // local state: threads, projects, the workspaces file, the enrolment and the feed's last capabilities. So a
@@ -161,6 +162,7 @@ export const layer = Layer.effect(
   BanneretAgentRelays,
   Effect.gen(function* () {
     const { forThread, workspaceRelay } = yield* makeThreadRelayResolvers;
+    const features = yield* Features;
     const feed = yield* BanneretRelayFeed;
     const enrolment = yield* BanneretEnrolment;
     const context = yield* Effect.context<Effect.Services<ReturnType<typeof Workspaces.list>>>();
@@ -183,9 +185,14 @@ export const layer = Layer.effect(
       timeToLive: OFFER_TTL,
       lookup: lookupOffer,
     });
-    const offered = Effect.fn("BanneretAgentRelays.offered")((threadId: ThreadId) =>
-      Cache.get(offers, threadId),
-    );
+    const offered = Effect.fn("BanneretAgentRelays.offered")(function* (threadId: ThreadId) {
+      const tools = yield* Cache.get(offers, threadId);
+      if (!tools.has("banneret_team")) return tools;
+      const origin = yield* workspaceRelay(threadId).pipe(Effect.orElseSucceed(() => undefined));
+      if (origin && !(yield* features.enabled("teamOffice", origin)))
+        return new Set([...tools].filter((tool) => tool !== "banneret_team"));
+      return tools;
+    });
 
     const offerInputs = Effect.gen(function* () {
       const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
@@ -203,6 +210,7 @@ export const layer = Layer.effect(
           view.me?.login ?? null,
           view.me?.permissions ?? null,
           joined ? yield* feed.mcpTools(view.relayOrigin) : null,
+          joined ? yield* features.enabled("teamOffice", view.relayOrigin) : null,
           // An owner change can leave `mcpTools` alone and still change the Hub's own tools.
           joined ? yield* feed.elsewhere(view.relayOrigin) : null,
         ]);

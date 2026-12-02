@@ -1,7 +1,25 @@
 # Banneret features in Settings
 
-- **Status:** draft
+- **Status:** draft. The mockup direction is approved. The switches in the first delivery are covered by the [UI map](../map/ui-layout.md#workspace-feature-switches). The rest of the requirements remain open.
 - **Folds into:** UI layout, Workspaces and joining, Relay, Relay data and configuration, and the feature pages below.
+
+## Mockup direction
+
+Approved by the approver on 2026-12-02.
+
+Settings groups the main switches under Orchestrators, Memory, Agent setup sync, Tasks and leases, Asks, Pause,
+Team office, Today, Pinned chats, Provider integrations, and More. More covers the remaining features. Each
+group has a main switch, with finer controls collapsed initially. The page uses the app's light or dark theme.
+
+Personal offers Pause as a local control. Offer Today in Personal only if the existing implementation can show
+the person's own agents across their linked machines without a relay. Otherwise show a disabled switch and
+explain the relay dependency.
+
+**Agent decision.** Today is disabled in Personal. The workspace view and refresh require a configured
+Enterprise feed, and the service reads the Today blocks from the relay. The linked-machine thread store does
+not supply those blocks. See [TodayPage](../../../apps/web/src/banneret/TodayPage.tsx),
+[useEnterpriseFeed](../../../apps/web/src/banneret/useEnterpriseFeed.ts) and
+[RelayFeed](../../../apps/server/src/banneret/relay/RelayFeed.ts).
 
 ## Current behaviour
 
@@ -18,9 +36,9 @@ controls. Banneret's own Settings entries are in
 
 ## Requirements
 
-1. **R1. One category and one switch per feature.** Add **Settings → Banneret** using the existing Settings
+1. **R1. One category with grouped switches.** Add **Settings → Banneret** using the existing Settings
    layout. Show which workspace is being edited and let the person select Personal or another workspace.
-   Give each feature a labelled on/off switch and a one-line explanation. Keep the switch visible when the feature
+   Give each group a labelled on/off switch and a one-line explanation. Put finer switches inside their groups. Keep the switch visible when the feature
    is off. Detailed preferences live behind their feature and appear when available. Move any existing enable
    control for the same feature to this category and send its Settings search results to the new row.
 2. **R2. One effective state.** Save each preference under the stable workspace ID and member identity in the local
@@ -149,8 +167,7 @@ uses optional additions to the existing capabilities document and stream.
 
 ## Acceptance criteria
 
-1. At all six [UI-03 sizes](../decisions/UI-03-mockup-first-six-sizes.md), Settings → Banneret shows one switch per
-   feature. The workspace is visible. The locked state and dependency reason appear beside their switches.
+1. At all six [UI-03 sizes](../decisions/UI-03-mockup-first-six-sizes.md), Settings → Banneret shows the main switches with finer controls collapsed. The workspace is visible. The locked state and dependency reason appear beside their switches.
    Keyboard users can reach and operate every editable switch. Only the settings panel scrolls.
 2. Turn Orchestrators off in one workspace. Verify the setup card, main row, designation and header actions, and
    palette items disappear. Direct navigation gives the off reason. The thread and its history still open in the

@@ -7,6 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { featureEnabled } from "../Features.ts";
 import { selection } from "../Orchestrator.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
@@ -108,6 +109,11 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const scope = yield* ownScope(caller);
   if (!scope || (input.workspace !== undefined && input.workspace.trim() !== scope.key))
     return yield* outside(scope);
+  if (!(yield* featureEnabled("orchestrators", scope.relayOrigin)))
+    return yield* new OrchestratorMcpFailure({
+      code: "feature_unavailable",
+      message: "Orchestrators are off in this workspace.",
+    });
   const base = scope.relayOrigin === undefined ? {} : { relayOrigin: scope.relayOrigin };
   const target = input.threadId ?? caller;
   const slot = input.projectId ? { projectId: input.projectId } : {};

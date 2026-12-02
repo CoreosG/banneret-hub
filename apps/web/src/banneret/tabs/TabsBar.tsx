@@ -13,6 +13,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useQuietThreadShell } from "../../state/entities";
 import { readEnvironment, useConnectedEnvironmentIds } from "../../state/environments";
+import { useFeaturePages } from "../featuresStore";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { useWorkspaces } from "../workspacesStore";
 import { activateTab, closeTab, toScopedRef } from "./tabActions";
@@ -201,12 +202,14 @@ function TabItem(props: {
 export function TabsBar() {
   const allTabs = useTabsStore((state) => state.tabs);
   const enterprise = useEnterpriseFeed();
+  const showsPage = useFeaturePages();
   const tabs = allTabs.filter(
     (tab) =>
-      tab.kind !== "chat" ||
-      (tab.workspaceId === enterprise?.workspace.id &&
-        enterprise.feed.sectionsKnown &&
-        enterprise.feed.sections.includes("chat")),
+      showsPage(tab.href, tab.workspaceId) &&
+      (tab.kind !== "chat" ||
+        (tab.workspaceId === enterprise?.workspace.id &&
+          enterprise.feed.sectionsKnown &&
+          enterprise.feed.sections.includes("chat"))),
   );
   const activeId = useTabsStore((state) => state.activeId);
   const connected = useConnectedEnvironmentIds();

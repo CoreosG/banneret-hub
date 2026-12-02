@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -22,6 +22,29 @@
         font:
           14px/1.45 system-ui,
           sans-serif;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          color-scheme: light;
+          --background: #fff;
+          --foreground: #171717;
+          --muted: rgb(0 0 0 / 3%);
+          --muted-foreground: #525252;
+          --card: #fafafa;
+          --accent: rgb(0 0 0 / 5%);
+          --border: rgb(0 0 0 / 12%);
+          --input: rgb(0 0 0 / 15%);
+        }
+      }
+      .feature-group details {
+        padding: 0 16px 8px;
+      }
+      .feature-group details .feature-row {
+        padding-inline: 8px;
+      }
+      .feature-group summary {
+        cursor: pointer;
+        color: var(--muted-foreground);
       }
       * {
         box-sizing: border-box;
@@ -456,7 +479,6 @@
         "pinnedChats",
         "handoffs",
         "reviewRequests",
-        "pause",
         "teamOffice",
         "sharedMachines",
         "companySearch",
@@ -467,6 +489,8 @@
       const rows = new Map();
 
       function reasonFor(key, scope) {
+        if (scope === "personal" && key === "today")
+          return "Today needs a relay with a Today view.";
         if (scope === "personal" && companyOnly.has(key))
           return "Available in a company workspace.";
         if (scope === "company" && key === "orchestrators") return "Locked by your company";
@@ -503,7 +527,35 @@
         }
       }
 
-      for (const [key, title, explanation] of features) {
+      const groups = [
+        ["orchestrators", []],
+        ["memory", ["skills", "knowledgeSearch"]],
+        ["agentSetupSync", []],
+        ["tasksAndLeases", ["boards", "maps", "handoffs"]],
+        ["asks", ["reviewRequests"]],
+        ["pause", []],
+        ["teamOffice", ["sharedMachines", "usageDisplay"]],
+        ["today", ["needsYou", "feed", "health"]],
+        ["pinnedChats", []],
+        ["providerIntegrations", ["plugins"]],
+        [
+          "more",
+          [
+            "teamChat",
+            "workspaceTabs",
+            "threadTransfer",
+            "worktreeHousekeeping",
+            "companySearch",
+            "portsPanel",
+            "workspaceFileTransfer",
+          ],
+        ],
+      ];
+      features.push(["more", "More", "Control other workspace features."]);
+      const indexed = new Map(features.map((feature) => [feature[0], feature]));
+
+      function addRow(key, container) {
+        const [, title, explanation] = indexed.get(key);
         const row = template.content.cloneNode(true);
         const label = row.querySelector(".label");
         const hint = row.querySelector(".hint");
@@ -523,7 +575,21 @@
           refresh();
         });
         rows.set(key, { toggle, reason });
-        list.append(row);
+        container.append(row);
+      }
+      for (const [key, children] of groups) {
+        const group = document.createElement("section");
+        group.className = "feature-group";
+        addRow(key, group);
+        if (children.length) {
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "More settings";
+          details.append(summary);
+          children.forEach((child) => addRow(child, details));
+          group.append(details);
+        }
+        list.append(group);
       }
       workspace.addEventListener("change", refresh);
       refresh();

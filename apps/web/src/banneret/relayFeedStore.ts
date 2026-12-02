@@ -28,6 +28,7 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { create } from "zustand";
 
+import { readRelayFeature } from "./featuresStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { hasDesktopNotifications } from "../threadNotifications";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -275,9 +276,14 @@ function shippedSince(target: RelayTarget, open: boolean): string | undefined {
 }
 
 export async function refreshToday(target: RelayTarget, visit = false) {
+  if (!readRelayFeature(target.environmentId, target.relayOrigin, "today")) return;
   const since = shippedSince(target, visit);
   const read = await feedRpc.today(target, since);
-  if (since !== shippedSince(target, false)) return;
+  if (
+    !readRelayFeature(target.environmentId, target.relayOrigin, "today") ||
+    since !== shippedSince(target, false)
+  )
+    return;
   if (read === null) {
     update(target, { unreachable: true });
     return;

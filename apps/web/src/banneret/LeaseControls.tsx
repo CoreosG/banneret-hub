@@ -1,3 +1,4 @@
+import { useFeature } from "./featuresStore";
 // Banneret Hub: Take, Release, Finish and Withdraw for one task, the Release dialog, the machine picker,
 // and the line that says how the last change went. Every button follows the server's `leases.check`
 // answer from the machine the route picked; nothing here decides who may do what.
@@ -42,7 +43,7 @@ import {
 } from "./lease.logic";
 import { MachineResources, usePoolResources } from "./ui/MachineResources";
 import { useEnvironmentFeed, useReleaseReasons } from "./relayFeedStore";
-import { useEnrolmentStore, type RelayTarget, relayKey } from "./enrolmentStore";
+import { useEnrolmentView, useEnrolmentStore, type RelayTarget, relayKey } from "./enrolmentStore";
 import "./lease.css";
 import { chooseLeaseMachine } from "./leaseMachineStore";
 import type { LeaseMachine, LeaseRoute } from "./leaseRoute.logic";
@@ -334,6 +335,10 @@ function LeaseConfirmDialog() {
   const entry = useLeaseEntry(target.relay, target.taskId);
   const [machine, setMachine] = useState<LeaseMachine>(target.chosen);
   const [newThread, setNewThread] = useState(false);
+  const workspaceId =
+    useEnrolmentView(machine.environmentId, target.relay.relayOrigin)?.workspaceId ?? null;
+  const orchestrators = useFeature(machine.environmentId, workspaceId, "orchestrators");
+
   const [justClaim, setJustClaim] = useState(false);
   const feed = useEnvironmentFeed(target.relay);
   const [requestId] = useState(randomUUID);
@@ -343,6 +348,7 @@ function LeaseConfirmDialog() {
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (target.handoffId) {
+      if (!orchestrators) return;
       setSending(true);
       try {
         await chatRpc.run(
@@ -365,7 +371,7 @@ function LeaseConfirmDialog() {
       machine,
       target.operation,
       undefined,
-      target.operation === "take" && !justClaim ? target.taskId : undefined,
+      orchestrators && target.operation === "take" && !justClaim ? target.taskId : undefined,
     );
   };
   return (
@@ -389,7 +395,7 @@ function LeaseConfirmDialog() {
             onChange={setMachine}
           />
 
-          {target.handoffId && (
+          {orchestrators && target.handoffId && (
             <label>
               Where it continues{" "}
               <select
@@ -402,7 +408,7 @@ function LeaseConfirmDialog() {
               </select>
             </label>
           )}
-          {target.operation === "take" && !target.handoffId && (
+          {orchestrators && target.operation === "take" && !target.handoffId && (
             <label>
               <input
                 type="checkbox"
@@ -417,7 +423,8 @@ function LeaseConfirmDialog() {
           <Button variant="outline" onClick={() => openLeaseConfirm(null)}>
             Cancel
           </Button>
-          {target.operation === "take" &&
+          {orchestrators &&
+            target.operation === "take" &&
             !target.handoffId &&
             feed.sections.includes("pool") &&
             !justClaim &&
@@ -444,7 +451,10 @@ function LeaseConfirmDialog() {
                 A new sandbox
               </Button>
             ))}
-          <Button disabled={sending || !!destination} onClick={confirm}>
+          <Button
+            disabled={sending || !!destination || (!!target.handoffId && !orchestrators)}
+            onClick={confirm}
+          >
             {target.handoffId
               ? "Accept and take on " + machine.label
               : `${words.action} on ${machine.label}`}

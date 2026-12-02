@@ -1,3 +1,5 @@
+import { act } from "../../test/render";
+import { useFeatureChoices } from "./featuresStore";
 import "../index.css";
 
 import { EnvironmentId, type PauseAction } from "@t3tools/contracts";
@@ -159,6 +161,32 @@ it("explains unsupported pause only in the selected company workspace", async ()
   await expect.element(screen.getByText(unsupported)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Pause new work" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Stop all" })).toBeEnabled();
+});
+
+it("hides and restores Pause when its workspace switch changes", async () => {
+  using _storage = keepBrowserStorage();
+  using _fixture = pauseFixture("personal");
+  const before = useFeatureChoices.getState();
+  try {
+    await using screen = await render(
+      <>
+        <PauseHost />
+        <PauseControls id={machine} />
+      </>,
+    );
+    const pause = screen.getByRole("button", { name: "Pause new work" });
+    await expect.element(pause).toBeEnabled();
+    await act(() =>
+      useFeatureChoices.setState({
+        [machine]: [{ workspaceId: null, feature: "pause", enabled: false }],
+      }),
+    );
+    await expect.element(pause).not.toBeInTheDocument();
+    await act(() => useFeatureChoices.setState({ [machine]: [] }));
+    await expect.element(pause).toBeVisible();
+  } finally {
+    useFeatureChoices.setState(before, true);
+  }
 });
 
 forEachViewport("Personal pause controls fit without relay wording", async (at) => {

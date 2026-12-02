@@ -42,6 +42,23 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 
 ## Behaviour
 
+### Workspace feature switches
+
+**Settings → Banneret** picks a workspace and lists its feature switches. Personal is separate from
+company workspaces. The app theme applies to the whole page. The underlying choices belong to
+[the local service](workspaces-and-enrolment.md#feature-choices).
+
+| Switch        | When off                                                                                                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Orchestrators | The setup card, role menus, markers, palette actions and sidebar row are hidden. Existing orchestrator chats remain ordinary threads. Automatic routing and orchestrator-dependent hand-offs wait. |
+| Pause         | Pause actions and status polling stop. Existing pauses stay in force and can be cleared from the Pause section in Settings.                                                                        |
+| Team office   | Team is hidden. Office snapshot reads and room requests stop. Chat and roles can still use the team directory.                                                                                     |
+| Today         | Today is hidden and its refreshes stop. Personal shows a relay dependency because the Today view comes from an enrolled relay.                                                                     |
+| Pinned chats  | The pinned chat rows, pin suggestions, and pin actions are hidden. Ordinary chats and saved pins are retained.                                                                                     |
+
+Direct links to hidden company pages give the off reason and point back to Settings. Reopening a
+workspace tab whose previous page is off uses the workspace's usual landing view.
+
 ### Thread and draft
 
 - A No project draft asks **What should we work on?** and hides **or start without a project**.
@@ -203,11 +220,12 @@ workspace in the switcher's order, named after it; long names use the middle cut
 
 The fork adds these entries to T3's settings search [apps/web/src/banneret/settingsSearch.ts:1-74]:
 
-| Entry                                                                                                                                                                                                                                 | Opens      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| Tabs show                                                                                                                                                                                                                             | Appearance |
-| Accounts, Tracker logins, Tailscale login, Relay identity and sign-in, Workspace roles                                                                                                                                                | Accounts   |
-| Pause new work, Stop all, Wake agents, Agents in company chat, My agents can read my DMs, Asks and auto-accept rules, Automatically accept hand-offs, Memory and skills from Banneret Hub, Use Banneret memory, Import or sync memory | Chat       |
+| Entry                                                                                                                                                                                                       | Opens      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Tabs show                                                                                                                                                                                                   | Appearance |
+| Accounts, Tracker logins, Tailscale login, Relay identity and sign-in, Workspace roles                                                                                                                      | Accounts   |
+| Pause new work, Stop all, Orchestrators, Team office, Today, Pinned chats                                                                                                                                   | Banneret   |
+| Wake agents, Agents in company chat, My agents can read my DMs, Asks and auto-accept rules, Automatically accept hand-offs, Memory and skills from Banneret Hub, Use Banneret memory, Import or sync memory | Chat       |
 
 ### Status marks and legend
 

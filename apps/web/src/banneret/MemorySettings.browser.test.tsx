@@ -52,11 +52,9 @@ it("changes only the selected environment and preserves its switch on a failed w
   await expect.element(remote).toBeChecked();
 });
 
-it("renders the rows that settings search jumps to", async () => {
+it("shows the Wake agents settings search target", async () => {
   respond.mockResolvedValue({ _tag: "Success", value: false });
   await using screen = await render(<MemorySettings />);
-  for (const id of ["automatic-work", "agent-wake"])
-    expect(document.getElementById(id)).not.toBeNull();
-  await expect.element(screen.getByRole("button", { name: "Stop all" }).first()).toBeVisible();
+  expect(document.getElementById("agent-wake")).not.toBeNull();
   await expect.element(screen.getByText("Who can wake your agents")).toBeVisible();
 });

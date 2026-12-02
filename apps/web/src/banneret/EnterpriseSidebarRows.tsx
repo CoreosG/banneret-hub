@@ -3,6 +3,7 @@ import { useEnvironmentScope } from "../state/session";
 // Banneret Hub: the company rows above the thread list (Today, Needs you with its count, the Board,
 // the Map, the Feed and the Team), shown only for an Enterprise workspace this machine has joined, and only for sections the
 // relay offers. Board, Map and Feed open with the filters last set on them in this window.
+import { useFeature } from "./featuresStore";
 import { ChannelRows } from "./chat/ChannelRows";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
@@ -53,12 +54,17 @@ function CompanyRows() {
   const environmentId = enterprise?.environmentId;
   const canManagePool = useEnvironmentScope(environmentId ?? null, AuthEnvironmentMaintainScope);
   const relayOrigin = enterprise?.target.relayOrigin;
+  const showOrchestrators = useFeature(
+    environmentId,
+    enterprise?.workspace.id ?? null,
+    "orchestrators",
+  );
   const connected = useConnectedEnvironmentIds();
   const views = useEnrolmentStore((state) => state.views);
   const login = enterprise?.enrolment.me?.login.toLowerCase();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the designation from the selected company's machine
   useEffect(() => {
-    if (!login || !relayOrigin) return;
+    if (!showOrchestrators || !login || !relayOrigin) return;
     for (const id of connected) {
       if (
         views[id]?.some(
@@ -70,7 +76,7 @@ function CompanyRows() {
       )
         void selectOrchestrator({ environmentId: id, relayOrigin }, { relayOrigin, action: "get" });
     }
-  }, [connected, views, login, relayOrigin]);
+  }, [connected, views, login, relayOrigin, showOrchestrators]);
   if (enterprise === null) return null;
   const { feed, workspace } = enterprise;
   const showToday = offersSection(feed, "today");
@@ -106,7 +112,7 @@ function CompanyRows() {
     >
       <SidebarGroup className="max-h-full">
         <SidebarMenu aria-label={workspace.name} className="shrink-0">
-          {enterprise.enrolment.me?.admission !== "outside" && (
+          {showOrchestrators && enterprise.enrolment.me?.admission !== "outside" && (
             <MainOrchestratorRow target={enterprise.target} />
           )}
           {showToday ? (

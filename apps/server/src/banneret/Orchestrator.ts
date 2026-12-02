@@ -28,6 +28,7 @@ import {
   readDesignations,
   saveDesignations,
 } from "./OrchestratorState.ts";
+import { Features, featureEnabled } from "./Features.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
 import { setLevel, toolkitSource } from "./plugins/levels.ts";
 import { moveLocked } from "./ThreadMove.ts";
@@ -49,9 +50,13 @@ import { BanneretEnrolment, relayHash } from "./relay/Enrolment.ts";
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
 const isTaskLeaseError = Schema.is(TaskLeaseError);
-export const isNoModel = (error: unknown): error is TaskLeaseError =>
+export const isNoModel = (
+  error: unknown,
+): error is TaskLeaseError & { readonly reason: "no_model" } =>
   isTaskLeaseError(error) && error.reason === "no_model";
-export const isNoOrchestrator = (error: unknown): error is TaskLeaseError =>
+export const isNoOrchestrator = (
+  error: unknown,
+): error is TaskLeaseError & { readonly reason: "no_orchestrator" } =>
   isTaskLeaseError(error) && error.reason === "no_orchestrator";
 
 export const clearThreadDesignations = (threadId: ThreadId) =>
@@ -167,6 +172,11 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   asker: "person" | "agent" = "person",
 ) {
   const { relayOrigin } = input;
+  if (!(yield* featureEnabled("orchestrators", relayOrigin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Orchestrators are off in this workspace.",
+    });
   const scopes = yield* loadScopes();
   const company = relayOrigin !== undefined;
   let displayName: string | undefined;
@@ -320,16 +330,40 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
 export const selection = (input: OrchestratorSelection, asker: "person" | "agent" = "person") =>
   designationLock
     .withPermits(1)(select(input, asker))
-    .pipe(Effect.mapError((error) => (isNoModel(error) ? error : unavailable(error.message))));
+    .pipe(
+      Effect.mapError((error) =>
+        isNoModel(error) || (isTaskLeaseError(error) && error.reason === "feature_unavailable")
+          ? error
+          : unavailable(error.message),
+      ),
+    );
 
 export const subscribeDesignations = (relayOrigin: string | undefined) =>
   Stream.unwrap(
     Effect.gen(function* () {
+      const features = yield* Features;
+      const enabled = features.enabled("orchestrators", relayOrigin);
+      if (!(yield* enabled))
+        return yield* new TaskLeaseError({
+          reason: "feature_unavailable",
+          detail: "Orchestrators are off in this workspace.",
+        });
       const scope = (yield* loadScopes()).find(
         (candidate) => candidate.relayOrigin === relayOrigin,
       );
       if (!scope) return yield* unavailable("Choose a company workspace.");
-      return designationChanges(scope.key);
+      const switchedOff = features.changes.pipe(
+        Stream.filterEffect(() => Effect.map(enabled, (on) => !on)),
+        Stream.runHead,
+      );
+      return designationChanges(scope.key).pipe(
+        Stream.interruptWhen(
+          Effect.raceFirst(
+            switchedOff,
+            Effect.flatMap(enabled, (on) => (on ? Effect.never : Effect.void)),
+          ),
+        ),
+      );
     }),
   );
 
@@ -347,6 +381,11 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
   newSandbox = false,
 ) {
   const { relayOrigin } = input;
+  if (!(yield* featureEnabled("orchestrators", relayOrigin)))
+    return yield* new TaskLeaseError({
+      reason: "no_orchestrator",
+      detail: "Orchestrators are off in this workspace.",
+    });
   const current = yield* selection({ relayOrigin, action: "get" });
   const repo = projectKeyFromRemote(`https://${input.host}/${input.scope}`);
   const projects = yield* (yield* ProjectService).listShells();

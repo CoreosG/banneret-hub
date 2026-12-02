@@ -10,6 +10,7 @@ import { SettingsRow } from "../components/settings/settingsLayout";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { useActiveWorkspaceId, useFeature } from "./featuresStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
@@ -20,6 +21,10 @@ const read = createEnvironmentRpcCommand(connectionAtomRuntime, {
 const change = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:pause:change",
   tag: "banneretPause.change",
+});
+const changeCompany = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:pause:company",
+  tag: "server.banneretCompanyPause",
 });
 type Entry = { status?: PauseStatus; busy?: boolean; error?: string; stop?: PauseStatus["stop"] };
 export const usePause = create<Record<string, Entry>>(() => ({}));
@@ -50,6 +55,22 @@ export async function changePause(
     update(key, { busy: false });
   }
 }
+async function resumeCompanyPause(id: EnvironmentId, relayOrigin: string) {
+  const key = pauseKey(id, relayOrigin);
+  if (usePause.getState()[key]?.busy) return;
+  update(key, { busy: true, error: "" });
+  const result = await runAtomCommand(appAtomRegistry, changeCompany, {
+    environmentId: id,
+    input: { relayOrigin, paused: false },
+  }).catch(() => null);
+  update(
+    key,
+    result?._tag === "Success"
+      ? { status: result.value, busy: false }
+      : { error: "Could not resume company work.", busy: false },
+  );
+}
+
 const unsupportedPause = "This company's relay doesn't support pause yet";
 
 function useSelectedRelay() {
@@ -89,17 +110,21 @@ function resumeAction(status: PauseStatus | undefined, origin: string | undefine
 
 export function usePauseActions(id: EnvironmentId) {
   const origin = useSelectedRelay();
+  const workspaceId = useActiveWorkspaceId();
+  const allowed = useFeature(id, workspaceId, "pause");
+  const enabled = allowed && (workspaceId === null || origin !== undefined);
   const key = pauseKey(id, origin);
   const entry = usePause((state) => state[key]);
   const readable = useAtomValue(read.permissionAtom(id));
   const writable = useAtomValue(change.permissionAtom(id));
-  const status = readable ? entry?.status : undefined;
+  const status = enabled && readable ? entry?.status : undefined;
   const target = status?.targets?.find((company) => company.relayOrigin === origin);
   const resume = resumeAction(status, origin);
   const canChange = canChangePause(status, origin);
   return {
     key,
     origin,
+    enabled,
     status,
     paused: status?.paused === true,
     disabled: !writable || !!entry?.busy,
@@ -197,20 +222,9 @@ export function PauseBanner({
     </section>
   );
 }
-function MachineBanner({
-  id,
-  label,
-  selected,
-}: {
-  id: EnvironmentId;
-  label: string;
-  selected?: string;
-}) {
+function usePauseStatus(id: EnvironmentId, selected: string | undefined, poll: boolean) {
   const key = pauseKey(id, selected);
-  const entry = usePause((s) => s[key]);
-  const hasPauseChip = usePauseChipCounts((counts) => Boolean(counts[key]));
   const allowed = useAtomValue(read.permissionAtom(id));
-  const writable = useAtomValue(change.permissionAtom(id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
   useEffect(() => {
     if (!allowed) return;
@@ -229,14 +243,31 @@ function MachineBanner({
         result?._tag === "Success"
       )
         update(key, { status: result.value });
-      if (current) timer = setTimeout(() => void refresh(), 3000);
+      if (current && poll) timer = setTimeout(() => void refresh(), 3000);
     }
     void refresh();
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [id, allowed, key, selected]);
+  }, [id, allowed, key, selected, poll]);
+  return allowed;
+}
+
+function MachineBanner({
+  id,
+  label,
+  selected,
+}: {
+  id: EnvironmentId;
+  label: string;
+  selected?: string;
+}) {
+  const key = pauseKey(id, selected);
+  const entry = usePause((state) => state[key]);
+  const hasPauseChip = usePauseChipCounts((counts) => Boolean(counts[key]));
+  const allowed = usePauseStatus(id, selected, true);
+  const writable = useAtomValue(change.permissionAtom(id));
   const status = entry?.status;
   return (
     <>
@@ -280,11 +311,13 @@ export function PauseHost() {
   const ids = useConnectedEnvironmentIds();
   const machines = useEnvironmentIdentities();
   const selected = useSelectedRelay();
+  const workspaceId = useActiveWorkspaceId();
   return (
     <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--workspace-topbar-height)+0.25rem)] z-40 mx-auto grid max-w-2xl gap-2 md:[#root:has([data-banneret-tabs-frame=on])_&]:top-[calc(var(--workspace-topbar-height)*2+0.25rem)]">
       {ids.map((id) => (
-        <MachineBanner
+        <WorkspacePauseBanner
           key={pauseKey(id, selected)}
+          workspaceId={workspaceId}
           id={id}
           {...(selected && { selected })}
           label={machines.find((m) => m.environmentId === id)?.label ?? id}
@@ -293,15 +326,86 @@ export function PauseHost() {
     </div>
   );
 }
+function WorkspacePauseBanner(
+  props: Parameters<typeof MachineBanner>[0] & {
+    workspaceId: string | null;
+  },
+) {
+  const enabled = useFeature(props.id, props.workspaceId, "pause");
+  return enabled && (props.workspaceId === null || props.selected) ? (
+    <MachineBanner {...props} />
+  ) : null;
+}
+
+export function PauseRecovery({ id, origin }: { id: EnvironmentId; origin: string | undefined }) {
+  const key = pauseKey(id, origin);
+  const entry = usePause((state) => state[key]);
+  const readable = usePauseStatus(id, origin, false);
+  const writable = useAtomValue(change.permissionAtom(id));
+  const canResumeCompany = useAtomValue(changeCompany.permissionAtom(id));
+  const resume = resumeAction(entry?.status, origin);
+  if (!readable || !entry?.status) return null;
+  const company = entry.status.company;
+  return (
+    <>
+      {entry.status.paused && (
+        <SettingsRow
+          title="Automatic work is paused"
+          control={
+            <Button
+              variant="outline"
+              disabled={!writable || entry.busy}
+              onClick={() => void changePause(id, resume)}
+            >
+              Resume
+            </Button>
+          }
+        />
+      )}
+      {company?.paused && (
+        <SettingsRow
+          title="Your company has paused automatic work"
+          control={
+            company.canChange && canResumeCompany ? (
+              <Button
+                variant="outline"
+                disabled={entry.busy}
+                onClick={() => void resumeCompanyPause(id, company.relayOrigin)}
+              >
+                Resume company work
+              </Button>
+            ) : null
+          }
+        />
+      )}
+      {entry.error && (
+        <p role="alert" className="px-3 text-sm text-destructive">
+          {entry.error}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** "Pause new work" and "Stop all" for one machine, for places outside the paused banner. */
-export function PauseControls({
+export function PauseControls({ id, size }: Parameters<typeof EnabledPauseControls>[0]) {
+  const workspaceId = useActiveWorkspaceId();
+  const enabled = useFeature(id, workspaceId, "pause");
+  const selected = useSelectedRelay();
+  return enabled && (workspaceId === null || selected) ? (
+    <EnabledPauseControls id={id} size={size} origin={selected} />
+  ) : null;
+}
+
+function EnabledPauseControls({
   id,
+  origin: selected,
   size = "default",
 }: {
   id: EnvironmentId;
-  size?: "xs" | "default";
+  size?: "xs" | "default" | undefined;
+  origin?: string | undefined;
 }) {
-  const selected = useSelectedRelay();
   const entry = usePause((s) => s[pauseKey(id, selected)]);
   const writable = useAtomValue(change.permissionAtom(id));
   // Stop all interrupts every running turn, so one click away from a chat asks first.
@@ -361,12 +465,21 @@ export function PauseControls({
     </div>
   );
 }
-export function PauseSetting({ id, label }: { id: EnvironmentId; label: string }) {
+export function PauseSetting({
+  id,
+  label,
+  origin,
+}: {
+  id: EnvironmentId;
+  label: string;
+  origin: string | undefined;
+}) {
+  usePauseStatus(id, origin, false);
   return (
     <SettingsRow
       title={label}
       description="Pause new work lets running turns finish. Stop all also interrupts them."
-      control={<PauseControls id={id} />}
+      control={<EnabledPauseControls id={id} origin={origin} />}
     />
   );
 }

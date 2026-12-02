@@ -10,6 +10,7 @@ import {
   runReceipt,
   capReached,
 } from "../chat/AnswerTurn.ts";
+import { featureEnabled } from "../Features.ts";
 import { pauseRelayOrigin } from "./pause.ts";
 import { makePause } from "../Pause.ts";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -396,6 +397,13 @@ const make = Effect.gen(function* () {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
             message: "Only a local company orchestrator can change pause.",
+          });
+        if (
+          !(yield* featureEnabled("pause", relayOrigin).pipe(Effect.provideContext(memoryContext)))
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "feature_unavailable",
+            message: "Pause is off in this workspace.",
           });
         const service = yield* makePause(relays.workspaceRelay).pipe(
           Effect.provideContext(memoryContext),
@@ -873,6 +881,11 @@ const make = Effect.gen(function* () {
     banneret_team: McpToolAccess.readsAsCaller(({ person }) =>
       Effect.gen(function* () {
         const { relay } = yield* requireRelay;
+        if (!(yield* featureEnabled("teamOffice", relay.relayOrigin)))
+          return yield* new OrchestratorMcpFailure({
+            code: "feature_unavailable",
+            message: "Team office is off in this workspace.",
+          });
         const state = yield* feedState(relay);
         const team = state?.team ?? null;
         if (team === null) {

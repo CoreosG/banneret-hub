@@ -3,6 +3,7 @@
 // orchestrators and gets none.
 import { SidebarGroup, SidebarMenu } from "../components/ui/sidebar";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { useFeature } from "./featuresStore";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { PERSONAL_ORIGIN } from "./orchestratorStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
@@ -16,7 +17,8 @@ export function PersonalRows() {
       useWorkspacesStore((state) => state.activeId),
       workspaces,
     ) === null;
-  if (environmentId === null || !personal) return null;
+  const enabled = useFeature(environmentId, null, "orchestrators");
+  if (environmentId === null || !personal || !enabled) return null;
   return (
     <SidebarGroup>
       <SidebarMenu aria-label="Personal">

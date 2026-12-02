@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 import { RelayMe, RelayPauseCapability } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
 // Banneret Hub: this environment's enrolments in company relays. One enrolment per relay origin, so
@@ -2072,6 +2073,11 @@ export const rpcHandlers = {
     }),
   [BANNERET_RELAY_WS_METHODS.officeEdit]: Effect.fn("BanneretEnrolment.officeEditRpc")(
     function* (input: { relayOrigin: string; action: OfficeEdit }) {
+      if (!(yield* featureEnabled("teamOffice", input.relayOrigin)))
+        return yield* new BanneretRelayError({
+          code: "feature_unavailable",
+          message: "Team office is off in this workspace.",
+        });
       const relay = yield* (yield* BanneretEnrolment).relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");
       return yield* relay.officeEdit(input.action);
@@ -2079,6 +2085,11 @@ export const rpcHandlers = {
   ),
   [BANNERET_RELAY_WS_METHODS.officeHeard]: Effect.fn("BanneretEnrolment.officeHeardRpc")(
     function* (input: { relayOrigin: string; ids: readonly string[] }) {
+      if (!(yield* featureEnabled("teamOffice", input.relayOrigin)))
+        return yield* new BanneretRelayError({
+          code: "feature_unavailable",
+          message: "Team office is off in this workspace.",
+        });
       const relay = yield* (yield* BanneretEnrolment).relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");
       return yield* relay.officeHeard(input.ids);
