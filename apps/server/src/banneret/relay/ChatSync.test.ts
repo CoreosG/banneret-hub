@@ -19,3 +19,22 @@ it.effect("refuses a search over the relay's limit without sending it", () =>
     expect(signedChat).toHaveBeenCalledOnce();
   }),
 );
+
+it.effect("declines setDmSettings without sending a PUT on a legacy relay", () =>
+  Effect.gen(function* () {
+    const signedChat = vi.fn<RelayEnrolment["signedChat"]>(() =>
+      Effect.die("unexpected relay call"),
+    );
+    expect(
+      yield* channelAction(
+        signedChat,
+        {
+          kind: "setDmSettings",
+          settings: { agentWakeDefault: "owner" },
+        },
+        Effect.succeed(false),
+      ),
+    ).toMatchObject({ ok: false, code: "pause_unsupported" });
+    expect(signedChat).not.toHaveBeenCalled();
+  }),
+);

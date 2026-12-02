@@ -403,6 +403,28 @@ it.skipIf(external)(
   },
 );
 
+it.skipIf(external)(
+  "keeps DM access revoked when a second machine saves a stale wake preference",
+  async () => {
+    const first = await enrol();
+    const second = await enrol({ login: first.login });
+    const settings = "/relay/v1/chat/me/settings";
+    expect((await call(first, "PATCH", settings, { agentsReadMyDms: true })).status).toBe(200);
+    const stale = await call(second, "GET", settings);
+    expect(stale.body).toMatchObject({ agentsReadMyDms: true, agentWakeDefault: "everyone" });
+    expect((await call(first, "PATCH", settings, { agentsReadMyDms: false })).status).toBe(200);
+
+    const saved = await call(second, "PATCH", settings, { agentWakeDefault: "nobody" });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      agentsReadMyDms: false,
+      agentWakeDefault: "nobody",
+      agentAsks: (stale.body as { agentAsks: unknown }).agentAsks,
+    });
+    expect((await call(first, "GET", settings)).body).toEqual(saved.body);
+  },
+);
+
 it.skipIf(external)("advertises and serves pause while chat delivery is off", () =>
   onOwnFake({ chat: false }, async () => {
     const device = await enrol();

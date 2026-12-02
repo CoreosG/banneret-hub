@@ -23,6 +23,9 @@ const permits = 1024;
 const gate = Semaphore.makeUnsafe(permits);
 export const admission = gate.withPermits(permits);
 const dispatch = gate.withPermits(1);
+export const chatDeliveryKey = (origin: string, handle: string, id: string, dm: boolean) =>
+  (dm ? "chat-dm:" : "chat-") + [origin, handle, id].map(encodeURIComponent).join(":");
+
 type Admission = { kind: "running" } | { kind: "paused" } | { kind: "waiting"; reason: string };
 
 class WorkflowPauseHold extends Schema.TaggedError<
@@ -89,9 +92,12 @@ export const makePauseStore = Effect.gen(function* () {
     delivery?: PauseRelay,
   ): Effect.fn.Return<Admission> {
     if (yield* paused) return { kind: "paused" };
-    const recoveryReason = yield* recovery;
-    if (recoveryReason) return { kind: "waiting", reason: recoveryReason };
+    const recoveryBefore = yield* recovery;
+    if (recoveryBefore) return { kind: "waiting", reason: recoveryBefore };
     const relays: PauseRelay[] = yield* joined;
+    // A configured join may enter repair while the relay list is being read.
+    const recoveryAfter = yield* recovery;
+    if (recoveryAfter) return { kind: "waiting", reason: recoveryAfter };
     if (delivery !== undefined && !relays.some((relay) => relay.origin === delivery.origin))
       relays.push(delivery);
     for (const relay of relays) {

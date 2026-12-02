@@ -5681,7 +5681,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             body,
             method === "PUT" ? "ChatSettings" : "ChatSettingsPatch",
           ) as Partial<ChatSettings>;
-          const settings = { ...currentSettings(), ...patch };
           // Only a new source is checked: a stored one that has since gone must not block a save.
           const sourceOf = ({ from }: AgentAskPolicy["auto"][number]) =>
             "person" in from
@@ -5690,7 +5689,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 ? "agent:" + from.agent
                 : "role:" + from.role.id;
           const stored = new Set(policyFor(person.id).auto.map(sourceOf));
-          for (const rule of settings.agentAsks.auto)
+          for (const rule of patch.agentAsks?.auto ?? [])
             if (
               !stored.has(sourceOf(rule)) &&
               !("person" in rule.from
@@ -5702,11 +5701,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   : roles.get(rule.from.role.id)?.forOutside === false)
             )
               badSource();
-          policies.set(person.id, settings.agentAsks);
-          if (method === "PUT") setPersonalPause(settings.agentsPaused);
-          wakeDefaults.set(person.id, settings.agentWakeDefault);
-          if (settings.agentsReadMyDms !== ownersAllowingDmReads.has(person.id)) {
-            if (settings.agentsReadMyDms) ownersAllowingDmReads.add(person.id);
+          if (patch.agentAsks !== undefined) policies.set(person.id, patch.agentAsks);
+          if (patch.agentsPaused !== undefined) setPersonalPause(patch.agentsPaused);
+          if (patch.agentWakeDefault !== undefined)
+            wakeDefaults.set(person.id, patch.agentWakeDefault);
+          if (
+            patch.agentsReadMyDms !== undefined &&
+            patch.agentsReadMyDms !== ownersAllowingDmReads.has(person.id)
+          ) {
+            if (patch.agentsReadMyDms) ownersAllowingDmReads.add(person.id);
             else ownersAllowingDmReads.delete(person.id);
             for (const c of channels.values())
               if (c.dmKey && c.members.has(person.id))

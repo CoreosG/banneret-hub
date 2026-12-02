@@ -1076,7 +1076,7 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `PUT /chat/conversations/{id}/settings` | The caller's notification level and mute. Mute silences the live alert only: a mention in a muted channel still raises its `mention` Needs item and still counts in `me.mentions` |
 | `PUT /chat/conversations/{id}/pin` / `DELETE` | Pin or unpin for the caller, with the chat flag `pins` (see Pinned conversations) |
 | `GET /chat/me/settings` / `PUT` | The caller's own chat settings: `agentsReadMyDms, agentWakeDefault, agentAsks, agentsPaused` (defaults false and everyone). Changing DM reads emits `conversation.updated` for each of the caller's DMs to all participants. |
-| `PATCH /chat/me/settings` | Optional with `pauseResource: true`. Atomically updates `{agentWakeDefault, agentsReadMyDms, agentAsks}` and returns the published ChatSettings shape. Preserves pause. |
+| `PATCH /chat/me/settings` | Optional with `pauseResource: true`. Atomically updates the supplied fields from `agentWakeDefault`, `agentsReadMyDms` and `agentAsks`. At least one field is required. Omitted fields and both pause switches are preserved. Returns the published ChatSettings shape. |
 | `GET /chat/pause` | Optional. Returns `{agentsPaused, companyPaused}` for the signed-in person and company. |
 | `PUT /chat/pause/personal` | Optional. Accepts and returns `{paused}`. Atomically sets the signed-in person's pause across their enrolled machines. |
 | `PUT /chat/pause/company` | Optional. Accepts and returns `{paused}`. Atomically sets the company pause. Requires a member with `relay.admin`. |

@@ -1,5 +1,6 @@
 import {
   callChannel,
+  CHAT_PREFERENCES_UNAVAILABLE,
   CHAT_SEARCH_TOO_LONG,
   ChatSettings,
   chatSearchFits,
@@ -38,30 +39,24 @@ export function channelAction(
       message: CHAT_SEARCH_TOO_LONG,
       code: "search_query_too_long",
     });
-  const request =
-    action.kind === "setDmSettings"
-      ? Effect.flatMap(pauseSupport, (supported) => {
-          const { agentsPaused: _agentsPaused, ...preferences } = action.settings;
-          return supported
-            ? call("PATCH", "me/settings", preferences)
-            : call("GET", "me/settings").pipe(
-                Effect.flatMap(({ body }) =>
-                  decodeSettings(body).pipe(Effect.mapError(invalidSettings)),
-                ),
-                Effect.flatMap((current) =>
-                  call("PUT", "me/settings", {
-                    ...preferences,
-                    agentsPaused: current.agentsPaused,
-                  }),
-                ),
-              );
-        })
-      : callChannel(action, call);
-  return request.pipe(
-    Effect.match({
-      onSuccess: (r) => ({ ok: true as const, value: r.body }),
-      onFailure: (e) => ({ ok: false as const, message: e.message, code: e.code }),
-    }),
+  return Effect.gen(function* () {
+    if (action.kind === "setDmSettings" && !(yield* pauseSupport))
+      return {
+        ok: false as const,
+        message: CHAT_PREFERENCES_UNAVAILABLE,
+        code: "pause_unsupported",
+      };
+    const reply = yield* callChannel(action, call);
+    if (action.kind === "dmSettings") {
+      const settings = yield* decodeSettings(reply.body).pipe(Effect.mapError(invalidSettings));
+      return {
+        ok: true as const,
+        value: { ...settings, preferencesEditable: yield* pauseSupport },
+      };
+    }
+    return { ok: true as const, value: reply.body };
+  }).pipe(
+    Effect.catch((e) => Effect.succeed({ ok: false as const, message: e.message, code: e.code })),
   );
 }
 

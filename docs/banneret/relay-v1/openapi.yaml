@@ -984,7 +984,7 @@ paths:
       tags:
       - chat
       operationId: patchChatSettings
-      description: Optional. Advertised by pauseResource in signed capabilities. Replaces chat preferences atomically without writing pause.
+      description: Optional. Advertised by pauseResource in signed capabilities. Updates only the supplied chat preference fields atomically. Omitted preferences and both pause switches are preserved.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -996,6 +996,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ChatSettingsPatch'
+            examples:
+              wakeDefault:
+                value: {agentWakeDefault: owner}
+              revokeDmReads:
+                value: {agentsReadMyDms: false}
       responses:
         '200':
           description: The caller's chat settings after the update.
@@ -5563,7 +5568,7 @@ components:
     ChatSettingsPatch:
       type: object
       additionalProperties: false
-      required: [agentWakeDefault, agentsReadMyDms, agentAsks]
+      minProperties: 1
       properties:
         agentWakeDefault:
           $ref: '#/components/schemas/ChatWake'

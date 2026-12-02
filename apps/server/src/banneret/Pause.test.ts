@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { makePause } from "./Pause.ts";
-import { admission, makePauseStore } from "./PauseStore.ts";
+import { admission, chatDeliveryKey, makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { RelayCallError } from "./relay/RelayClient.ts";
 
@@ -179,6 +179,69 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       expect(moved?.body).toBe("");
     }).pipe(Effect.provide(a));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "keeps held deliveries and receipts distinct for the same thread and delivery ID on two relays",
+  () =>
+    Effect.gen(function* () {
+      const first = "https://first.example.test";
+      const second = "https://second.example.test";
+      const threadId = ThreadId.make("thread");
+      const projectId = ProjectId.make("project");
+      const key = (origin: string) => chatDeliveryKey(origin, "handle", "delivery", true);
+      const relay = {
+        origin: second,
+        status: Effect.succeed({
+          state: "configured",
+          workspaceId: "workspace",
+          relayOrigin: second,
+        }),
+        pauseSupport: Effect.succeed(true),
+        signedChat: () =>
+          Effect.succeed({
+            status: 200,
+            etag: undefined,
+            bytes: new Uint8Array(),
+            body: { agentsPaused: false, companyPaused: false },
+          }),
+      } satisfies Pick<RelayEnrolment, "origin" | "status" | "pauseSupport" | "signedChat">;
+      const enrolment = {
+        ...BanneretEnrolment.defaultValue(),
+        list: Effect.succeed([]),
+        relay: () => Effect.succeed(relay as unknown as RelayEnrolment),
+      };
+      yield* Effect.gen(function* () {
+        const store = yield* makePauseStore;
+        yield* store.hold(key(first), threadId, projectId, "first", false, first);
+        yield* store.hold(key(first), threadId, projectId, "retry", false, first);
+        yield* store.hold(key(second), threadId, projectId, "second", false, second);
+        expect(yield* store.held).toBe(2);
+
+        const sent: string[] = [];
+        yield* store.drain(
+          {
+            // The first dispatch left a receipt before dequeue. The thread has since moved.
+            hasReceipt: (id) => Effect.succeed(id === key(first)),
+            getThreadShell: () =>
+              Effect.succeed({ id: threadId, projectId } as NonNullable<
+                Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
+              >),
+            sendToThread: ({ commandId, text }) =>
+              Effect.sync(() => {
+                expect(commandId).toBe(key(second));
+                sent.push(text);
+                return { delivery: "queued" } as Effect.Success<
+                  ReturnType<ThreadManagementService["Service"]["sendToThread"]>
+                >;
+              }),
+          },
+          () => Effect.succeed(second),
+        );
+        expect(sent).toEqual(["second"]);
+        expect(yield* store.held).toBe(0);
+      }).pipe(Effect.provideService(BanneretEnrolment, enrolment));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
 it.effect("reports recovery and relay outages while preserving independent stop results", () =>

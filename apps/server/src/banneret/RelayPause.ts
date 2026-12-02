@@ -17,7 +17,10 @@ const badResponse = () =>
 const decodePause = Schema.decodeUnknownEffect(RelayPauseState);
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
 
-export const readRelayPause = Effect.fn("BanneretPause.readRelay")(function* (relay: PauseRelay) {
+export const readRelayPause = Effect.fn("BanneretPause.readRelay")(function* (
+  relay: Pick<PauseRelay, "pauseSupport" | "signedChat">,
+  allowMissingLegacySettings = true,
+) {
   if (yield* relay.pauseSupport) {
     const reply = yield* relay.signedChat("GET", "pause");
     const state = yield* decodePause(reply.body).pipe(Effect.mapError(badResponse));
@@ -27,7 +30,7 @@ export const readRelayPause = Effect.fn("BanneretPause.readRelay")(function* (re
     Effect.flatMap((reply) => decodeSettings(reply.body).pipe(Effect.mapError(badResponse))),
     Effect.map((settings) => settings.agentsPaused),
     Effect.catchIf(
-      (error) => error.status === 404 && error.code === "not_found",
+      (error) => allowMissingLegacySettings && error.status === 404 && error.code === "not_found",
       () => Effect.succeed(false),
     ),
   );

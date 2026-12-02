@@ -10,7 +10,13 @@ import { CallApprovals } from "../CallApprovals";
 import { ThreadToolLevels } from "../ThreadToolLevels";
 import { ThreadSignIns } from "../SourceSignIns";
 import { MemoryStrip } from "../MemoryStrip";
-import { ChatHandle, ChatSettings, type EnvironmentId } from "@t3tools/contracts";
+import {
+  CHAT_PREFERENCES_UNAVAILABLE,
+  ChatHandle,
+  ChatSettings,
+  ChatSettingsView,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { ThreadTimeline as Timeline } from "../../components/chat/ThreadTimeline";
@@ -19,14 +25,11 @@ import { useEnterpriseFeed, type EnterpriseFeed } from "../useEnterpriseFeed";
 import { feedRpc } from "../relayFeedStore";
 import { chatRpc, useChatRead } from "./client";
 const decodeSettings = Schema.decodeUnknownSync(ChatSettings);
+const decodeSettingsView = Schema.decodeUnknownSync(ChatSettingsView);
 const decodeHandle = Schema.decodeUnknownOption(ChatHandle);
 
 type Section = "wake" | "chat";
 
-/**
- * The person's settings, which the relay saves whole. The controls stay off from a save until the
- * read that follows it lands: a change made in between would send the old copy and undo the first.
- */
 function useDmSettings(enterprise: EnterpriseFeed) {
   const [revision, refresh] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -34,7 +37,7 @@ function useDmSettings(enterprise: EnterpriseFeed) {
   const setting = useChatRead(
     async () => ({
       saved: revision,
-      value: decodeSettings(await chatRpc.run(enterprise.target, { kind: "dmSettings" })),
+      value: decodeSettingsView(await chatRpc.run(enterprise.target, { kind: "dmSettings" })),
     }),
     revision + ":" + (enterprise.feed.chatRevision ?? 0),
   );
@@ -58,9 +61,11 @@ function useDmSettings(enterprise: EnterpriseFeed) {
 /** The person's default for new agents, and the button that applies it to the existing ones. */
 function WakeDefault({
   settings,
+  canEdit,
   save,
 }: {
   settings: ChatSettings | undefined;
+  canEdit: boolean;
   save: (action: Parameters<typeof chatRpc.run>[1]) => Promise<void>;
 }) {
   return (
@@ -69,12 +74,13 @@ function WakeDefault({
         Who can wake new agents{" "}
         <select
           aria-label="Who can wake new agents"
+          disabled={!canEdit}
           value={settings?.agentWakeDefault ?? "everyone"}
           onChange={(e) =>
             settings &&
             void save({
               kind: "setDmSettings",
-              settings: { ...settings, agentWakeDefault: wakeValue(e.target.value) },
+              settings: { agentWakeDefault: wakeValue(e.target.value) },
             })
           }
         >
@@ -94,11 +100,6 @@ function WakeDefault({
   );
 }
 
-/**
- * Settings > Chat: the person's choices for their agents in company chat. Both sections always
- * render, so a settings search has somewhere to land. They share one copy of the settings, which
- * the relay saves whole: two copies would undo each other's changes.
- */
 export function AgentWakeSetting() {
   const enterprise = useEnterpriseFeed();
   const flags = enterprise?.feed.chatFlags ?? [];
@@ -144,12 +145,14 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
         ? failure.message
         : ""
       : section === firstSection
-        ? (readError ?? "")
+        ? (readError ??
+          (settings?.preferencesEditable === false ? CHAT_PREFERENCES_UNAVAILABLE : ""))
         : "";
   const saveWake = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "wake");
   const save = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "chat");
   const name = enterprise.workspace.name;
   const disabled = !settings || pending;
+  const preferencesDisabled = disabled || !settings?.preferencesEditable;
   return (
     <>
       <SettingsSection id="agent-wake" title="Wake agents">
@@ -164,7 +167,7 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
             status={errorIn("wake")}
             control={
               <fieldset className="flex flex-wrap items-center gap-2 text-xs" disabled={disabled}>
-                <WakeDefault settings={settings} save={saveWake} />
+                <WakeDefault settings={settings} canEdit={!preferencesDisabled} save={saveWake} />
               </fieldset>
             }
           />
@@ -182,13 +185,13 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
             control={
               <Switch
                 aria-label="My agents can read my DMs"
-                disabled={disabled}
+                disabled={preferencesDisabled}
                 checked={settings?.agentsReadMyDms ?? false}
                 onCheckedChange={(agentsReadMyDms) =>
                   settings &&
                   void save({
                     kind: "setDmSettings",
-                    settings: { ...settings, agentsReadMyDms },
+                    settings: { agentsReadMyDms },
                   })
                 }
               />
@@ -200,13 +203,15 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
             title="Asks and auto-accept rules"
             description="What other people's agents may ask yours, and what is accepted without a click."
           >
-            <fieldset data-agent-ask-settings className="pb-3 text-xs" disabled={pending}>
+            <fieldset
+              data-agent-ask-settings
+              className="pb-3 text-xs"
+              disabled={preferencesDisabled}
+            >
               <AskSettings
                 enterprise={enterprise}
                 policy={settings.agentAsks}
-                save={(agentAsks) =>
-                  void save({ kind: "setDmSettings", settings: { ...settings, agentAsks } })
-                }
+                save={(agentAsks) => void save({ kind: "setDmSettings", settings: { agentAsks } })}
               />
             </fieldset>
           </SettingsRow>
@@ -219,7 +224,7 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
             <AutoHandoffs
               enterprise={enterprise}
               settings={settings}
-              disabled={pending}
+              disabled={preferencesDisabled}
               save={save}
             />
           </SettingsRow>
@@ -276,7 +281,7 @@ function AutoHandoffs({
                     ];
                 void save({
                   kind: "setDmSettings",
-                  settings: { ...settings, agentAsks: { ...settings.agentAsks, auto } },
+                  settings: { agentAsks: { ...settings.agentAsks, auto } },
                 });
               }}
             />

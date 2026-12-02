@@ -374,6 +374,16 @@ describe("relay v1 contract", () => {
     ).not.toBeNull();
   });
 
+  it("accepts a field-level preferences patch and rejects empty or pause patches", () => {
+    expect(spec.check("ChatSettingsPatch", { agentWakeDefault: "owner" })).toBeNull();
+    expect(spec.check("ChatSettingsPatch", { agentsReadMyDms: false })).toBeNull();
+    expect(spec.check("ChatSettingsPatch", {})).not.toBeNull();
+    expect(
+      spec.check("ChatSettingsPatch", { agentsReadMyDms: false, agentsPaused: false }),
+    ).not.toBeNull();
+    expect(spec.check("ChatSettingsPatch", { companyPaused: true })).not.toBeNull();
+  });
+
   it("keeps the stage plan examples out of the openapi example list", () => {
     expect(listExamples("")).not.toContain("stage-plan.json");
   });

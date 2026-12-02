@@ -239,9 +239,10 @@ during any pause. A work item already dispatched to the thread queue keeps its p
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A relay without this capability shows an unsupported message.
-- A failed pause read holds automatic starts and shows the relay the machine is waiting for. An unreadable saved
-  join also holds automatic starts and prompts join recovery. Local interruption remains available. Pause events
-  carry an empty invalidation and no person activity or presence data.
+- A failed pause read holds automatic starts and shows the relay the machine is waiting for. A credential-store
+  read error keeps the configured join and retries. An unreadable saved join holds automatic starts through
+  pairing and restart. The hold clears when the replacement join verifies the relay's pause state or the person
+  removes the saved join. Local interruption remains available. Pause events carry an empty invalidation.
 
 | Work                                               | While paused                                                                                                                                                                          |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -261,8 +262,8 @@ during any pause. A work item already dispatched to the thread queue keeps its p
 | Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                                         |
 | Held dispatch fails                               | Keep that message for retry. A failed Solo resume restores the local pause. A relay resume leaves the relay switch cleared                               |
 
-The SQLite held queue saves the origin relay at claim time and uses stable command ids. An unresolved
-destination or missing origin keeps the row held. A known move to a different project or workspace relay
+The SQLite held queue saves the origin relay at claim time and keys each row and command receipt by relay,
+handle and delivery ID. An unresolved destination or missing origin keeps the row held. A known move to a different project or workspace relay
 discards the message, scrubs its text and shows the reason. A row is removed after dispatch or receipt, or when
 its thread is deleted or archived. A blocked company queue retains its order while eligible deliveries from
 other companies drain. The Hub retries a nonempty held queue every 30 seconds.
@@ -345,8 +346,10 @@ relay-v1/examples/facts-request.json].
 | RPC `banneretPause.status`, `banneretPause.change` | web → app server       | `PauseAction` `pause`, `resume`, `stopAll`, `stop` with thread and run. Status includes personal pause, held count, running turns and the selected company pause when offered |
 | RPC `server.banneretCompanyPause`                  | web → app server       | Set company pause on the named relay. The client needs environment maintenance access and the relay requires `relay.admin`                                                    |
 | `POST /banneret/plugins/:source`                   | agent CLI → app server | MCP proxy; needs a bearer session token and no `Origin` header, else 403 or 401 [plugins/proxy.ts:44-47]                                                                      |
-| `GET/PATCH /chat/me/settings`                      | app server → relay     | Personal pause read and write, optional company pause read, and independent chat settings updates                                                                             |
-| `PUT /chat/agents/pause`                           | client → relay         | company pause, `AgentPause {paused}` [relay-v1/openapi.yaml:1624-1647]                                                                                                        |
+| `GET /chat/pause`                                  | app server → relay     | Read personal and company pause when the relay advertises `pauseResource: true`                                                                                               |
+| `PUT /chat/pause/personal`                         | app server → relay     | Set only the caller's personal pause with `{paused}`                                                                                                                          |
+| `PUT /chat/pause/company`                          | app server → relay     | Set only the company pause with `{paused}`. Requires member admission and `relay.admin`                                                                                       |
+| `PATCH /chat/me/settings`                          | app server → relay     | Update only the supplied chat preference fields. Preserve omitted fields and both pause switches. Preference editing requires `pauseResource: true`                           |
 | `POST /chat/asks/{id}/answer`                      | app server → relay     | the answer, or `{none, reason, receipt}`                                                                                                                                      |
 
 **Flow: an agent's write through a plugin.**
@@ -372,8 +375,8 @@ relay-v1/examples/facts-request.json].
 | Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
 | Pause scope                                              | mechanism        | Solo switch per machine, personal switch per person and relay, company switch per relay | SQLite and relay settings                                                            | [PauseStore.ts](../../../apps/server/src/banneret/PauseStore.ts)       |
 | Pause at install                                         | default          | off                                                                                     | code                                                                                 | [PauseStore.ts:24-27]                                                  |
-| Personal relay pause                                     | mechanism        | off                                                                                     | `PUT /chat/me/settings`                                                              | [relay-v1/examples/chat-settings.json]                                 |
-| Company relay pause                                      | mechanism        | off; needs `relay.admin`                                                                | `PUT /chat/agents/pause`                                                             | [relay chat/asks.go:190-192]                                           |
+| Personal relay pause                                     | mechanism        | off                                                                                     | `PUT /chat/pause/personal`                                                           | [relay-v1/examples/chat-pause-write.json]                              |
+| Company relay pause                                      | mechanism        | off; needs `relay.admin`                                                                | `PUT /chat/pause/company`                                                            | [relay-v1/examples/chat-pause-write.json]                              |
 | Needs guard for agents                                   | safety           | nine kinds shown                                                                        | code                                                                                 | [agents/handlers.ts:76-86]                                             |
 | Permission mode for new threads                          | default          | Full access                                                                             | Settings → Threads; project; managed policy                                          | [docs/user/permission-modes.md:5]                                      |
 | Maximum permission mode                                  | safety (company) | none                                                                                    | managed policy `limits.maxRuntimeMode`                                               | [docs/user/managed-policy.md:97-99]                                    |
@@ -385,9 +388,8 @@ relay-v1/examples/facts-request.json].
 
 - Safety limits a company cannot loosen (post rates, hop cap, sizes, channel caps, read-only answer turns):
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
-- The company banner and settings control are missing. The existing controls do not select a company on a
-  machine joined to several: [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md). Company pause
-  readback and change events depend on the relay implementing the additive contract.
+- The company banner and settings control are missing. Company pause readback and change events depend
+  on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - Approval requests are limited to one role id, stored only on GitHub and absent from relay-v1 Needs:
   [PRD-SAFE-approvals-by-named-permission](../prd/PRD-SAFE-approvals-by-named-permission.md).
 - No secret scan on chat; three drifting pattern lists:

@@ -10,6 +10,7 @@ import {
   type PersonInput,
   RelayClient,
 } from "@t3tools/banneret-relay-fake";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { type BanneretEnrolmentView, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -24,6 +25,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
+import { makePauseStore } from "../PauseStore.ts";
 import * as Enrolment from "./Enrolment.ts";
 import * as Facts from "./Facts.ts";
 import { focus, type Forwarder, type Recorded, withFake } from "./relayHarness.testkit.ts";
@@ -56,12 +58,16 @@ const hubLayer = (
   baseDir: string,
   options: Partial<Enrolment.EnrolmentOptions> = {},
   environmentId = "env-test-1",
+  secretStore = ServerSecretStore.layer,
 ) =>
   Enrolment.layerWith({ ...FAST, ...options }).pipe(
+    Layer.provideMerge(Layer.mergeAll(secretStore, environmentLayer(environmentId), noActivity)),
     Layer.provideMerge(
-      Layer.mergeAll(ServerSecretStore.layer, environmentLayer(environmentId), noActivity),
+      Layer.merge(
+        ServerConfig.layerTest(process.cwd(), baseDir),
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+      ),
     ),
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
@@ -604,26 +610,130 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
-  it.live("reports an unreadable saved join and preserves it during recovery", () =>
+  it.live("retains a configured pause through a temporary credential read failure at startup", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const base = yield* makeBaseDir;
+        const joined = yield* Effect.gen(function* () {
+          const joined = yield* join(fake, relay);
+          const service = yield* Enrolment.BanneretEnrolment;
+          const instance = (yield* service.relay(relay.origin))!;
+          yield* instance.signedChat("PUT", "pause/personal", { paused: true });
+          return joined;
+        }).pipe(Effect.provide(hubLayer(base)));
+        let unavailable = true;
+        const storeLayer = Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.gen(function* () {
+            const store = yield* ServerSecretStore.ServerSecretStore;
+            return {
+              ...store,
+              get: (name: string) =>
+                Effect.suspend(() =>
+                  unavailable
+                    ? Effect.fail(
+                        new ServerSecretStore.SecretStoreReadError({
+                          resource: name,
+                          cause: "temporary",
+                        }),
+                      )
+                    : store.get(name),
+                ),
+            };
+          }),
+        ).pipe(Layer.provide(ServerSecretStore.layer));
+        yield* Effect.gen(function* () {
+          const service = yield* Enrolment.BanneretEnrolment;
+          expect(yield* status).toMatchObject({ state: "configured", machineId: joined.machineId });
+          const pause = yield* makePauseStore;
+          const instance = (yield* service.relay(relay.origin))!;
+          expect(yield* pause.read(instance)).toMatchObject({
+            waiting: `Waiting for ${joined.displayName} to report its pause state.`,
+          });
+          const admit = pause.whenRunning(Effect.succeed(true), Effect.succeed(false));
+          expect(yield* admit).toBe(false);
+          unavailable = false;
+          expect(yield* pause.read(instance)).toMatchObject({ state: { agentsPaused: true } });
+          expect(yield* admit).toBe(false);
+        }).pipe(Effect.provide(hubLayer(base, {}, undefined, storeLayer)));
+      }),
+    ),
+  );
+
+  it.live(
+    "holds admission through repair, restart and approval until the pause read verifies",
+    () =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const base = yield* makeBaseDir;
+          const fs = yield* FileSystem.FileSystem;
+          const dir = base + "/userdata/banneret/relays";
+          const hash = Enrolment.relayHash(relay.origin);
+          const file = dir + "/" + hash + ".json";
+          yield* fs.makeDirectory(dir, { recursive: true });
+          yield* fs.writeFileString(file, "{broken");
+          const checkHold = Effect.gen(function* () {
+            const service = yield* Enrolment.BanneretEnrolment;
+            const pause = yield* makePauseStore;
+            expect(yield* service.unreadableWorkspaces).toEqual(["ent-" + hash]);
+            expect(yield* pause.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(
+              false,
+            );
+          });
+          const requested = yield* Effect.gen(function* () {
+            yield* checkHold;
+            expect(yield* fs.readFileString(file)).toBe("{broken");
+            const requested = yield* start(relay.origin);
+            yield* checkHold;
+            const backup = (yield* fs.readDirectory(dir)).find((name) =>
+              name.startsWith(hash + ".json.unreadable-"),
+            );
+            expect(yield* fs.readFileString(dir + "/" + backup)).toBe("{broken");
+            return requested;
+          }).pipe(Effect.provide(hubLayer(base)));
+          yield* Effect.gen(function* () {
+            const service = yield* Enrolment.BanneretEnrolment;
+            expect(yield* status).toMatchObject({
+              state: "requested",
+              pairingId: requested.pairingId,
+            });
+            yield* checkHold;
+            relay.rewrite = (request, body) =>
+              request.url === "/relay/v1/chat/pause" ? "{}" : body;
+            fake.approve(requested.confirmCode!, ADA);
+            yield* waitFor(
+              status,
+              (view) => view.state === "approved" && view.health === "invalid_reply",
+            );
+            yield* checkHold;
+            relay.rewrite = undefined;
+            yield* waitForState("configured");
+            expect(yield* service.unreadableWorkspaces).toEqual([]);
+            const pause = yield* makePauseStore;
+            expect(yield* pause.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(
+              true,
+            );
+          }).pipe(Effect.provide(hubLayer(base)));
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.live("cancelling a repair keeps the hold until the saved join is explicitly removed", () =>
     withFake((_fake, relay) =>
       Effect.gen(function* () {
         const base = yield* makeBaseDir;
         const fs = yield* FileSystem.FileSystem;
         const dir = base + "/userdata/banneret/relays";
         const hash = Enrolment.relayHash(relay.origin);
-        const file = dir + "/" + hash + ".json";
         yield* fs.makeDirectory(dir, { recursive: true });
-        yield* fs.writeFileString(file, "{broken");
+        yield* fs.writeFileString(dir + "/" + hash + ".json", "{broken");
         yield* Effect.gen(function* () {
           const service = yield* Enrolment.BanneretEnrolment;
-          expect(yield* service.unreadableWorkspaces).toEqual(["ent-" + hash]);
-          expect(yield* fs.readFileString(file)).toBe("{broken");
           yield* start(relay.origin);
+          yield* service.cancel(relay.origin);
+          expect(yield* service.unreadableWorkspaces).toEqual(["ent-" + hash]);
+          yield* service.leave(relay.origin, "forget");
           expect(yield* service.unreadableWorkspaces).toEqual([]);
-          const backup = (yield* fs.readDirectory(dir)).find((name) =>
-            name.startsWith(hash + ".json.unreadable-"),
-          );
-          expect(yield* fs.readFileString(dir + "/" + backup)).toBe("{broken");
         }).pipe(Effect.provide(hubLayer(base)));
       }).pipe(Effect.provide(NodeServices.layer)),
     ),

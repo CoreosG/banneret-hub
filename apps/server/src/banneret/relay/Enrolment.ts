@@ -79,6 +79,7 @@ import { PersistenceDecodeError } from "../../persistence/Errors.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
+import { readRelayPause } from "../RelayPause.ts";
 import * as Facts from "./Facts.ts";
 import { BanneretFacts, factsRequestBody } from "./Facts.ts";
 import { projectKeyFromRemote } from "./projectKey.ts";
@@ -128,17 +129,25 @@ const CachedMe = Schema.Union([RelayMe, Schema.Struct({ login: Schema.String })]
   Schema.withDecodingDefaultKey(Effect.succeed({ login: "" })),
 );
 
+const Repair = { repairPending: Schema.optional(Schema.Literal(true)) };
+
 const Persisted = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("none"),
+    ...Repair,
     relayOrigin: Schema.String,
     refusedLogin: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
     message: Schema.optional(Schema.String),
   }),
-  Schema.Struct({ state: Schema.Literals(["requested", "awaiting_approval"]), ...Pending }),
+  Schema.Struct({
+    state: Schema.Literals(["requested", "awaiting_approval"]),
+    ...Pending,
+    ...Repair,
+  }),
   Schema.Struct({
     state: Schema.Literal("approved"),
+    ...Repair,
     relayOrigin: Schema.String,
     displayName: Schema.String,
     /** Kept until the first signed call succeeds, to poll for a re-issued token. */
@@ -151,6 +160,7 @@ const Persisted = Schema.Union([
   }),
   Schema.Struct({
     state: Schema.Literal("configured"),
+    ...Repair,
     relayOrigin: Schema.String,
     displayName: Schema.String,
     machineId: Schema.String,
@@ -165,6 +175,7 @@ const Persisted = Schema.Union([
   }),
   Schema.Struct({
     state: Schema.Literal("revoked"),
+    ...Repair,
     relayOrigin: Schema.String,
     displayName: Schema.String,
     label: Schema.String,
@@ -397,8 +408,9 @@ export interface RelayEnrolment {
 
 interface EnrolmentService {
   readonly probe: (origin: string) => Effect.Effect<BanneretRelayProbeResult, BanneretRelayError>;
-  /** Every relay this environment has a state file for, in origin order. */
+  /** Saved joins that still require recovery, including any replacement pairing in progress. */
   readonly unreadableWorkspaces: Effect.Effect<ReadonlyArray<string>>;
+  /** Every relay this environment has a state file for, in origin order. */
   readonly list: Effect.Effect<ReadonlyArray<BanneretEnrolmentView>>;
   /** What this machine tells every relay about itself, for support to match `pairings list`. */
   readonly machine: Effect.Effect<BanneretEnrolmentMachine>;
@@ -555,10 +567,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   shared: RelayShared,
   origin: string,
   loaded: Persisted | undefined,
-  unreadable?: Set<string>,
+  unreadable: Set<string>,
 ) {
   const { options, fs, path, secrets, environmentId, facts, context, clock } = shared;
   const stateFile = path.join(shared.relaysDir, `${relayHash(origin)}.json`);
+  const workspaceId = enterpriseWorkspaceId(origin);
+  const recovering = () => unreadable.has(workspaceId);
   const KEY_SECRET = keySecret(origin);
   const TOKEN_SECRET = tokenSecret(origin);
   const NEXT_KEY_SECRET = nextKeySecret(origin);
@@ -598,21 +612,26 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
 
   const beforeWrite = (step: string) => options.beforeWrite?.(step) ?? Effect.void;
 
-  // Every write below runs under `lock`.
-  const persist = Effect.fn("BanneretEnrolment.persist")(function* (next: Persisted) {
+  // All writes run under the lock. Repair holds survive until verified setup or explicit removal.
+  // Save the hold in the first replacement file, including the staging `none`.
+  const persist = Effect.fn("BanneretEnrolment.persist")(function* (
+    next: Persisted,
+    repairPending = recovering(),
+  ) {
+    next = { ...next, repairPending: repairPending ? true : undefined };
     yield* beforeWrite(`state:${next.state}`);
     const contents = yield* encodePersisted(next).pipe(Effect.orDie);
     const staging = `${stateFile}.staging-${process.pid}`;
     yield* fs.makeDirectory(path.dirname(stateFile), { recursive: true }).pipe(Effect.orDie);
     yield* fs.writeFileString(staging, contents).pipe(Effect.orDie);
-    const workspaceId = enterpriseWorkspaceId(origin);
-    if (unreadable?.has(workspaceId)) {
+    if (!onDisk && recovering()) {
       yield* fs
         .link(stateFile, stateFile + ".unreadable-" + NodeCrypto.randomUUID())
         .pipe(Effect.orDie);
     }
     yield* fs.rename(staging, stateFile).pipe(Effect.orDie);
-    unreadable?.delete(workspaceId);
+    if (repairPending) unreadable.add(workspaceId);
+    else unreadable.delete(workspaceId);
     current = next;
     onDisk = true;
     yield* notify;
@@ -622,7 +641,17 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const removeSecret = (name: string) =>
     beforeWrite(`remove:${name}`).pipe(Effect.andThen(secrets.remove(name)), Effect.orDie);
   const readSecret = (name: string) =>
-    secrets.get(name).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
+    secrets.get(name).pipe(
+      Effect.mapError(
+        () =>
+          new RelayCallError({
+            status: 0,
+            code: "credentials_unavailable",
+            message: "Could not read this Hub's relay credentials.",
+            retryable: true,
+          }),
+      ),
+    );
   const removeSecrets = Effect.all([removeSecret(KEY_SECRET), removeSecret(TOKEN_SECRET)], {
     discard: true,
   });
@@ -673,14 +702,18 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     reason: string,
     message?: string,
     refusedLogin?: string,
+    repairPending = recovering(),
   ) {
-    yield* persist({
-      state: "none",
-      relayOrigin: origin,
-      ...(refusedLogin ? { refusedLogin } : {}),
-      reason,
-      ...(message === undefined ? {} : { message }),
-    });
+    yield* persist(
+      {
+        state: "none",
+        relayOrigin: origin,
+        ...(refusedLogin ? { refusedLogin } : {}),
+        reason,
+        ...(message === undefined ? {} : { message }),
+      },
+      repairPending,
+    );
     health = undefined;
     unreachableSince = undefined;
     yield* removeSecrets;
@@ -754,10 +787,17 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       : Math.min(options.maxBackoffMs, Math.max(options.pollFloorMs, ms));
 
   // Start-up makes the files agree with one state of the table.
-  if (loaded !== undefined) current = loaded;
-  yield* locked(
+  if (loaded !== undefined) {
+    current = loaded;
+    if (loaded.repairPending) unreadable.add(workspaceId);
+    if (isEnrolled(loaded) && loaded.counterMark !== undefined) {
+      startupMark = BigInt(loaded.counterMark);
+      counter = new RelayCounter(() => clock.currentTimeMillisUnsafe(), startupMark);
+    }
+  }
+  const reconcileStartup = locked(
     Effect.gen(function* () {
-      if (unreadable?.has(enterpriseWorkspaceId(origin))) return;
+      if (!onDisk && recovering()) return;
       let hasKey = Option.isSome(yield* readSecret(KEY_SECRET));
       const hasToken = Option.isSome(yield* readSecret(TOKEN_SECRET));
       const nextKey = yield* readSecret(NEXT_KEY_SECRET);
@@ -780,14 +820,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         case "approved":
         case "configured":
           if (!hasKey || !hasToken) yield* toNone(hasKey ? "token_lost" : "key_lost");
-          else if (current.counterMark !== undefined) startupMark = BigInt(current.counterMark);
           break;
       }
     }),
   );
-  if (startupMark !== null) {
-    counter = new RelayCounter(() => clock.currentTimeMillisUnsafe(), startupMark);
-  }
+  let startupReconciled = Result.isSuccess(yield* Effect.result(reconcileStartup));
 
   const loadKey = readSecret(KEY_SECRET).pipe(Effect.map(Option.map((seed) => keyFromSeed(seed))));
   const loadCredentials = Effect.gen(function* () {
@@ -870,7 +907,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     body?: unknown,
     maxResponseBytes?: number,
   ) {
-    const credentials = yield* loadCredentials;
+    const credentials = yield* loadCredentials.pipe(Effect.tapError(updateHealth));
     yield* awaitClock.pipe(Effect.tapError(updateHealth));
     const attempt = Effect.suspend(() =>
       Effect.flatMap(nowMs(), (now) =>
@@ -1075,6 +1112,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       etag = capabilities.etag;
       const { me, team, pauseResource } = yield* decodeReply(EnrolledCapabilities, capabilities);
       const replacedLabel = yield* findReplaced(from, me.id);
+      if (from.repairPending) {
+        yield* readRelayPause(
+          {
+            pauseSupport: Effect.succeed(pauseResource === true),
+            signedChat: (method, target) => signedCall(from, method, "/relay/v1/chat/" + target),
+          },
+          false,
+        );
+      }
       return { me, replacedLabel, pauseResource, community: team?.preset === "community" };
     }).pipe(Effect.result);
     if (Result.isFailure(outcome)) {
@@ -1093,22 +1139,25 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       from,
       Effect.gen(function* () {
         yield* putWorkspace(from.relayOrigin, from.displayName);
-        yield* persist({
-          state: "configured",
-          relayOrigin: from.relayOrigin,
-          displayName: from.displayName,
-          machineId: from.machineId,
-          label: from.label,
-          kind: from.kind,
-          community,
-          me,
-          lastOkAt,
-          ...(replacedLabel === undefined ? {} : { replacedLabel }),
-          // The mark signedCall saved meanwhile, not the one this step started from.
-          ...(isEnrolled(current) && current.counterMark !== undefined
-            ? { counterMark: current.counterMark }
-            : {}),
-        });
+        yield* persist(
+          {
+            state: "configured",
+            relayOrigin: from.relayOrigin,
+            displayName: from.displayName,
+            machineId: from.machineId,
+            label: from.label,
+            kind: from.kind,
+            community,
+            me,
+            lastOkAt,
+            ...(replacedLabel === undefined ? {} : { replacedLabel }),
+            // The mark signedCall saved meanwhile, not the one this step started from.
+            ...(isEnrolled(current) && current.counterMark !== undefined
+              ? { counterMark: current.counterMark }
+              : {}),
+          },
+          false,
+        );
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
         unreachableSince = undefined;
@@ -1221,19 +1270,24 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     return options.healthIntervalMs;
   });
 
-  const step = Effect.suspend((): Effect.Effect<number | "idle"> => {
+  const step = Effect.gen(function* () {
+    if (!startupReconciled) {
+      const result = yield* Effect.result(reconcileStartup);
+      if (Result.isFailure(result)) return nextBackoff();
+      startupReconciled = true;
+    }
     const state = current;
     switch (state.state) {
       case "none":
       case "revoked":
-        return Effect.succeed("idle" as const);
+        return "idle" as const;
       case "requested":
       case "awaiting_approval":
-        return pollOnce(state);
+        return yield* pollOnce(state);
       case "approved":
-        return finishSetup(state);
+        return yield* finishSetup(state);
       case "configured":
-        return heartbeat(state);
+        return yield* heartbeat(state);
     }
   }).pipe(
     Effect.catchCause((cause) =>
@@ -1382,26 +1436,28 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         // A relay that answered for the first time gets its state file before any secret exists,
         // so start-up always finds a state to match the secrets against.
         if (!onDisk) {
-          const recovering = unreadable?.has(enterpriseWorkspaceId(origin));
           yield* persist({ state: "none", relayOrigin: origin });
-          if (recovering) {
+          if (recovering()) {
             yield* removeSecret(NEXT_KEY_SECRET);
             yield* removeSecrets;
           }
         }
         yield* setSecret(replacing ? NEXT_KEY_SECRET : KEY_SECRET, seed);
-        yield* persist({
-          state: "requested",
-          relayOrigin: relay.origin,
-          displayName: relay.displayName,
-          pairingId: started.pairingId,
-          confirmCode: started.confirmCode,
-          browserUrl: started.browserUrl,
-          expiresAt: started.expiresAt,
-          label,
-          kind: input.kind,
-          startedAt: yield* nowIso,
-        });
+        yield* persist(
+          {
+            state: "requested",
+            relayOrigin: relay.origin,
+            displayName: relay.displayName,
+            pairingId: started.pairingId,
+            confirmCode: started.confirmCode,
+            browserUrl: started.browserUrl,
+            expiresAt: started.expiresAt,
+            label,
+            kind: input.kind,
+            startedAt: yield* nowIso,
+          },
+          replacing || recovering(),
+        );
         health = undefined;
         unreachableSince = undefined;
         backoffMs = 0;
@@ -1436,11 +1492,23 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     keepWorkspace = false,
   ) {
     const from = current;
+    if (mode === "forget" && recovering() && from.state !== "configured") {
+      yield* locked(
+        Effect.gen(function* () {
+          if (current !== from) return yield* fail("This enrolment has changed. Try again.");
+          yield* removeSecret(NEXT_KEY_SECRET);
+          yield* toNone("forgotten", undefined, undefined, false);
+          if (!keepWorkspace) yield* tombstoneWorkspace(origin);
+        }),
+      );
+      yield* wake;
+      return view();
+    }
     if (from.state === "revoked" && mode === "revoke") {
       yield* locked(
         Effect.gen(function* () {
           if (current !== from) return yield* fail("This enrolment has changed. Try again.");
-          yield* toNone("left");
+          yield* toNone("left", undefined, undefined, false);
           if (!keepWorkspace) yield* tombstoneWorkspace(from.relayOrigin);
         }),
       );
@@ -1476,9 +1544,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         if (isEnrolled(current) && current.machineId !== from.machineId) return;
         if (!isEnrolled(current) && current.state !== "revoked") return;
-        if (mode === "forget") yield* toNone("forgotten");
-        else if (unknown) yield* toNone("unknown_machine", unknownMachineMessage(from.displayName));
-        else yield* toNone("left");
+        if (mode === "forget") yield* toNone("forgotten", undefined, undefined, false);
+        else if (unknown)
+          yield* toNone(
+            "unknown_machine",
+            unknownMachineMessage(from.displayName),
+            undefined,
+            false,
+          );
+        else yield* toNone("left", undefined, undefined, false);
         if (!keepWorkspace) yield* tombstoneWorkspace(from.relayOrigin);
       }),
     );
@@ -1820,7 +1894,7 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
       unreadable.add("ent-" + match[1]);
       continue;
     }
-    relays.set(relayOrigin, yield* makeRelay(shared, relayOrigin, loaded.success));
+    relays.set(relayOrigin, yield* makeRelay(shared, relayOrigin, loaded.success, unreadable));
   }
 
   // Only the canonical hash addresses this relay's credentials. Inspect siblings after all
@@ -1854,6 +1928,18 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
       ),
     );
 
+  const relayFor = (origin: string) =>
+    addLock.withPermits(1)(
+      Effect.gen(function* () {
+        const existing = relays.get(origin);
+        if (existing !== undefined) return existing;
+        const added = yield* makeRelay(shared, origin, undefined, unreadable);
+        relays.set(origin, added);
+        yield* changed;
+        return added;
+      }),
+    );
+
   const start = Effect.fn("BanneretEnrolment.start")(function* (input: {
     readonly origin: string;
     readonly label: string;
@@ -1861,16 +1947,7 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
   }) {
     const address = parseBanneretRelayAddress(input.origin);
     if (!address.ok) return yield* fail(address.message);
-    const relay = yield* addLock.withPermits(1)(
-      Effect.gen(function* () {
-        const existing = relays.get(address.origin);
-        if (existing !== undefined) return existing;
-        const added = yield* makeRelay(shared, address.origin, undefined, unreadable);
-        relays.set(address.origin, added);
-        yield* changed;
-        return added;
-      }),
-    );
+    const relay = yield* relayFor(address.origin);
     return yield* relay.start({ ...input, origin: address.origin });
   });
 
@@ -1893,8 +1970,15 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
     relay: lookup,
     start,
     cancel: (relayOrigin) => Effect.flatMap(joined(relayOrigin), (relay) => relay.cancel),
-    leave: (relayOrigin, mode, keepWorkspace) =>
-      Effect.flatMap(joined(relayOrigin), (relay) => relay.leave(mode, keepWorkspace)),
+    leave: Effect.fn("BanneretEnrolment.leaveRelay")(function* (relayOrigin, mode, keepWorkspace) {
+      const origin = normalizeOrigin(relayOrigin);
+      const relay = yield* mode === "forget" &&
+      origin !== null &&
+      unreadable.has(enterpriseWorkspaceId(origin))
+        ? relayFor(origin)
+        : joined(relayOrigin);
+      return yield* relay.leave(mode, keepWorkspace);
+    }),
     machines: (relayOrigin, cursor) =>
       Effect.flatMap(joined(relayOrigin), (relay) => relay.machines(cursor)),
     revokeMachine: (relayOrigin, machineId) =>

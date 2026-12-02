@@ -24,7 +24,7 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
-import { makePauseStore, admission } from "../PauseStore.ts";
+import { makePauseStore, admission, chatDeliveryKey } from "../PauseStore.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { makeAnswerRuns } from "./AnswerRuns.ts";
 import { fitProgressSteps } from "./ProgressWriter.ts";
@@ -459,7 +459,7 @@ export const makeDeliveries = Effect.gen(function* () {
         );
         continue;
       }
-      const key = (d.reason === "dm" ? "chat-dm:" : "chat-") + row.handleId + "-" + row.id;
+      const key = chatDeliveryKey(relay.origin, row.handleId, row.id, d.reason === "dm");
       const commandId = CommandId.make(key);
       const hold = pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner, relay.origin);
       yield* pause.whenRunning(
