@@ -1,4 +1,6 @@
 // Banneret Hub: the right panel's fork tabs, spread into rightPanelStore.ts's kinds and surfaces.
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { RightPanelSurface } from "../rightPanelStore";
 import type { PersonSurface } from "./personSurface";
 import type { TaskSurface } from "./taskSurface";
 
@@ -14,3 +16,13 @@ export type BanneretPanelSurface = { id: "ports"; kind: "ports" } | TaskSurface 
 export type BTab = "task" | "person";
 /** What `openTask` opens as a peer tab. */
 export type OpenedTab = TaskSurface | PersonSurface;
+
+export function reopenBanneretPanel(
+  ref: ScopedThreadRef,
+  surface: RightPanelSurface,
+  open: (ref: ScopedThreadRef, surface: OpenedTab) => void,
+): surface is OpenedTab {
+  if (surface.kind !== "task" && surface.kind !== "person") return false;
+  open(ref, surface);
+  return true;
+}

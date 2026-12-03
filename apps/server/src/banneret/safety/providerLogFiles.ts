@@ -14,11 +14,7 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import {
-  EventNdjsonLogDirectoryError,
-  resolveThreadSegment,
-  type StoreState,
-} from "../../provider/EventNdjsonLogger.ts";
+import { EventNdjsonLogDirectoryError, type StoreState } from "../../provider/EventNdjsonLogger.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
   mutateLogFile,
@@ -27,6 +23,7 @@ import {
   scrubPolicy,
   scrubProviderLogs,
 } from "./providerLogScrub.ts";
+import { providerLogPath, resolveThreadSegment } from "./providerLogPaths.ts";
 import { builtInSecrets } from "./secretScan.ts";
 
 // Keep archive paths stable while the scrub reads them. Earlier numbered rotations
@@ -86,6 +83,10 @@ const removeLogFiles = Effect.fnUntraced(function* (
 });
 
 export type ReadThreadIds = Effect.Effect<readonly string[], SqlError>;
+
+export interface Options {
+  readonly loadThreadIds?: ReadThreadIds;
+}
 
 // The provider layer comes up before the startup pass that imports V1 thread shells.
 export const threadIdsReader = Effect.map(SqlClient.SqlClient, (sql) =>
@@ -191,14 +192,15 @@ export const layerPrivacy = Layer.merge(ProviderLogCleanup.layer, LocalSecretPol
 export const deleteProviderLogs = (threadId: Parameters<DeleteThread>[0]) =>
   Effect.flatMap(ProviderLogCleanup, (cleanup) => cleanup.deleteThread(threadId));
 
-export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
+export const make = Effect.fnUntraced(function* (
   stateRef: SynchronizedRef.SynchronizedRef<StoreState>,
   directory: string,
   prefix: string,
-  threadLogPath: (directory: string, prefix: string, segment: string) => string,
-  readThreadIds: ReadThreadIds | undefined,
-  flush: Effect.Effect<void>,
+  { privacy }: { readonly privacy?: Options },
+  flush: () => Effect.Effect<void>,
 ) {
+  if (!privacy) return;
+  const { loadThreadIds: readThreadIds } = privacy;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const initializationError = (cause: unknown) =>
@@ -250,7 +252,7 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   const runScrub = Effect.gen(function* () {
     const policy = yield* Queue.take(wake);
     const isCurrent = () => requested === policy;
-    yield* flush;
+    yield* flush();
     if (!isCurrent()) return;
     let snapshot: readonly string[] | undefined;
     while (isCurrent()) {
@@ -280,7 +282,7 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   );
 
   const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
-    const filename = path.basename(threadLogPath(directory, prefix, segment));
+    const filename = path.basename(providerLogPath(directory, prefix, segment));
     yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
       Effect.gen(function* () {
         deletedSegments.add(segment);
@@ -305,21 +307,27 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
     ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
   });
 
-  const wrapSerializer = (serialize: (value: unknown) => Effect.Effect<string | undefined>) => {
+  const writer = (
+    threadId: ThreadId | null,
+    serialize: (value: unknown) => Effect.Effect<string | undefined>,
+  ) => {
     const scanners = secrets.scanners();
+    const segment = threadId ?? "";
     return {
-      serializeEvent: (value: unknown) =>
+      segment,
+      serialize: (value: unknown) =>
         serialize(value).pipe(
           Effect.map((json) =>
             json === undefined ? undefined : (redactSecretJson(json, scanners) ?? REDACTED_JSON),
           ),
         ),
-      isCurrentPolicy: () => {
+      isBlocked: () => {
+        if (deletedSegments.has(segment)) return true;
         const current = secrets.scanners();
         return current === undefined
-          ? scanners === undefined
-          : scanners?.length === current.length &&
-              scanners.every((scanner) => current.includes(scanner));
+          ? scanners !== undefined
+          : scanners?.length !== current.length ||
+              !scanners.every((scanner) => current.includes(scanner));
       },
     };
   };
@@ -332,9 +340,9 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   );
   return {
     deleteThread,
-    isDeleted: (segment: string) => deletedSegments.has(segment),
+    providerLogPath,
     rotate: (file: string, maxFiles: number) =>
       readThreadIds ? rotateProviderLog(file, maxFiles) : undefined,
-    wrapSerializer,
+    writer,
   };
 });

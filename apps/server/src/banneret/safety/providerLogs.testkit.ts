@@ -6,11 +6,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { ServerConfig } from "../../config.ts";
-import {
-  makeEventNdjsonLogStore,
-  resolveThreadSegment,
-  type EventNdjsonLogStore,
-} from "../../provider/EventNdjsonLogger.ts";
+import type { EventNdjsonLogStore } from "../../provider/EventNdjsonLogger.ts";
+import { makePrivateEventNdjsonLogStore } from "./providerEventLoggerSetup.ts";
+import { resolveThreadSegment } from "./providerLogPaths.ts";
 import { ProviderLogCleanup } from "./providerLogFiles.ts";
 
 const TestProviderLogs = Context.Service<EventNdjsonLogStore>("TestProviderLogs");
@@ -18,7 +16,7 @@ const TestProviderLogs = Context.Service<EventNdjsonLogStore>("TestProviderLogs"
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig;
-    const store = yield* makeEventNdjsonLogStore(providerEventLogPath, {
+    const store = yield* makePrivateEventNdjsonLogStore(providerEventLogPath, {
       batchWindowMs: 0,
       maxBytes: 96,
     });

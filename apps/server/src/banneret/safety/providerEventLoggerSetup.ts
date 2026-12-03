@@ -3,14 +3,20 @@ import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as EventNdjsonLogger from "../../provider/EventNdjsonLogger.ts";
-import { layerPrivacy, threadIdsReader } from "./providerLogFiles.ts";
+import { layerPrivacy, threadIdsReader, type Options } from "./providerLogFiles.ts";
+
+export const makePrivateEventNdjsonLogStore = (
+  path: string,
+  options: EventNdjsonLogger.EventNdjsonLogStoreOptions = {},
+  privacy: Options = {},
+) => EventNdjsonLogger.makeEventNdjsonLogStore(path, { ...options, privacy });
 
 export const makeEventNdjsonLogStore = (
   path: string,
   options: EventNdjsonLogger.EventNdjsonLogStoreOptions,
 ) =>
   Effect.flatMap(threadIdsReader, (loadThreadIds) =>
-    EventNdjsonLogger.makeEventNdjsonLogStore(path, { ...options, loadThreadIds }),
+    makePrivateEventNdjsonLogStore(path, options, { loadThreadIds }),
   );
 
 export const provideThreadIds = Layer.provide(SqlitePersistence.layerConfig);

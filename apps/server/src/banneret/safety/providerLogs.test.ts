@@ -16,7 +16,8 @@ import { scrubPolicy, scrubProviderLogs } from "./providerLogScrub.ts";
 import { ProviderLogCleanup } from "./providerLogFiles.ts";
 import { LocalSecretPolicy } from "./localSecretPolicy.ts";
 import { compileSecretPatterns } from "./secretScan.ts";
-import { makeEventNdjsonLogStore, resolveThreadSegment } from "../../provider/EventNdjsonLogger.ts";
+import { resolveThreadSegment } from "./providerLogPaths.ts";
+import { makePrivateEventNdjsonLogStore } from "./providerEventLoggerSetup.ts";
 
 const watchScrub = Effect.gen(function* () {
   const cleanup = yield* ProviderLogCleanup;
@@ -47,7 +48,10 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped();
       const base = path.join(dir, "events.log");
-      const store = yield* makeEventNdjsonLogStore(base, { maxBytes: 120, batchWindowMs: 0 });
+      const store = yield* makePrivateEventNdjsonLogStore(base, {
+        maxBytes: 120,
+        batchWindowMs: 0,
+      });
       const thread = ThreadId.make("thread-private");
       const token = ["gh", "p_", "Z".repeat(30)].join("");
       const customToken = ["company", "-fixture-", "X".repeat(12)].join("");
@@ -88,7 +92,7 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped();
-      const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
+      const store = yield* makePrivateEventNdjsonLogStore(path.join(dir, "events.log"), {
         batchWindowMs: 0,
       });
       yield* Effect.addFinalizer(() => store.close());
@@ -134,9 +138,13 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
         for (const name of Object.values(names))
           yield* fs.writeFileString(path.join(dir, name), contents);
 
-        const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
-          loadThreadIds: Effect.succeed([live, collision]),
-        });
+        const store = yield* makePrivateEventNdjsonLogStore(
+          path.join(dir, "events.log"),
+          {},
+          {
+            loadThreadIds: Effect.succeed([live, collision]),
+          },
+        );
         yield* Effect.addFinalizer(() => store.close());
         for (const name of [names.oldOrphan, names.hashedOrphan, names.unknown]) {
           assert.isFalse(yield* fs.exists(path.join(dir, name)), name);
@@ -165,7 +173,9 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const temp = yield* fs.makeTempFileScoped();
-      const init = yield* Effect.result(makeEventNdjsonLogStore(path.join(temp, "events.log")));
+      const init = yield* Effect.result(
+        makePrivateEventNdjsonLogStore(path.join(temp, "events.log")),
+      );
       assert.strictEqual(init._tag, "Failure");
       const cleanup = yield* ProviderLogCleanup;
       const result = yield* Effect.result(cleanup.deleteThread(ThreadId.make("review-a")));
@@ -268,10 +278,13 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
         let scanner: ReturnType<typeof compileSecretPatterns> | null = first;
         const policy = yield* LocalSecretPolicy;
         policy.register(() => scanner);
-        const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
-          batchWindowMs: 0,
-          loadThreadIds: Effect.succeed([thread]),
-        });
+        const store = yield* makePrivateEventNdjsonLogStore(
+          path.join(dir, "events.log"),
+          {
+            batchWindowMs: 0,
+          },
+          { loadThreadIds: Effect.succeed([thread]) },
+        );
         yield* Effect.addFinalizer(() => store.close());
         const scrub = yield* watchScrub;
         yield* scrub.finished;
@@ -340,9 +353,13 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
         const a = compile(first);
         let policy = a;
         (yield* LocalSecretPolicy).register(() => policy);
-        const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
-          loadThreadIds: Effect.succeed([thread]),
-        });
+        const store = yield* makePrivateEventNdjsonLogStore(
+          path.join(dir, "events.log"),
+          {},
+          {
+            loadThreadIds: Effect.succeed([thread]),
+          },
+        );
         yield* Effect.addFinalizer(() => store.close());
         const scrub = yield* watchScrub;
         yield* scrub.finished;
@@ -372,10 +389,13 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       const token = ["gh", "p_", "Z".repeat(30)].join("");
       const record = JSON.stringify({ text: token + " ".repeat(12_000) }) + "\n";
       yield* fs.writeFileString(file, record.repeat(96));
-      const store = yield* makeEventNdjsonLogStore(base, {
-        loadThreadIds: Effect.succeed([thread]),
-        batchWindowMs: 0,
-      });
+      const store = yield* makePrivateEventNdjsonLogStore(
+        base,
+        {
+          batchWindowMs: 0,
+        },
+        { loadThreadIds: Effect.succeed([thread]) },
+      );
       yield* Effect.addFinalizer(() => store.close());
       const scrub = yield* watchScrub;
       yield* scrub.started;

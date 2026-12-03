@@ -1,5 +1,7 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import { expect, vi } from "vite-plus/test";
 
 const testPath = expect.getState().testPath?.replaceAll("\\", "/");
@@ -49,6 +51,22 @@ if (testPath?.endsWith("/src/storageCleanup.test.ts")) {
             Effect.provideService(actual.AutomaticRemovalGuard, actual.UPSTREAM_TEST_GUARD),
           );
       },
+    };
+  });
+}
+
+if (testPath?.endsWith("/src/cli/app.test.ts")) {
+  vi.doMock(import("../../os-jank.ts"), async (original) => {
+    const actual = await original();
+    return {
+      ...actual,
+      resolveBaseDir: (raw) =>
+        raw?.trim()
+          ? actual.resolveBaseDir(raw)
+          : Effect.gen(function* () {
+              const { join } = yield* Path.Path;
+              return join(yield* HostProcess.HomeDirectory, ".t3");
+            }),
     };
   });
 }

@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
+import { reopenBanneretPanel } from "./banneret/panelSurfaces";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
@@ -120,6 +121,7 @@ export async function reopenClosedView(
     (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
   )
     return false;
+  if (reopenBanneretPanel(ref, surface, panels.openTask)) return true;
   switch (surface.kind) {
     case "preview":
       if (surface.resourceId !== null) return false;
@@ -156,10 +158,6 @@ export async function reopenClosedView(
       break;
     case "issue":
       panels.openIssue(ref, surface);
-      break;
-    case "task":
-    case "person":
-      panels.openTask(ref, surface);
       break;
     case "thread":
       panels.openThread(ref, surface.threadId);

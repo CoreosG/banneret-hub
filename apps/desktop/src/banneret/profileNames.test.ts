@@ -40,3 +40,21 @@ it.effect.each(["banneret-hub-v1", "Banneret Hub (Alpha)"])(
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect.each([
+  { isDevelopment: false, legacy: "Banneret Hub (Alpha)", expected: "banneret-hub" },
+  { isDevelopment: true, legacy: "Banneret Hub (Dev)", expected: "Banneret Hub (Dev)" },
+])("uses the macOS profile $expected", ({ isDevelopment, legacy, expected }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(directory, legacy));
+    const selected = yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      isDevelopment,
+      platform: "darwin",
+    });
+    assert.equal(selected, path.join(directory, expected));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

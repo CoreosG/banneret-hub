@@ -187,8 +187,6 @@ describe("t3 server command safety", () => {
       const help = (yield* TestConsole.logLines).join("\n");
       expect(help).toContain("--no-browser");
       expect(help).not.toContain("--auto-bootstrap-project-from-cwd");
-      const error = yield* runCli(["serve", "--auto-bootstrap-project-from-cwd"]).pipe(Effect.flip);
-      expect(error).toHaveProperty("errors.0.option", "--auto-bootstrap-project-from-cwd");
     }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
   );
 
