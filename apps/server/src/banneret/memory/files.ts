@@ -151,7 +151,7 @@ export function parseNote(filename: string, content: string, scan = scanMemory) 
 }
 
 export function parseImport(name: string, content: string, scan = scanMemory) {
-  if (!/^(?:AGENTS|CLAUDE)\.md$/i.test(name) || content.length <= 4096)
+  if (!/^(?:AGENTS|CLAUDE|MEMORY|memory_summary)\.md$/i.test(name) || content.length <= 4096)
     return [parseNote(name, content, scan).note];
   scan(content);
   const parts: Proposal[] = [];
@@ -166,7 +166,7 @@ export function parseImport(name: string, content: string, scan = scanMemory) {
     const part = rest.slice(0, end);
     rest = rest.slice(end);
     if (part.trim()) {
-      const stem = name.slice(0, -3).toLowerCase();
+      const stem = name.slice(0, -3).toLowerCase().replaceAll("_", "-");
       parts.push({
         key: stem + "-" + (parts.length + 1),
         kind: "project",

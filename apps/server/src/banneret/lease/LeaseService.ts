@@ -15,6 +15,7 @@ import { readDesignations } from "../OrchestratorState.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { memoryModeHandlers } from "../memory/mode.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
 import type { MemoryConfirmImportInput, memoryReviewInput } from "@t3tools/contracts";
@@ -1300,6 +1301,7 @@ export const rpcHandlers = {
     },
   ),
   ...memorySettingsHandlers,
+  ...memoryModeHandlers,
   // Workflow registration imports orchestration, which also reaches the lease service.
   // Read these handlers at call time so module initialization order cannot omit them.
   "memory.workflow": (input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0]) =>

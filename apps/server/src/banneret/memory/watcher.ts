@@ -14,6 +14,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { safeMemoryPayload } from "./files.ts";
+import { observedMemoryMode } from "./modeLaunch.ts";
 import { providerRules } from "./providerRules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { personalMessage } from "./corrections.ts";
@@ -96,9 +97,15 @@ export const setupWatcher = Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make(setting.generator);
       const runner = yield* generators.runner(instanceId);
       if (!runner) return [];
+      const launch = access.providerInstanceId
+        ? observedMemoryMode(thread, access.providerInstanceId)
+        : undefined;
+      const root = access.root;
       const rules =
-        compareRules && access.root
-          ? yield* Effect.promise(() => providerRules(access.root!, value, undefined, scan))
+        compareRules && root
+          ? yield* Effect.promise(() =>
+              providerRules(root, value, undefined, scan, launch?.mode !== "unconfirmed"),
+            )
           : [];
       const currentScan = yield* access.secretScan;
       const { notes, recent } = yield* access.open((s) => {

@@ -5,6 +5,9 @@ import {
   EventId,
   MessageId,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderDriverKind,
+  type ServerProvider,
   ThreadId,
   type OrchestrationProjectShell,
   type OrchestrationV2ConversationMessage,
@@ -58,6 +61,9 @@ import { promptReminders } from "./promptHook.ts";
 import { setupWatcher } from "./watcher.ts";
 import { setupCapture } from "./capture.ts";
 import { modelOutput } from "./modelOutput.ts";
+import { setupMemoryMode } from "./mode.ts";
+import { claudeMemoryLaunch } from "./modeLaunch.ts";
+import { put } from "../Workspaces.ts";
 
 const threadId = ThreadId.make("personal-main");
 const shell = liveThreadShell(threadId);
@@ -88,6 +94,7 @@ const openProfile = (
   relayLookup: () => never,
   messages: readonly OrchestrationV2ConversationMessage[] = [],
   onThreadRead: () => void = () => {},
+  providers: ReadonlyArray<ServerProvider> = [],
 ) => {
   const enrolment = enrolmentLayer({}).pipe(
     Layer.provide(Layer.mergeAll(ServerSecretStore.layer, Layer.mock(BanneretFacts)({}))),
@@ -127,7 +134,7 @@ const openProfile = (
     Layer.mock(LeaseService)({}),
     Layer.mock(IssueService)({}),
     Layer.mock(ThreadIssueService)({}),
-    Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed(providers) }),
     Layer.succeed(BanneretRelayFeed, {
       ...BanneretRelayFeed.defaultValue(),
       mcpTools: relayLookup,
@@ -531,5 +538,89 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       ),
       Effect.provideService(FetchHttpClient.Fetch, model),
     );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("persists modes by workspace and falls back when automatic built-in memory is off", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "memory-mode-" });
+    const instanceId = shell.providerInstanceId;
+    const profile = openProfile(
+      home,
+      () => {
+        throw new Error("Personal and Solo need no relay.");
+      },
+      [],
+      undefined,
+      [
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          auth: { status: "authenticated" },
+          enabled: true,
+          installed: true,
+        } as ServerProvider,
+      ],
+    );
+    const personal = { workspaceId: null } as const;
+    const solo = { workspaceId: "sandbox" } as const;
+    const get = rpcHandlers["memory.getMode"];
+    const set = rpcHandlers["memory.setMode"];
+    yield* Effect.gen(function* () {
+      yield* put({
+        workspaces: [
+          {
+            id: solo.workspaceId,
+            name: "Sandbox",
+            kind: "solo",
+            projectKeys: [],
+            updatedAt: "1970-01-01T00:00:00.000Z",
+          },
+        ],
+      });
+      expect(yield* get(personal)).toMatchObject({ mode: "layered", updatedAt: null });
+      expect(yield* Effect.flip(set({ ...personal, mode: "banneret_only" }))).toMatchObject({
+        detail: expect.stringContaining("off or unavailable"),
+      });
+      yield* rpcHandlers["memory.setSetting"]({ enabled: true });
+      const { stateDir } = yield* ServerConfig;
+      const config = path.join(stateDir, "banneret", "memory-capture.json");
+      yield* fs.writeFileString(config, '{"enabled":false}');
+      expect(yield* Effect.flip(set({ ...personal, mode: "banneret_only" }))).toMatchObject({
+        detail: expect.stringContaining("capture is off"),
+      });
+      yield* fs.remove(config);
+      const saved = yield* set({ ...personal, mode: "banneret_only" });
+      expect(saved).toMatchObject({
+        mode: "banneret_only",
+        unavailable: null,
+        updatedAt: expect.any(String),
+      });
+      expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
+
+      yield* setupMemoryMode;
+      const target = { threadId, instanceId, sessionId: ProviderSessionId.make("claude-test") };
+      const options = { env: { CLAUDE_CONFIG_DIR: home } };
+      expect((yield* claudeMemoryLaunch(target)).options(options)).toMatchObject({
+        env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CONFIG_DIR: home },
+      });
+      yield* rpcHandlers["memory.setSetting"]({ enabled: false });
+      expect((yield* claudeMemoryLaunch(target)).options(options)).toBe(options);
+      expect(yield* get(personal)).toMatchObject({
+        mode: "banneret_only",
+        unavailable: expect.stringContaining("off or unavailable"),
+      });
+    }).pipe(Effect.scoped, Effect.provide(profile));
+
+    yield* Effect.gen(function* () {
+      expect(yield* get(personal)).toMatchObject({
+        mode: "banneret_only",
+        updatedAt: expect.any(String),
+      });
+      expect(yield* set({ ...personal, mode: "layered" })).toMatchObject({ mode: "layered" });
+      expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
+    }).pipe(Effect.provide(profile));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

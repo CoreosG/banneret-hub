@@ -2,15 +2,15 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partial implementation. The server stores and applies the mode. The Settings
+chooser, provider import offer and Memory strip notices await design approval under
+[UI-03](../decisions/UI-03-mockup-first-six-sizes.md).
 
 ## Current behaviour
 
-The [local Personal memory layer](../map/memory.md#personal) is available without a relay or login.
-
-There is no memory mode. The Hub starts no session with a provider's memory switched off; profiles only declare
-the switch's shape [docs/banneret/provider-profiles.md:115]. No code reads a mode
-(no `banneret_only` or `layered` value in `apps/` or `packages/`).
+The [memory map](../map/memory.md#workspace-memory-mode) describes workspace settings and provider launch
+behaviour. The existing Markdown import can stage provider notes for review. The Hub's provider interfaces
+do not confirm the effective learned-memory state, so the session reports the override as unconfirmed.
 
 ## Requirements
 

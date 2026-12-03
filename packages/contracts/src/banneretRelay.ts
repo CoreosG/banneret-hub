@@ -435,6 +435,7 @@ export type * from "./banneretPool.ts";
 
 export {
   WorkflowJudgment,
+  MemoryMode,
   memoryReviewInput,
   isProviderHandoff,
   providerHandoffEnds,

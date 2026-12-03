@@ -7,7 +7,8 @@
 ## What it is
 
 Built-in memory is a private store of notes that a person keeps across every provider the Hub runs.
-It is an added layer. It never replaces or switches off the provider's own memory and instruction files.
+Layered mode adds built-in notes alongside provider memory. Banneret-only supplies session launch switches
+for supported providers. Instruction files still load in both modes.
 Agents propose notes. Only the person confirms, edits, pins, dismisses or removes them.
 Review happens inside the person's orchestrator thread: a panel in the conversation area, cards in the timeline, and the
 `/memory` command.
@@ -95,6 +96,35 @@ generator judges reminders. The thread's model can suggest changes in a workflow
 provider is available. Copies are optional.
 [apps/server/src/banneret/memory/watcher.ts], [apps/server/src/banneret/memory/workflowHandlers.ts],
 [apps/server/src/banneret/memory/workflowModel.ts].
+
+### Workspace memory mode
+
+Each workspace and Personal have a machine-local mode in `<stateDir>/banneret/memory-modes.json`.
+No saved setting means Layered. A change to either mode records its UTC time. It applies the next time
+the Hub opens a provider session, including after a Hub restart. Saving a mode never changes a running
+session. Returning to Layered passes the provider's own settings to future sessions. Sessions opened
+outside the Hub keep their provider settings.
+
+The server accepts Banneret-only when the machine switch and the workspace's built-in memory are on,
+the workspace keeps the built-in capability, and automatic capture has an available generator.
+Launch also checks the actual thread and provider instance, and requires the applicable secret scanner.
+A launch that cannot use this mode keeps the provider settings. A saved choice is kept if availability
+changes. Confirmed notes and proposals stay in the same store and still pass the existing model-output
+gate, including its access and secret checks.
+
+| Adapter                                                                               | Learned memory in Banneret-only                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude                                                                                | Each new CLI query sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the launch environment and inline settings, and `autoMemoryEnabled=false` in inline settings.                                         |
+| Codex                                                                                 | Native start, fork and resume after unload use thread-level `memories.use_memories=false` and `memories.generate_memories=false`. A resume that reattaches to a loaded thread keeps its launch mode. |
+| Cursor, OpenCode, Pi, Muse Code, Antigravity, Grok, Kiro, fx, ACP Registry and Replay | The adapter leaves memory settings alone because it has no supported switch for learned memory.                                                                                                      |
+
+`memory.getMode` returns the workspace choice, change time and any reason Banneret-only is unavailable.
+`memory.setMode` requires settings write access. `memory.sessionMode` reports the latest observed launch
+for the thread's current provider session. A successful launch with the overrides reports **unconfirmed**.
+The provider replies available to the Hub do not attest to effective learned-memory state. The reminder
+watcher uses only instruction files for those launches.
+[apps/server/src/banneret/memory/mode.ts], [apps/server/src/banneret/memory/modeLaunch.ts],
+[apps/server/src/banneret/memory/modeStore.ts], [packages/contracts/src/banneretMemory.ts].
 
 ### Note trust (worked out on every read, never stored)
 
@@ -390,7 +420,7 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 | Setting or rule                                                  | Kind                   | Shipped value                                                                                  | Where it is set                                       | Source                                                          |
 | ---------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------- |
 | Use Banneret memory (per machine)                                | mechanism              | off                                                                                            | marker file `<stateDir>/banneret/use-banneret-memory` | [apps/server/src/banneret/memory/settings.ts:6, 14-33]          |
-| Provider memory and instruction files                            | mechanism              | untouched; the Hub has no switch for them                                                      | none                                                  | [docs/banneret/provider-profiles.md:115]                        |
+| Workspace memory mode (per machine)                              | mechanism              | Layered                                                                                        | `<stateDir>/banneret/memory-modes.json`               | [apps/server/src/banneret/memory/modeStore.ts]                  |
 | Find repeated corrections (per orchestrator)                     | mechanism              | off                                                                                            | Memory preferences                                    | [docs/banneret/knowledge-and-corrections.md:5]                  |
 | Rule reminders (per orchestrator)                                | mechanism              | off; generator and model chosen by the person                                                  | Memory preferences                                    | [docs/banneret/agents.md:532-534]                               |
 | Weekly workflow review (main orchestrator thread)                | mechanism              | off                                                                                            | Settings → Memory                                     | [docs/banneret/knowledge-and-corrections.md:27-33]              |
@@ -408,7 +438,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
 ## Known gaps
 
-- Banneret-only mode does not exist. See [PRD-MEM-banneret-only-mode](../prd/PRD-MEM-banneret-only-mode.md).
+- The Settings mode chooser, provider import offer and Memory strip status are pending UI design approval. See
+  [PRD-MEM-banneret-only-mode](../prd/PRD-MEM-banneret-only-mode.md).
 - The provider rule reader uses fixed Claude and Codex paths, not provider profiles
   [apps/server/src/banneret/memory/providerRules.ts:23-31]. Owned by [providers](providers.md).
 - The public-issue button for drafts cannot be changed or hidden. See

@@ -1,0 +1,126 @@
+import { expect, it } from "@effect/vitest";
+import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import type { CodexAppServerClient } from "effect-codex-app-server/client";
+import * as Effect from "effect/Effect";
+import {
+  claudeMemoryLaunch,
+  codexMemoryRequests,
+  installMemoryMode,
+  memoryLaunchSwitch,
+  observedMemoryMode,
+} from "./modeLaunch.ts";
+
+const thread = ThreadId.make("builder");
+const otherThread = ThreadId.make("other-workspace");
+const session = ProviderSessionId.make("first");
+const instance = ProviderInstanceId.make("provider");
+
+it.effect("only changes Claude's child launch settings for an eligible workspace", () =>
+  Effect.gen(function* () {
+    let banneretOnly = false;
+    yield* installMemoryMode(({ threadId }) =>
+      Effect.succeed(banneretOnly && thread === threadId ? "banneret_only" : "layered"),
+    );
+    const options = {
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0", CLAUDE_CONFIG_DIR: "/fake/claude" },
+      settings: {
+        autoMemoryEnabled: true,
+        env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0", KEEP: "1" },
+      },
+      settingSources: ["user", "project", "local"],
+    };
+    const target = { threadId: thread, instanceId: instance, sessionId: session };
+    const first = yield* claudeMemoryLaunch(target);
+    yield* first.record;
+    banneretOnly = true;
+    expect(first.options(options)).toBe(options);
+    expect(observedMemoryMode(thread, instance)?.mode).toBe("layered");
+
+    const next = yield* claudeMemoryLaunch({
+      ...target,
+      sessionId: ProviderSessionId.make("next"),
+    });
+    expect(next.options(options)).toEqual({
+      ...options,
+      env: { ...options.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+      settings: {
+        autoMemoryEnabled: false,
+        env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", KEEP: "1" },
+      },
+    });
+    expect(options.settings.autoMemoryEnabled).toBe(true);
+    yield* next.record;
+    expect(observedMemoryMode(thread, instance)?.mode).toBe("unconfirmed");
+    const layered = yield* claudeMemoryLaunch({ ...target, threadId: otherThread });
+    expect(layered.options(options)).toBe(options);
+  }),
+);
+
+it.effect(
+  "overrides Codex read and write settings at start, resume and fork on one shared client",
+  () =>
+    Effect.gen(function* () {
+      yield* installMemoryMode(({ threadId }) =>
+        Effect.succeed(threadId === thread ? "banneret_only" : "layered"),
+      );
+      const requests: { method: string; args: Record<string, unknown> }[] = [];
+      const request = (method: string, args: Record<string, unknown>) =>
+        Effect.sync(() => {
+          requests.push({ method, args });
+          return { thread: { id: `test-${requests.length}` } };
+        });
+      const client = {
+        request,
+        raw: { request },
+      } as unknown as CodexAppServerClient["Service"];
+      const memory = codexMemoryRequests(client, { providerSessionId: session }, instance);
+      const config = { "memories.use_memories": true, "unrelated.setting": true };
+      yield* memory.start(thread, { config });
+      yield* memory.start(otherThread, { config });
+      yield* memory.resume(undefined, { threadId: "native", memoryThread: thread, config });
+      yield* memory.fork(thread, { threadId: "native", config });
+      expect(requests.map(({ method, args }) => [method, args.config])).toEqual([
+        [
+          "thread/start",
+          { ...config, "memories.use_memories": false, "memories.generate_memories": false },
+        ],
+        ["thread/start", config],
+        [
+          "thread/resume",
+          { ...config, "memories.use_memories": false, "memories.generate_memories": false },
+        ],
+        [
+          "thread/fork",
+          { ...config, "memories.use_memories": false, "memories.generate_memories": false },
+        ],
+      ]);
+      expect(requests[2]?.args).not.toHaveProperty("memoryThread");
+      expect(observedMemoryMode(thread, instance)).toEqual({
+        sessionId: session,
+        mode: "unconfirmed",
+      });
+      expect(observedMemoryMode(otherThread, instance)?.mode).toBe("layered");
+      yield* memory.resume(undefined, { threadId: "test-2", memoryThread: thread, config });
+      expect(requests.at(-1)?.args.config).toEqual(config);
+      memory.close("test-2");
+      yield* memory.resume(undefined, { threadId: "test-2", memoryThread: thread, config });
+      expect(requests.at(-1)?.args.config).toMatchObject({ "memories.use_memories": false });
+    }),
+);
+
+it("uses no provider memory override where the adapter has no verified switch", () => {
+  for (const driver of [
+    "cursor",
+    "opencode",
+    "antigravity",
+    "grok",
+    "kiro",
+    "pi",
+    "muse",
+    "fx",
+    "acp",
+    "acpRegistry",
+    "replay",
+  ])
+    expect(memoryLaunchSwitch(driver)).toBeUndefined();
+});

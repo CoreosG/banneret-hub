@@ -1,11 +1,8 @@
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  ProviderInstanceId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -14,23 +11,10 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { hubServes, memoryAccess } from "./access.ts";
-import { defaultMemoryCapture } from "./captureDefaults.ts";
+import { readCaptureSettings } from "./captureSettings.ts";
 import { personalMessage } from "./corrections.ts";
 import { safeMemoryPayload } from "./files.ts";
 
-const captureSettings = Schema.fromJsonString(
-  Schema.Struct({
-    enabled: Schema.optional(Schema.Boolean),
-    userMessages: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-    taskEnd: Schema.optional(Schema.Boolean),
-    modelSelection: Schema.optional(
-      Schema.Struct({
-        instanceId: ProviderInstanceId,
-        model: Schema.NonEmptyString,
-      }),
-    ),
-  }),
-);
 const proposals = Schema.Struct({
   notes: Schema.Array(
     Schema.Struct({
@@ -49,20 +33,7 @@ export const setupCapture = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const { stateDir } = yield* ServerConfig;
-  const path = yield* Path.Path;
-  const fs = yield* FileSystem.FileSystem;
-  const config = fs.readFileString(path.join(stateDir, "banneret", "memory-capture.json")).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(captureSettings)),
-    Effect.map((overrides) => ({
-      enabled: overrides.enabled ?? defaultMemoryCapture.enabled,
-      taskEnd: overrides.taskEnd ?? defaultMemoryCapture.taskEnd,
-      userMessages: overrides.userMessages ?? defaultMemoryCapture.userMessages,
-      modelSelection: overrides.modelSelection,
-    })),
-    Effect.catchReason("PlatformError", "NotFound", () =>
-      Effect.succeed({ ...defaultMemoryCapture, modelSelection: undefined }),
-    ),
-  );
+  const config = readCaptureSettings;
 
   return Effect.fn("BanneretMemory.capture")(
     function* (event: OrchestrationV2DomainEvent) {

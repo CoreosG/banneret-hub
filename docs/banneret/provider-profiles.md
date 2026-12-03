@@ -113,4 +113,5 @@ The trees do not cover every setting. They use each provider's default home fold
 Two checks show as skipped:
 
 - **Same verdict through the adapter.** The same guard, run directly and through the Hub's hook adapter, must give the same result. The Hub has no adapter yet.
-- **The Hub applies the memory off switch.** The Hub does not start sessions with profile switches yet. Today only the shape of the switch is checked.
+- **The Hub applies the memory off switch.** The profile checker checks the switch shape. Server tests exercise
+  Claude and Codex session overrides. The provider replies do not confirm effective learned-memory state.
