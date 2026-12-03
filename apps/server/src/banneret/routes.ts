@@ -5,6 +5,7 @@ import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
 import * as WorkflowDocument from "./relay/WorkflowDocument.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as Features from "./Features.ts";
 import * as Pause from "./Pause.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
@@ -23,6 +24,7 @@ export const services = Layer.mergeAll(
   ProjectShellViews.layer,
 ).pipe(
   Layer.provideMerge(BanneretRelayFeed.layer),
+  Layer.provideMerge(Features.layer),
   Layer.provideMerge(LeaseService.layer),
   // Below both: the feed writes each relay's workflow document, take and release read it.
   Layer.provideMerge(WorkflowDocument.layer),

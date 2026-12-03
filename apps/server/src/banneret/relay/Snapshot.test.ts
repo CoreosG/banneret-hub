@@ -1,3 +1,4 @@
+import * as FeatureSettings from "../Features.ts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off globalTimersInEffect:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeOS from "node:os";
 
@@ -24,6 +25,7 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -121,6 +123,7 @@ const hubLayer = (
     connectMs: 2000,
     snapshotPollMs: timing.snapshotPollMs,
   }).pipe(
+    Layer.provideMerge(FeatureSettings.layer),
     Layer.provideMerge(
       Enrolment.layerWith({
         pollFloorMs: 20,
@@ -1420,6 +1423,85 @@ describe("BanneretRelayFeed team from the snapshot", () => {
       ),
   );
 
+  it.live("stops office reads while continuing the shared relay feed", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const events = yield* subscribe;
+        const joined = yield* join(fake, relay);
+        const switches = yield* FeatureSettings.Features;
+        const feed = yield* RelayFeed.BanneretRelayFeed;
+        yield* assignProject(joined.workspaceId!);
+        const before = yield* events.next((event) => !!event.team?.value?.office, "the team");
+        const roomFile = before.team?.value?.office?.files["team.hallway"];
+        expect(roomFile).toBeDefined();
+        yield* switches.set({
+          workspaceId: joined.workspaceId!,
+          feature: "teamOffice",
+          enabled: false,
+        });
+        yield* events.next((event) => !event.team?.value?.office, "office off");
+        relay.requests.length = 0;
+        expect(yield* Effect.flip(feed.agents(relay.origin, ""))).toMatchObject({
+          code: "feature_unavailable",
+        });
+        expect(yield* Effect.flip(feed.room(relay.origin, null))).toMatchObject({
+          code: "feature_unavailable",
+        });
+        yield* control(fake, "/feed/seed", { count: 1 });
+        yield* events.next((event) => event.feed?.value?.entries.length === 1, "shared feed");
+        expect(
+          relay.requests.some(
+            (request) => request.url.includes("/team/") || request.url.endsWith("/" + roomFile),
+          ),
+        ).toBe(false);
+        yield* switches.set({
+          workspaceId: joined.workspaceId!,
+          feature: "teamOffice",
+          enabled: true,
+        });
+        yield* events.next((event) => !!event.team?.value?.office, "office restored");
+      }).pipe(onFreshHub({ threads: [orchestrator], reads: 0 })),
+    ),
+  );
+
+  it.live.each(["today", "pinnedChats"] as const)("stops relay calls for %s", (feature) =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          const events = yield* subscribe;
+          const joined = yield* join(fake, relay);
+          const switches = yield* FeatureSettings.Features;
+          const feed = yield* RelayFeed.BanneretRelayFeed;
+          yield* events.next(
+            (event) =>
+              event.live && (feature === "today" || event.chatFlags?.includes("pins") === true),
+            "feature offered",
+          );
+          const run = Effect.suspend(() =>
+            feature === "today"
+              ? feed.today(relay.origin).pipe(Effect.map((result) => result.code))
+              : feed
+                  .chat(relay.origin, { kind: "pin", id: "c_general" })
+                  .pipe(Effect.map((result) => (result.ok ? undefined : result.code))),
+          );
+          const relevant = () =>
+            relay.requests.filter((request) =>
+              feature === "today"
+                ? request.url.startsWith("/relay/v1/today")
+                : request.url.includes("/pin"),
+            ).length;
+          yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+          const before = relevant();
+          expect(yield* run).toBe("feature_unavailable");
+          expect(relevant()).toBe(before);
+          yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: true });
+          expect(yield* run).not.toBe("feature_unavailable");
+          expect(relevant()).toBeGreaterThan(before);
+        }).pipe(onFreshHub({ threads: [], reads: 0 })),
+      { chat: true },
+    ),
+  );
+
   it.live("reads no team while the relay does not advertise it", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
@@ -1478,3 +1560,44 @@ describe("task refs", () => {
     expect(boardTaskRef(withoutHost)).toBeUndefined();
   });
 });
+
+it.effect("only schedules one hand-off timer while Orchestrators is on", () =>
+  Effect.gen(function* () {
+    const updates = yield* Queue.unbounded<void>();
+    let on = false;
+    let reads = 0;
+    let runs = 0;
+    yield* Queue.offer(updates, undefined);
+    yield* RelayFeed.reconcileHandoffsWhileEnabled(
+      Effect.sync(() => {
+        reads++;
+        return on;
+      }),
+      Stream.fromQueue(updates),
+      Effect.sync(() => {
+        runs++;
+      }),
+    ).pipe(Effect.forkScoped);
+
+    yield* TestClock.adjust("30 seconds");
+    expect(reads).toBe(1);
+    expect(runs).toBe(0);
+    on = true;
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("5 seconds");
+    expect(runs).toBe(1);
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("5 seconds");
+    expect(runs).toBe(2);
+
+    on = false;
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("30 seconds");
+    expect(runs).toBe(2);
+    expect(reads).toBe(6);
+    on = true;
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("10 seconds");
+    expect(runs).toBe(4);
+  }),
+);

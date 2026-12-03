@@ -111,6 +111,7 @@ export type TaskLeaseResult = typeof TaskLeaseResult.Type;
 export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLeaseError", {
   reason: Schema.Literals([
     "unavailable",
+    "feature_unavailable",
     "refused",
     "busy",
     "invalid",

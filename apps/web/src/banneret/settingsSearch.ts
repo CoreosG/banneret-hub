@@ -1,3 +1,21 @@
+export const banneretCategoryLabels = {
+  "/settings/accounts": "Accounts",
+  "/settings/banneret": "Banneret",
+} as const;
+export type BanneretSettingsPath = keyof typeof banneretCategoryLabels;
+export const banneretCategoryScopes = {
+  "/settings/accounts": "environment-defaults",
+  "/settings/banneret": null,
+} as const;
+
+export const connectionSettingsPaths = [
+  "/settings/accounts",
+  "/settings/connections",
+  "/settings/access",
+  "/settings/secrets",
+  "/settings/banneret",
+] as const;
+
 export const banneretSettings = [
   {
     id: "tabs-show",
@@ -52,18 +70,20 @@ export const banneretSettings = [
   {
     id: "automatic-work",
     title: "Pause new work",
-    to: "/settings/chat",
-    scope: "environment-defaults",
+    to: "/settings/banneret",
     searchTerms: ["pause agents", "pause everything", "resume", "automatic work"],
   },
   {
     id: "stop-all",
     title: "Stop all",
-    to: "/settings/chat",
-    scope: "environment-defaults",
+    to: "/settings/banneret",
     targetId: "automatic-work",
     searchTerms: ["stop all agents", "interrupt running turns"],
   },
+  { id: "orchestrators", title: "Orchestrators", to: "/settings/banneret" },
+  { id: "today", title: "Today", to: "/settings/banneret" },
+  { id: "teamOffice", title: "Team office", to: "/settings/banneret" },
+  { id: "pinnedChats", title: "Pinned chats", to: "/settings/banneret" },
   {
     id: "agent-wake",
     title: "Wake agents",

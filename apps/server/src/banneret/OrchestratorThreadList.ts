@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { ServerConfig } from "../config.ts";
 import * as Orchestrators from "../mcp/OrchestratorMcpService.ts";
+import { Features } from "./Features.ts";
 import { readDesignations } from "./OrchestratorState.ts";
 import * as Workspaces from "./Workspaces.ts";
 
@@ -14,6 +15,7 @@ export const layer = Layer.effect(
   Orchestrators.OrchestratorMcpService,
   Effect.gen(function* () {
     const upstream = yield* Orchestrators.OrchestratorMcpService;
+    const features = yield* Features;
     // Standalone upstream toolkits can be used without a Hub state directory.
     const config = yield* Effect.serviceOption(ServerConfig);
     const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
@@ -33,6 +35,7 @@ export const layer = Layer.effect(
           const result = new Map<string, string>();
           for (const workspace of workspaces) {
             if (workspace.deleted || workspace.kind !== "enterprise" || !workspace.relay) continue;
+            if (!(yield* features.enabled("orchestrators", workspace.relay.origin))) continue;
             for (const [projectId, threadId] of Object.entries(all[workspace.id]?.projects ?? {}))
               result.set(projectId + "/" + threadId, workspace.relay.origin);
           }

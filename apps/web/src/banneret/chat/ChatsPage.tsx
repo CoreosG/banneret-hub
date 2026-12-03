@@ -20,6 +20,7 @@ import { SidebarInset } from "../../components/ui/sidebar";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
+import { useFeature } from "../featuresStore";
 import { relayKey } from "../enrolmentStore";
 import { OwnedElsewhere } from "../OwnedElsewhere";
 import { FilterBox } from "../ui/FilterBox";
@@ -100,6 +101,7 @@ function useDirectory(enterprise: EnterpriseFeed, offered: boolean) {
 }
 
 function ChatsView({ enterprise }: { enterprise: EnterpriseFeed }) {
+  const pinsEnabled = useFeature(enterprise.environmentId, enterprise.workspace.id, "pinnedChats");
   const flags = enterprise.feed.chatFlags ?? [];
   const person = enterprise.enrolment.me;
   const login = person?.login;
@@ -133,7 +135,7 @@ function ChatsView({ enterprise }: { enterprise: EnterpriseFeed }) {
   const badges = chatBadges(own ?? []);
   const loaded = list.value !== undefined && directory.value !== undefined;
   const suggested =
-    tab === "joined" && !query && loaded
+    pinsEnabled && tab === "joined" && !query && loaded
       ? suggestedChannels({
           rows: all,
           boardChannels: enterprise.feed.boardChannels,

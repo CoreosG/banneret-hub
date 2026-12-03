@@ -2,7 +2,8 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 import { useQuietThreadShell } from "../state/entities";
 import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
-import { relayKey } from "./enrolmentStore";
+import { useFeature } from "./featuresStore";
+import { relayKey, useEnrolmentView } from "./enrolmentStore";
 
 export const isInactiveDesignation = (shell: ReturnType<typeof useQuietThreadShell>) =>
   Boolean(
@@ -35,13 +36,16 @@ export function OrchestratorMarker({ thread }: { thread: ScopedThreadRef }) {
           key.startsWith(prefix) && Object.values(state.projects).includes(thread.threadId),
       )?.[0],
   );
-  const shell = useQuietThreadShell(key ? thread : null);
+  const origin = key?.slice(prefix.length);
+  const scope = useEnrolmentView(thread.environmentId, origin || null);
+  const enabled = useFeature(thread.environmentId, scope?.workspaceId ?? null, "orchestrators");
+  const shell = useQuietThreadShell(key && enabled ? thread : null);
   const inactive = useRefreshInactiveDesignation(
     shell,
     thread.environmentId,
-    key?.slice(prefix.length),
+    enabled ? origin : undefined,
   );
-  return key && !inactive ? (
+  return key && enabled && !inactive ? (
     <small className="ml-1 text-muted-foreground">Project orchestrator</small>
   ) : null;
 }

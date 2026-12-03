@@ -46,7 +46,9 @@ it.each([
   await page.getByRole("combobox", { name: "Search settings" }).fill(query);
   await page.getByRole("option", { name: new RegExp("^" + title) }).click();
   await vi.waitFor(() => {
-    expect(screen.router?.state.location.pathname).toBe("/settings/chat");
+    expect(screen.router?.state.location.pathname).toBe(
+      target === "automatic-work" ? "/settings/banneret" : "/settings/chat",
+    );
     expect(screen.router?.state.location.hash).toBe(target);
   });
 });

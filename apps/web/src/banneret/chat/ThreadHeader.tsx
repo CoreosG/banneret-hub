@@ -173,34 +173,36 @@ function ThreadHeader({
         ]
       : []),
   ];
-  const machine = [
-    ...(!paused
-      ? [
-          {
-            id: "header:pause",
-            label: "Pause new work",
-            disabled: disabled || !canChange,
-            ...(pause.detail ? { detail: pause.detail } : {}),
-            activate: () =>
-              void changePause(id, {
-                kind: "pause",
-                ...(origin !== undefined && { relayOrigin: origin }),
-              }),
-          },
-        ]
-      : []),
-    ...(!bannerStops
-      ? [
-          {
-            id: "header:stop",
-            label: "Stop all…",
-            destructive: true,
-            disabled: disabled || !status,
-            activate: () => open("stop"),
-          },
-        ]
-      : []),
-  ];
+  const machine = pause.enabled
+    ? [
+        ...(!paused
+          ? [
+              {
+                id: "header:pause",
+                label: "Pause new work",
+                disabled: disabled || !canChange,
+                ...(pause.detail ? { detail: pause.detail } : {}),
+                activate: () =>
+                  void changePause(id, {
+                    kind: "pause",
+                    ...(origin !== undefined && { relayOrigin: origin }),
+                  }),
+              },
+            ]
+          : []),
+        ...(!bannerStops
+          ? [
+              {
+                id: "header:stop",
+                label: "Stop all…",
+                destructive: true,
+                disabled: disabled || !status,
+                activate: () => open("stop"),
+              },
+            ]
+          : []),
+      ]
+    : [];
   const hasChips = showPauseChip || memoryOpen || limited;
 
   return (
@@ -236,7 +238,7 @@ function ThreadHeader({
             aria-label="Paused. Resume automatic work"
             onClick={() => {
               titleButton()?.focus({ preventScroll: true });
-              void changePause(id, resume);
+              void changePause(id, resume, { refreshOrigin: origin });
             }}
           >
             Paused
@@ -306,7 +308,7 @@ function ThreadHeader({
         key={scopeKey}
         id={id}
         origin={origin}
-        open={dialog === "stop"}
+        open={pause.enabled && dialog === "stop"}
         onClose={close}
         disabled={disabled || !status}
         finalFocus={finalFocus}

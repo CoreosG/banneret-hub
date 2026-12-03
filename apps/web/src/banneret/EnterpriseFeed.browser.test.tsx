@@ -1,3 +1,4 @@
+import { useFeatureChoices } from "./featuresStore";
 import { chatRpc } from "./chat/client";
 import appCss from "../index.css?inline";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -1098,6 +1099,42 @@ describe("Enterprise Today and Needs you", () => {
     expect(statusText()).toContain("Showing what Example Company said");
     await expect.element(page.getByText("Should invites expire?")).toBeVisible();
   });
+});
+
+it.each([
+  ["today", "Today"],
+  ["teamOffice", "Team"],
+] as const)("hides and restores the workspace sidebar entry for %s", async (feature, label) => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack);
+  const { emit, spies } = setup();
+  const before = useFeatureChoices.getState();
+  stack.defer(() => useFeatureChoices.setState(before, true));
+  const off = { workspaceId: WORKSPACE_ID, feature, enabled: false };
+  useFeatureChoices.setState({ [LOCAL]: [off] });
+  const router = createFeedRouter();
+  await using _screen = await render(<RouterProvider router={router} />, { router: false });
+  const row = sidebar().getByRole("button", { name: label, exact: true });
+  // The other row uses the capability-loading fallback while this one stays hidden.
+  await expect
+    .element(
+      sidebar().getByRole("button", { name: label === "Today" ? "Team" : "Today", exact: true }),
+    )
+    .toBeVisible();
+  await expect.element(row).not.toBeInTheDocument();
+  await emit(snapshot(["today", "team"]));
+  await expect.element(row).not.toBeInTheDocument();
+  await act(() => useFeatureChoices.setState({ [LOCAL]: [] }));
+  await expect.element(row).toBeVisible();
+  await act(() => useFeatureChoices.setState({ [LOCAL]: [off] }));
+  await expect.element(row).not.toBeInTheDocument();
+  if (feature === "today") {
+    const reads = spies.today.mock.calls.length;
+    await emit({ ...snapshot(["today", "team"]), revision: 99 });
+    expect(spies.today).toHaveBeenCalledTimes(reads);
+  }
+  await act(() => useFeatureChoices.setState({ [LOCAL]: [] }));
+  await expect.element(row).toBeVisible();
 });
 
 forEachViewport("Today lays out its two columns", async (at) => {

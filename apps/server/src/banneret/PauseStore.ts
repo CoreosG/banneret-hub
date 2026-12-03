@@ -92,6 +92,7 @@ export const makePauseStore = Effect.gen(function* () {
 
   const admissionState = Effect.fn("BanneretPause.admissionState")(function* (
     scope: PauseRelay | string | null | undefined,
+    selected?: Effect.Success<ReturnType<typeof read>>,
   ): Effect.fn.Return<Admission> {
     if (yield* paused) return { kind: "paused" };
     if (scope === null) return { kind: "running" };
@@ -107,7 +108,8 @@ export const makePauseStore = Effect.gen(function* () {
     if (typeof scope === "string" && !relays.some((relay) => relay.origin === scope))
       return { kind: "waiting", reason: `Waiting for ${scope} to report its pause state.` };
     for (const relay of relays) {
-      const { state, waiting } = yield* read(relay);
+      const { state, waiting } =
+        selected?.relayOrigin === relay.origin ? selected : yield* read(relay);
       if (waiting) return { kind: "waiting", reason: waiting };
       if (state?.agentsPaused || (relay.origin === delivery?.origin && state?.companyPaused))
         return { kind: "paused" };
@@ -300,6 +302,7 @@ export const makePauseStore = Effect.gen(function* () {
     joined,
     read,
     recovery,
+    admissionState,
     held,
     discarded,
     set,

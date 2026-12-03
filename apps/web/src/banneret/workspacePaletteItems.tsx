@@ -4,6 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useCommandPaletteShowPortsItem } from "../components/ports/showPortsCommand";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { useFeature } from "./featuresStore";
 import { changePause, pauseKey, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
 import { openSetupFor } from "./OrchestratorSetup";
@@ -75,6 +76,8 @@ export function useBanneretPaletteItems(
   // Only a company workspace has a main orchestrator chat.
   const relayOrigin = workspaces.find((w) => w.id === activeId && w.kind === "enterprise")?.relay
     ?.origin;
+  const pauseEnabled = useFeature(machine, activeId, "pause");
+  const orchestratorsEnabled = useFeature(machine, activeId, "orchestrators");
   const pause = usePause((s) => machine && s[pauseKey(machine, relayOrigin)]?.status);
   const pauseTarget = pause?.targets?.find((target) => target.relayOrigin === relayOrigin);
   const localResume = relayOrigin !== undefined && pause?.localPaused && !pauseTarget?.paused;
@@ -86,7 +89,8 @@ export function useBanneretPaletteItems(
     machine && relayOrigin ? { environmentId: machine, relayOrigin } : null,
   );
   // Only Personal and company workspaces hold orchestrators; the item is for a workspace with none.
-  const holdsOrchestrators = machine !== null && (activeId === null || relayOrigin !== undefined);
+  const holdsOrchestrators =
+    orchestratorsEnabled && machine !== null && (activeId === null || relayOrigin !== undefined);
   const mainNow = useOrchestrators((state) =>
     holdsOrchestrators
       ? state.byRelay[
@@ -174,7 +178,7 @@ export function useBanneretPaletteItems(
           },
         ]
       : []),
-    ...(machine && pause && pauseAvailable
+    ...(pauseEnabled && (activeId === null || relayOrigin) && machine && pause && pauseAvailable
       ? [
           {
             kind: "action" as const,
@@ -191,11 +195,12 @@ export function useBanneretPaletteItems(
                       kind: isPaused ? "resume" : "pause",
                       ...(relayOrigin && { relayOrigin }),
                     },
+                { refreshOrigin: relayOrigin ?? undefined },
               ),
           },
         ]
       : []),
-    ...(machine && relayOrigin && !relayFeed.elsewhere?.memory
+    ...(orchestratorsEnabled && machine && relayOrigin && !relayFeed.elsewhere?.memory
       ? [
           {
             kind: "action" as const,

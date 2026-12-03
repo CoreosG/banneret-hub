@@ -28,7 +28,8 @@ import {
   readDesignations,
   saveDesignations,
 } from "./OrchestratorState.ts";
-import { loadScopes, PERSONAL_KEY } from "./OrchestratorScope.ts";
+import { Features, featureEnabled } from "./Features.ts";
+import { loadScopes, PERSONAL_KEY, type DesignationScope } from "./OrchestratorScope.ts";
 import { setLevel, toolkitSource } from "./plugins/levels.ts";
 import { moveLocked } from "./ThreadMove.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
@@ -49,9 +50,13 @@ import { BanneretEnrolment, relayHash } from "./relay/Enrolment.ts";
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
 const isTaskLeaseError = Schema.is(TaskLeaseError);
-export const isNoModel = (error: unknown): error is TaskLeaseError =>
+export const isNoModel = (
+  error: unknown,
+): error is TaskLeaseError & { readonly reason: "no_model" } =>
   isTaskLeaseError(error) && error.reason === "no_model";
-export const isNoOrchestrator = (error: unknown): error is TaskLeaseError =>
+export const isNoOrchestrator = (
+  error: unknown,
+): error is TaskLeaseError & { readonly reason: "no_orchestrator" } =>
   isTaskLeaseError(error) && error.reason === "no_orchestrator";
 
 export const clearThreadDesignations = (threadId: ThreadId) =>
@@ -173,13 +178,23 @@ const activeThread = Effect.fn("BanneretOrchestrator.activeThread")(function* (i
     : null;
 });
 
+const companyOrchestratorView = Effect.fn("BanneretOrchestrator.companyView")(function* (
+  relayOrigin: string,
+) {
+  const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
+  if (view.state !== "configured" || !view.me)
+    return yield* unavailable("Join this company on this machine first.");
+  return view;
+});
+
 const readThreadDesignation = Effect.fn("BanneretOrchestrator.readThreadDesignation")(function* (
-  workspace: string,
+  scope: DesignationScope,
   caller: ThreadId,
   projectId: ProjectId,
 ) {
+  if (scope.relayOrigin !== undefined) yield* companyOrchestratorView(scope.relayOrigin);
   const all = yield* readDesignations;
-  const state = all[workspace] ?? emptyDesignations;
+  const state = all[scope.key] ?? emptyDesignations;
   const holder = state.projects[projectId];
   const projectOrchestratorThreadId =
     holder && (yield* activeThread(holder))?.projectId === projectId ? holder : null;
@@ -191,9 +206,13 @@ const readThreadDesignation = Effect.fn("BanneretOrchestrator.readThreadDesignat
   };
 });
 
-export const threadDesignation = (workspace: string, caller: ThreadId, projectId: ProjectId) =>
+export const threadDesignation = (
+  scope: DesignationScope,
+  caller: ThreadId,
+  projectId: ProjectId,
+) =>
   designationLock
-    .withPermits(1)(readThreadDesignation(workspace, caller, projectId))
+    .withPermits(1)(readThreadDesignation(scope, caller, projectId))
     .pipe(Effect.mapError((error) => unavailable(error.message)));
 
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
@@ -201,15 +220,16 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   asker: "person" | "agent" = "person",
 ) {
   const { relayOrigin } = input;
+  if (!(yield* featureEnabled("orchestrators", relayOrigin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Orchestrators are off in this workspace.",
+    });
   const scopes = yield* loadScopes();
   const company = relayOrigin !== undefined;
-  let displayName: string | undefined;
-  if (company) {
-    const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
-    if (view.state !== "configured" || !view.me)
-      return yield* unavailable("Join this company on this machine first.");
-    displayName = view.displayName;
-  }
+  const displayName = company
+    ? (yield* companyOrchestratorView(relayOrigin)).displayName
+    : undefined;
   const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
   if (!scope) return yield* unavailable("Choose a company workspace.");
   const threads = yield* ThreadManagementService;
@@ -344,16 +364,40 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
 export const selection = (input: OrchestratorSelection, asker: "person" | "agent" = "person") =>
   designationLock
     .withPermits(1)(select(input, asker))
-    .pipe(Effect.mapError((error) => (isNoModel(error) ? error : unavailable(error.message))));
+    .pipe(
+      Effect.mapError((error) =>
+        isNoModel(error) || (isTaskLeaseError(error) && error.reason === "feature_unavailable")
+          ? error
+          : unavailable(error.message),
+      ),
+    );
 
 export const subscribeDesignations = (relayOrigin: string | undefined) =>
   Stream.unwrap(
     Effect.gen(function* () {
+      const features = yield* Features;
+      const enabled = features.enabled("orchestrators", relayOrigin);
+      if (!(yield* enabled))
+        return yield* new TaskLeaseError({
+          reason: "feature_unavailable",
+          detail: "Orchestrators are off in this workspace.",
+        });
       const scope = (yield* loadScopes()).find(
         (candidate) => candidate.relayOrigin === relayOrigin,
       );
       if (!scope) return yield* unavailable("Choose a company workspace.");
-      return designationChanges(scope.key);
+      const switchedOff = features.changes.pipe(
+        Stream.filterEffect(() => Effect.map(enabled, (on) => !on)),
+        Stream.runHead,
+      );
+      return designationChanges(scope.key).pipe(
+        Stream.interruptWhen(
+          Effect.raceFirst(
+            switchedOff,
+            Effect.flatMap(enabled, (on) => (on ? Effect.never : Effect.void)),
+          ),
+        ),
+      );
     }),
   );
 
@@ -371,6 +415,11 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
   newSandbox = false,
 ) {
   const { relayOrigin } = input;
+  if (!(yield* featureEnabled("orchestrators", relayOrigin)))
+    return yield* new TaskLeaseError({
+      reason: "no_orchestrator",
+      detail: "Orchestrators are off in this workspace.",
+    });
   const current = yield* selection({ relayOrigin, action: "get" });
   const repo = projectKeyFromRemote(`https://${input.host}/${input.scope}`);
   const projects = yield* (yield* ProjectService).listShells();

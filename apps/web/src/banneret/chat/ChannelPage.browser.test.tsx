@@ -1,3 +1,4 @@
+import { useFeatureChoices } from "../featuresStore";
 import { JoinRequests } from "./JoinRequests";
 import appCss from "../../index.css?inline";
 import {
@@ -369,6 +370,28 @@ async function proof(view: string) {
   }
   document.documentElement.classList.remove("dark");
 }
+
+it("hides and restores saved pins while keeping All chats", async () => {
+  await using resources = new AsyncDisposableStack();
+  const before = useFeatureChoices.getState();
+  resources.defer(() => useFeatureChoices.setState(before, true));
+  const { router, show, rpc } = await setupChannel(resources, "membership");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await show(["chat"]);
+  const pins = screen.getByRole("list", { name: "Pinned chats" });
+  await expect.element(pins.getByRole("button", { name: /^platform\b/ })).toBeVisible();
+  const env = EnvironmentId.make("local");
+  await act(() =>
+    useFeatureChoices.setState({
+      [env]: [{ workspaceId: "ent-0123456789abcdef", feature: "pinnedChats", enabled: false }],
+    }),
+  );
+  await expect.element(pins).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /^All chats/ })).toBeVisible();
+  expect(rpc.mock.calls.some(([, action]) => action.kind === "unpin")).toBe(false);
+  await act(() => useFeatureChoices.setState({ [env]: [] }));
+  await expect.element(pins.getByRole("button", { name: /^platform\b/ })).toBeVisible();
+});
 
 forEachViewport("the channel keeps a centred reading column", async (at) => {
   await using resources = new AsyncDisposableStack();

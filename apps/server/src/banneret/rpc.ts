@@ -5,6 +5,7 @@ import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
+import * as BanneretFeatures from "./Features.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -22,6 +23,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...ListeningPorts.rpcHandlers,
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
+    ...BanneretFeatures.rpcHandlers,
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,
@@ -37,6 +39,7 @@ export const sessionServices = Effect.gen(function* () {
   const leaseService = yield* LeaseService.LeaseService;
   const workflowDocuments = yield* WorkflowDocuments;
   const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
+  const features = yield* BanneretFeatures.Features;
   const pauseThreadRelay = yield* PauseThreadRelay;
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
@@ -44,6 +47,7 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(LeaseService.LeaseService, leaseService),
     Layer.succeed(WorkflowDocuments, workflowDocuments),
     Layer.succeed(WorktreeJanitor.WorktreeJanitor, worktreeJanitor),
+    Layer.succeed(BanneretFeatures.Features, features),
     Layer.succeed(PauseThreadRelay, pauseThreadRelay),
   );
 });

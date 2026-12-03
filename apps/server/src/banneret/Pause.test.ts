@@ -1,3 +1,4 @@
+import { Features } from "./Features.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -45,6 +46,33 @@ it.effect("keeps the switch across database reopen, and stops every running turn
       expect(yield* service.change({ kind: "resume" })).toMatchObject({ paused: false, held: 0 });
     }).pipe(Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename }), threads)));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("turning Pause off refuses Stop all and allows an existing pause to resume", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+    const service = yield* makePause();
+    yield* service.change({ kind: "pause" });
+    yield* Effect.gen(function* () {
+      const error = yield* Effect.flip(service.change({ kind: "stopAll" }));
+      expect(error.code).toBe("feature_unavailable");
+      expect(yield* service.change({ kind: "resumeLocal" })).toMatchObject({ paused: false });
+    }).pipe(
+      Effect.provideService(Features, {
+        ...Features.defaultValue(),
+        enabled: () => Effect.succeed(false),
+      }),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        Layer.mock(ThreadManagementService)({}),
+      ),
+    ),
+  ),
 );
 
 it.effect("uses relay state across two machines and keeps each held queue local", () =>

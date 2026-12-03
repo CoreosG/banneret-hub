@@ -27,7 +27,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { layerTest as settings } from "../serverSettings.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { makeLegacyScratchClassifier } from "./legacyScratch.ts";
-import { layerManagedProjectFolders } from "./managedScratch.ts";
+import * as ManagedScratch from "./managedScratch.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 
 const project = (id: string, workspaceRoot: string): OrchestrationProjectShell => ({
@@ -210,7 +210,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("legacy scratch",
       for (const baseDir of bases) {
         const repositoryRoot = vi.fn(() => null);
         const bootstrap = vi.fn(() => Effect.die("Bootstrap must not run"));
-        const folders = layerManagedProjectFolders.pipe(
+        const folders = ManagedScratch.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
               config(home, baseDir),

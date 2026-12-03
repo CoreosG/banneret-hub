@@ -14,7 +14,8 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
 import { useOrchestrators } from "./orchestratorStore";
-import { relayKey } from "./enrolmentStore";
+import { relayKey, useEnrolmentView } from "./enrolmentStore";
+import { useFeature } from "./featuresStore";
 import { type ReactNode, useEffect, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -76,13 +77,18 @@ export function MemoryStrip({
   );
   const writable = useAtomValue(review.permissionAtom(environmentId));
   const prefix = relayKey({ environmentId, relayOrigin: "" });
-  const designated = useOrchestrators((state) =>
-    Object.entries(state.byRelay).some(
-      ([k, v]) =>
-        k.startsWith(prefix) &&
-        (v.main === threadId || Object.values(v.projects).includes(threadId)),
-    ),
+  const designation = useOrchestrators(
+    (state) =>
+      Object.entries(state.byRelay).find(
+        ([k, v]) =>
+          k.startsWith(prefix) &&
+          (v.main === threadId || Object.values(v.projects).includes(threadId)),
+      )?.[0],
   );
+  const origin = designation?.slice(prefix.length);
+  const workspace = useEnrolmentView(environmentId, origin || null);
+  const orchestrators = useFeature(environmentId, workspace?.workspaceId ?? null, "orchestrators");
+  const isDesignated = designation !== undefined;
   const [revision, refresh] = useState(0);
   const state = useChatRead(async () => {
     if (!allowed) return null;
@@ -91,10 +97,11 @@ export function MemoryStrip({
       input: { threadId },
     });
     return result._tag === "Success" ? result.value : null;
-  }, [environmentId, threadId, allowed, designated, revision, working].join(":"));
+  }, [environmentId, threadId, allowed, isDesignated, orchestrators, revision, working].join(":"));
   const counts = state.value;
   const resolved = counts !== undefined;
-  const visible = allowed && counts != null && !counts.cardsOnly;
+  const visible =
+    allowed && (!isDesignated || orchestrators) && counts != null && !counts.cardsOnly;
   // The server refuses a review when the company's memory belongs elsewhere.
   const memoryElsewhere = useEnterpriseFeed()?.feed.elsewhere?.memory !== undefined;
   const main = visible && Boolean(counts.main) && !memoryElsewhere;

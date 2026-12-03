@@ -5,7 +5,7 @@ import { ServerConfig } from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { isLegacyDataDirectory } from "./legacyScratch.ts";
 
-export const layerManagedProjectFolders = Layer.effect(
+export const layer = Layer.effect(
   ManagedProjectFolders.ManagedProjectFolders,
   Effect.gen(function* () {
     const { baseDir } = yield* ServerConfig;

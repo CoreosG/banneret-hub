@@ -1,20 +1,25 @@
+import { act } from "../../test/render";
+import { useFeatureChoices } from "./featuresStore";
 import "../index.css";
 
 import { EnvironmentId, type PauseAction } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
-import { PauseControls, PauseHost, usePause } from "./Pause";
+import { PauseControls, PauseHost, PauseRecovery, PauseSetting, usePause } from "./Pause";
 import { useWorkspacesStore } from "./workspacesStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
 
-const respond = vi.hoisted(() => vi.fn());
+const { respond, connection } = vi.hoisted(() => ({
+  respond: vi.fn(),
+  connection: { online: true },
+}));
 const machine = EnvironmentId.make("local-fixture");
 const linked = EnvironmentId.make("linked-fixture");
 const linkedMachines = [machine, linked];
 vi.mock("../state/environments", async (load) => ({
   ...(await load<typeof import("../state/environments")>()),
-  useConnectedEnvironmentIds: () => linkedMachines,
+  useConnectedEnvironmentIds: () => (connection.online ? linkedMachines : []),
   useEnvironmentIdentities: () => [
     { environmentId: machine, label: "Workshop" },
     { environmentId: linked, label: "Studio" },
@@ -159,6 +164,104 @@ it("explains unsupported pause only in the selected company workspace", async ()
   await expect.element(screen.getByText(unsupported)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Pause new work" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Stop all" })).toBeEnabled();
+});
+
+it("hides and restores Pause when its workspace switch changes", async () => {
+  using _storage = keepBrowserStorage();
+  using _fixture = pauseFixture("personal");
+  const before = useFeatureChoices.getState();
+  try {
+    await using screen = await render(
+      <>
+        <PauseHost />
+        <PauseControls id={machine} />
+      </>,
+    );
+    const pause = screen.getByRole("button", { name: "Pause new work" });
+    await expect.element(pause).toBeEnabled();
+    await act(() =>
+      useFeatureChoices.setState({
+        [machine]: [{ workspaceId: null, feature: "pause", enabled: false }],
+      }),
+    );
+    await expect.element(pause).not.toBeInTheDocument();
+    await act(() => useFeatureChoices.setState({ [machine]: [] }));
+    await expect.element(pause).toBeVisible();
+  } finally {
+    useFeatureChoices.setState(before, true);
+  }
+});
+
+it("retries pause status, refreshes on reconnect, and resumes locally while Pause is off", async () => {
+  using _storage = keepBrowserStorage();
+  using _fixture = pauseFixture("company");
+  using resources = new DisposableStack();
+  const priorFeatures = useFeatureChoices.getState();
+  resources.defer(() => {
+    useFeatureChoices.setState(priorFeatures, true);
+    connection.online = true;
+  });
+  useFeatureChoices.setState({
+    [machine]: [{ workspaceId: "test-workspace", feature: "pause", enabled: false }],
+  });
+  const waiting = "Waiting for Test relay to report its pause state.";
+  let failure = true;
+  let localPaused = true;
+  respond.mockImplementation(async (_registry, command, { input }) => {
+    if (command.tag === "banneretPause.change") localPaused = false;
+    return {
+      _tag: "Success",
+      value: {
+        paused: localPaused,
+        localPaused,
+        held: 0,
+        running: [],
+        ...(input.relayOrigin &&
+          (failure
+            ? { waiting }
+            : {
+                targets: [{ relayOrigin: origin, supported: true, paused: false }],
+                company: { relayOrigin: origin, paused: true, canChange: false },
+              })),
+      },
+    };
+  });
+
+  const content = () => (
+    <>
+      <PauseRecovery id={machine} origin={origin} />
+      <PauseControls id={machine} />
+    </>
+  );
+  await using screen = await render(content());
+  const retry = screen.getByRole("button", { name: "Retry status" });
+  const resume = screen.getByRole("button", { name: "Resume", exact: true });
+  const companyPause = screen.getByText("Your company has paused automatic work");
+  await expect.element(screen.getByText(waiting)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Pause new work" }).query()).toBeNull();
+
+  failure = false;
+  await retry.click();
+  await expect.element(companyPause).toBeVisible();
+
+  connection.online = false;
+  await screen.rerender(content());
+  await expect.element(resume).toBeDisabled();
+  failure = true;
+  connection.online = true;
+  await screen.rerender(content());
+  await expect.element(screen.getByText(waiting)).toBeVisible();
+
+  failure = false;
+  await resume.click();
+  await expect.element(resume).not.toBeInTheDocument();
+  await expect.element(companyPause).toBeVisible();
+  expect(respond.mock.calls.slice(-2).map((call) => [call[1].tag, call[2].input])).toEqual([
+    ["banneretPause.change", { kind: "resumeLocal" }],
+    ["banneretPause.status", { relayOrigin: origin }],
+  ]);
+  await screen.rerender(<PauseSetting id={machine} label="This machine" origin={origin} />);
+  await expect.element(companyPause).toBeVisible();
 });
 
 forEachViewport("Personal pause controls fit without relay wording", async (at) => {

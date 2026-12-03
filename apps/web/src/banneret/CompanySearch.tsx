@@ -113,7 +113,10 @@ const boardsMapFeed: CompanySearchSource = ({ query, enterprise, openTask, navig
 
 /** The team's people, by login, role or machine; a person opens expanded on Team. */
 const people: CompanySearchSource = ({ query, enterprise, navigate }) =>
-  searchPeople(enterprise.feed.team?.value, query).map((person) => ({
+  (enterprise.feed.sections.includes("team")
+    ? searchPeople(enterprise.feed.team?.value, query)
+    : []
+  ).map((person) => ({
     key: `person:${person.id}`,
     group: nameRank(person.login, query) < 2 ? "Matching people" : "People",
     title: person.login,

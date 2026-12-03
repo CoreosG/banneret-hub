@@ -1,3 +1,4 @@
+import { useFeature } from "../featuresStore";
 import { EnvironmentId, ChatHandoffs, type Handoff } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
@@ -142,6 +143,7 @@ function HandoffCard({
   refresh: () => void;
 }) {
   const { target, enrolment } = enterprise;
+  const orchestrators = useFeature(target.environmentId, enterprise.workspace.id, "orchestrators");
   const read = useTaskRead(target, h.taskId, true, null);
   const task = read.kind === "done" ? read.read?.value?.task : null;
   const [reason, setReason] = useState("");
@@ -242,7 +244,7 @@ function HandoffCard({
               orchestrator gets the note as data. Work runs on your usage.
             </p>
             <div className="flex gap-2">
-              {task && <Accept h={h} task={task} target={target} />}
+              {orchestrators && task && <Accept h={h} task={task} target={target} />}
               <Button variant="outline" onClick={() => setDeclining(!declining)}>
                 Decline
               </Button>
@@ -265,7 +267,8 @@ function HandoffCard({
             Withdraw
           </Button>
         )}
-        {h.state === "accepted" &&
+        {orchestrators &&
+          h.state === "accepted" &&
           (giver ? h.step === "waiting_release" : h.step === "waiting_take") && (
             <Button disabled={busy} onClick={() => void change("advanceHandoff")}>
               {giver ? "Release now" : "Take now"}

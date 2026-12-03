@@ -31,6 +31,7 @@ import {
   workspaceIdForProject,
   type ActiveWorkspaceId,
 } from "../workspaces.logic";
+import { featureForPage, readFeature } from "../featuresStore";
 import { setActiveWorkspace, useWorkspacesStore } from "../workspacesStore";
 import { toScopedRef } from "./tabActions";
 import { resumeChatTabs } from "./tabsRoute";
@@ -117,6 +118,8 @@ async function canResume(
   id: ActiveWorkspaceId,
   machines: TabMachines,
 ): Promise<boolean> {
+  const feature = featureForPage(route.href);
+  if (feature && machines.primary && !readFeature(machines.primary, id, feature)) return false;
   const connected = (environmentId: string) =>
     machines.connected.includes(EnvironmentId.make(environmentId));
   if (route.href.startsWith("/draft/")) {
@@ -141,7 +144,8 @@ async function canResume(
 /** Whether this machine's sidebar shows a Today row for the workspace. */
 function offersToday(workspace: BanneretWorkspace, primary: EnvironmentId | null) {
   const relayOrigin = workspace.relay?.origin;
-  if (relayOrigin === undefined || primary === null) return false;
+  if (relayOrigin === undefined || primary === null || !readFeature(primary, workspace.id, "today"))
+    return false;
   const joined = useEnrolmentStore
     .getState()
     .views[primary]?.some(
