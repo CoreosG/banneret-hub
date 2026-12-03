@@ -15,7 +15,7 @@ export const TASK_LEASE_WS_METHODS = {
   orchestrator: "leases.orchestrator",
   orchestratorChanges: "leases.orchestratorChanges",
   check: "leases.check",
-  projectProblems: "leases.projectProblems",
+  projectProblems: "server.banneretProjectStatusProblems",
   take: "leases.take",
   release: "leases.release",
   finish: "leases.finish",
@@ -71,6 +71,7 @@ export type ProjectLeaseSelection = typeof ProjectLeaseSelection.Type;
 const ProjectStatusChange = Schema.Struct({
   action: Schema.Literals(["take", "release"]),
   at: Schema.String,
+  generation: Schema.optional(Schema.String),
   optionId: Schema.NonEmptyString,
 });
 

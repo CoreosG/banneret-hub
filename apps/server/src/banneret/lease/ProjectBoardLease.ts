@@ -172,7 +172,8 @@ const mapping = ({ project }: ProjectItem, action: "take" | "release") => {
   return project.statusOptions.find((option) => option.id === id)?.optionId;
 };
 
-type CheckLease = (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseStatus, TaskLeaseError>;
+export type LeaseObservation = TaskLeaseStatus & { readonly leaseGeneration?: string };
+type CheckLease = (ref: TaskLeaseRef) => Effect.Effect<LeaseObservation, TaskLeaseError>;
 
 export function selectionForTask(boards: BanneretBoards | null | undefined, taskId: string) {
   for (const { id, board } of boards?.boards ?? []) {
@@ -190,10 +191,15 @@ const generation = (status: TaskLeaseStatus) =>
       ? { action: "release" as const, actor: status.lastRelease.by, at: status.lastRelease.at }
       : undefined;
 
-const sameGeneration = (first: TaskLeaseStatus, second: TaskLeaseStatus) => {
+const sameGeneration = (first: LeaseObservation, second: LeaseObservation) => {
   const a = generation(first);
   const b = generation(second);
-  return a?.action === b?.action && a?.actor === b?.actor && a?.at === b?.at;
+  return (
+    first.leaseGeneration === second.leaseGeneration &&
+    a?.action === b?.action &&
+    a?.actor === b?.actor &&
+    a?.at === b?.at
+  );
 };
 
 const notCurrent = () =>
@@ -235,22 +241,33 @@ export const pendingView = (
   message,
 });
 
-const currentChange = (context: ProjectItem, status: TaskLeaseStatus) => {
+const currentChange = (context: ProjectItem, status: LeaseObservation) => {
   const current = generation(status);
   if (!current || status.availability !== "available") return undefined;
   const optionId = mapping(context, current.action);
-  return optionId ? { action: current.action, at: current.at, optionId } : undefined;
+  return optionId
+    ? {
+        action: current.action,
+        at: current.at,
+        optionId,
+        ...(status.leaseGeneration !== undefined && { generation: status.leaseGeneration }),
+      }
+    : undefined;
 };
 
 const sameChange = (
   a: PendingProjectStatus["change"] | undefined,
   b: PendingProjectStatus["change"],
-) => a?.action === b.action && a.at === b.at && a.optionId === b.optionId;
+) =>
+  a?.action === b.action &&
+  a.at === b.at &&
+  a.optionId === b.optionId &&
+  a.generation === b.generation;
 
 export const isCurrent = (
   context: ProjectItem,
   change: PendingProjectStatus["change"],
-  status: TaskLeaseStatus,
+  status: LeaseObservation,
 ) => sameChange(currentChange(context, status), change);
 
 export const readIssue = (context: ProjectItem) =>
@@ -279,7 +296,7 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
   ref: TaskLeaseRef,
   store: ProjectStatusStore,
   check: CheckLease,
-  initial: TaskLeaseStatus,
+  initial: LeaseObservation,
   retry = false,
 ) {
   const pendingFor = (change: PendingProjectStatus["change"], message: string): StoredStatus => ({
@@ -325,7 +342,7 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
   const pending = pendingFor(change, "The claim changed while the project status was updating.");
   yield* store.save(context.relayOrigin, context.member, pending);
   return pending;
-});
+}, Effect.uninterruptible);
 
 export const afterLease = Effect.fn("ProjectBoardLease.afterLease")(function* (
   context: ProjectItem,

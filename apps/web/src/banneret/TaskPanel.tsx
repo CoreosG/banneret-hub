@@ -686,7 +686,8 @@ function TaskPanelBody(props: {
   const projectBoard =
     !feed.elsewhere?.tasks && leases
       ? feed.board?.value?.boards.find(
-          ({ board }) =>
+          ({ id, board }) =>
+            (surface.boardId === undefined || surface.boardId === id) &&
             board?.project &&
             board.cards.some((candidate) => candidate.task.id === taskId && candidate.projectItem),
         )

@@ -594,7 +594,7 @@ function leaseDuration(seconds: number) {
 export function BoardPage() {
   const enterprise = useEnterpriseFeed();
   const enrolment = enterprise?.enrolment ?? null;
-  const openTask = useOpenTask(enterprise?.target ?? null);
+  const openCompanyTask = useOpenTask(enterprise?.target ?? null);
   const [rawSearch, setSearch] = useUrlSearch();
   // The workspace Mine was chosen in, so switching workspaces falls back to Everyone. Switching
   // boards keeps it: Mine then shows the person's cards on the new board.
@@ -640,6 +640,10 @@ export function BoardPage() {
   const read = feed.board;
   const entries = read?.value?.boards ?? [];
   const active = pickBoard(entries, search.board, rememberedBoard(workspace.id));
+  const openTask = (task: BanneretBoardTask) => {
+    const source = active ? { ...task, boardId: active.id } : task;
+    openCompanyTask(source);
+  };
   const board = active?.board ?? null;
   const leases = read?.leases === true;
   const owner = feed.elsewhere?.tasks;

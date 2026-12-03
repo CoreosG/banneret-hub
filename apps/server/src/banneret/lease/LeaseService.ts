@@ -88,7 +88,10 @@ export interface LeaseServiceShape {
   readonly projectStatuses?: ProjectStatusStore.ProjectStatusStore;
   readonly check: (
     ref: TaskLeaseRef,
-  ) => Effect.Effect<TaskLeaseStatus & { readonly sandboxAgent?: string }, TaskLeaseError>;
+  ) => Effect.Effect<
+    ProjectBoardLease.LeaseObservation & { readonly sandboxAgent?: string },
+    TaskLeaseError
+  >;
   readonly take: (
     input: TaskLeaseTakeInput,
     person?: boolean,
@@ -141,6 +144,7 @@ interface Snapshot {
   readonly detail: Effect.Success<ReturnType<LeaseTracker.LeaseTracker["Service"]["detail"]>>;
   readonly fold: ReturnType<typeof foldLeaseWithClaim>;
   readonly foldComments: readonly LeaseComment[];
+  readonly leaseGeneration?: string;
   readonly viewer: string | null;
   readonly availability: TaskLeaseStatus["availability"];
   readonly unavailableDetail?: string;
@@ -325,15 +329,21 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     const releaseOthersGrant = me.namedPermissions?.includes("leases.releaseOthers")
       ? "leases.releaseOthers"
       : "relay.admin";
-    const fold = foldLeaseWithClaim({
-      comments: foldComments,
-      assignees: detail.assignees.map((actor) => actor.login),
-      labels: detail.labels.map((label) => label.name),
-      // Only the signed-in person's release permission is available to this fold.
-      founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
-      now: DateTime.formatIso(now),
-      ...(takeover && { leaseTakeover: takeover }),
-    });
+    let releaseId: string | undefined;
+    const fold = foldLeaseWithClaim(
+      {
+        comments: foldComments,
+        assignees: detail.assignees.map((actor) => actor.login),
+        labels: detail.labels.map((label) => label.name),
+        // Only the signed-in person's release permission is available to this fold.
+        founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
+        now: DateTime.formatIso(now),
+        ...(takeover && { leaseTakeover: takeover }),
+      },
+      (comment, _holder, release) => {
+        if (release) releaseId = comment.id;
+      },
+    );
     const viewer = detail.viewer;
     const can = detail.capabilities;
     const may = detail.viewerPermissions;
@@ -342,6 +352,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       fold,
       viewer,
       foldComments,
+      ...(fold.claim
+        ? { leaseGeneration: fold.claim.id }
+        : fold.lastRelease && releaseId !== undefined
+          ? { leaseGeneration: releaseId }
+          : {}),
       verifyRelease: takeover !== undefined || attestations.size > 0,
     };
     if (!can.comment || !can.labels || !can.assignees) {
@@ -415,7 +430,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     };
   };
 
-  const statusOf = (snapshot: Snapshot, ref: TaskLeaseRef): TaskLeaseStatus => ({
+  const statusOf = (snapshot: Snapshot, ref: TaskLeaseRef): ProjectBoardLease.LeaseObservation => ({
     availability: snapshot.availability,
     ...(snapshot.unavailableDetail === undefined ? {} : { detail: snapshot.unavailableDetail }),
     viewer: snapshot.viewer,
@@ -424,6 +439,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     ...(snapshot.fold.takeover && { takeover: snapshot.fold.takeover }),
     actions: actionsOf(snapshot),
     busy: operations.has(taskKey(ref)),
+    ...(snapshot.leaseGeneration !== undefined && { leaseGeneration: snapshot.leaseGeneration }),
   });
 
   const requireAvailable = (snapshot: Snapshot) =>

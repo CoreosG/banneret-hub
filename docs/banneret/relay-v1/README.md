@@ -455,7 +455,9 @@ and an optional calendar date in `YYYY-MM-DD` format.
 converts the item in place with the selected machine's signed-in tracker account. A retry resolves the same item
 to the existing issue before trying to take it. Claims and releases use the existing lease path. After a successful
 mapped lease change, the Hub writes the project status on the same machine and account. A failed write leaves the
-lease change in place and the card offers to retry that status write while the same lease outcome and mapping still apply.
+lease change in place. The machine saves the pending status update and offers a status-only retry while the
+same lease generation and mapping still apply. The machine orders status writes with lease changes for the
+same issue and checks the current lease again after a write.
 The tracker account needs project write access for draft conversion and mapped status writes, and the normal
 repository permissions for taking or releasing an issue.
 
