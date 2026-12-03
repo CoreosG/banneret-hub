@@ -46,7 +46,7 @@ import {
 import { OfficeChat } from "./offices/OfficeChat";
 import { ProjectBoardPicker, ProjectCardFields, projectLeaseContext } from "./ProjectBoardParts";
 import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
-import { BoardCardMenu } from "./BoardCardMenu";
+import { BoardCardMenu, DraftBoardCardMenu } from "./BoardCardMenu";
 import { rememberBoard, rememberedBoard } from "./boardChoice";
 import {
   boardSearchFromUrl,
@@ -153,7 +153,7 @@ function BoardCard(props: {
   readonly me: string;
   /** Reviewing the person's expired or incomplete claims: the card shows its lease buttons. */
   readonly review: boolean;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { card } = props;
   const entry = useLeaseEntry(props.target, card.task.id);
@@ -251,15 +251,22 @@ function BoardCard(props: {
             </span>
           )
         }
-        onOpen={draft ? undefined : () => props.onOpen(card.task)}
+        onOpen={props.onOpen && (() => props.onOpen?.(card.task))}
       />
-      <BoardCardMenu
-        leases={props.claimActions}
-        target={props.target}
-        card={card}
-        project={project}
-        onOpen={props.onOpen}
-      />
+      {draft ? (
+        props.claimActions &&
+        project?.selection.draftRepository && (
+          <DraftBoardCardMenu target={props.target} card={card} project={project} />
+        )
+      ) : (
+        <BoardCardMenu
+          leases={props.claimActions}
+          target={props.target}
+          card={card}
+          project={project}
+          onOpen={props.onOpen}
+        />
+      )}
       {project && (
         <ProjectStatusNotice
           target={props.target}
@@ -365,7 +372,7 @@ function BoardColumn(props: {
   readonly pendingStatuses: readonly PendingProjectStatus[];
   readonly me: string;
   readonly review: boolean;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { column } = props;
   const hint =
@@ -412,7 +419,7 @@ function BoardColumn(props: {
             pendingStatuses={props.pendingStatuses}
             me={props.me}
             review={props.review}
-            onOpen={props.onOpen}
+            onOpen={card.kind === "draft" ? undefined : props.onOpen}
           />
         ))}
       </ul>

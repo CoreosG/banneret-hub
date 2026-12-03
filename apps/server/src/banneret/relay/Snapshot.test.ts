@@ -35,7 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-import { checkTask, LeaseService, releaseLocalTask, takeLocalTask } from "../lease/LeaseService.ts";
+import { checkTask, LeaseService } from "../lease/LeaseService.ts";
 import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
 import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -377,7 +377,7 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             draftRepository: "example-org/example-app",
           },
         };
-        const take = takeLocalTask(command, true);
+        const take = service.take(command, true);
         yield* Effect.gen(function* () {
           const denied = yield* Effect.flip(take);
           expect(denied.detail).toContain("cannot create an issue");
@@ -410,14 +410,14 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             retryProjectStatus: answer.projectStatusProblem!.change,
           };
           const before = [...tracker.writes];
-          yield* takeLocalTask(retry, true);
+          yield* service.take(retry, true);
           expect(conversions.at(-1)?.resolveOnly).toBe(true);
           expect(tracker.writes).toEqual(before);
           expect(writes).toHaveLength(2);
           expect((yield* checkTask({ ...command, key: "7" })).pendingProjectStatus).toBeUndefined();
           expect(
             (yield* Effect.flip(
-              takeLocalTask({
+              service.take({
                 ...retry,
                 retryProjectStatus: { ...retry.retryProjectStatus, at: "1900-01-01T00:00:00Z" },
               }),
@@ -488,13 +488,15 @@ describe("BanneretRelayFeed board from the snapshot", () => {
           };
           const release = { ...command, reason: "done", freeToContinue: true };
           yield* Effect.gen(function* () {
-            const taking = yield* Effect.forkChild(takeLocalTask(command, true));
+            const taking = yield* Effect.forkChild(service.take(command, true));
             yield* Deferred.await(working);
             if (location === "remote") {
-              expect((yield* service.release(release)).outcome).toBe("released");
+              const otherMachine = yield* leases(tracker, enrolledAs(login));
+              const { projectBoard: _project, ...remoteRelease } = release;
+              expect((yield* otherMachine.release(remoteRelease)).outcome).toBe("released");
               yield* Deferred.succeed(unblock, undefined);
             } else {
-              const releasing = yield* Effect.forkChild(releaseLocalTask(release));
+              const releasing = yield* Effect.forkChild(service.release(release));
               yield* Effect.yieldNow;
               expect((yield* service.check(command)).lease?.holder).toBe(login);
               yield* Deferred.succeed(unblock, undefined);

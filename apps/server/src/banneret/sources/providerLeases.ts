@@ -473,6 +473,10 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   owner: ExternalTasks,
   threadId?: ThreadId,
 ) {
+  if (input.retryProjectStatus || input.projectBoard?.draftRepository)
+    return yield* unavailable(
+      "This task owner does not support project draft conversion or status retry.",
+    );
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
   if (input.handoffTaskId !== undefined && input.handoffTaskId !== input.taskId)
