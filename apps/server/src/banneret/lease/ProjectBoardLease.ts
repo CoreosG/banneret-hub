@@ -35,6 +35,8 @@ const capabilities = Schema.decodeUnknownOption(
   }),
 );
 
+const readTracker = Schema.decodeOption(IssueTrackerKind);
+
 const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
 const isFeature = Schema.is(BanneretFeature);
@@ -95,9 +97,7 @@ export const readProjectItem = Effect.fn("ProjectBoardLease.readItem")(function*
   ) {
     return yield* unavailable();
   }
-  const tracker = Option.getOrUndefined(
-    Schema.decodeOption(IssueTrackerKind)(card.task.ref.tracker),
-  );
+  const tracker = Option.getOrUndefined(readTracker(card.task.ref.tracker));
   const adapter = tracker && trackers(tracker)?.projects;
   if (!tracker || !adapter) return yield* unavailable();
   return {
@@ -134,7 +134,7 @@ const issueRef = (context: ProjectItem): TaskLeaseRef => {
   };
 };
 
-export const existingIssue = Effect.fn("ProjectBoardLease.existingIssue")(function* (
+const existingIssue = Effect.fn("ProjectBoardLease.existingIssue")(function* (
   context: ProjectItem,
   input: TaskLeaseRef,
 ) {
@@ -150,7 +150,7 @@ export const existingIssue = Effect.fn("ProjectBoardLease.existingIssue")(functi
   return ref;
 });
 
-export const convertDraft = Effect.fn("ProjectBoardLease.convertDraft")(function* (
+const convertDraft = Effect.fn("ProjectBoardLease.convertDraft")(function* (
   context: ProjectItem,
   repository: string,
   resolveOnly = false,

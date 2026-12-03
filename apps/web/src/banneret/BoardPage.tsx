@@ -2,12 +2,7 @@
 // and one `board.<id>` file per board. The relay computes columns, statuses and leases; this page only
 // draws them. A switcher picks the board, filters narrow it, and both live in the URL. A card opens its
 // Task tab; its menu takes and releases through the server's LeaseService when the boards flag `leases`.
-import type {
-  BanneretBoardCard,
-  BanneretBoardEntry,
-  BanneretBoardTask,
-  PendingProjectStatus,
-} from "@t3tools/contracts";
+import type { BanneretBoardCard, BanneretBoardEntry, BanneretBoardTask } from "@t3tools/contracts";
 import { SquareKanbanIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -45,7 +40,11 @@ import {
 } from "./board.logic";
 import { OfficeChat } from "./offices/OfficeChat";
 import { ProjectBoardPicker, ProjectCardFields, projectLeaseContext } from "./ProjectBoardParts";
-import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
+import {
+  ProjectStatusNotice,
+  useProjectStatusProblems,
+  type SavedProjectStatus,
+} from "./ProjectStatusNotice";
 import { BoardCardMenu, DraftBoardCardMenu } from "./BoardCardMenu";
 import { rememberBoard, rememberedBoard } from "./boardChoice";
 import {
@@ -149,7 +148,7 @@ function BoardCard(props: {
   readonly leases: boolean;
   readonly claimActions: boolean;
   readonly projectActions: boolean;
-  readonly pendingStatuses: readonly PendingProjectStatus[];
+  readonly pendingStatuses: readonly SavedProjectStatus[];
   readonly me: string;
   /** Reviewing the person's expired or incomplete claims: the card shows its lease buttons. */
   readonly review: boolean;
@@ -365,7 +364,7 @@ function BoardColumn(props: {
   readonly leases: boolean;
   readonly claimActions: boolean;
   readonly projectActions: boolean;
-  readonly pendingStatuses: readonly PendingProjectStatus[];
+  readonly pendingStatuses: readonly SavedProjectStatus[];
   readonly me: string;
   readonly review: boolean;
   readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;

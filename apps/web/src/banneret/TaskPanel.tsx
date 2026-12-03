@@ -38,7 +38,11 @@ import {
   type ListedReasons,
 } from "./lease.logic";
 import { projectLeaseContext } from "./ProjectBoardParts";
-import { ProjectStatusNotice } from "./ProjectStatusNotice";
+import {
+  ProjectStatusNotice,
+  useProjectStatusProblems,
+  type SavedProjectStatus,
+} from "./ProjectStatusNotice";
 import type { BoardLeaseContext } from "./leaseStore";
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
@@ -439,6 +443,7 @@ function TaskHeader(props: {
   readonly claimsOff: string | undefined;
   readonly lease: LeaseEntry | undefined;
   readonly project?: BoardLeaseContext | undefined;
+  readonly savedStatus?: SavedProjectStatus | undefined;
   readonly note: string | null;
 }) {
   const { view } = props;
@@ -505,7 +510,12 @@ function TaskHeader(props: {
       )}
       {props.leases ? <LeaseNoticeLine entry={props.lease} source={source} /> : null}
       {props.project && (
-        <ProjectStatusNotice target={props.target} task={view.task} {...props.project.selection} />
+        <ProjectStatusNotice
+          target={props.target}
+          task={view.task}
+          saved={props.savedStatus}
+          {...props.project.selection}
+        />
       )}
       <OwnedElsewhere capabilities={["tasks"]} />
       {source !== undefined && props.route.kind === "ready" ? (
@@ -696,6 +706,15 @@ function TaskPanelBody(props: {
   const project =
     projectCard &&
     projectLeaseContext(projectBoard ?? null, projectCard, enrolment?.me?.login ?? "");
+  const savedStatus = useProjectStatusProblems(
+    project ? target : null,
+    feed.board?.fetchedAt ?? null,
+  ).find(
+    (row) =>
+      row.taskId === taskId &&
+      row.projectBoard.boardId === project?.selection.boardId &&
+      row.projectBoard.itemId === project?.selection.itemId,
+  );
   const lease = useLeaseCheck(
     target,
     taskId,
@@ -779,6 +798,7 @@ function TaskPanelBody(props: {
         trackerTitle={tasksOwner?.title}
         lease={lease}
         project={project}
+        savedStatus={savedStatus}
         note={note}
       />
       {feed.chatFlags?.includes("reviews") && shown && shown.prs.length > 0 && (

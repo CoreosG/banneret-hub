@@ -162,11 +162,9 @@ export function NeedsPage() {
         feed.needsProblem === null && !feed.unreachable ? (
           <QuietLine fact="Loading…" />
         ) : null
-      ) : (
+      ) : items.length === 0 && pendingCards.length > 0 && filter === "All" ? null : (
         <Section title="Needs you" icon={InboxIcon} count={items.length}>
-          {items.length === 0 &&
-          pendingCards.length > 0 &&
-          filter === "All" ? null : items.length === 0 ? (
+          {items.length === 0 ? (
             <SectionEmpty
               icon={InboxIcon}
               title={

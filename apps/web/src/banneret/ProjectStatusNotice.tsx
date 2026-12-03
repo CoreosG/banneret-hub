@@ -1,34 +1,65 @@
 import {
   IssueTrackerKind,
   type BanneretBoardTask,
+  type EnvironmentId,
   type PendingProjectStatus,
 } from "@t3tools/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Button } from "../components/ui/button";
-import type { RelayTarget } from "./enrolmentStore";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
 import { leaseRpc, retryProjectChange, useLeaseEntry, useLeaseStore } from "./leaseStore";
+
+export type SavedProjectStatus = PendingProjectStatus & { readonly environmentId: EnvironmentId };
 
 export function useProjectStatusProblems(target: RelayTarget | null, revision: string | null) {
   const localRevision = useLeaseStore((state) => state.projectRevision);
+  const views = useEnrolmentStore((state) => state.views);
+  const connected = useConnectedEnvironmentIds();
   const environmentId = target?.environmentId;
   const relayOrigin = target?.relayOrigin;
+  const member = (id: EnvironmentId) =>
+    views[id]?.find((view) => view.relayOrigin === relayOrigin && view.state === "configured")?.me;
+  const own = environmentId && member(environmentId);
+  const machines = environmentId
+    ? [
+        environmentId,
+        ...connected.filter((id) => id !== environmentId && own && member(id)?.id === own.id),
+      ]
+    : [];
   const key =
     environmentId &&
     relayOrigin &&
     revision &&
-    JSON.stringify([environmentId, relayOrigin, revision, localRevision]);
-  const [read, setRead] = useState<{ key: string; rows: readonly PendingProjectStatus[] }>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this machine's saved outcomes when the board or a lease changes
+    JSON.stringify([machines, own && own.id, relayOrigin, revision, localRevision]);
+  const [read, setRead] = useState<{ key: string; rows: readonly SavedProjectStatus[] }>();
+  const load = useEffectEvent(async () => {
+    if (!relayOrigin) return [];
+    const replies = await Promise.all(
+      machines.map(async (environmentId) => {
+        const result = await leaseRpc.projectProblems({ environmentId, relayOrigin });
+        return result.ok ? result.value.map((row) => ({ ...row, environmentId })) : [];
+      }),
+    );
+    const rows = new Map<string, SavedProjectStatus>();
+    for (const row of replies.flat()) {
+      const { boardId, itemId } = row.projectBoard;
+      const key = JSON.stringify([boardId, itemId]);
+      if (!rows.has(key)) rows.set(key, row);
+    }
+    return [...rows.values()];
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads saved outcomes from the joined machines when the board or a lease changes
   useEffect(() => {
-    if (!key || !environmentId || !relayOrigin) return;
+    if (!key) return;
     let active = true;
-    void leaseRpc.projectProblems({ environmentId, relayOrigin }).then((result) => {
-      if (active && result.ok) setRead({ key, rows: result.value });
+    void load().then((rows) => {
+      if (active) setRead({ key, rows });
     });
     return () => {
       active = false;
     };
-  }, [key, environmentId, relayOrigin]);
+  }, [key]);
   return read && read.key === key ? read.rows : [];
 }
 
@@ -43,7 +74,7 @@ export function ProjectStatusNotice({
   readonly task: Pick<BanneretBoardTask, "id" | "ref">;
   readonly boardId: string;
   readonly itemId: string;
-  readonly saved?: PendingProjectStatus | undefined;
+  readonly saved?: SavedProjectStatus | undefined;
 }) {
   const entry = useLeaseEntry(target, task.id);
   const pending = entry?.projectProblem;
@@ -65,7 +96,7 @@ export function ProjectStatusNotice({
     return retryProjectChange(target, task.id, {
       pending: saved,
       machine: {
-        environmentId: target.environmentId,
+        environmentId: saved.environmentId,
         label: "",
         ref: { tracker: IssueTrackerKind.make(tracker), host, scope, key },
       },
