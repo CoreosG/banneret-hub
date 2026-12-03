@@ -1,11 +1,17 @@
 import { act, render } from "../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { MemoryModeSettings } from "./MemoryModeSettings";
 import { MemoryModeNotice } from "./MemoryModeNotice";
 import { useWorkspacesStore } from "./workspacesStore";
-import { expectNoPageScroll, expectUnclipped, forEachViewport } from "./test/viewports";
+import {
+  expectInside,
+  expectNoPageScroll,
+  expectUnclipped,
+  forEachViewport,
+  windowRect,
+} from "./test/viewports";
 import "~/index.css";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -78,12 +84,13 @@ it("cancels the import offer without saving or importing", async () => {
   await using screen = await render(<MemoryModeSettings environmentId={environmentId} enabled />);
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
   await expect.element(mode).toBeEnabled();
-  await mode.selectOptions("banneret_only");
+  (mode.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}{ArrowDown}{Enter}");
   const dialog = page.getByRole("dialog", { name: "Import learned memory?" });
   await expect.element(dialog.getByRole("button", { name: "Choose files…" })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(mode).toHaveValue("layered");
+  await expect.element(mode).toHaveTextContent("Layered");
   expect(modes.size).toBe(0);
   expect(respond.mock.calls.some(([, command]) => command.tag === "memory.importProvider")).toBe(
     false,
@@ -98,16 +105,18 @@ it("skips import for the selected workspace and returns to Layered without a pro
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
   await workspace.selectOptions("design");
   await expect.element(mode).toBeEnabled();
-  await mode.selectOptions("banneret_only");
+  await mode.click();
+  await page.getByRole("option", { name: "Banneret-only" }).click();
   await page.getByRole("button", { name: "Skip import" }).click();
-  await expect.element(mode).toHaveValue("banneret_only");
+  await expect.element(mode).toHaveTextContent("Banneret-only");
   expect(modes.get("design")).toBe("banneret_only");
   await workspace.selectOptions("");
-  await expect.element(mode).toHaveValue("layered");
+  await expect.element(mode).toHaveTextContent("Layered");
   await workspace.selectOptions("design");
-  await expect.element(mode).toHaveValue("banneret_only");
-  await mode.selectOptions("layered");
-  await expect.element(mode).toHaveValue("layered");
+  await expect.element(mode).toHaveTextContent("Banneret-only");
+  await mode.click();
+  await page.getByRole("option", { name: "Layered" }).click();
+  await expect.element(mode).toHaveTextContent("Layered");
   await expect
     .element(
       screen.getByText("Banneret notes stay, and provider memory resumes from the next session."),
@@ -125,7 +134,8 @@ it("previews only scanned proposals, identifies their source, and stages them on
   await using screen = await render(<MemoryModeSettings environmentId={environmentId} enabled />);
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
   await expect.element(mode).toBeEnabled();
-  await mode.selectOptions("banneret_only");
+  await mode.click();
+  await page.getByRole("option", { name: "Banneret-only" }).click();
   const dialog = page.getByRole("dialog", { name: "Import learned memory?" });
   await expect.element(dialog).toBeVisible();
   const fileInput = dialog.element().querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -149,7 +159,7 @@ it("previews only scanned proposals, identifies their source, and stages them on
   expect(dialog.getByText(/private.md|BEGIN PRIVATE KEY/).query()).toBeNull();
   expect(modes.size).toBe(0);
   await dialog.getByRole("button", { name: "Import proposals" }).click();
-  await expect.element(mode).toHaveValue("banneret_only");
+  await expect.element(mode).toHaveTextContent("Banneret-only");
   const imports = respond.mock.calls.filter(
     ([, command]) => command.tag === "memory.importProvider",
   );
@@ -161,11 +171,34 @@ it("explains when Banneret-only is unavailable and leaves Layered selectable", a
   machine("Automatic memory capture has no available model.");
   await using screen = await render(<MemoryModeSettings environmentId={environmentId} enabled />);
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
-  await expect.element(mode).toHaveValue("layered");
+  await expect.element(mode).toHaveTextContent("Layered");
   await expect
     .element(screen.getByText("Automatic memory capture has no available model."))
     .toBeVisible();
-  expect((mode.element() as HTMLSelectElement).options[1]?.disabled).toBe(true);
+  await mode.click();
+  await expect
+    .element(page.getByRole("option", { name: "Banneret-only" }))
+    .toHaveAttribute("aria-disabled", "true");
+});
+
+it("offers only Layered when Banneret memory is off, even with a saved Banneret-only mode", async () => {
+  using _workspace = workspaceFixture();
+  const modes = machine("Built-in memory is off or unavailable in this workspace.");
+  modes.set(null, "banneret_only");
+  await using screen = await render(
+    <MemoryModeSettings environmentId={environmentId} enabled={false} />,
+  );
+  const mode = screen.getByRole("combobox", { name: "Memory mode" });
+  await expect.element(mode).toBeEnabled();
+  await expect.element(mode).toHaveTextContent("Layered");
+  await expect
+    .element(screen.getByText("Turn on Banneret memory to choose Banneret-only."))
+    .toBeVisible();
+  await mode.click();
+  const options = page.getByRole("listbox");
+  await expect.element(options.getByRole("option", { name: "Layered" })).toBeVisible();
+  expect(options.getByRole("option").elements()).toHaveLength(1);
+  expect(modes.get(null)).toBe("banneret_only");
 });
 
 const notices = [
@@ -208,7 +241,14 @@ for (const theme of ["light", "dark"]) {
     const mode = screen.getByRole("combobox", { name: "Memory mode" });
     await expect.element(mode).toBeEnabled();
     expectUnclipped(mode.element(), "memory mode", "x");
-    await mode.selectOptions("banneret_only");
+    await mode.click();
+    const options = page.getByRole("listbox");
+    const banneretOnly = options.getByRole("option", { name: "Banneret-only" });
+    await expect.element(banneretOnly).toBeVisible();
+    expectInside(options.element(), windowRect(), "memory mode options");
+    expectUnclipped(banneretOnly.element(), "Banneret-only option", "both");
+    await at.screenshot();
+    await banneretOnly.click();
     const dialog = page.getByRole("dialog");
     await expect.element(dialog).toBeVisible();
     expectUnclipped(dialog.element(), "import offer", "x");
@@ -218,7 +258,6 @@ for (const theme of ["light", "dark"]) {
       "both",
     );
     expectNoPageScroll();
-    await at.screenshot();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     respond.mockResolvedValue(
       success({
