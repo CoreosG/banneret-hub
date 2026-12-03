@@ -110,6 +110,9 @@ relay last said, with its age.
 things are. **Needs you** is the full list of items waiting on you, most urgent first. An item that belongs to a
 thread opens it when that thread is on a machine this app knows. Otherwise it tells you which machine holds it.
 
+If the relay refuses an approval decision because of access, the request details and decision buttons disappear
+from Today, Needs you and the Task panel until the Hub reads the request again with access.
+
 The Hub never records or shows human activity times or last-seen status. It shows agent session state and machine connectivity. Today keeps its previous visit boundary only on this device, per workspace. The relay filters shipped work using that timestamp and never stores it.
 
 A stuck item can have several reasons. They are shown most important first.

@@ -368,6 +368,41 @@ it("dispatches only one decision across Today and the Task panel", async () => {
   await act(() => saving.resolve(decided));
 });
 
+it("hides cached approval details in Today and Task after a scope refusal", async () => {
+  using stack = new DisposableStack();
+  const { screen, answers } = await open(stack, "today");
+  stack.defer(() => openTaskDialog(null));
+  await using _screen = screen;
+  const saving = Promise.withResolvers<ApprovalRequestResult>();
+  answers.decide = saving.promise;
+  await approval().getByRole("button", { name: "Approve", exact: true }).click();
+  await confirmation().getByRole("button", { name: "Approve request" }).click();
+  await act(() => openTaskDialog(taskSurface(target, task)));
+  const taskCard = page.getByRole("dialog", { name: "Task", exact: true }).getByRole("article", {
+    name: "Approval request",
+  });
+  await expect.element(taskCard.getByRole("link", { name: request.evidence[0] })).toBeVisible();
+  await expect.element(taskCard.getByText("Saving your decision…")).toBeVisible();
+
+  await act(() => saving.resolve({ kind: "unavailable" }));
+  await expect.element(taskCard.getByText("This approval request is unavailable.")).toBeVisible();
+  await expect
+    .element(page.getByText(request.evidence[0], { exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(taskCard.getByRole("button", { name: "Approve", exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(confirmation()).not.toBeInTheDocument();
+
+  await act(() => openTaskDialog(null));
+  await expect.element(approval().getByText("This approval request is unavailable.")).toBeVisible();
+  await approval().getByRole("button", { name: "Refresh request" }).click();
+  await expect.element(approval().getByRole("link", { name: request.evidence[0] })).toBeVisible();
+  await expect
+    .element(approval().getByRole("button", { name: "Approve", exact: true }))
+    .toBeVisible();
+});
+
 it("filters Needs you and confirms a neutral decline", async () => {
   using stack = new DisposableStack();
   const { screen, answers, call } = await open(stack, "needs");
@@ -418,8 +453,11 @@ it("keeps a reader's details, omits an unsafe profile link and handles a late pe
   await expect
     .element(approval().getByText("You don’t have permission to approve or decline this request."))
     .toBeVisible();
+  await expect.element(approval().getByText(request.evidence[0])).not.toBeInTheDocument();
   await expect.element(approval().getByRole("button", { name: "Decline" })).not.toBeInTheDocument();
-  await expect.element(approval().getByRole("heading", { name: request.typeTitle })).toHaveFocus();
+  await expect
+    .element(approval().getByRole("heading", { name: APPROVAL_REQUEST_NEEDS_TITLE }))
+    .toHaveFocus();
 });
 
 it.each([

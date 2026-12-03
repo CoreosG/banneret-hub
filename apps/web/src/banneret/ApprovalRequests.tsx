@@ -3,6 +3,7 @@ import {
   allBoardCards,
   APPROVAL_REQUEST_NEEDS_TITLE,
   type ApprovalDecisionInput,
+  type ApprovalRequestAction,
   type ApprovalRequestResult,
   type ApprovalRequestView,
   type BanneretFeedNeedsItem,
@@ -38,7 +39,42 @@ const UNAVAILABLE = "This approval request is unavailable.";
 const CODE_CHANGED = "The code changed since this was requested.";
 const WRAP = "min-w-0 [overflow-wrap:anywhere]";
 
-const usePendingDecisions = create<ReadonlySet<string>>(() => new Set());
+type AccessRefusal = "unavailable" | "readOnly" | "off";
+type SharedDecision = {
+  pending: boolean;
+  refusal?: { kind: AccessRefusal; revision: number };
+};
+type ScopedApprovalView = ApprovalRequestView & { readRevision: number };
+
+const useApprovalDecisions = create<{
+  revision: number;
+  requests: ReadonlyMap<string, SharedDecision>;
+}>(() => ({ revision: 0, requests: new Map() }));
+
+function approvalDecisionKey(target: RelayTarget, view: ApprovalRequestView) {
+  return JSON.stringify([relayKey(target), view.request.fingerprint]);
+}
+
+function accessRefusal(decision: SharedDecision | undefined, view: ScopedApprovalView) {
+  const refusal = decision?.refusal;
+  return refusal && refusal.revision > view.readRevision ? refusal.kind : undefined;
+}
+
+async function readApproval(
+  target: RelayTarget,
+  action: Exclude<ApprovalRequestAction, { kind: "decide" }>,
+) {
+  // A read already in flight when access is refused cannot restore the details.
+  const readRevision = useApprovalDecisions.getState().revision;
+  const reply = await approvalRequestRpc.run(target, action);
+  if (reply.kind === "request") return { ...reply, value: { ...reply.value, readRevision } };
+  if (reply.kind === "page") {
+    return { ...reply, items: reply.items.map((view) => ({ ...view, readRevision })) };
+  }
+  return reply;
+}
+
+type ApprovalReadResult = Awaited<ReturnType<typeof readApproval>>;
 
 function useApprovalReadScope(target: RelayTarget) {
   const enrolment = useEnrolmentView(target.environmentId, target.relayOrigin);
@@ -130,7 +166,9 @@ function DecisionNotice({ state, refresh }: { state: DecisionState; refresh: () 
         ? CODE_CHANGED
         : state.kind === "bindingChanged"
           ? "The approval request changed. Read the current request before deciding."
-          : UNAVAILABLE;
+          : state.kind === "readOnly"
+            ? READ_ONLY
+            : UNAVAILABLE;
   return (
     <div className="flex flex-col items-start gap-1">
       <p role="status">{notice}</p>
@@ -151,7 +189,7 @@ function ApprovalCard({
   onRecorded,
 }: {
   target: RelayTarget;
-  initial: ApprovalRequestView;
+  initial: ScopedApprovalView;
   taskTitle?: string | undefined;
   onRecorded?: () => void;
 }) {
@@ -163,13 +201,15 @@ function ApprovalCard({
   const heading = useRef<HTMLHeadingElement>(null);
   const allowed = useAtomValue(approvalRequestCommand.permissionAtom(target.environmentId));
   const { request, repository } = view;
-  const decisionKey = JSON.stringify([relayKey(target), request.fingerprint]);
-  const pending = usePendingDecisions((keys) => keys.has(decisionKey));
+  const decisionKey = approvalDecisionKey(target, view);
+  const shared = useApprovalDecisions((store) => store.requests.get(decisionKey));
+  const pending = shared?.pending;
+  const refusal = accessRefusal(shared, view);
   const deciding = state.kind === "confirm" ? state.outcome : null;
   const action = deciding === "declined" ? "Decline" : "Approve";
-  const canDecide = request.canDecide && allowed && state.kind !== "readOnly";
+  const canDecide = request.canDecide && allowed && !refusal;
 
-  if (pending && state.kind === "confirm") setState({ kind: "idle" });
+  if ((pending || refusal) && state.kind === "confirm") setState({ kind: "idle" });
 
   function confirm(outcome: Outcome, button: HTMLButtonElement) {
     trigger.current = button;
@@ -177,9 +217,13 @@ function ApprovalCard({
   }
 
   async function decide(outcome: Outcome) {
-    const keys = usePendingDecisions.getState();
-    if (!canDecide || deciding !== outcome || keys.has(decisionKey)) return;
-    usePendingDecisions.setState(new Set([...keys, decisionKey]), true);
+    const { requests } = useApprovalDecisions.getState();
+    const current = requests.get(decisionKey);
+    if (!canDecide || deciding !== outcome || current?.pending || accessRefusal(current, view))
+      return;
+    useApprovalDecisions.setState({
+      requests: new Map(requests).set(decisionKey, { ...current, pending: true }),
+    });
     trigger.current = null;
     setState({ kind: "saving" });
     const result = await approvalRequestRpc
@@ -190,17 +234,30 @@ function ApprovalCard({
       })
       .catch(() => ({ kind: "unavailable" }) as const);
     const saved = result.kind === "request" && result.value.request.decision !== undefined;
+    const failure =
+      result.kind === "request" || result.kind === "page"
+        ? ({ kind: "unavailable" } as const)
+        : result;
+    const kind = failure.kind;
+    const refused = !saved && (kind === "unavailable" || kind === "readOnly" || kind === "off");
     if (saved) {
       setView({ ...view, ...result.value });
       setState({ kind: "saved" });
     } else {
-      setState(
-        result.kind === "request" || result.kind === "page" ? { kind: "unavailable" } : result,
-      );
+      setState(refused ? { kind: "idle" } : failure);
     }
-    const remaining = new Set(usePendingDecisions.getState());
-    remaining.delete(decisionKey);
-    usePendingDecisions.setState(remaining, true);
+    useApprovalDecisions.setState(({ revision, requests }) => {
+      const nextRevision = refused ? revision + 1 : revision;
+      const updated = new Map(requests);
+      if (refused) {
+        updated.set(decisionKey, { pending: false, refusal: { kind, revision: nextRevision } });
+      } else if (current?.refusal) {
+        updated.set(decisionKey, { pending: false, refusal: current.refusal });
+      } else {
+        updated.delete(decisionKey);
+      }
+      return { revision: nextRevision, requests: updated };
+    });
     if (saved) onRecorded?.();
   }
 
@@ -208,7 +265,7 @@ function ApprovalCard({
     if (busy.current) return;
     busy.current = true;
     setState({ kind: "refreshing" });
-    const result = await approvalRequestRpc.run(target, { kind: "read", id: request.id });
+    const result = await readApproval(target, { kind: "read", id: request.id });
     if (result.kind === "request") {
       setView(result.value);
       setState({ kind: "idle" });
@@ -219,16 +276,17 @@ function ApprovalCard({
     busy.current = false;
   }
 
-  if (state.kind === "off") return null;
-  if (state.kind === "unavailable" || state.kind === "refreshing") {
+  const access = state.kind === "refreshing" ? state.kind : (refusal ?? state.kind);
+  if (access === "off") return null;
+  if (access === "unavailable" || access === "readOnly" || access === "refreshing") {
     return (
       <RequestRow title={APPROVAL_REQUEST_NEEDS_TITLE} focusRef={heading}>
-        {state.kind === "refreshing" ? (
+        {access === "refreshing" ? (
           <p role="status" className={TYPE.meta}>
             Refreshing approval request…
           </p>
         ) : (
-          <DecisionNotice state={state} refresh={() => void refresh()} />
+          <DecisionNotice state={{ kind: access }} refresh={() => void refresh()} />
         )}
       </RequestRow>
     );
@@ -378,23 +436,26 @@ export function ApprovalNeedRow(props: {
 function ApprovalNeed({ item, target, receiptOnly }: Parameters<typeof ApprovalNeedRow>[0]) {
   const { environmentId, relayOrigin } = target;
   const id = item.id;
-  const [result, setResult] = useState<ApprovalRequestResult | null>(null);
+  const [result, setResult] = useState<ApprovalReadResult | null>(null);
   const board = useEnvironmentFeed(target).board?.value;
+  const receiptRefusal = useApprovalDecisions(({ requests }) =>
+    receiptOnly && result?.kind === "request"
+      ? accessRefusal(requests.get(approvalDecisionKey(target, result.value)), result.value)
+      : undefined,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the scoped request while its Needs row is on screen
   useEffect(() => {
     let current = true;
-    void approvalRequestRpc
-      .run({ environmentId, relayOrigin }, { kind: "read", id })
-      .then((reply) => {
-        if (current) setResult(reply);
-      });
+    void readApproval({ environmentId, relayOrigin }, { kind: "read", id }).then((reply) => {
+      if (current) setResult(reply);
+    });
     return () => {
       current = false;
     };
   }, [environmentId, relayOrigin, id]);
   if (receiptOnly) {
     const decision = result?.kind === "request" ? result.value.request.decision : undefined;
-    if (!decision) return null;
+    if (!decision || receiptRefusal) return null;
     return (
       <li data-kind={item.kind} className="min-w-0">
         <RequestRow title={APPROVAL_REQUEST_NEEDS_TITLE}>
@@ -436,7 +497,7 @@ function ApprovalNeed({ item, target, receiptOnly }: Parameters<typeof ApprovalN
               state={{ kind: "unavailable" }}
               refresh={() => {
                 setResult(null);
-                void approvalRequestRpc.run(target, { kind: "read", id }).then(setResult);
+                void readApproval(target, { kind: "read", id }).then(setResult);
               }}
             />
           )}
@@ -464,16 +525,14 @@ function TaskApprovalList({
   taskTitle,
 }: Omit<Parameters<typeof TaskApprovalRequests>[0], "boardRead">) {
   const { environmentId, relayOrigin } = target;
-  const [list, setList] = useState<ApprovalRequestResult | null>(null);
+  const [list, setList] = useState<ApprovalReadResult | null>(null);
   const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the current task's scoped approval requests while the panel is open
   useEffect(() => {
     let current = true;
-    void approvalRequestRpc
-      .run({ environmentId, relayOrigin }, { kind: "list", taskId })
-      .then((reply) => {
-        if (current) setList(reply);
-      });
+    void readApproval({ environmentId, relayOrigin }, { kind: "list", taskId }).then((reply) => {
+      if (current) setList(reply);
+    });
     return () => {
       current = false;
     };
@@ -482,7 +541,7 @@ function TaskApprovalList({
   async function loadMore() {
     if (list?.kind !== "page" || !list.nextCursor || more === "loading") return;
     setMore("loading");
-    const page = await approvalRequestRpc.run(target, {
+    const page = await readApproval(target, {
       kind: "list",
       taskId,
       cursor: list.nextCursor,
@@ -539,7 +598,7 @@ function TaskApprovalList({
             variant="outline"
             onClick={() => {
               setList(null);
-              void approvalRequestRpc.run(target, { kind: "list", taskId }).then(setList);
+              void readApproval(target, { kind: "list", taskId }).then(setList);
             }}
           >
             Refresh requests
