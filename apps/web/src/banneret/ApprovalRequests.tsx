@@ -124,6 +124,7 @@ function ApprovalCard({
   const [state, setState] = useState<DecisionState>({ kind: "idle" });
   const busy = useRef(false);
   const cancel = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const allowed = useAtomValue(approvalRequestCommand.permissionAtom(target.environmentId));
   const { request, repository } = view;
   const deciding = state.kind === "confirm" ? state.outcome : null;
@@ -256,13 +257,22 @@ function ApprovalCard({
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setState({ kind: "confirm", outcome: "approved" })}>
+          <Button
+            size="sm"
+            onClick={(event) => {
+              trigger.current = event.currentTarget;
+              setState({ kind: "confirm", outcome: "approved" });
+            }}
+          >
             Approve
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setState({ kind: "confirm", outcome: "declined" })}
+            onClick={(event) => {
+              trigger.current = event.currentTarget;
+              setState({ kind: "confirm", outcome: "declined" });
+            }}
           >
             Decline
           </Button>
@@ -275,7 +285,7 @@ function ApprovalCard({
             setState((current) => (current.kind === "confirm" ? { kind: "idle" } : current));
         }}
       >
-        <AlertDialogPopup initialFocus={cancel}>
+        <AlertDialogPopup initialFocus={cancel} finalFocus={trigger}>
           <AlertDialogHeader>
             <AlertDialogTitle>{action} this approval request?</AlertDialogTitle>
             <AlertDialogDescription>

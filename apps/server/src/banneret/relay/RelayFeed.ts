@@ -1,6 +1,8 @@
 import {
   APPROVAL_REQUESTS_FLAG,
   APPROVAL_REQUEST_NEEDS_KIND,
+  APPROVAL_REQUEST_NEEDS_TITLE,
+  ApprovalFingerprint,
   approvalRequestFeatures,
   type ApprovalRequestAction,
   type ApprovalRequestResult,
@@ -350,6 +352,7 @@ const deepLink = (value: unknown, labelFor: LabelFor): BanneretFeedDeepLink | un
   };
 };
 
+const isApprovalFingerprint = Schema.is(ApprovalFingerprint);
 const isChatAsk = Schema.is(ChatAsk);
 const isChatRead = Schema.is(ChatRead);
 const isChatNotice = Schema.is(ChatNotice);
@@ -357,6 +360,12 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
   const source = fields(value);
   const id = text(source?.id, 64);
   const kind = text(source?.kind, 64);
+  if (kind === APPROVAL_REQUEST_NEEDS_KIND) {
+    const createdAt = text(source?.createdAt, 64);
+    return id !== undefined && isApprovalFingerprint(id) && createdAt !== undefined
+      ? { id, kind, createdAt, title: APPROVAL_REQUEST_NEEDS_TITLE }
+      : undefined;
+  }
   const title = text(source?.title, 300);
   const createdAt = text(source?.createdAt, 64);
   if (id === undefined || kind === undefined || title === undefined || createdAt === undefined) {
@@ -1083,7 +1092,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           sections = sectionKinds(advertised);
           const offersApprovals =
             sectionFlags(advertised, "needs")?.includes(APPROVAL_REQUESTS_FLAG) === true;
-          if (approvalRequestsOffered !== offersApprovals) needsCount = null;
+          if (approvalRequestsOffered !== offersApprovals) {
+            needsCount = null;
+            revision += 1;
+          }
           approvalRequestsOffered = offersApprovals;
           // A hand-off moves a Banneret lease, so there is none when Banneret does not own tasks.
           chatFlags = (sectionFlags(advertised, "chat") ?? []).filter(
@@ -2037,7 +2049,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
                         })
         : Effect.succeed(chatUnavailable);
     }),
-    approvalRequests: (action) => approvalRequests(enrolment, approvalRequestsEnabled, action),
+    approvalRequests: (action) =>
+      Effect.suspend(() => {
+        const current = joined;
+        return approvalRequests(
+          enrolment,
+          approvalRequestsEnabled.pipe(Effect.map((on) => on && current === joined)),
+          action,
+        );
+      }),
     today: readToday,
     needs: readNeeds,
     agents: (cursor) =>

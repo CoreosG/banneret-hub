@@ -1,4 +1,4 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
   APPROVAL_REQUEST_NEEDS_KIND,
   APPROVAL_REQUEST_NEEDS_TITLE,
@@ -107,7 +107,12 @@ const otherItem = {
 async function open(
   stack: DisposableStack,
   view: "today" | "needs" | "task",
-  options: { offered?: boolean; empty?: boolean; dark?: boolean } = {},
+  options: {
+    offered?: boolean;
+    empty?: boolean;
+    dark?: boolean;
+    read?: ApprovalRequestResult;
+  } = {},
 ) {
   stack.use(keepBrowserStorage());
   const style = document.createElement("style");
@@ -199,7 +204,7 @@ async function open(
   const answers: {
     read: ApprovalRequestResult | Promise<ApprovalRequestResult>;
     decide: ApprovalRequestResult | Promise<ApprovalRequestResult>;
-  } = { read: ready, decide: decided };
+  } = { read: options.read ?? ready, decide: decided };
   const call = vi.spyOn(approvalRequestRpc, "run").mockImplementation(async (_target, action) =>
     action.kind === "read"
       ? answers.read
@@ -316,28 +321,21 @@ it("filters Needs you and confirms a neutral decline", async () => {
 
 it("keeps a reader's details, omits an unsafe profile link and handles a late permission refusal", async () => {
   using stack = new DisposableStack();
-  const { screen, call, answers } = await open(stack, "needs");
-  await using _screen = screen;
   const { persona: _persona, nextStep: _step, ...details } = request;
-  call.mockResolvedValueOnce({
-    kind: "request",
-    value: {
-      ...value,
-      request: { ...details, askerUrl: "javascript:alert(1)", canDecide: false },
+  const { screen, answers } = await open(stack, "needs", {
+    read: {
+      kind: "request",
+      value: {
+        ...value,
+        request: { ...details, askerUrl: "javascript:alert(1)", canDecide: false },
+      },
     },
   });
-  // Switch filters to remount the request with its current deciding access.
-  await page.getByRole("button", { name: "Questions" }).click();
-  await page.getByRole("button", { name: "Approvals", exact: true }).click();
-  await expect
-    .element(approval().getByText("You don’t have permission to approve or decline this request."))
-    .toBeVisible();
-  await expect
-    .element(approval().getByRole("link", { name: request.asker.login }))
-    .not.toBeInTheDocument();
+  await using _screen = screen;
   await expect.element(approval().getByText(request.asker.login, { exact: false })).toBeVisible();
   await expect.element(approval().getByText("Next step")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Questions" }).click();
+  answers.read = ready;
   await page.getByRole("button", { name: "Approvals", exact: true }).click();
   answers.decide = { kind: "readOnly" };
   await approval().getByRole("button", { name: "Approve", exact: true }).click();

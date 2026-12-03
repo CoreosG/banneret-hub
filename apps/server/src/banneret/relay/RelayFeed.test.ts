@@ -61,13 +61,30 @@ const feedLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
-const onFreshHub = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+const onFreshHub = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  disabled: BanneretFeature | null = null,
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "banneret-feed-" }));
   }).pipe(
     Effect.provide(NodeServices.layer),
-    Effect.flatMap((baseDir) => Effect.provide(effect, feedLayer(baseDir))),
+    Effect.flatMap((baseDir) =>
+      Effect.provide(
+        effect,
+        feedLayer(baseDir).pipe(
+          Layer.provide(
+            Layer.succeed(Features, {
+              set: () => Effect.void,
+              watch: Stream.make({ choices: [] }),
+              changes: Stream.never,
+              enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
+            }),
+          ),
+        ),
+      ),
+    ),
   );
 
 /** The fake behind the shared recording forwarder, with a movable event-log clock. */
@@ -274,14 +291,8 @@ describe("BanneretRelayFeed", () => {
               expect(
                 relay.requests.some((request) => request.url.includes("/approval-requests")),
               ).toBe(false);
-            }).pipe(
-              Effect.provideService(Features, {
-                set: () => Effect.void,
-                watch: Stream.make({ choices: [] }),
-                changes: Stream.never,
-                enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
-              }),
-            ),
+            }),
+            disabled,
           ),
         { approvalRequests: { enabled: disabled !== null } },
       ),
