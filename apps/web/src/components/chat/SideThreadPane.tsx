@@ -16,6 +16,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+import { EmbeddedThreadTitle } from "../../banneret/chatSeams";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
 import {
@@ -159,7 +160,7 @@ export default function SideThreadPane(props: {
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
+          <EmbeddedThreadTitle thread={threadRef} title={title} available={thread !== null} />
           <SharedTooltipTrigger
             render={
               <Button

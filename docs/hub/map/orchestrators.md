@@ -353,11 +353,24 @@ through MCP, not by a person in the app. A person's menu has no such limit.
 
 ### Header controls
 
-Every thread with a timeline, designated or not, shows one header row: Tool access levels, the agent header
-(wake settings), and Pause new work / Stop all [apps/web/src/banneret/chat/AgentSettings.tsx:339-356]. The memory
-strip wraps the timeline and shows its counts only for orchestrators; the main orchestrator also gets Review my
-workflow [apps/web/src/banneret/MemoryStrip.tsx:76-92]. The controls themselves belong to [safety](safety.md),
-[chat](chat.md) and [memory](memory.md).
+The thread title opens the thread menu in ordinary and orchestrator threads, including side chats, subagents
+and workflow transcripts opened in a pane. **Memory** is offered in designated orchestrator threads with
+access to the notes. **Tool access** opens a dialog with one level per tool source for that thread.
+**Wake settings** opens the thread's wake dialog when the relay offers agent handles. A relay with only a
+shared wake preference opens Chat settings at that preference. Personal and relays without wake support omit
+the item.
+
+**Pause new work** holds new automatic work on the thread's machine. It uses the machine switch in Personal
+and the selected relay in a company workspace. **Stop all** also interrupts the machine's running turns after
+confirmation. From Personal, the title-menu confirmation offers Personal and the machine's joined company
+workspaces when there are company choices. This choice applies only to the confirmed stop. When the machine
+banner already offers Stop all for the active scope, use that action.
+
+The main title shows **Paused** while automatic work in the active scope is paused. The chip resumes that scope
+and takes the place of Resume on the matching machine banner. **Memory** appears while its panel is open and
+closes it. **Tool access** appears when a source is below Read and write and opens its dialog.
+[apps/web/src/banneret/chat/ThreadHeader.tsx] [apps/web/src/banneret/Pause.tsx]
+See [safety](safety.md), [chat](chat.md) and [memory](memory.md).
 
 ### Subagents
 

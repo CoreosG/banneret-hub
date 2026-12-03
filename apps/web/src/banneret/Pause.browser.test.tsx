@@ -1,7 +1,9 @@
 import { RunId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { PauseBanner } from "./Pause";
+import "~/index.css";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
   readPrimaryEnvironmentTarget: () => null,
@@ -26,6 +28,7 @@ it("shows held work and targets the displayed run when stopped", async () => {
     runId: run.runId,
   });
   await screen.getByRole("button", { name: "Stop all" }).click();
+  await page.getByRole("button", { name: "Stop everything" }).click();
   expect(onAction).toHaveBeenLastCalledWith({ kind: "stopAll" });
   await screen.getByRole("button", { name: "Resume" }).click();
   expect(onAction).toHaveBeenLastCalledWith({ kind: "resume" });

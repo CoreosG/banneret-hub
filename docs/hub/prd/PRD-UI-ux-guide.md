@@ -94,14 +94,13 @@ reference)
 
 - A new visual identity.
 - The redesigns themselves: [PRD-UI-team-and-office-redesign](PRD-UI-team-and-office-redesign.md),
-  [Today](../map/today-and-needs-you.md), workspace tabs ([map/ui-layout.md](../map/ui-layout.md)),
+  [Today](../map/today-and-needs-you.md), [orchestrator thread header](PRD-ORCH-thread-header.md),
+  workspace tabs ([map/ui-layout.md](../map/ui-layout.md)),
   [the pinned sidebar and Chats screen](../map/chat.md), the roles editor
   (CHAT), orchestrator onboarding ([PRD-ORCH-onboarding](PRD-ORCH-onboarding.md)).
 
 ## Open points
 
-- **Orchestrator thread header.** The header row (memory strip, Tool access, Wake settings, Pause, Stop all) breaks
-  R2 and R3. R2's per-thread rule covers it: those controls move into the thread header's existing menu.
 - **Tabs at narrow widths.** The matrix has no size under 900 px wide, so the narrow tabs fallback (below 768 px) is
   not tested. Whether to add one (for example 700 × 700) is open.
 - **Approver for outside contributors.** Who holds approval rights on the repository, and so may approve mockups, is set by the project.

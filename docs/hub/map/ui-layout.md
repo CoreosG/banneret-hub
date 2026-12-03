@@ -218,6 +218,16 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
   [apps/web/src/banneret/BoardPage.tsx:689]. The order starts with needs you, blocked (only when counted), sent back
   [apps/web/src/banneret/ui/status.ts:49-103].
 
+### Thread title menu
+
+Ordinary and orchestrator threads use the title menu on web and desktop. It groups thread settings before
+machine actions. This also applies to Personal threads with no project. Side chats, subagents and workflow
+transcripts have their own scoped menu on the pane title. Status chips sit beside the title while their
+state applies. Dialogs return focus to the opener, and the Memory panel returns focus to the conversation.
+The timeline and composer stay in the chat column, with scrolling inside the conversation and opened content. See [orchestrators](orchestrators.md#header-controls)
+and [memory](memory.md#where-memory-appears-in-the-ui). [apps/web/src/banneret/chat/ThreadHeader.tsx]
+[apps/web/src/banneret/chat/ThreadHeader.browser.test.tsx]
+
 ### Layout rules the fork enforces today
 
 | Rule                                                                                                                     | How it is enforced                       | Source                                                                                        |

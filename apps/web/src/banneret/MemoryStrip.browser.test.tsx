@@ -1,7 +1,9 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
+import { setMemoryPanel } from "./chat/memoryPanel";
+import { useMemoryAvailability, memoryThreadKey } from "./memoryCommand";
 import { MemoryStrip } from "./MemoryStrip";
 import "~/index.css";
 
@@ -26,6 +28,13 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
   };
 });
 
+async function openPanel(ref: Parameters<typeof setMemoryPanel>[0]) {
+  await vi.waitFor(() =>
+    expect(useMemoryAvailability.getState().threads[memoryThreadKey(ref)]).toBe(true),
+  );
+  await act(() => setMemoryPanel(ref, true));
+}
+
 it("shows counts and storage disclosure only for an orchestrator", async () => {
   const environmentId = EnvironmentId.make("machine");
   respond.mockResolvedValueOnce({ _tag: "Success", value: null });
@@ -36,14 +45,11 @@ it("shows counts and storage disclosure only for an orchestrator", async () => {
   expect(page.getByText(/unencrypted/).query()).toBeNull();
   respond.mockResolvedValueOnce({ _tag: "Success", value: { total: 7, proposed: 2, disputed: 1 } });
   respond.mockResolvedValueOnce({ _tag: "Success", value: [] });
-  await using _orchestrator = await render(
-    <MemoryStrip environmentId={environmentId} threadId={ThreadId.make("orchestrator")} />,
-  );
-  await expect
-    .element(
-      page.getByRole("button", { name: /Memory.*7 notes.*Stored unencrypted on this machine/ }),
-    )
-    .toBeVisible();
+  const ref = { environmentId, threadId: ThreadId.make("orchestrator") };
+  await using _orchestrator = await render(<MemoryStrip {...ref} />);
+  await openPanel(ref);
+  await expect.element(page.getByText("Stored unencrypted on this machine")).toBeVisible();
+  await expect.element(page.getByText(/7 notes · 2 proposed · 1 disputed/)).toBeVisible();
 });
 
 it("opens a scoped inline command card, searches notes and closes it", async () => {
@@ -84,28 +90,38 @@ it("opens a scoped inline command card, searches notes and closes it", async () 
 });
 
 it("labels a rule reminder separately from chat messages and shows its source and totals", async () => {
-  respond.mockResolvedValue({
+  respond.mockImplementation(async (_registry, command) => ({
     _tag: "Success",
-    value: {
-      total: 1,
-      proposed: 0,
-      disputed: 0,
-      reminders: {
-        fired: 3,
-        acknowledged: 1,
-        contested: 1,
-        latest: [
-          { key: "format", text: "Use two spaces.", source: "Owner review", trust: "confirmed" },
-        ],
-      },
-    },
-  });
-  await using screen = await render(
-    <MemoryStrip
-      environmentId={EnvironmentId.make("machine")}
-      threadId={ThreadId.make("reminders")}
-    />,
-  );
+    value:
+      command.tag === "memory.summary"
+        ? {
+            total: 1,
+            proposed: 0,
+            disputed: 0,
+            reminders: {
+              fired: 3,
+              acknowledged: 1,
+              contested: 1,
+              latest: [
+                {
+                  key: "format",
+                  text: "Use two spaces.",
+                  source: "Owner review",
+                  trust: "confirmed",
+                },
+              ],
+            },
+          }
+        : command.tag === "memory.list"
+          ? []
+          : null,
+  }));
+  const ref = {
+    environmentId: EnvironmentId.make("machine"),
+    threadId: ThreadId.make("reminders"),
+  };
+  await using screen = await render(<MemoryStrip {...ref} />);
+  await openPanel(ref);
   await expect
     .element(screen.getByRole("complementary").getByText("Rule reminder · format"))
     .toBeVisible();
@@ -123,6 +139,8 @@ it("runs Review my workflow locally from the composer and presents the report in
   respond.mockImplementation(async (_registry, command, { input }) => {
     if (command.tag === "memory.summary")
       return { _tag: "Success", value: { main: true, total: 0, proposed: 0, disputed: 0 } };
+    if (command.tag === "memory.list") return { _tag: "Success", value: [] };
+    if (command.tag === "memory.preferences") return { _tag: "Success", value: null };
     if (input.action === "run") runs++;
     return {
       _tag: "Success",
@@ -148,7 +166,7 @@ it("runs Review my workflow locally from the composer and presents the report in
     };
   });
   await using screen = await render(<MemoryStrip {...ref} />);
-  // One visible action at the top of the main chat, with or without an earlier report.
+  await openPanel(ref);
   const action = screen.getByRole("button", { name: "Review my workflow" });
   await expect.element(action).toBeVisible();
   expect(runs).toBe(0);
