@@ -583,6 +583,7 @@ export function BoardPage() {
   const owner = feed.elsewhere?.tasks;
   const claimActions =
     tasksEnabled &&
+    featureOn("providerIntegrations") &&
     (owner
       ? featureOn("providerIntegrations") &&
         featureOn("plugins") &&

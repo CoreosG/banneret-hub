@@ -1199,7 +1199,8 @@ describe("BanneretRelayFeed map from the snapshot", () => {
             { ...reports, plan: reportsPlan },
           ],
         });
-        yield* join(fake, relay);
+        const joined = yield* join(fake, relay);
+        const switches = yield* FeatureSettings.Features;
         const first = yield* events.next(
           (event) => event.map?.maps?.length === 2,
           "the index with one unreadable file",
@@ -1219,6 +1220,10 @@ describe("BanneretRelayFeed map from the snapshot", () => {
           status: "blocked",
           blockedBy: [blockedRef],
         });
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature: "maps", enabled: false });
+        yield* events.next((event) => event.map === null, "the map switch hides all maps");
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature: "maps", enabled: true });
+        yield* events.next((event) => event.map?.maps?.[1]?.map?.state === "ok", "the maps return");
       }).pipe(onFreshHub({ threads: [], reads: 0 })),
     ),
   );
@@ -1603,30 +1608,36 @@ describe("BanneretRelayFeed team from the snapshot", () => {
 
   it.live.each(["asks", "teamChat", "tasksAndLeases", "needsYou", "feed"] as const)(
     "rejects disabled relay calls for %s before contacting the relay",
-    (feature) => withFake((fake, relay) =>
-      Effect.gen(function* () {
-        const events = yield* subscribe;
-        const joined = yield* join(fake, relay);
-        const switches = yield* FeatureSettings.Features;
-        const feed = yield* RelayFeed.BanneretRelayFeed;
-        yield* events.next((event) => event.live, "relay connected");
-        yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
-        const before = relay.requests.length;
-        const result = yield* (
-          feature === "asks" ? feed.chat(relay.origin, { kind: "ownerAsks", state: "waiting_owner" }) :
-          feature === "teamChat" ? feed.chat(relay.origin, { kind: "list" }) :
-          feature === "tasksAndLeases" ? feed.task(relay.origin, "t_free") :
-          feature === "needsYou" ? feed.needs(relay.origin, undefined) :
-          feed.feedPage(relay.origin, "older")
-        );
-        expect(result).toHaveProperty("code", "feature_unavailable");
-        const disabled = relay.requests.slice(before).filter((request) =>
-          /^\/relay\/v1\/(chat|tasks|needs|feed)(\/|\?|$)/.test(request.url),
-        );
-        expect(disabled).toEqual([]);
-      }).pipe(onFreshHub({ threads: [], reads: 0 })),
-      { chat: true },
-    ),
+    (feature) =>
+      withFake(
+        (fake, relay) =>
+          Effect.gen(function* () {
+            const events = yield* subscribe;
+            const joined = yield* join(fake, relay);
+            const switches = yield* FeatureSettings.Features;
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            yield* events.next((event) => event.live, "relay connected");
+            yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+            const before = relay.requests.length;
+            const result = yield* feature === "asks"
+              ? feed.chat(relay.origin, { kind: "ownerAsks", state: "waiting_owner" })
+              : feature === "teamChat"
+                ? feed.chat(relay.origin, { kind: "list" })
+                : feature === "tasksAndLeases"
+                  ? feed.task(relay.origin, "t_free")
+                  : feature === "needsYou"
+                    ? feed.needs(relay.origin, undefined)
+                    : feed.feedPage(relay.origin, "older");
+            expect(result).toHaveProperty("code", "feature_unavailable");
+            const disabled = relay.requests
+              .slice(before)
+              .filter((request) =>
+                /^\/relay\/v1\/(chat|tasks|needs|feed)(\/|\?|$)/.test(request.url),
+              );
+            expect(disabled).toEqual([]);
+          }).pipe(onFreshHub({ threads: [], reads: 0 })),
+        { chat: true },
+      ),
   );
 
   it.live("reads no team while the relay does not advertise it", () =>

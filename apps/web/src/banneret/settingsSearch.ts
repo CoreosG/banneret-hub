@@ -82,12 +82,18 @@ export const banneretSettings = [
     targetId: "automatic-work",
     searchTerms: ["stop all agents", "interrupt running turns"],
   },
-  ...groups.flatMap(([id, title]) => id === "pause" ? [] : [{
-    id: id === "memory" ? "memory-feature" : id,
-    title,
-    to: "/settings/banneret" as const,
-    targetId: id,
-  }]),
+  ...groups.flatMap(([id, title]) =>
+    id === "pause"
+      ? []
+      : [
+          {
+            id: id === "memory" ? "memory-feature" : id,
+            title,
+            to: "/settings/banneret" as const,
+            targetId: id,
+          },
+        ],
+  ),
   ...Object.entries(details).flatMap(([parent, rows]) =>
     rows.map(([id, title]) => ({ id, title, to: "/settings/banneret" as const, targetId: parent })),
   ),

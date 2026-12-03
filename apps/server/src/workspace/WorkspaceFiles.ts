@@ -164,7 +164,10 @@ const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
 
 const checkFeature = Effect.fn("WorkspaceFiles.feature")(function* (workspaceId?: string | null) {
   if (!(yield* featureForWorkspace("workspaceFileTransfer", workspaceId)))
-    return yield* filesError("feature_unavailable", "Workspace file transfer is off in this workspace.");
+    return yield* filesError(
+      "feature_unavailable",
+      "Workspace file transfer is off in this workspace.",
+    );
 });
 
 const workspaceClaim = { workspaceId: Schema.optionalKey(Schema.NullOr(Schema.String)) };

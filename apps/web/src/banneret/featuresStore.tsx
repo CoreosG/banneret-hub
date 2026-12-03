@@ -1,6 +1,6 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useRightPanelStore } from "../rightPanelStore";
-import { readProject, readThreadShell } from "../state/entities";
+import { readProject, readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
 import { openPortsDialog, portsDialogEnvironmentAtom } from "../state/banneretPorts";
 import { openTaskDialog, useTaskDialogStore } from "./taskStore";
 import { workspaceIdForProject } from "./workspaces.logic";
@@ -15,6 +15,7 @@ import {
   banneretFeatureEnabled,
   type BanneretFeature,
   type BanneretFeatureChoice,
+  type ScopedThreadRef,
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -148,6 +149,15 @@ export function readActiveWorkspaceId() {
   return effectiveWorkspaceId(activeId, resolveWorkspaces(local, ...Object.values(byEnvironment)));
 }
 
+export function useThreadWorkspaceId(ref: ScopedThreadRef | null, fallback: string | null = null) {
+  const thread = useQuietThreadShell(ref);
+  const project = useProject(
+    ref && thread ? { environmentId: ref.environmentId, projectId: thread.projectId } : null,
+  );
+  const workspaces = useWorkspaces();
+  return project && !project.isScratch ? workspaceIdForProject(project, workspaces) : fallback;
+}
+
 export function useActiveWorkspaceId() {
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
@@ -161,7 +171,10 @@ export function useActiveFeature(feature: BanneretFeature) {
 
 function closeUnavailablePanels(id: EnvironmentId) {
   const active = readActiveWorkspaceId();
-  if (appAtomRegistry.get(portsDialogEnvironmentAtom) === id && !readFeature(id, active, "portsPanel"))
+  if (
+    appAtomRegistry.get(portsDialogEnvironmentAtom) === id &&
+    !readFeature(id, active, "portsPanel")
+  )
     openPortsDialog(null);
   const task = useTaskDialogStore.getState().surface;
   if (task?.environmentId === id && !readRelayFeature(id, task.relayOrigin, "tasksAndLeases"))
@@ -173,13 +186,18 @@ function closeUnavailablePanels(id: EnvironmentId) {
     const ref = parseScopedThreadKey(key);
     if (!ref) continue;
     for (const surface of panel.surfaces) {
-      if (surface.kind === "task" && surface.environmentId === id &&
-          !readRelayFeature(id, surface.relayOrigin, "tasksAndLeases")) {
+      if (
+        surface.kind === "task" &&
+        surface.environmentId === id &&
+        !readRelayFeature(id, surface.relayOrigin, "tasksAndLeases")
+      ) {
         panels.closeSurface(ref, surface.id);
       }
       if (surface.kind !== "ports" || ref.environmentId !== id) continue;
       const thread = readThreadShell(ref);
-      const project = thread ? readProject({ environmentId: id, projectId: thread.projectId }) : null;
+      const project = thread
+        ? readProject({ environmentId: id, projectId: thread.projectId })
+        : null;
       const workspace = project ? workspaceIdForProject(project, workspaces) : active;
       if (!readFeature(id, workspace, "portsPanel")) panels.closeSurface(ref, surface.id);
     }

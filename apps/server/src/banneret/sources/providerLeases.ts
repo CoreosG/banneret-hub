@@ -243,6 +243,18 @@ type Change =
 
 const activeHandoffs = new Set<string>();
 
+const checkSourceFeatures = Effect.fn("BanneretProviderLeases.features")(function* (
+  origin: string,
+) {
+  for (const feature of ["tasksAndLeases", "plugins", "providerIntegrations"] as const) {
+    if (!(yield* featureEnabled(feature, origin)))
+      return yield* new TaskLeaseError({
+        reason: "feature_unavailable",
+        detail: "This task source is off in this workspace.",
+      });
+  }
+});
+
 const write = Effect.fn("BanneretProviderLeases.write")(function* (
   relayOrigin: string,
   source: CompanySource,
@@ -256,6 +268,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       | undefined;
   },
 ) {
+  yield* checkSourceFeatures(relayOrigin);
   yield* requireWrite(threadId, source);
   const person = yield* personFor(relayOrigin);
   const lookup = "providerId" in target ? target : { task: yield* boardTask(target.board, source) };

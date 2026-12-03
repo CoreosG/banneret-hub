@@ -554,6 +554,14 @@ const make = Effect.gen(function* () {
     ),
     banneret_agent_ask: McpToolAccess.actsAsCaller(({ to, thread, ...ask }) =>
       Effect.gen(function* () {
+        if (
+          ask.pr &&
+          !(yield* featureEnabled("reviewRequests", (yield* requireRelay).relay.relayOrigin))
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "feature_unavailable",
+            message: "Review requests are off in this workspace.",
+          });
         const client = yield* chat;
         const threads = yield* ThreadManagementService;
         const run = yield* activeRun(threads, (yield* requireRelay).thread.threadId).pipe(

@@ -196,10 +196,15 @@ const requireTransfer = Effect.fn("BanneretThreadMove.feature")(function* (
   if (Option.isNone(identity)) return;
   const environment = yield* identity.value.getEnvironmentId;
   const source = (yield* threadWorkspace(thread.id, thread.projectId, environment))?.owner;
-  const project = destination === null ? Option.none() : yield* (yield* ProjectService).getShell(destination);
-  const target = Option.isNone(project) ? undefined : ownerOf(ownersByKey(yield* readForMemory), project.value, environment);
-  if (!(yield* featureEnabled("threadTransfer", source?.relay?.origin, source?.id)) ||
-      !(yield* featureEnabled("threadTransfer", target?.relay?.origin, target?.id)))
+  const project =
+    destination === null ? Option.none() : yield* (yield* ProjectService).getShell(destination);
+  const target = Option.isNone(project)
+    ? undefined
+    : ownerOf(ownersByKey(yield* readForMemory), project.value, environment);
+  if (
+    !(yield* featureEnabled("threadTransfer", source?.relay?.origin, source?.id)) ||
+    !(yield* featureEnabled("threadTransfer", target?.relay?.origin, target?.id))
+  )
     return yield* new BanneretThreadMoveError({
       code: "feature_unavailable",
       message: "Move and copy threads is off in one of these workspaces.",

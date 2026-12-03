@@ -88,6 +88,14 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
     ...(!featureOn("handoffs") ? ["handoffs"] : []),
     ...(!featureOn("tasksAndLeases") ? ["task_links"] : []),
   ];
+  const needsYou = featureOn("needsYou");
+  const health = featureOn("health") && can("hub.health");
+  const asks = featureOn("asks");
+  const teamChat = featureOn("teamChat");
+  const visibleNeeds = (item: { kind: string }) =>
+    (item.kind !== "health" || health) &&
+    (!["chat_ask", "agent_ask"].includes(item.kind) || asks) &&
+    (!["mention", "agent_message"].includes(item.kind) || teamChat);
   return target === null || workspace === null || enrolment === null
     ? null
     : {
@@ -97,18 +105,19 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
         enrolment,
         feed: {
           ...feed,
-          chatFlags: featureOn("teamChat")
+          chatFlags: teamChat
             ? feed.chatFlags?.filter((flag) => !hiddenChatFlags.includes(flag))
             : [],
           sectionsKnown: outside || feed.sectionsKnown || !can("hub.team"),
           sections: allowedSections,
           disabledSections,
           team: can("hub.team") ? feed.team : null,
-          needs: featureOn("needsYou")
-            ? (feed.needs?.filter(
-                (it) => it.kind !== "health" || (featureOn("health") && can("hub.health")),
-              ) ?? null)
-            : null,
+          board: featureOn("boards") ? feed.board : null,
+          map: featureOn("maps") ? feed.map : null,
+          activity: featureOn("feed") ? feed.activity : null,
+          graveyard: featureOn("feed") ? feed.graveyard : null,
+          needsCount: needsYou ? feed.needsCount : null,
+          needs: needsYou ? (feed.needs?.filter(visibleNeeds) ?? null) : null,
         },
       };
 }

@@ -253,8 +253,10 @@ export const finishSignIn = Effect.fn("BanneretSignIn.finish")(function* (return
   if (!entry || entry[1].used || entry[1].expiresAt <= now) return yield* failure(notWaiting);
   const [key, attempt] = entry;
   const { relayOrigin, source, metadata } = attempt;
-  if (!(yield* featureEnabled("providerIntegrations", relayOrigin)) ||
-      !(yield* featureEnabled("plugins", relayOrigin)))
+  if (
+    !(yield* featureEnabled("providerIntegrations", relayOrigin)) ||
+    !(yield* featureEnabled("plugins", relayOrigin))
+  )
     return yield* new TaskLeaseError({
       reason: "feature_unavailable",
       detail: "Company source sign-ins are off in this workspace.",

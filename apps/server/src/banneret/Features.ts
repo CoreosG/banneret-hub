@@ -62,8 +62,10 @@ export const featureForWorkspace = Effect.fn("BanneretFeatures.forWorkspace")(fu
   if (!workspaceId) return yield* featureEnabled(feature);
   const { workspaces } = yield* Workspaces.list();
   const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
-  return workspace !== undefined &&
-    (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id));
+  return (
+    workspace !== undefined &&
+    (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
+  );
 });
 
 export const unavailableMessage = "feature_unavailable: This feature is off in this workspace.";
@@ -75,7 +77,9 @@ export const toolFeatures = (name: string): readonly BanneretFeature[] => {
   if (name === "banneret_kb_search") return ["knowledgeSearch"];
   if (name === "banneret_board") return ["boards"];
   if (name === "banneret_needs") return ["needsYou"];
-  if (name === "banneret_task" || name.startsWith("banneret_lease_")) return ["tasksAndLeases"];
+  if (name === "banneret_task") return ["tasksAndLeases"];
+  if (name.startsWith("banneret_lease_") || name.startsWith("tasks_"))
+    return ["tasksAndLeases", "providerIntegrations"];
   if (/^banneret_(pool_|sandbox_)/.test(name)) return ["sharedMachines"];
   if (name.startsWith("banneret_handoff_")) return ["handoffs"];
   if (name === "banneret_chat_ask" || /^banneret_agent_(ask|answer)$/.test(name)) return ["asks"];
@@ -85,8 +89,8 @@ export const toolFeatures = (name: string): readonly BanneretFeature[] => {
   return [];
 };
 
-export const toolsFeatureEnabled = (name: string, origin?: string) =>
-  Effect.forEach(toolFeatures(name), (key) => featureEnabled(key, origin)).pipe(
+export const toolsFeatureEnabled = (name: string, origin?: string, localWorkspaceId?: string) =>
+  Effect.forEach(toolFeatures(name), (key) => featureEnabled(key, origin, localWorkspaceId)).pipe(
     Effect.map((values) => values.every(Boolean)),
   );
 

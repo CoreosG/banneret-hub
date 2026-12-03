@@ -1990,12 +1990,13 @@ describe("agent toolkit listing", () => {
         const personal = yield* session("scratch-solo");
         yield* setMemory(true);
         const httpClient = yield* HttpClient.HttpClient;
-        const post = (method: string, params: object) =>
+        const post = (method: string, params: { name?: string; [key: string]: unknown }) =>
           httpClient.post("/mcp", {
             headers: {
               accept: "application/json, text/event-stream",
               authorization: "Bearer company",
               "mcp-method": method,
+              ...(params.name && { "mcp-name": params.name }),
               "mcp-protocol-version": "2026-07-28",
             },
             body: HttpBody.text(
@@ -2105,6 +2106,7 @@ describe("agent toolkit listing", () => {
           ["boards", "banneret_board"],
           ["needsYou", "banneret_needs"],
           ["tasksAndLeases", "banneret_lease_take"],
+          ["providerIntegrations", "banneret_lease_take"],
           ["asks", "banneret_agent_ask"],
           ["handoffs", "banneret_handoff_offer"],
           ["teamChat", "banneret_chat_post"],
@@ -2119,6 +2121,13 @@ describe("agent toolkit listing", () => {
             "notifications/tools/list_changed",
           );
           expect(yield* toolNames).not.toContain(tool);
+          const stale = yield* post("tools/call", { name: tool, arguments: {} }).pipe(
+            Effect.flatMap((response) => response.json),
+          );
+          expect(stale).toHaveProperty(
+            "error.message",
+            expect.stringContaining("feature_unavailable"),
+          );
           yield* setFeature({ workspaceId: "ent-company", feature, enabled: true });
           expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
             "notifications/tools/list_changed",

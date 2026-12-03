@@ -47,13 +47,36 @@ const proxy = Effect.gen(function* () {
   const invocation = yield* (yield* McpSessionRegistry).resolve(auth.slice(7));
   if (!invocation) return HttpServerResponse.empty({ status: 401 });
   const source = (yield* HttpRouter.params).source;
-  const plugins = yield* threadPlugins(invocation.thread.threadId, invocation.environmentId);
-  const plugin = plugins.find((p) => p.manifest.source === source);
+  const workspace = yield* threadPlugins(invocation.thread.threadId, invocation.environmentId);
+  if (workspace && !workspace.available) {
+    if (request.method !== "POST")
+      return HttpServerResponse.text(unavailableMessage, { status: 403 });
+    const envelope = yield* request.json.pipe(
+      Effect.map(decodeEnvelope),
+      Effect.orElseSucceed(Option.none),
+    );
+    const rpc = Option.getOrUndefined(envelope);
+    if (rpc?.id === undefined) return HttpServerResponse.empty({ status: 202 });
+    return HttpServerResponse.jsonUnsafe({
+      jsonrpc: "2.0",
+      id: rpc.id,
+      ...(rpc.method === "tools/list"
+        ? { result: { tools: [] } }
+        : { error: { code: -32602, message: unavailableMessage } }),
+    });
+  }
+  const plugin = workspace?.plugins.find((p) => p.manifest.source === source);
   if (!plugin) return HttpServerResponse.empty({ status: 404 });
   const company = plugin.company;
-  const gate = plugin.company ? yield* sourceGate(plugin, invocation.thread.threadId) : undefined;
-  if (gate && request.method !== "POST" && gate.closed())
-    return HttpServerResponse.empty({ status: 405 });
+  const lookupGate = plugin.company
+    ? sourceGate(plugin, invocation.thread.threadId)
+    : Effect.undefined;
+  let gate: Effect.Success<typeof lookupGate>;
+  const featureAvailable = (name: string) => {
+    const prefix = plugin.manifest.toolPrefix;
+    const tool = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    return toolsFeatureEnabled(tool, workspace?.owner?.relay?.origin, workspace?.owner?.id);
+  };
   const web = yield* HttpServerRequest.toWeb(request);
   let method: string | undefined;
   /** A JSON-RPC error in words; a notification has no reply to carry it. */
@@ -75,6 +98,14 @@ const proxy = Effect.gen(function* () {
     method = rpc.method;
     unavailable = (message) =>
       rpc.id === undefined ? HttpServerResponse.empty({ status: 202 }) : refuse(message);
+    const target = rpc.params?.name;
+    if (
+      rpc.method === "tools/call" &&
+      typeof target === "string" &&
+      !(yield* featureAvailable(target))
+    )
+      return refuse(unavailableMessage);
+    gate = yield* lookupGate;
     const notice = gate?.closed();
     if (notice) return unavailable(notice);
     const thread = invocation.thread.threadId;
@@ -104,11 +135,6 @@ const proxy = Effect.gen(function* () {
     // The memory switch is for Banneret's memory. A company's own memory is not Banneret's.
     const isMemoryTool = (name: string) =>
       !company && isPluginMemoryTool(name, plugin.manifest.toolPrefix);
-    const featureAvailable = (name: string) => {
-      const prefix = plugin.manifest.toolPrefix;
-      const tool = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
-      return toolsFeatureEnabled(tool, plugin.company ? plugin.relayOrigin : undefined);
-    };
     const shows = (name: string) =>
       !isPersonTool(name) && (!company || offeredToThread(name, company));
     if (rpc.method === "tools/list") {
@@ -208,6 +234,9 @@ const proxy = Effect.gen(function* () {
       if (reason) return refuse(reason);
       if (result) return result;
     }
+  } else {
+    gate = yield* lookupGate;
+    if (gate?.closed()) return HttpServerResponse.empty({ status: 405 });
   }
   if (gate) {
     const sent =

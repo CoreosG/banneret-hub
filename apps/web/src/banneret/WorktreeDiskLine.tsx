@@ -18,7 +18,10 @@ const diskCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 export const worktreeDiskRpc = {
   disk: async (environmentId: EnvironmentId, workspaceId?: string | null) => {
-    const reply = await runAtomCommand(appAtomRegistry, diskCommand, { environmentId, input: workspaceId === undefined ? {} : { workspaceId } });
+    const reply = await runAtomCommand(appAtomRegistry, diskCommand, {
+      environmentId,
+      input: workspaceId === undefined ? {} : { workspaceId },
+    });
     return reply._tag === "Success"
       ? { ok: true as const, value: reply.value }
       : { ok: false as const, message: "Disk use could not be read." };
@@ -45,8 +48,13 @@ export function WorktreeDiskLine(props: { readonly environmentId: EnvironmentId 
   return available ? <WorktreeDiskValue {...props} workspaceId={workspaceId} /> : null;
 }
 
-function WorktreeDiskValue(props: { readonly environmentId: EnvironmentId; readonly workspaceId: string | null }) {
-  const usage = useReading(props.environmentId, () => worktreeDiskRpc.disk(props.environmentId, props.workspaceId));
+function WorktreeDiskValue(props: {
+  readonly environmentId: EnvironmentId;
+  readonly workspaceId: string | null;
+}) {
+  const usage = useReading(props.environmentId, () =>
+    worktreeDiskRpc.disk(props.environmentId, props.workspaceId),
+  );
   return usage === null ? null : (
     <p className="text-muted-foreground text-xs">{worktreeDiskText(usage)}</p>
   );

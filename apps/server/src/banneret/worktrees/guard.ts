@@ -56,12 +56,14 @@ const housekeeping = new Map<string, (cwd: string) => Effect.Effect<boolean>>();
 export const installHousekeepingScope = (
   stateDir: string,
   allows: (cwd: string) => Effect.Effect<boolean>,
-) => Effect.acquireRelease(
-  Effect.sync(() => housekeeping.set(stateDir, allows)),
-  () => Effect.sync(() => {
-    if (housekeeping.get(stateDir) === allows) housekeeping.delete(stateDir);
-  }),
-);
+) =>
+  Effect.acquireRelease(
+    Effect.sync(() => housekeeping.set(stateDir, allows)),
+    () =>
+      Effect.sync(() => {
+        if (housekeeping.get(stateDir) === allows) housekeeping.delete(stateDir);
+      }),
+  );
 
 const housekeepingOff = Effect.fn("BanneretWorktrees.housekeepingOff")(function* (cwd: string) {
   const config = yield* Effect.serviceOption(ServerConfig);

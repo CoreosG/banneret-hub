@@ -500,7 +500,10 @@ const makeFromInputs = (inputs: FactsInputs) =>
         ),
       );
       const usage = shareUsage
-        ? yield* inputs.providers.pipe(Effect.map(buildUsage), Effect.orElseSucceed((): UsageFact[] => []))
+        ? yield* inputs.providers.pipe(
+            Effect.map(buildUsage),
+            Effect.orElseSucceed((): UsageFact[] => []),
+          )
         : [];
       const policyFingerprint = yield* inputs.policyFingerprint.pipe(
         Effect.orElseSucceed(() => null),

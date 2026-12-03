@@ -403,7 +403,11 @@ const CONFIRM_WORDS = {
 /** Asks which machine a take, finish or withdraw runs on. Mounted once, beside the Task dialog. */
 export function LeaseConfirmHost() {
   const target = useLeaseConfirmStore((state) => state.target);
-  const on = useRelayFeature(target?.relay.environmentId, target?.relay.relayOrigin, "tasksAndLeases");
+  const on = useRelayFeature(
+    target?.relay.environmentId,
+    target?.relay.relayOrigin,
+    "tasksAndLeases",
+  );
   if (target === null || !on) return null;
   return (
     <LeaseConfirmDialog
@@ -878,7 +882,11 @@ function ReleaseFormBody(props: {
 /** The Release dialog for the task in `useReleaseDialogStore`. Mounted once, beside the Task dialog. */
 export function ReleaseDialogHost() {
   const target = useReleaseDialogStore((state) => state.target);
-  const on = useRelayFeature(target?.relay.environmentId, target?.relay.relayOrigin, "tasksAndLeases");
+  const on = useRelayFeature(
+    target?.relay.environmentId,
+    target?.relay.relayOrigin,
+    "tasksAndLeases",
+  );
   if (target === null || !on) return null;
   return <ReleaseDialog key={`${relayKey(target.relay)}\u0000${target.taskId}`} />;
 }

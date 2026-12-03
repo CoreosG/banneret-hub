@@ -72,8 +72,10 @@ export function useWorkspaceFileOperations({
     await Promise.all([...new Set(directories)].map((directory) => load(directory, true)));
   };
   const available = useFeature(environmentId, useActiveWorkspaceId(), "workspaceFileTransfer");
-  const canWrite = useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !hostFolder && available;
-  const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !hostFolder && available;
+  const canWrite =
+    useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !hostFolder && available;
+  const canRead =
+    useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !hostFolder && available;
   const [dropDirectory, setDropDirectory] = useState<string | null>(null);
   // Where the conflict menu opens: the drop point, or the cursor (undefined) for menu uploads.
   const dropPointRef = useRef<{ x: number; y: number } | undefined>(undefined);

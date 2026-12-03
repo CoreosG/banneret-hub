@@ -15,7 +15,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
 import { useOrchestrators } from "./orchestratorStore";
 import { relayKey, useEnrolmentView } from "./enrolmentStore";
-import { useFeature } from "./featuresStore";
+import { useFeature, useThreadWorkspaceId } from "./featuresStore";
 import { type ReactNode, useEffect, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -87,9 +87,13 @@ export function MemoryStrip({
   );
   const origin = designation?.slice(prefix.length);
   const workspace = useEnrolmentView(environmentId, origin || null);
-  const orchestrators = useFeature(environmentId, workspace?.workspaceId ?? null, "orchestrators");
-  const memoryOn = useFeature(environmentId, workspace?.workspaceId ?? null, "memory");
-  const skillsOn = useFeature(environmentId, workspace?.workspaceId ?? null, "skills");
+  const workspaceId = useThreadWorkspaceId(
+    { environmentId, threadId },
+    workspace?.workspaceId ?? null,
+  );
+  const orchestrators = useFeature(environmentId, workspaceId, "orchestrators");
+  const memoryOn = useFeature(environmentId, workspaceId, "memory");
+  const skillsOn = useFeature(environmentId, workspaceId, "skills");
   const allowed = permitted && memoryOn;
   const isDesignated = designation !== undefined;
   const [revision, refresh] = useState(0);

@@ -226,26 +226,38 @@ export const make = Effect.gen(function* () {
 
   const features = yield* Features;
   const environment = yield* Effect.serviceOption(ServerEnvironmentIdentity);
-  const housekeepingAllowed = Effect.fn("BanneretWorktrees.scope")(function* (ids: ReadonlyArray<ProjectId>) {
+  const scopeServices = yield* Effect.context<Effect.Services<typeof readForMemory>>();
+  const housekeepingAllowed = Effect.fn("BanneretWorktrees.scope")(function* (
+    ids: ReadonlyArray<ProjectId>,
+  ) {
     if (environment._tag === "None") return yield* features.enabled("worktreeHousekeeping");
     const id = yield* environment.value.getEnvironmentId;
     const owners = ownersByKey(yield* readForMemory);
-    const projects = (yield* projectStore.listShells()).filter((project) => ids.includes(project.id));
+    const projects = (yield* projectStore.listShells()).filter((project) =>
+      ids.includes(project.id),
+    );
     if (projects.length === 0) return yield* features.enabled("worktreeHousekeeping");
     for (const project of projects) {
       const owner = ownerOf(owners, project, id);
-      if (owner === null || !(yield* features.enabled("worktreeHousekeeping", owner?.relay?.origin, owner?.id)))
+      if (
+        owner === null ||
+        !(yield* features.enabled("worktreeHousekeeping", owner?.relay?.origin, owner?.id))
+      )
         return false;
     }
     return true;
-  });
-  const scopeServices = yield* Effect.context<Effect.Services<ReturnType<typeof housekeepingAllowed>>>();
-  const allowPath = Effect.fn("BanneretWorktrees.allowPath")(function* (cwd: string) {
-    const bound = [...(yield* boundThreads()), ...(yield* deletedThreads())].filter(
-      (thread) => thread.worktreePath !== null && path.resolve(thread.worktreePath) === path.resolve(cwd),
-    );
-    return yield* housekeepingAllowed(bound.map((thread) => thread.projectId));
-  }, Effect.provideContext(scopeServices), Effect.orElseSucceed(() => false));
+  }, Effect.provideContext(scopeServices));
+  const allowPath = Effect.fn("BanneretWorktrees.allowPath")(
+    function* (cwd: string) {
+      const bound = [...(yield* boundThreads()), ...(yield* deletedThreads())].filter(
+        (thread) =>
+          thread.worktreePath !== null && path.resolve(thread.worktreePath) === path.resolve(cwd),
+      );
+      return yield* housekeepingAllowed(bound.map((thread) => thread.projectId));
+    },
+    Effect.provideContext(scopeServices),
+    Effect.orElseSucceed(() => false),
+  );
 
   /** Worktrees whose threads have all been quiet for longer than the idle rule. */
   const candidates = Effect.fnUntraced(function* (settings: ServerSettings, now: number) {
@@ -382,7 +394,8 @@ export const make = Effect.gen(function* () {
     const { kept } = yield* state.read;
     const items: KeptWorktree[] = [];
     for (const candidate of yield* candidates(settings, now)) {
-      if (!(yield* housekeepingAllowed(candidate.threads.map((thread) => thread.projectId)))) continue;
+      if (!(yield* housekeepingAllowed(candidate.threads.map((thread) => thread.projectId))))
+        continue;
       const item = yield* inspect(candidate, roots, now);
       if (item !== null && kept[item.path] !== item.fingerprint) items.push(item);
     }
@@ -629,7 +642,10 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     // The client names a path; only a worktree that is being asked about can be acted on.
     const candidate = (yield* candidates(settings, now)).find((entry) => entry.path === input.path);
-    if (candidate && !(yield* housekeepingAllowed(candidate.threads.map((thread) => thread.projectId))))
+    if (
+      candidate &&
+      !(yield* housekeepingAllowed(candidate.threads.map((thread) => thread.projectId)))
+    )
       return yield* new BanneretWorktreeError({
         code: "feature_unavailable",
         message: "Worktree housekeeping is off in this workspace.",
@@ -770,10 +786,13 @@ export const rpcHandlers = {
   }) => Effect.flatMap(WorktreeJanitor, (janitor) => janitor.resolve(input)),
   [BANNERET_WORKTREES_WS_METHODS.disk]: ({ workspaceId }: { workspaceId?: string | null }) =>
     Effect.flatMap(featureForWorkspace("worktreeHousekeeping", workspaceId), (on) =>
-      on ? Effect.flatMap(WorktreeJanitor, (janitor) => janitor.disk) :
-        Effect.fail(new BanneretWorktreeError({
-          code: "feature_unavailable",
-          message: "Worktree housekeeping is off in this workspace.",
-        })),
+      on
+        ? Effect.flatMap(WorktreeJanitor, (janitor) => janitor.disk)
+        : Effect.fail(
+            new BanneretWorktreeError({
+              code: "feature_unavailable",
+              message: "Worktree housekeeping is off in this workspace.",
+            }),
+          ),
     ),
 };

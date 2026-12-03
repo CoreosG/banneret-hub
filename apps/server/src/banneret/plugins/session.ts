@@ -23,7 +23,15 @@ export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
   environmentId: EnvironmentId,
 ) {
   const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
-  return yield* pluginsForThread(thread, environmentId);
+  if (!thread || !offersPlugins(thread)) return null;
+  const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
+  const owner = workspace?.owner;
+  const origin = owner?.relay?.origin;
+  const available =
+    (yield* featureEnabled("plugins", origin, owner?.id)) &&
+    (origin === undefined || (yield* featureEnabled("providerIntegrations", origin)));
+  const plugins: ReadonlyArray<ThreadPlugin> = available ? yield* pluginsForOwner(owner) : [];
+  return { owner, available, plugins };
 });
 /** A Solo plugin, or with `company` set, a company source of an Enterprise workspace. */
 export type ThreadPlugin =

@@ -122,6 +122,13 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         return feed.sectionsKnown && !feed.chatFlags?.includes("pins")
           ? "This relay does not offer chat pins."
           : null;
+      case "tasksAndLeases":
+        if (!enabled("providerIntegrations")) return "Requires Provider integrations.";
+        if (feed.elsewhere?.tasks?.owner === "external" && !enabled("plugins"))
+          return "Requires Plugins.";
+        return origin && feed.sectionsKnown && feed.elsewhere?.tasks?.owner === "off"
+          ? "This workspace has no task source."
+          : null;
       case "memory":
         return workspace === undefined && !enabled("orchestrators")
           ? "Requires Orchestrators in Personal."
@@ -221,7 +228,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
               {rows && (
                 <details className="px-3 pb-2 text-sm">
                   <summary className="cursor-pointer text-muted-foreground">
-                    More {title} settings
+                    {key === "more" ? "More workspace settings" : `More ${title} settings`}
                   </summary>
                   {rows.map(row)}
                 </details>

@@ -148,15 +148,17 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
           <option value="hidden">Hidden</option>
         </select>
       </label>
-      {usage && <label>
-        <input
-          type="checkbox"
-          disabled={choice.share === "hidden"}
-          checked={choice.shareUsage}
-          onChange={(e) => choose({ ...choice, shareUsage: e.target.checked })}
-        />{" "}
-        Share stopped-agent reasons
-      </label>}
+      {usage && (
+        <label>
+          <input
+            type="checkbox"
+            disabled={choice.share === "hidden"}
+            checked={choice.shareUsage}
+            onChange={(e) => choose({ ...choice, shareUsage: e.target.checked })}
+          />{" "}
+          Share stopped-agent reasons
+        </label>
+      )}
       <div aria-live="polite" className="rounded-md bg-muted p-3">
         <h4 className="font-medium">What others see</h4>
         <p>

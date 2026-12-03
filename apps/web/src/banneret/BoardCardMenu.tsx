@@ -113,7 +113,11 @@ export function BoardCardMenu(props: {
 }) {
   const entry = useLeaseEntry(props.target, props.card.task.id);
   const running = entry?.phase.kind === "running";
-  const pool = useRelayFeature(props.target.environmentId, props.target.relayOrigin, "sharedMachines");
+  const pool = useRelayFeature(
+    props.target.environmentId,
+    props.target.relayOrigin,
+    "sharedMachines",
+  );
   const chat = useBoardChat();
   if (!props.leases && !chat) return null;
   return (
@@ -130,7 +134,9 @@ export function BoardCardMenu(props: {
         <EllipsisVerticalIcon aria-hidden className="size-4" />
       </MenuTrigger>
       <MenuPopup align="end" sideOffset={4} className="min-w-48">
-        {props.onOpen && <MenuItem onClick={() => props.onOpen?.(props.card.task)}>Open task</MenuItem>}
+        {props.onOpen && (
+          <MenuItem onClick={() => props.onOpen?.(props.card.task)}>Open task</MenuItem>
+        )}
         {chat?.channelId ? (
           <MenuItem
             render={
@@ -155,9 +161,12 @@ export function BoardCardMenu(props: {
             </MenuItem>
           )
         )}
-        {pool && props.onOpen && <SandboxMenuItem target={props.target} taskId={props.card.task.id} />}
+        {pool && props.onOpen && (
+          <SandboxMenuItem target={props.target} taskId={props.card.task.id} />
+        )}
         {props.leases && <MenuSeparator />}
-        {props.leases && props.onOpen &&
+        {props.leases &&
+          props.onOpen &&
           (running ? (
             <MenuItem disabled data-testid="lease-menu-off">
               A change to this task is running…

@@ -129,7 +129,7 @@ const toolkitLevels = Layer.unwrap(
         ? Effect.provideService(effect, orchestratorReadAccess, check(options))
         : effect,
     );
-    return featureAccess.combine(offeredOnly).combine(visibility).combine(readAccess).layer;
+    return offeredOnly.combine(visibility).combine(readAccess).combine(featureAccess).layer;
   }),
 );
 /**

@@ -45,8 +45,8 @@ function fixture() {
   save.mockImplementation(async (_id, choice) => {
     useFeatureChoices.setState((state) => ({
       [environmentId]: [
-        ...(state[environmentId] ?? []).filter((entry) =>
-          entry.workspaceId !== choice.workspaceId || entry.feature !== choice.feature,
+        ...(state[environmentId] ?? []).filter(
+          (entry) => entry.workspaceId !== choice.workspaceId || entry.feature !== choice.feature,
         ),
         choice,
       ],
@@ -113,14 +113,16 @@ function companyFixture(resources: DisposableStack) {
   });
   useWorkspacesStore.setState({
     activeId: workspaceId,
-    local: [{
-      id: workspaceId,
-      name: "Workspace A",
-      kind: "enterprise",
-      updatedAt: "2026-12-01T00:00:00Z",
-      projectKeys: [],
-      relay: { origin, displayName: "Workspace A" },
-    }],
+    local: [
+      {
+        id: workspaceId,
+        name: "Workspace A",
+        kind: "enterprise",
+        updatedAt: "2026-12-01T00:00:00Z",
+        projectKeys: [],
+        relay: { origin, displayName: "Workspace A" },
+      },
+    ],
   });
   storeEnrolmentView(environmentId, {
     state: "configured",
@@ -136,10 +138,30 @@ function companyFixture(resources: DisposableStack) {
   });
   const subscribe = vi.spyOn(feedRpc, "subscribe").mockImplementation((_, onState) => {
     onState({
-      joined: true, live: true, since: null, sectionsKnown: true, revision: 1,
-      sections: ["board", "map", "needs", "feed", "chat", "team", "pool", "today", "health", "usage"],
+      joined: true,
+      live: true,
+      since: null,
+      sectionsKnown: true,
+      revision: 1,
+      sections: [
+        "board",
+        "map",
+        "needs",
+        "feed",
+        "chat",
+        "team",
+        "pool",
+        "today",
+        "health",
+        "usage",
+      ],
       chatFlags: ["channels", "pins", "agents", "agent_asks", "handoffs", "reviews"],
-      board: null, map: null, feed: null, graveyard: null, team: null, needsCount: null,
+      board: null,
+      map: null,
+      feed: null,
+      graveyard: null,
+      team: null,
+      needsCount: null,
     });
     return () => {};
   });
@@ -157,15 +179,20 @@ it.each([
   companyFixture(resources);
   await using screen = await render(
     <SidebarProvider>
-      <EnterpriseSidebarRows />
-      <main className="min-w-0 flex-1"><FeatureSettings /></main>
+      <nav className="w-56 shrink-0">
+        <EnterpriseSidebarRows />
+      </nav>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <FeatureSettings />
+      </main>
     </SidebarProvider>,
   );
   const destination = screen.getByRole("button", { name: entry, exact: true });
   const control = screen.getByRole("switch", { name: label, exact: true });
   await expect.element(destination).toBeVisible();
-  await expect.element(control).not.toBeVisible();
-  await screen.getByText("More " + group + " settings", { exact: true }).click();
+  const summary = screen.getByText("More " + group + " settings", { exact: true });
+  expect(summary.element().closest("details")?.open).toBe(false);
+  await summary.click();
   await control.click();
   await expect.element(destination).not.toBeInTheDocument();
   await control.click();
@@ -177,21 +204,40 @@ function FeatureConsumer({ feature }: { feature: BanneretFeature }) {
 }
 
 it.each([
-  ["memory", "Memory", null], ["tasksAndLeases", "Tasks and leases", null],
-  ["asks", "Asks", null], ["providerIntegrations", "Provider integrations", null],
-  ["more", "More", null], ["teamChat", "Team chat", "More"],
-  ["handoffs", "Hand-offs", "Tasks and leases"], ["reviewRequests", "Review requests", "Asks"],
-  ["skills", "Skills", "Memory"], ["knowledgeSearch", "Knowledge search", "Memory"],
-  ["plugins", "Plugins", "Provider integrations"], ["workspaceTabs", "Workspace tabs", "More"],
-  ["threadTransfer", "Move and copy threads", "More"], ["worktreeHousekeeping", "Worktree housekeeping", "More"],
-  ["companySearch", "Company search", "More"], ["portsPanel", "Ports panel", "More"],
+  ["memory", "Memory", null],
+  ["tasksAndLeases", "Tasks and leases", null],
+  ["asks", "Asks", null],
+  ["providerIntegrations", "Provider integrations", null],
+  ["more", "More", null],
+  ["teamChat", "Team chat", "More"],
+  ["handoffs", "Hand-offs", "Tasks and leases"],
+  ["reviewRequests", "Review requests", "Asks"],
+  ["skills", "Skills", "Memory"],
+  ["knowledgeSearch", "Knowledge search", "Memory"],
+  ["plugins", "Plugins", "Provider integrations"],
+  ["workspaceTabs", "Workspace tabs", "More"],
+  ["threadTransfer", "Move and copy threads", "More"],
+  ["worktreeHousekeeping", "Worktree housekeeping", "More"],
+  ["companySearch", "Company search", "More"],
+  ["portsPanel", "Ports panel", "More"],
   ["workspaceFileTransfer", "Workspace file transfer", "More"],
-  ["health", "Health", "Today"], ["usageDisplay", "Usage display", "Team office"],
+  ["health", "Health", "Today"],
+  ["usageDisplay", "Usage display", "Team office"],
 ] as const)("propagates %s off and on to workspace consumers", async (feature, label, parent) => {
   using resources = fixture();
   companyFixture(resources);
-  await using screen = await render(<><FeatureSettings /><FeatureConsumer feature={feature} /></>);
-  if (parent) await screen.getByText("More " + parent + " settings", { exact: true }).click();
+  await using screen = await render(
+    <>
+      <FeatureSettings />
+      <FeatureConsumer feature={feature} />
+    </>,
+  );
+  if (parent)
+    await screen
+      .getByText(parent === "More" ? "More workspace settings" : "More " + parent + " settings", {
+        exact: true,
+      })
+      .click();
   const control = screen.getByRole("switch", { name: label, exact: true });
   await expect.element(screen.getByTestId("feature-consumer")).toBeVisible();
   await control.click();
@@ -206,7 +252,7 @@ it("retains a saved Ask choice while Team chat is off", async () => {
   await using screen = await render(<FeatureSettings />);
   const asks = screen.getByRole("switch", { name: "Asks", exact: true });
   await expect.element(asks).toHaveAttribute("aria-checked", "true");
-  await screen.getByText("More More settings", { exact: true }).click();
+  await screen.getByText("More workspace settings", { exact: true }).click();
   const chat = screen.getByRole("switch", { name: "Team chat", exact: true });
   await chat.click();
   await expect.element(asks).toBeDisabled();

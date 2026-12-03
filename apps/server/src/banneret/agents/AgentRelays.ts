@@ -198,20 +198,27 @@ export const layer = Layer.effect(
       if (tools.size === 0) return tools;
       const origin = yield* workspaceRelay(threadId).pipe(Effect.orElseSucceed(() => undefined));
       const available = yield* Effect.filter([...tools], (tool) =>
-        tool === "banneret_team"
-          ? features.enabled("teamOffice", origin ?? undefined)
-          : toolsFeatureEnabled(tool, origin ?? undefined).pipe(
-              Effect.provideService(Features, features),
-            ),
+        Effect.gen(function* () {
+          if (tool === "banneret_team")
+            return yield* features.enabled("teamOffice", origin ?? undefined);
+          if (
+            origin &&
+            tool.startsWith("banneret_lease_") &&
+            (yield* feed.elsewhere(origin))?.tasks?.owner === "external" &&
+            !(yield* features.enabled("plugins", origin))
+          )
+            return false;
+          return yield* toolsFeatureEnabled(tool, origin ?? undefined).pipe(
+            Effect.provideService(Features, features),
+          );
+        }),
       );
       return new Set(available);
     });
 
     const offerInputs = Effect.gen(function* () {
       const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
-      const inputs: Array<unknown> = [
-        yield* readDesignations.pipe(Effect.provideContext(context)),
-      ];
+      const inputs: Array<unknown> = [yield* readDesignations.pipe(Effect.provideContext(context))];
       for (const workspace of workspaces) {
         if (workspace.kind !== "enterprise" || workspace.relay === undefined || workspace.deleted)
           continue;

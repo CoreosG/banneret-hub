@@ -930,7 +930,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
 
   const withProblem = () => (problem === null ? {} : { problem });
 
-  const visibleToday = Effect.fn("BanneretRelayFeed.visibleToday")(function* (value: BanneretFeedToday) {
+  const visibleToday = Effect.fn("BanneretRelayFeed.visibleToday")(function* (
+    value: BanneretFeedToday,
+  ) {
     const { health, ...summary } = value;
     const needsEnabled = yield* enabled("needsYou");
     const healthEnabled = yield* enabled("health");
@@ -938,7 +940,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const tasksEnabled = yield* enabled("tasksAndLeases");
     const visibleNeed = (item: BanneretFeedNeedsPage["items"][number]) =>
       (item.kind !== "health" || healthEnabled) &&
-      (item.kind !== "ask" || asksEnabled) &&
+      (!["chat_ask", "agent_ask"].includes(item.kind) || asksEnabled) &&
       (item.kind !== "lease" || tasksEnabled);
     return {
       ...summary,
@@ -965,7 +967,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     if (outcome.ok) {
       if (stillJoined(outcome.key))
         today = { since, value: outcome.value, fetchedAt: outcome.fetchedAt };
-      return { joined: true, value: yield* visibleToday(outcome.value), fetchedAt: outcome.fetchedAt };
+      return {
+        joined: true,
+        value: yield* visibleToday(outcome.value),
+        fetchedAt: outcome.fetchedAt,
+      };
     }
     if (!outcome.joined) return NOT_JOINED;
     return {
@@ -1855,9 +1861,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     Stream.runForEach(() =>
       Effect.gen(function* () {
         wakeSnapshot();
-        if (joined && (yield* enabled("teamChat"))) yield* syncChat(joined.key);
         if (!(yield* enabled("tasksAndLeases"))) yield* enrolment.setBoardTasks([]);
-        yield* publishSnapshot;
+        yield* bump;
       }),
     ),
     Effect.forkIn(layerScope),

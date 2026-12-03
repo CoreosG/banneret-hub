@@ -1243,7 +1243,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   // signedCall. A failed send only reschedules, so nothing waits on it.
   const heartbeat = Effect.fn("BanneretEnrolment.heartbeat")(function* (from: Configured) {
     const tasks = (yield* allows("tasksAndLeases", from.relayOrigin)) ? boardTasks : [];
-    const shareUsage = (yield* allows("usageDisplay", from.relayOrigin)) && from.sharing?.shareUsage !== false;
+    const shareUsage =
+      (yield* allows("usageDisplay", from.relayOrigin)) && from.sharing?.shareUsage !== false;
     const collected = yield* facts.collect(
       from.relayOrigin,
       (links) => taskIdForLinks(tasks, links),
@@ -1834,7 +1835,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
-    installFeatureChoices: (enabled) => Effect.sync(() => { allows = enabled; }),
+    installFeatureChoices: (enabled) =>
+      Effect.sync(() => {
+        allows = enabled;
+      }),
     setBoardTasks: (tasks) =>
       Effect.sync(() => {
         boardTasks = tasks;
@@ -2049,7 +2053,9 @@ export const layer = layerWith({}).pipe(
 );
 
 /** Handlers for the `banneretRelay.*` RPCs, spread into the WebSocket handler group. */
-const requireSharedMachines = Effect.fn("BanneretEnrolment.sharedMachines")(function* (origin: string) {
+const requireSharedMachines = Effect.fn("BanneretEnrolment.sharedMachines")(function* (
+  origin: string,
+) {
   if (!(yield* featureEnabled("sharedMachines", origin)))
     return yield* new BanneretRelayError({
       code: "feature_unavailable",
@@ -2124,7 +2130,7 @@ export const rpcHandlers = {
   [BANNERET_RELAY_WS_METHODS.poolFounder]: Effect.fn("BanneretEnrolment.poolFounder")(
     function* (input: { relayOrigin: string; action?: PoolFounderAction | undefined }) {
       yield* requireSharedMachines(input.relayOrigin);
-  const service = yield* BanneretEnrolment;
+      const service = yield* BanneretEnrolment;
       const relay = yield* service.relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");
       return yield* relay.poolFounder(input.action);
@@ -2134,7 +2140,7 @@ export const rpcHandlers = {
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(
     function* (input: { relayOrigin: string; hostId: string }) {
       yield* requireSharedMachines(input.relayOrigin);
-  const service = yield* BanneretEnrolment;
+      const service = yield* BanneretEnrolment;
       const relay = yield* service.relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");
       return yield* relay.requestWorkspace(input.hostId);

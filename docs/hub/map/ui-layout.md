@@ -56,6 +56,22 @@ company workspaces. The app theme applies to the whole page. The underlying choi
 | Today         | Today is hidden and its refreshes stop. Personal shows a relay dependency because the Today view comes from an enrolled relay.                                                                     |
 | Pinned chats  | The pinned chat rows, pin suggestions, and pin actions are hidden. Ordinary chats and saved pins are retained.                                                                                     |
 
+| Memory | Private notes, memory review, reminders and copies are unavailable. The agent-access opt-in and saved notes remain. Personal review requires Orchestrators. Skills can still be browsed when Skills is on. |
+| Agent setup sync | The row is disabled until setup sync is available. |
+| Tasks and leases | Task panels and claim actions are hidden. The service refuses new task operations and leaves existing claims to the tracker. Separate Boards and Maps choices control those pages and background snapshot reads. |
+| Asks | Ask creation, consent actions and automatic delivery wait. Review requests also require Asks. Team chat can continue to carry ordinary messages. |
+| Provider integrations | Company source sign-ins and calls are suspended. A task source adapted through a plugin also requires Plugins. |
+| More | Team chat, workspace tabs, thread transfer, worktree housekeeping, company search, Ports and file transfer are unavailable together. Their individual choices return when More is on. |
+
+Finer switches are collapsed on entry. The Workspace selector stays visible. Boards and Maps are grouped
+under Tasks and leases, and each can stay on when task actions are off. Hand-offs require Team chat and Tasks
+and leases. Automatic hand-off acceptance also requires Asks. Pinned chats and Asks require Team chat.
+
+Needs you, Feed and Health each have a separate switch under Today. Team office groups Shared machines and
+Usage display. Memory groups Skills and Knowledge search. Provider integrations groups Plugins. These
+groups locate their controls in Settings and leave each child independent unless its feature has a prerequisite.
+Workspace tabs falls back to Chats mode, and preserves the appearance choice.
+
 Direct links to hidden company pages give the off reason and point back to Settings. Reopening a
 workspace tab whose previous page is off uses the workspace's usual landing view. Saved off choices
 hide Today and Team even while the relay's capabilities are loading.
@@ -63,7 +79,7 @@ hide Today and Team even while the relay's capabilities are loading.
 The Manage memory picker resets when an Orchestrators choice changes. It offers only company
 designations whose workspace has Orchestrators on. Local and peer MCP thread lists omit the project
 orchestrator marker for disabled workspaces. Connected MCP clients receive a tools-list change
-notification when the effective Pause or Orchestrators choice changes, including in Personal.
+notification when a workspace feature choice changes, including in Personal.
 
 The Pause row in Settings shows why admission is waiting and offers a status retry. It reads
 status again on reconnect and refreshes the selected company's status after a local resume.
