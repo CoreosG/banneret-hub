@@ -1,3 +1,4 @@
+import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
@@ -78,7 +79,12 @@ const toolkitLevels = Layer.unwrap(
         const answeringThisAsk =
           answering && target === "banneret_agent_answer" && level !== "none";
         const effective =
-          answering && level === "read_write" && method !== "tools/call" ? "read" : level;
+          answering &&
+          level === "read_write" &&
+          method !== "tools/call" &&
+          !(yield* usesOwnerAnswerPolicy(thread.threadId, run.userMessageId))
+            ? "read"
+            : level;
         const allowed = answeringThisAsk || levelAllows(effective, target, tool);
         if (method !== "tools/call") return allowed;
         if (!allowed)

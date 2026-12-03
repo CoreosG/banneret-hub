@@ -23,6 +23,7 @@ import {
   expect,
   it,
   onTestFinished,
+  vi,
   type TestContext,
 } from "vite-plus/test";
 
@@ -62,6 +63,7 @@ beforeAll(async () => {
     autoApprove: false,
     retryAfterMs: 0,
     chat: {
+      channels: { maxMembers: 500 },
       agentAsks: { enabled: true },
       handoffs: { enabled: true, stallAfter: "1s" },
       reviews: { enabled: true },
@@ -5197,6 +5199,35 @@ describe("chat contract", () => {
     };
     return { asker, answerer, chat, from, to, conversationId, threadRootId, newAsk };
   }
+  it.skipIf(external)(
+    "auto-accepts an ask from an outside role granted the permission",
+    async () => {
+      await onOwnFake(
+        { chat: { reviewPolicy: { severities: [] }, agentAsks: { enabled: true } } },
+        async () => {
+          const admin = await enrol();
+          const role = { id: "outside_ask", name: "Outside reviewer" };
+          const saved = await call(admin, "PUT", "/relay/v1/roles/" + role.id, {
+            name: role.name,
+            forOutside: true,
+            permissions: { "agents.ask": true, "agents.autoAccepted": true, "scope.boards": "all" },
+          });
+          expectSchema("RoleDetail", saved.body);
+          const { asker, answerer, chat, newAsk } = await sharedAskThread({
+            asker: { role: role.id, admission: "outside" },
+          });
+          const rule = { from: { role }, kinds: ["question"] };
+          const settings = await call(answerer, "PATCH", chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "rule", add: true, rule },
+          });
+          expect(settings.status, JSON.stringify(settings.body)).toBe(200);
+          const ask = await call(asker, "POST", chat + "asks", newAsk);
+          expect(ask.body).toMatchObject({ state: "open", byRule: true });
+        },
+      );
+    },
+  );
+
   /** The chat tools a relay offers by itself once chat and agents are on. */
   const AGENT_CHAT_TOOLS = [
     "banneret_chat_read",
@@ -6128,12 +6159,11 @@ describe("chat contract", () => {
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
     };
-    // Twenty writes between the two: six asks and four mentions one way, ten mentions back.
+    // Twenty pair writes with only ten message posts, within the owner's posting budget.
     for (let n = 0; n < 20; n++) {
       if (n % 4 === 0) await personReplies(threadRootId);
-      if (n < 6)
+      if (n < 10)
         await cancel(await postAsk(t, { to, threadRootId, question: n + "?", key: "pair" + n }));
-      else if (n < 10) await mention(t.from.id, "helper");
       else await mention(to.handle, "builder");
     }
     await personReplies(threadRootId);
@@ -10730,5 +10760,300 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
         "approval_head_changed",
       );
     });
+  });
+});
+
+describe.skipIf(external)("chat policy and configurable limits", () => {
+  const chat = "/relay/v1/chat/";
+  const reviewPolicy = { severities: [] };
+  const configurableLimits = {
+    maxTextBytes: 16384,
+    maxChannels: 500,
+    maxManagers: 199,
+    maxChannelMembers: 2,
+    rate: {
+      postsPerMinute: 3,
+      postsPerHour: 120,
+      openAsks: 5,
+      hopCap: 4,
+      pairPerMinute: 20,
+      agentAsks: { sameQuestion: 3, declineCooloffSeconds: 3600 },
+    },
+  };
+  const capabilities = async (machine: Enrolled) => {
+    const { body } = await call(machine, "GET", "/relay/v1/capabilities");
+    expectSchema("Capabilities", body);
+    return body as {
+      me: { id: string; login: string; role: { id: string }; permissions: string[] };
+      chat: typeof configurableLimits;
+      sections: { kind: string; flags: string[] }[];
+    };
+  };
+  const register = async (
+    machine: Enrolled,
+    name: string,
+    wake?: "everyone" | "owner" | "nobody",
+  ) => {
+    const id = "h_" + randomText(8);
+    const { body } = await call(machine, "PUT", chat + "handles/" + id, {
+      threadRef: id,
+      name,
+      provider: "codex",
+      machineId: machine.machineId,
+      wake,
+    });
+    expectSchema("ChatHandle", body);
+    return body as { id: string; owner: { id: string }; wake: string };
+  };
+  const channel = (person: Enrolled, managers?: { id: string; login: string }[]) =>
+    call(person, "POST", chat + "conversations", {
+      kind: "channel",
+      name: "work-" + randomText(4),
+      template: "general",
+      managers,
+    });
+  const post = (
+    person: Enrolled,
+    conversationId: string,
+    text: string,
+    extra?: { threadRootId?: string; asHandle?: string },
+  ) =>
+    call(person, "POST", chat + "messages", {
+      conversationId,
+      text,
+      key: randomText(8),
+      ...extra,
+    });
+
+  it("keeps cross-owner mentions and their follows inbox-only and uses wake settings for DMs", async () => {
+    await onOwnFake({ chat: { reviewPolicy } }, async () => {
+      const sender = await enrol(),
+        receiver = await enrol();
+      const target = await register(receiver, "reader", "everyone");
+      const mention = "@" + receiver.login + "/reader";
+      const conversationId = (await allConversations(sender)).find(
+        ({ name }) => name === "general",
+      )!.id;
+      const root = await post(sender, conversationId, mention);
+      expectSchema("ChatMessage", root.body);
+      const threadRootId = (root.body as { id: string }).id;
+      const reply = await post(sender, conversationId, "Here is an update.", { threadRootId });
+      expectSchema("ChatMessage", reply.body);
+      const ownerReply = await post(receiver, conversationId, "Another update.", { threadRootId });
+      expectSchema("ChatMessage", ownerReply.body);
+      const senderHandle = await register(sender, "writer");
+      expect(senderHandle.wake).toBe("owner");
+      const agentMention = await post(sender, conversationId, mention, {
+        asHandle: senderHandle.id,
+      });
+      expectSchema("ChatMessage", agentMention.body);
+      const ownerMention = await post(receiver, conversationId, mention);
+      expectSchema("ChatMessage", ownerMention.body);
+      const ownThread = await post(receiver, conversationId, "My own thread.", {
+        asHandle: target.id,
+      });
+      expectSchema("ChatMessage", ownThread.body);
+      const followed = await post(sender, conversationId, "A colleague’s reply.", {
+        threadRootId: (ownThread.body as { id: string }).id,
+      });
+      expectSchema("ChatMessage", followed.body);
+      const dm = await call(sender, "POST", chat + "conversations", {
+        kind: "dm",
+        members: [target.id],
+      });
+      expectSchema("ChatConversation", dm.body);
+      const dmId = (dm.body as { id: string }).id;
+      const direct = await post(sender, dmId, "Direct update.");
+      expectSchema("ChatMessage", direct.body);
+      const ownerOnly = await call(receiver, "PUT", chat + "me/agents/wake", { wake: "owner" });
+      expect(ownerOnly.status).toBe(204);
+      const quiet = await post(sender, dmId, "Quiet update.");
+      expectSchema("ChatMessage", quiet.body);
+
+      const delivery = (message: Reply, reason: string, wakes: boolean) =>
+        expect.objectContaining({ messageId: (message.body as { id: string }).id, reason, wakes });
+      const waking = await allRows(receiver, chat + "deliveries", "ChatDeliveries");
+      expect(waking).toMatchObject(
+        expect.arrayContaining([
+          delivery(ownerMention, "mention", true),
+          delivery(followed, "follow", true),
+          delivery(direct, "dm", true),
+        ]),
+      );
+      const inbox = await call(receiver, "POST", chat + "inbox", { asHandle: target.id });
+      expect(inbox.body).toMatchObject({
+        items: expect.arrayContaining([
+          delivery(root, "mention", false),
+          delivery(reply, "follow", false),
+          delivery(ownerReply, "follow", false),
+          delivery(agentMention, "mention", false),
+          delivery(quiet, "dm", false),
+        ]),
+      });
+    });
+  });
+
+  it.each([false, true])(
+    "shares both posting limits across one owner's handles (configured=%s)",
+    async (configured) => {
+      const limits = configured
+        ? {
+            ...configurableLimits,
+            maxChannelMembers: 3,
+            rate: { ...configurableLimits.rate, postsPerHour: 4 },
+          }
+        : undefined;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let time = Date.parse("2026-01-01T00:00:00Z");
+      const nextMinute = () => vi.setSystemTime((time += 60_000));
+      vi.setSystemTime(time);
+      try {
+        await onOwnFake({ chat: limits ? { configurableLimits: limits } : true }, async () => {
+          const first = await enrol(),
+            second = await enrol({ login: first.login }),
+            other = await enrol();
+          const a = await register(first, "writer"),
+            b = await register(second, "helper");
+          const c = await register(other, "writer");
+          const caps = await capabilities(first);
+          const { postsPerMinute, postsPerHour } = caps.chat.rate;
+          expect(postsPerMinute).toBe(configured ? 3 : 10);
+          expect(postsPerHour).toBe(configured ? 4 : 120);
+          const id = (await allConversations(first)).find(({ name }) => name === "general")!.id;
+          const send = (person: Enrolled, handle: string) =>
+            post(person, id, "Update", { asHandle: handle });
+          for (let i = 0; i < postsPerHour; i++) {
+            if (i > 0 && i % postsPerMinute === 0) {
+              expectError(await send(second, b.id), 429, "rate_limited");
+              nextMinute();
+            }
+            expectSchema("ChatMessage", (await send(first, a.id)).body);
+          }
+          nextMinute();
+          expectError(await send(second, b.id), 429, "rate_limited");
+          expectSchema("ChatMessage", (await send(other, c.id)).body);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("counts the creator and managers against capacity when creating a channel", async () => {
+    await onOwnFake({ chat: { configurableLimits } }, async () => {
+      const creator = await enrol();
+      const reference = async () => {
+        const { id, login } = (await capabilities(await enrol())).me;
+        return { id, login };
+      };
+      const first = await reference(),
+        second = await reference();
+      expectSchema("ChatConversation", (await channel(creator, [first])).body);
+      expectError(await channel(creator, [first, second]), 409, "capacity");
+    });
+  });
+
+  it("skips automatic admission when a default channel is full", async () => {
+    const log: string[] = [];
+    await onOwnFake({ chat: { configurableLimits }, log: (line) => log.push(line) }, async () => {
+      const admin = await enrol();
+      const newcomer = await enrol();
+      const { me } = await capabilities(newcomer);
+      const members = await allRows(admin, chat + "conversations/c_general/members", "ChatMembers");
+      expect(members).toHaveLength(2);
+      expect(members).not.toContainEqual(expect.objectContaining({ id: me.id }));
+      expect(log).toContainEqual(expect.stringMatching(/general.*full/i));
+    });
+  });
+
+  it("advertises the flags and gives a new person Member without outsider DMs", async () => {
+    await onOwnFake(
+      {
+        chat: {
+          reviewPolicy,
+          configurableLimits,
+          agentAsks: { enabled: true, answerMode: "read_only" },
+        },
+      },
+      async () => {
+        const admin = await enrol();
+        const started = await startPairing();
+        const login = newLogin();
+        await confirm(started, { login });
+        const approved = await poll(started);
+        const newcomer = {
+          ...started,
+          login,
+          machineId: approved.machineId!,
+          token: approved.token!,
+        };
+        const caps = await capabilities(newcomer);
+        expect(caps.sections.find(({ kind }) => kind === "chat")?.flags).toEqual(
+          expect.arrayContaining(["chat_policy", "configurable_limits", "agent_ask_answer_mode"]),
+        );
+        expect(caps.me.role).toMatchObject({ id: "member", name: "Member" });
+        expect(caps.me.permissions).not.toContain("dm.outsiders");
+        expect((await capabilities(admin)).me.permissions).not.toContain("dm.outsiders");
+        expect((await capabilities(await enrol({ role: "staff" }))).me.permissions).not.toContain(
+          "dm.outsiders",
+        );
+      },
+    );
+  });
+
+  it("allows removing an unused role template", async () => {
+    await onOwnFake({ chat: { reviewPolicy } }, async () => {
+      const admin = await enrol();
+      const roles = "/relay/v1/roles";
+      expect((await call(admin, "DELETE", roles + "/contractor")).status).toBe(204);
+      expect((await call(admin, "GET", roles)).body).toMatchObject({
+        items: expect.not.arrayContaining([expect.objectContaining({ id: "contractor" })]),
+      });
+    });
+  });
+
+  it("lets a manager and an admin read deletion details and denies an ordinary member", async () => {
+    await onOwnFake({ chat: { reviewPolicy } }, async () => {
+      const founder = await enrol(),
+        manager = await enrol({ role: "staff" }),
+        member = await enrol({ role: "member" });
+      const role = await call(founder, "PUT", "/relay/v1/roles/moderation_reader", {
+        name: "Moderation reader",
+        forOutside: false,
+        permissions: { "relay.admin": true, "channels.seePublic": true },
+      });
+      expectSchema("RoleDetail", role.body);
+      const admin = await enrol({ role: "moderation_reader" });
+      const created = await channel(manager);
+      expectSchema("ChatConversation", created.body);
+      const id = (created.body as { id: string }).id;
+      const path = chat + "conversations/" + id + "/members/";
+      const { me } = await capabilities(member);
+      expect((await call(manager, "PUT", path + me.id)).status).toBe(200);
+      const message = await post(member, id, "Please remove this.");
+      expectSchema("ChatMessage", message.body);
+      const target = chat + "messages/" + (message.body as { id: string }).id;
+      expectError(await call(manager, "DELETE", target), 403, "forbidden");
+      expectSchema("ChatMessage", (await call(founder, "DELETE", target)).body);
+      for (const reader of [manager, admin]) {
+        const details = await call(reader, "GET", target + "/deletion");
+        expectSchema("ChatDeletion", details.body);
+        expect(details.body).toMatchObject({ deletedBy: { login: founder.login } });
+      }
+      expectError(await call(member, "GET", target + "/deletion"), 404, "not_found");
+    });
+  });
+
+  it("rejects an invalid configurable limit at startup and names its key", async () => {
+    const start = () =>
+      startFakeRelay({
+        chat: {
+          configurableLimits: {
+            ...configurableLimits,
+            rate: { ...configurableLimits.rate, hopCap: 0 },
+          },
+        },
+      }).then((relay) => relay.close());
+    await expect(start()).rejects.toThrow(/chat\.limits.*hopCap/s);
   });
 });

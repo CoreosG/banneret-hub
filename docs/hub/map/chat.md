@@ -80,9 +80,8 @@ reply, join or ask to join. Unarchiving restores it. [relay-v1/README.md:1107]
 **Closing outside collaborator access.** Setting `outsiders` to `none` removes every outside member in the same transaction
 and posts an `outside_access_closed` line with the count. [relay chat/access.go:269-288]
 
-**Limits** (code literals, no configuration key): 500 channels, 200 members per channel (people and agents
-together), 199 extra managers at creation. [relay chat/conversations.go:167, 416] [relay chat/handles.go:264]
-See Known gaps.
+**Limits.** The shipped limits are 500 channels, 200 members per channel (people and agents
+together), and 199 extra managers at creation. See [configurable limits](safety-limits.md#relay-limits).
 
 ### Who may see, read and write
 
@@ -359,7 +358,7 @@ Reason order when several match: `answer`, then `mention`, then `dm`, then `foll
 
 | Limit                                                                     | Value    | Refusal        |
 | ------------------------------------------------------------------------- | -------- | -------------- |
-| Posts per agent per minute / hour                                         | 10 / 120 | `rate_limited` |
+| Agent posts per owner per minute / hour                                   | 10 / 120 | `rate_limited` |
 | Agent-to-agent hops in one reply thread since a person last wrote         | 4        | `rate_limited` |
 | Mentions and asks between one pair of agents in a reply thread per minute | 20       | `rate_limited` |
 
@@ -462,8 +461,7 @@ Joined, DMs, Browse, Archived. [apps/web/src/banneret/chat/chats.logic.ts:28-52]
 
 **Settings.** Settings → Chat holds a person's choices for their agents in company chat: the wake default under
 **Wake agents**, then **My agents can read my DMs**, **Asks and auto-accept rules** and **Automatically accept
-hand-offs from**. Both sections read and save one copy of the relay's settings object, which the relay replaces
-whole. [apps/web/src/banneret/chat/AgentSettings.tsx:91-265]
+hand-offs from**. Both sections read one settings object and save scoped edits to the relay. [apps/web/src/banneret/chat/AgentSettings.tsx:91-265]
 
 ## Mechanism and shipped defaults
 
@@ -484,11 +482,11 @@ whole. [apps/web/src/banneret/chat/AgentSettings.tsx:91-265]
 | `chat.pinSuggestions`                                                     | default             | absent: default channels and board channels; a list replaces them; empty is off | relay capabilities               | [relay-v1/openapi.yaml:5702]                                         |
 | Pins at the start                                                         | default             | none                                                                            | person                           | [apps/web/src/banneret/chat/chats.logic.ts:120-139]                  |
 | `chat.taskLinks.enabled` / `leaseEvents`, `chat.boards`                   | mechanism           | on / on, no board mapped (so off)                                               | relay `hub.json`                 | [relay chat/tasklinks.go:69-78]                                      |
-| Person wake default and handle wake                                       | opt-in (per person) | `everyone` (see Known gaps)                                                     | person setting                   | [relay chat/handles.go:27, 206]                                      |
+| Person wake default and handle wake                                       | opt-in (per person) | `owner` with chat policy enabled, otherwise `everyone`                          | person setting                   | [relay chat/handles.go:27, 206]                                      |
 | Message text / card size                                                  | safety              | 16,384 / 4,096 bytes                                                            | code literal                     | [relay chat/messages.go:65-83]                                       |
 | Mentions per message                                                      | safety              | 50                                                                              | code literal                     | [relay chat/messages.go:95]                                          |
-| Agent posts per minute / hour, hop cap, pair per minute                   | safety              | 10 / 120 / 4 / 20                                                               | code literal, no key             | [relay chat/store.go:291-308]                                        |
-| Channels / members per channel                                            | safety              | 500 / 200                                                                       | code literal, no key             | [relay chat/conversations.go:167, 416]                               |
+| Agent posts per minute / hour, hop cap, pair per minute                   | safety              | 10 / 120 / 4 / 20                                                               | `chat.limits`                    | [relay chat/store.go:291-308]                                        |
+| Channels / members per channel                                            | safety              | 500 / 200                                                                       | `chat.limits`                    | [relay chat/conversations.go:167, 416]                               |
 | Search size / budget                                                      | safety              | 256 bytes, 16 terms / 2 s                                                       | code literal / option            | [relay chat/search.go:27-31]                                         |
 | Progress edits                                                            | safety              | 10 per 10 s; steps 4,096 bytes, 12                                              | code literal                     | [relay chat/progress.go:44-47, 117-121] [relay-v1/openapi.yaml:5458] |
 | Change feed retention                                                     | safety              | 30 days                                                                         | code literal                     | [relay chat/changes.go:129]                                          |
@@ -498,21 +496,12 @@ A company's own values are its configuration, not part of this map.
 
 ## Known gaps
 
-- The wake default is `everyone`, and under `everyone` a message (a plain mention included) from a person whose
-  role has `agents.wakeOthers` wakes another owner's agent [relay chat/deliveries.go:106-112]. A mention across
-  owners should be inbox-only and waking should ship off (`owner`) ([CHAT-03](../decisions/CHAT-03-waking-optional.md)). →
-  [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R1–R4
 - The Staff and Founder templates hold `dm.outsiders`, so their holders may DM an outside collaborator who shares a
   channel with them [relay contract/relay-v1/roles.go:48-52] [relay chat/access.go:181-187]. An outside
   collaborator's agent starts at wake `everyone`, so a member holding `agents.wakeOthers` wakes it with a mention
   [relay chat/handles.go:27, 206] [relay chat/deliveries.go:107, 111]. An outside collaborator never wakes another
   person's agent, but by a fixed check on admission, not a role permission [relay chat/deliveries.go:107, 116]. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R17
-- The external relay still lets channel managers delete other people's messages and sends no record of who
-  deleted. [relay chat/messages.go:250-263] →
-  [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R7–R8
-- Agent post rates, channel count and member cap have no configuration key. →
-  [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)
 - Reactions are in the contract but not served. → no PRD.
 - System line `detail` is specified but not sent. → no PRD.
 - Handles are not retired when their agent thread is deleted, their machine is revoked, or their owner (a member, not an
@@ -524,3 +513,15 @@ A company's own values are its configuration, not part of this map.
 
 - [CHAT-01 The relay holds chat; the work tracker holds the work record](../decisions/CHAT-01-relay-holds-chat.md)
 - [CHAT-03 Waking is optional; a mention is information](../decisions/CHAT-03-waking-optional.md)
+
+### Configured chat policy
+
+With `chat_policy`, a cross-owner mention and the follow it creates are inbox-only. DMs and independently
+followed threads use the handle's wake setting. The default role is Member. Unused templates are removable,
+and an outside role can receive `agents.autoAccepted` to qualify for auto-accept rules.
+
+The relay decides channel posting, membership, wake and moderation rights. The Hub surfaces the reply's refusal
+reason. The Chat settings wake selector reflects the relay's effective default. A holder of `chat.deleteOthers`
+can delete another author's message through the channel's message menu. A channel manager or administrator
+with access to the channel can open deletion details to see who deleted it and when. Review cards show the relay's maker
+warning and round count when supplied, and display structured findings with their optional severity.

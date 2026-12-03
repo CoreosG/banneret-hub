@@ -1,3 +1,4 @@
+import { DeletedMessage } from "./DeletedMessage";
 import { countLabel } from "../countLabel";
 import { matchesReview } from "./reviewPr";
 import { AskCard } from "./AgentAskCards";
@@ -709,7 +710,16 @@ function Timeline({
                         </div>
                       )}
                       {m.deleted ? (
-                        <i>Message deleted</i>
+                        <DeletedMessage
+                          id={m.id}
+                          target={enterprise.target}
+                          showDetails={
+                            flags.includes("chat_policy") &&
+                            channel.kind === "channel" &&
+                            (channel.me.can.manage ||
+                              enterprise.enrolment.me?.permissions.includes("relay.admin") === true)
+                          }
+                        />
                       ) : m.ask?.to.kind === "agent" &&
                         flags.includes(m.ask.kind === "review" ? "reviews" : "agent_asks") ? (
                         <AskCard
@@ -895,15 +905,22 @@ function Timeline({
                         {!m.deleted &&
                           m.author.kind === "person" &&
                           m.author.login === enterprise.enrolment.me?.login && (
-                            <>
-                              <button onClick={() => startEdit(m)}>Edit</button>
-                              <button
-                                disabled={busy}
-                                onClick={() => void write({ kind: "delete", id: m.id })}
-                              >
-                                Delete
-                              </button>
-                            </>
+                            <button onClick={() => startEdit(m)}>Edit</button>
+                          )}
+                        {!m.deleted &&
+                          ((m.author.kind === "person" &&
+                            m.author.login === enterprise.enrolment.me?.login) ||
+                            (channel.kind === "channel" &&
+                              m.author.kind !== "system" &&
+                              enterprise.enrolment.me?.permissions.includes(
+                                "chat.deleteOthers",
+                              ))) && (
+                            <button
+                              disabled={busy}
+                              onClick={() => void write({ kind: "delete", id: m.id })}
+                            >
+                              Delete
+                            </button>
                           )}
                       </div>
                     </details>

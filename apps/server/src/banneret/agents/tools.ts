@@ -7,6 +7,7 @@ import {
   ChatCard,
   AskPr,
   ChatDeliveries,
+  ChatReviewFinding,
   RELEASE_TOKEN,
   PoolResources,
   SandboxReceipt,
@@ -644,7 +645,8 @@ export const AgentToolkit = Toolkit.make(
       description:
         "Return the answer to the question that started this turn. For a review, provide a verdict plus findings and what you did not check in text. Share only facts suitable for its home thread. The owner confirms a requested draft.",
       parameters: Schema.Struct({
-        text: bounded(16384),
+        text: Schema.NonEmptyString,
+        findings: Schema.optional(Schema.Array(ChatReviewFinding)),
         choice: Schema.optional(Schema.String),
         verdict: Schema.optional(Schema.Literals(["clean", "findings", "could_not_review"])),
       }),

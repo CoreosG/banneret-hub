@@ -1,3 +1,4 @@
+import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { approvalSecrets } from "../safety/approvalSecrets.ts";
 import { unavailableMessage } from "../Features.ts";
@@ -350,7 +351,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               runIds: [shell.activeRunId],
             });
             const messageId = records.runs.find((r) => r.id === shell.activeRunId)?.userMessageId;
-            if (thread.startsWith("review-") && messageId && answeringAsk(messageId))
+            if (
+              thread.startsWith("review-") &&
+              messageId &&
+              answeringAsk(messageId) &&
+              !(yield* usesOwnerAnswerPolicy(thread, messageId))
+            )
               return yield* error(
                 "This review is read only. Its owner can post findings from the result card.",
               );
@@ -392,7 +398,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 name,
                 args: safe.args,
                 context: safe.context,
-                allowAlways: !safe.masked && !sensitive && own,
+                allowAlways:
+                  !safe.masked && !sensitive && own && !(messageId && answeringAsk(messageId)),
               },
               original.args,
             );

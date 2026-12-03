@@ -1,3 +1,4 @@
+import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { ProviderLogCleanup } from "../safety/providerLogFiles.ts";
 import type { ApprovalDecisionInput } from "@t3tools/contracts";
@@ -386,6 +387,7 @@ export interface RelayEnrolment {
   >;
   /** An effect that completes at the next change of this relay's view or files, or driver step. */
   readonly nextChange: Effect.Effect<Effect.Effect<void>>;
+  readonly answerPolicyAllowsOwner?: Effect.Effect<boolean>;
   readonly secretScanner: Effect.Effect<SecretScanner, RelayCallError>;
   /** RelayFeed seam: a signed GET, only while configured. */
   readonly pauseSupport: Effect.Effect<boolean, RelayCallError>;
@@ -612,6 +614,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const capabilityReads = yield* Semaphore.make(1);
   const secretPolicy = makeSecretPolicy();
   const { scrubCurrentPolicy } = yield* ProviderLogCleanup;
+  const chatPolicy = makeChatPolicy();
+  const policyFor = (from: Configured) =>
+    chatPolicy.current(from.machineId, "id" in from.me ? from.me.id : undefined);
   const nowMs = () => Clock.currentTimeMillis;
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -672,6 +677,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     else unreadable.delete(workspaceId);
     if (!isEnrolled(next)) {
       secretPolicy.clear();
+      chatPolicy.clear();
       capabilitiesVersion = undefined;
     }
     current = next;
@@ -965,7 +971,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           nowMs: now,
           ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
           ...(body === undefined ? {} : { body }),
-          ...(policy === undefined ? {} : { checkBody: policy.checkBody }),
+          ...(policy === undefined
+            ? {}
+            : {
+                checkBody: (bytes) =>
+                  policy.checkBody(bytes) ??
+                  (from.state === "configured"
+                    ? checkChatWrite(policyFor(from), method, target, body)
+                    : undefined),
+              }),
           ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
           signer: {
             kind: "device",
@@ -1214,6 +1228,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           false,
         );
         etag = featurePolicy === null ? undefined : capabilities.etag;
+        if (!chatPolicy.advertise(from.machineId, me.id, capabilities.body, yield* nowMs()))
+          etag = undefined;
         secretPolicy.advertise(from.machineId, capabilities.body);
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
@@ -1277,7 +1293,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         } else {
           current = { ...current, lastOkAt };
         }
-        etag = usable ? reply.etag : undefined;
+        const currentVersion =
+          !secretPolicy.pending(from.machineId) || reply.etag === `"${capabilitiesVersion}"`;
+        const chatUsable =
+          currentVersion && chatPolicy.advertise(from.machineId, me.id, reply.body, yield* nowMs());
+        etag = usable && chatUsable ? reply.etag : undefined;
         if (!secretPolicy.pending(from.machineId) || reply.etag === `"${capabilitiesVersion}"`)
           secretPolicy.advertise(from.machineId, reply.body);
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
@@ -1791,6 +1811,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     revokeMachine,
     matchProjects: matchRepositories,
     nextChange: Effect.sync(() => Deferred.await(changeSignal)),
+    answerPolicyAllowsOwner: Effect.sync(
+      () => current.state === "configured" && policyFor(current)?.companyMode === "owner_policy",
+    ),
     secretScanner: configuredNow.pipe(
       Effect.flatMap(scannerFor),
       Effect.map(({ scanner }) => scanner),
@@ -1820,13 +1843,20 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
               });
             target = path.replace(/\/members\/@me$/, "/members/" + encodeURIComponent(from.me.id));
           }
-          return yield* signedCall(
+          const isSettingsRead =
+            namespace !== "roles" && path === "me/settings" && method === "GET";
+          if (isSettingsRead && !policyFor(from)) yield* readCapabilities(from).pipe(Effect.ignore);
+          const reply = yield* signedCall(
             from,
             method,
             (namespace === "roles" ? "/relay/v1/" : "/relay/v1/chat/") + target,
             undefined,
             body,
           );
+          if (isSettingsRead) {
+            return { ...reply, body: chatSettingsAnswerMode(policyFor(from), reply.body) };
+          }
+          return reply;
         }),
       ),
     officeHeard: Effect.fn("BanneretEnrolment.officeHeard")(function* (ids) {

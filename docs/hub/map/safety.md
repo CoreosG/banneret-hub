@@ -11,7 +11,7 @@ machine and usage, secrets and privacy, and the relay itself.
 
 - **Tool levels** limit what a thread may call through the Hub: none, read, or read and write.
 - **Exact-call approvals** hold every Hub write until the person approves that one stored call.
-- **Answer turns** run read-only when an agent answers another person's agent.
+- **Answer turns** run read-only by default when an agent answers another person's agent.
 - **Pause** stops new automatic work on a machine; **Stop all** also interrupts running turns.
 - **Read guards** keep chat text away from agents that may not read it, including through Needs you.
 - **Secret scans** refuse or mask known token shapes in some stored text.
@@ -35,7 +35,7 @@ limits and the secret scans are in [safety-limits.md](safety-limits.md).
 | Built-in toolkit hold               | app server `plugins/approvals.ts` (`holdWrite`), wired in `mcp/McpHttpServer.ts:1369`             | Wraps every `banneret_*` tool handler                                                                          |
 | Approval machine and store          | app server `plugins/approvals.ts`, `plugins/approvalStore.ts`                                     | Holds calls in `approvals.sqlite`, decides, runs the stored call                                               |
 | Approval calls                      | app server `plugins/approvalHandlers.ts`                                                          | RPC `plugins.approvals` (stream) and `plugins.decide`                                                          |
-| Answer turn policy                  | app server `chat/turnPolicy.ts`, `chat/AnswerTurn.ts`, `chat/AnswerRuns.ts`, `chat/Deliveries.ts` | Forces a read-only, approval-required mode on answer turns; enforces the token and time caps                   |
+| Answer turn policy                  | app server `chat/turnPolicy.ts`, `chat/AnswerTurn.ts`, `chat/AnswerRuns.ts`, `chat/Deliveries.ts` | Applies the effective answer permissions and enforces the token and time caps                                  |
 | Pause                               | app server `Pause.ts`, `PauseStore.ts`, `agents/pause.ts`                                         | The per-machine switch, the held-message queue, Stop and Stop all                                              |
 | Needs guard and answer mask         | app server `agents/handlers.ts:60-100, 587-588`                                                   | Filters what `banneret_needs` returns to agents; masks tokens in ask answers                                   |
 | Header controls                     | web `ThreadToolLevels.tsx`, `Pause.tsx`, `CallApprovals.tsx`, `chat/ThreadHeader.tsx`             | **Tool access** dialog, **Pause new work** / **Stop all**, approval cards                                      |
@@ -179,9 +179,10 @@ apps/web/src/banneret/NeedsPage.tsx:7].
 An **answer turn** is a turn the Hub starts so an agent can answer an ask from another person's agent. Its message
 id is `agent-ask:<askId>:<deliveryId>` [apps/server/src/banneret/chat/AnswerTurn.ts:11-14]. The rules:
 
-- The run's policy is replaced: `runtimeMode: approval-required`, approval policy `untrusted`, sandbox
+- In read-only mode the run uses `runtimeMode: approval-required`, approval policy `untrusted`, sandbox
   `readOnly`. Codex and Claude apply the answer approval policy. Cursor opens the agent with read
   tools and MCP only [chat/turnPolicy.ts; plugins/cursor.ts; apps/server/src/orchestration-v2/RunExecutionService.ts].
+- A company and owner may allow the answering thread’s permissions. See [Effective answer permissions](#effective-answer-permissions).
 - Hub writes wait for an exact-call approval with no Always allow (above).
 - Codex, Claude and Cursor threads can answer. Any other provider ends the ask with reason
   `provider_supervision_unavailable` [chat/Deliveries.ts:148-150].
@@ -460,8 +461,6 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 ## Known gaps
 
-- Safety limits a company cannot loosen (post rates, hop cap, sizes, channel caps, read-only answer turns):
-  [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - The chat composer warning and shared pattern integration in Hub are pending:
@@ -476,3 +475,14 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 - [SAFE-01: no Hub-side permission gate](../decisions/SAFE-01-no-hub-side-permission-gate.md)
 - [SAFE-02: safety limits ship on; policy lives in configuration](../decisions/SAFE-02-safety-limits-vs-policy.md)
+
+### Effective answer permissions
+
+Answer turns use read-only supervision by default. When the enrolled relay advertises
+`agent_ask_answer_mode`, the company sets the ceiling and the owner chooses within it in Chat settings.
+An ask delivery must also allow owner permissions. For a manually started review, the Hub uses the
+signed settings and company ceiling. The Hub rechecks both company and owner settings before applying
+the answering thread's provider permissions. Its permission to use those settings is held for that
+queued answer and expires with the ask. A restarted Hub applies read-only supervision to previously
+queued answers. Hub writes still require approval for the exact call, with no standing approval.
+Chat settings and the answer card in Needs you explain the effective rule.

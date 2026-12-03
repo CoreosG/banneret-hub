@@ -76,6 +76,11 @@ With chat on, the fake advertises `agent_ask_policy_patch` and supports scoped s
 without scoped ask edits. The fake accepts preference-only requests with either capability.
 The scoped settings conformance cases run only against the fake.
 
+Set `chat.configurableLimits` when starting the fake to advertise configurable limits. Invalid values stop
+startup and name the offending key. The fake enforces the posting defaults without an override. Set
+`chat.reviewPolicy` to advertise `chat_policy` and use its wake rules, role templates and deletion details.
+The conformance cases for these extensions and answer mode use their own fake and skip external relays.
+
 ## Run the conformance suite
 
 ```sh
@@ -302,3 +307,7 @@ For `POST /conformance/v1/board/seed`, set a board's `mode` to `dev` or `status`
 `viewers`. Only seeded projects appear. Set `projectItem` on each project task and `repository` on each
 issue. Repository grants use the same project keys as the rest of the fake. A draft belongs to its
 project, and the conversion repository is visible only to viewers with its repository grant.
+
+Use `chat.configurableLimits` to advertise `configurable_limits` with an effective values fixture. Use
+`chat.agentAsks.answerMode` with agent asks enabled to exercise the answer-mode flag and owner settings.
+These extension fields appear only in the enrolled capabilities response.

@@ -256,13 +256,25 @@ export function StartDmDialog({
   const me = enterprise.enrolment.me;
   const outside = me?.admission === "outside";
   const can = (permission: string) => hasRelayPermission(me, permission);
-  const group = !outside && flags.includes("group_dms") && can("dm.group");
+  const configurable = flags.includes("chat_policy");
+  const group = (!outside || configurable) && flags.includes("group_dms") && can("dm.group");
   const limit = group ? 7 : 1;
-  const agentDms = !outside && flags.includes("agents") && flags.includes("agent_dms");
+  const agentDms =
+    flags.includes("agents") &&
+    (configurable
+      ? flags.includes("dms") && (!outside || can("agents.dm"))
+      : !outside && flags.includes("agent_dms"));
   const agents = useChatRead(
     () => (agentDms ? handles(enterprise.target) : Promise.resolve([])),
     String(agentDms) + ":" + (enterprise.feed.chatRevision ?? 0),
   );
+  const agentRecipients = (agents.value ?? [])
+    .filter(
+      (h) =>
+        (can("agents.dm") && (configurable || flags.includes("others_agents"))) ||
+        (!outside && h.owner === me?.login),
+    )
+    .map((h) => ({ id: h.id, login: h.login, agent: true as const }));
   const [chosen, setChosen] = useState<ReadonlyArray<string>>([]);
   const { pending, error, send } = useCreate(enterprise, onOpened);
   const list = (options: ReadonlyArray<Recipient>) => (
@@ -300,7 +312,7 @@ export function StartDmDialog({
                 personId={me.id}
                 includeOutside={can("dm.outsiders")}
               >
-                {list}
+                {(people) => list([...people, ...agentRecipients])}
               </OutsideRecipients>
             ) : (
               <p role="status" className="text-muted-foreground text-sm">
@@ -309,13 +321,12 @@ export function StartDmDialog({
             )
           ) : (
             list([
-              ...(enterprise.feed.team?.value?.people.filter((p) => p.login !== me?.login) ?? []),
-              ...(agentDms ? (agents.value ?? []) : [])
-                .filter(
-                  (h) =>
-                    (can("agents.dm") && flags.includes("others_agents")) || h.owner === me?.login,
-                )
-                .map((h) => ({ id: h.id, login: h.login, agent: true as const })),
+              ...(enterprise.feed.team?.value?.people.filter(
+                (p) =>
+                  p.login !== me?.login &&
+                  (!configurable || p.admission !== "outside" || can("dm.outsiders")),
+              ) ?? []),
+              ...(agentDms ? agentRecipients : []),
             ])
           )}
           <Problem error={error || agents.error || ""} />

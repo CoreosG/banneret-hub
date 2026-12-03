@@ -1,4 +1,4 @@
-import { turnReminders, answerPolicy, withAnswerTurn } from "../banneret/chat/turnPolicy.ts";
+import { turnReminders, answerPolicyForTurn, withAnswerTurn } from "../banneret/chat/turnPolicy.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -2298,7 +2298,7 @@ export const layer: Layer.Layer<
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
-          ...answerPolicy(input.message.messageId, input.runtimePolicy),
+          ...(yield* answerPolicyForTurn(input.run.threadId, input.message, input.runtimePolicy)),
           ...(appContext.length === 0 ? {} : { appContext }),
         };
         // Check after the context read: ingestion can settle the run while

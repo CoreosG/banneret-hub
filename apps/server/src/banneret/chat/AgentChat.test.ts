@@ -1,3 +1,4 @@
+import { answerPolicyForTurn, registerAnswerGrant } from "./turnPolicy.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -318,5 +319,40 @@ it.effect("refuses a hidden agent like a missing one, even one in the thread's c
     expect(hidden).toContain("Ask its owner to add it to the channel.");
     expect(hidden).not.toContain("leo/reviewer");
     expect(hidden).not.toContain("Both agents");
+  }),
+);
+
+it.effect("uses thread permissions only for a trusted answer grant while it is allowed", () =>
+  Effect.gen(function* () {
+    const policy = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: null,
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    } as const;
+    const message = "agent-ask:a_test:d_test";
+    let allowed = true;
+    const ask = (thread: string, createdBy = "agent") =>
+      answerPolicyForTurn(
+        thread,
+        { messageId: message, createdBy, creationSource: "server" },
+        policy,
+      );
+    expect(yield* ask("thread")).toMatchObject({ answerTurn: true });
+    yield* registerAnswerGrant(
+      "thread",
+      message,
+      "1970-01-01T00:01:00Z",
+      Effect.sync(() => allowed),
+    );
+    expect(yield* ask("thread")).toEqual({ answerTurn: false });
+    expect(yield* ask("another-thread")).toMatchObject({ answerTurn: true });
+    expect(yield* ask("thread", "user")).toMatchObject({ answerTurn: true });
+    allowed = false;
+    expect(yield* ask("thread")).toMatchObject({ answerTurn: true });
+    allowed = true;
+    yield* TestClock.adjust("1 minute");
+    expect(yield* ask("thread")).toMatchObject({ answerTurn: true });
   }),
 );

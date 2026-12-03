@@ -2430,3 +2430,39 @@ Persist the last result per source, including its check time and any tool shape 
 timer is in memory and starts again on restart. In each reported capability's shape, `required` is
 `complete` or a list of missing names. The `optional` list holds the optional tool names found.
 See [an external tracker](examples/capabilities-external.json).
+
+### Configurable chat limits and policy
+
+Use chat flags from the authenticated response to a device-signed capabilities request. Public capabilities
+do not authorize these extensions. The response is authenticated by the enrolled relay origin and its
+transport. Relay v1 signs the request and does not carry a separate response signature.
+
+- `configurable_limits` publishes `chat.maxChannels`, `chat.maxManagers`, and `chat.maxChannelMembers`
+  alongside `chat.maxTextBytes` and the existing posting, ask, hop and pair rates under `chat.rate`.
+  `chat.rate.agentAsks.declineCooloff` is the duration string and `declineCooloffSeconds` is its rounded-up
+  value in seconds. Text is measured in UTF-8 bytes per field. The hand-off note is measured in total.
+  Message posts, edits, and progress can exceed 16,384 bytes with this flag, subject to the advertised limit
+  and the 1 MiB request body cap. Field-specific limits and the 4,096-byte card and progress attachment limits
+  still apply. The relay counts agent posts across the owner's handles. The per-minute and per-hour limits
+  default to 10 and 120. The channel member cap includes the creator, other managers, and automatic admissions.
+- `chat_policy` enables the relay's configured wake, role and review rules. A cross-owner mention and the
+  follow it creates deliver to the inbox. The handle's wake setting still governs a DM or a reply in a thread
+  the handle follows on its own. The template pack assigns Member to new members and omits `dm.outsiders`
+  from all templates. An admin can delete unused templates. A company can grant `agents.autoAccepted`
+  to an outside role so an owner can save and use an auto-accept rule for that source. When reviews are served,
+  `chat.reviewPolicy` publishes the optional `sameOwner` and `maxRounds` and the allowed `severities`.
+  Review asks can report `sameOwnerWarning` and `reviewRound`. A verdict of `findings` can carry structured
+  findings with optional severities chosen from the advertised list. The relay refuses same-owner reviews
+  with `review_same_owner` when configured to refuse, and returns `review_rounds_capped` when a new head
+  would exceed a configured round cap.
+- `agent_ask_answer_mode` publishes the company ceiling at `chat.rate.agentAsks.answerMode`. The owner
+  preference is `agentAsks.answerMode` in chat settings. A `limits` settings edit may set it when both
+  `agent_ask_answer_mode` and `agent_ask_policy_patch` are advertised. An ask delivery carries
+  `answerMode: {mode, source}`, where the mode is `read_only` or `owner_policy` and the source is
+  `company` or `owner`. Both levels must allow `owner_policy` for the answering thread to use its own
+  provider permission mode. Hub writes still require approval for the exact call.
+
+The Hub changes its effective policy only after a valid capabilities read for the enrolled identity.
+It requires a valid id, kind `chat`, version 1 and valid flags for the chat section.
+A failed, malformed, expired or unchanged response keeps the last accepted policy for that enrolment.
+A valid capabilities response without an extension flag uses the built-in behavior for that extension.

@@ -1,3 +1,9 @@
+import {
+  ChatAnswerMode,
+  ChatReviewFinding,
+  ChatReviewPolicy,
+  EffectiveChatAnswerMode,
+} from "./banneretChatPolicy.ts";
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt } from "./baseSchemas.ts";
 import { BANNERET_CHAT_WRITE_TOOLS } from "./leaseProtocol.ts";
@@ -165,6 +171,8 @@ const AgentAskRule = Schema.Union([
 export type AgentAskRule = typeof AgentAskRule.Type;
 
 export const AgentAskPolicy = Schema.Struct({
+  answerMode: Schema.optionalKey(ChatAnswerMode),
+  effectiveAnswerMode: Schema.optionalKey(EffectiveChatAnswerMode),
   default: Schema.Literals(["off", "approve"]),
   auto: Schema.Array(AgentAskRule),
   maxTokens: PositiveInt,
@@ -186,6 +194,7 @@ const AgentAskPolicyEdit = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("limits"),
+    answerMode: Schema.optionalKey(ChatAnswerMode),
     maxTokens: Schema.optionalKey(PositiveInt),
     maxSeconds: Schema.optionalKey(PositiveInt),
     usageWindowBelowPercent: Schema.optionalKey(
@@ -193,7 +202,8 @@ const AgentAskPolicyEdit = Schema.Union([
     ),
   }).check(
     Schema.makeFilter(
-      ({ maxTokens, maxSeconds, usageWindowBelowPercent }) =>
+      ({ answerMode, maxTokens, maxSeconds, usageWindowBelowPercent }) =>
+        answerMode !== undefined ||
         maxTokens !== undefined ||
         maxSeconds !== undefined ||
         usageWindowBelowPercent !== undefined,
@@ -210,6 +220,8 @@ const AgentAskPolicyEdit = Schema.Union([
 export type AgentAskPolicyEdit = typeof AgentAskPolicyEdit.Type;
 
 export const ChatAsk = Schema.Struct({
+  sameOwnerWarning: Schema.optionalKey(Schema.Boolean),
+  reviewRound: Schema.optionalKey(NonNegativeInt),
   id: Schema.String,
   to: AskTarget,
   choices: Schema.Array(Schema.String),
@@ -243,6 +255,7 @@ export const ChatAsk = Schema.Struct({
       choice: Schema.optionalKey(Schema.String),
       verdict: Schema.optionalKey(Schema.Literals(["clean", "findings", "could_not_review"])),
       headSha: Schema.optionalKey(Schema.String),
+      findings: Schema.optionalKey(Schema.Array(ChatReviewFinding)),
       by: Schema.Union([ChatPerson, Schema.String]),
     }),
   ),
@@ -474,6 +487,7 @@ export const ChatActiveProgress = Schema.Struct({
 });
 
 export const ChatDelivery = Schema.Struct({
+  answerMode: Schema.optionalKey(EffectiveChatAnswerMode),
   threadRef: Schema.String,
   wake: ChatWake,
   wakes: Schema.Boolean,
@@ -755,6 +769,12 @@ export const ChatEdit = Schema.Struct({
 });
 export type ChatEdit = typeof ChatEdit.Type;
 
+export const ChatDeletion = Schema.Struct({
+  messageId: Schema.String,
+  deletedBy: ChatPerson,
+  deletedAt: Schema.String,
+});
+
 /** The relay measures progress `steps` like a card: compact JSON, in UTF-8 bytes. */
 export const CHAT_PROGRESS_STEPS_MAX_BYTES = 4096;
 
@@ -840,6 +860,7 @@ export const ChatAnswer = Schema.Union([
     choice: Schema.optionalKey(Schema.String),
     verdict: Schema.optionalKey(Schema.Literals(["clean", "findings", "could_not_review"])),
     headSha: Schema.optionalKey(Schema.String),
+    findings: Schema.optionalKey(Schema.Array(ChatReviewFinding)),
     asHandle: Schema.optionalKey(Schema.String),
     receipt: Schema.optionalKey(AskReceipt),
   }),
@@ -906,6 +927,10 @@ export const ChatSecretPatterns = Schema.Struct({
 export type ChatSecretPatterns = typeof ChatSecretPatterns.Type;
 
 export const ChatLimits = Schema.Struct({
+  maxChannels: Schema.optionalKey(PositiveInt),
+  maxManagers: Schema.optionalKey(PositiveInt),
+  maxChannelMembers: Schema.optionalKey(PositiveInt),
+  reviewPolicy: Schema.optionalKey(ChatReviewPolicy),
   secretPatternVersion: Schema.optionalKey(SecretPatternVersion),
   boards: Schema.optionalKey(
     Schema.Array(
@@ -924,6 +949,8 @@ export const ChatLimits = Schema.Struct({
     hopCap: Schema.Int,
     pairPerMinute: Schema.Int,
     agentAsks: Schema.Struct({
+      answerMode: Schema.optionalKey(ChatAnswerMode),
+      declineCooloff: Schema.optionalKey(Schema.NonEmptyString),
       pairOpen: Schema.Int,
       pairPerDay: Schema.Int,
       maxDepth: Schema.Int,
@@ -1061,6 +1088,7 @@ export const ChatAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("askDecision"), id: Id, decision: ChatDecision }),
   Schema.Struct({ kind: Schema.Literal("askConfirm"), id: Id, confirm: ChatConfirm }),
   Schema.Struct({ kind: Schema.Literal("dmSettings") }),
+  Schema.Struct({ kind: Schema.Literal("deletion"), id: Id }),
   Schema.Struct({ kind: Schema.Literal("setDmSettings"), settings: ChatSettingsPatch }),
   Schema.Struct({ kind: Schema.Literals(["join", "leave", "follow", "unfollow"]), id: Id }),
   Schema.Struct({
@@ -1207,6 +1235,8 @@ export function callChannel<A>(
       return call("POST", "asks/" + action.id + "/decision", action.decision);
     case "askConfirm":
       return call("POST", "asks/" + action.id + "/confirm", action.confirm);
+    case "deletion":
+      return call("GET", "messages/" + action.id + "/deletion");
     case "dmSettings":
       return call("GET", "me/settings");
     case "setDmSettings":

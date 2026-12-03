@@ -1,3 +1,4 @@
+import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { Features, unavailableMessage } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
@@ -167,7 +168,7 @@ const proxy = Effect.gen(function* () {
     const key = pluginSource(plugin.manifest.source);
     const isAnswering = Effect.gen(function* () {
       const run = yield* activeRun(yield* ThreadManagementService, thread);
-      return !!run && !!answeringAsk(run.userMessageId);
+      return run && answeringAsk(run.userMessageId) ? run.userMessageId : undefined;
     });
     const level = () => levelFor(thread, key);
     // Only a Solo plugin's token is here. A company source's requests go through the gate.
@@ -206,6 +207,7 @@ const proxy = Effect.gen(function* () {
       const showMemory =
         !page.tools.some((tool) => isMemoryTool(tool.name)) || (yield* memoryEnabled);
       const answering = yield* isAnswering;
+      const readOnly = answering && !(yield* usesOwnerAnswerPolicy(thread, answering));
       const availableTools = yield* Effect.filter(page.tools, (tool) =>
         pluginToolAvailable(tool.name, plugin, workspace.owner),
       );
@@ -217,7 +219,7 @@ const proxy = Effect.gen(function* () {
               shows(tool.name) &&
               (showMemory || !isMemoryTool(tool.name)) &&
               allows(current, tool, plugin.manifest.toolPrefix) &&
-              (!answering ||
+              (!readOnly ||
                 (tool.annotations?.readOnlyHint === true && !tool.annotations.destructiveHint)),
           ),
         },

@@ -1,3 +1,4 @@
+import { answerModeSentence } from "./answerMode";
 import type { AgentAskPolicy, AgentAskPolicyEdit, AgentAskRule } from "@t3tools/contracts";
 import { useState } from "react";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
@@ -14,19 +15,19 @@ export function AskSettings({
 }) {
   const [scope, setScope] = useState("person");
   const people = enterprise.feed.team?.value?.people ?? [];
-  // The relay saves no new rule naming an outside collaborator or their agent.
-  const members = people.filter((p) => p.admission !== "outside");
+  const configurable = enterprise.feed.chatFlags?.includes("chat_policy");
+  const sources = configurable ? people : people.filter((p) => p.admission !== "outside");
   const outsiders = new Set(people.filter((p) => p.admission === "outside").map((p) => p.login));
-  const roles = [...new Map(members.map((p) => [p.role.id, p.role])).values()];
+  const roles = [...new Map(sources.map((p) => [p.role.id, p.role])).values()];
   const agents = useChatRead(() => handles(enterprise.target), enterprise.feed.chatRevision ?? 0);
   const options =
     scope === "role"
       ? roles.map((r) => ({ id: r.id, label: r.name }))
       : scope === "agent"
         ? (agents.value ?? [])
-            .filter((h) => !outsiders.has(h.owner))
+            .filter((h) => configurable || !outsiders.has(h.owner))
             .map((h) => ({ id: h.id, label: h.login }))
-        : members.map((p) => ({ id: p.id, label: p.login }));
+        : sources.map((p) => ({ id: p.id, label: p.login }));
   return (
     <section className="grid gap-3">
       <label>
@@ -81,6 +82,24 @@ export function AskSettings({
         </label>
         <button>Save limits</button>
       </form>
+      {policy.effectiveAnswerMode?.source === "owner" && (
+        <label>
+          Answer permissions{" "}
+          <select
+            value={policy.answerMode ?? "read_only"}
+            onChange={(e) =>
+              save({
+                kind: "limits",
+                answerMode: e.target.value === "owner_policy" ? "owner_policy" : "read_only",
+              })
+            }
+          >
+            <option value="read_only">Read only</option>
+            <option value="owner_policy">Use the answering thread’s permissions</option>
+          </select>
+        </label>
+      )}
+      <p>{answerModeSentence(policy.effectiveAnswerMode)}</p>
       <h3>Auto-accept rules</h3>
       <ul>
         {policy.auto.map((r) => (
