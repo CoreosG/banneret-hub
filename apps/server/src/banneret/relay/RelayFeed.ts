@@ -843,6 +843,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     sections,
     ...(elsewhere && { elsewhere }),
     ...(workflow?.releaseReasons && { releaseReasons: workflow.releaseReasons }),
+    ...optional("pool", workflow?.pool),
     needsCount,
     ...(sections.includes("chat")
       ? {

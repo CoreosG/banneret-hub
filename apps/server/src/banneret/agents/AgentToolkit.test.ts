@@ -4617,8 +4617,9 @@ describe("agent lease tools against the fake relay", () => {
         {
           pool: {
             ...(poolFixture as PoolConfig),
+            enabled: true,
             hosts: (poolFixture as PoolConfig).hosts.map((host) => ({ ...host, sandbox_slots })),
-            sandboxes: { ...poolFixture.sandboxes, sizes },
+            sandboxes: { ...(poolFixture as PoolConfig).sandboxes, sizes },
           },
         },
       );

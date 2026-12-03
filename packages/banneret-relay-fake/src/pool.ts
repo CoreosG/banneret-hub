@@ -7,6 +7,8 @@ import type {
   PoolHostFacts,
   PoolCurrent,
   PoolDirective,
+  PoolFlag,
+  PoolQueuePolicy,
   PoolLimitsPolicy,
   PoolSandbox,
   PoolSandboxRequest,
@@ -31,6 +33,7 @@ type Booking = {
   view: PoolSandbox;
   directive?: PoolDirective;
   deadline: number;
+  queuedAt: number;
   offerId: string | null;
 };
 type PoolError =
@@ -45,15 +48,71 @@ function slotCount(slots: PoolSlots, size: string) {
   return Object.hasOwn(slots, size) ? slots[size]! : 0;
 }
 
+const poolFlags: readonly PoolFlag[] = ["queue_policy", "missing_sign_ins", "oom_kill"];
+
+export function queueSettings({
+  wait_limit,
+  time_limit,
+  idle_limit,
+  extension,
+  extend,
+  per_person,
+}: PoolQueuePolicy): PoolQueuePolicy {
+  return {
+    ...(wait_limit !== undefined && { wait_limit }),
+    ...(time_limit !== undefined && { time_limit }),
+    ...(idle_limit !== undefined && { idle_limit }),
+    ...(extension !== undefined && { extension }),
+    ...(extend !== undefined &&
+      (extension === "always" || extension === "when_line_empty") && { extend }),
+    ...(per_person !== undefined && { per_person }),
+  };
+}
+
+export function withQueueDefaults(config: PoolConfig, defaults: PoolQueuePolicy): PoolConfig {
+  if (!config.queue_policy || !config.sandboxes) return config;
+  const { sandboxes } = config;
+  const { extend, per_person, ...limits } = defaults;
+  return {
+    ...config,
+    sandboxes: {
+      ...limits,
+      ...(sandboxes.extension === undefined && extend !== undefined && { extend }),
+      ...sandboxes,
+      ...((per_person || sandboxes.per_person) && {
+        per_person: { ...per_person, ...sandboxes.per_person },
+      }),
+    },
+  };
+}
+
 export function createPool(
   config: PoolConfig | undefined,
   fail: (code: PoolError, message: string, current?: PoolCurrent) => never,
+  now = () => Date.now(),
 ) {
-  const seconds = (duration: string) =>
-    Number(duration.slice(0, -1)) *
-    (duration.endsWith("h") ? 3600 : duration.endsWith("m") ? 60 : 1);
-  const lifespan = seconds(config?.sandboxes.time_limit ?? "2h");
-  const extension = seconds(config?.sandboxes.extend ?? "1h");
+  const limits = config?.sandboxes;
+  const newQueue = config?.queue_policy === true;
+  const seconds = (duration: string | undefined) => {
+    if (duration === undefined || duration === "none") return null;
+    const value =
+      Number(duration.slice(0, -1)) *
+      (duration.endsWith("h") ? 3600 : duration.endsWith("m") ? 60 : 1);
+    if (value > 9_223_372_036) throw new Error("Invalid pool duration.");
+    return value;
+  };
+  const lifespan = seconds(limits?.time_limit);
+  const waitLimit = newQueue ? seconds(limits?.wait_limit) : 7200;
+  const step = seconds(limits?.extend);
+  const extension = newQueue ? (limits?.extension ?? "never") : "when_line_empty";
+  const waitCap = limits?.per_person?.waiting ?? Infinity;
+  const runCap = limits?.per_person?.running ?? Infinity;
+  const flags = poolFlags.filter((flag) => config?.[flag]);
+  const { time_limit, idle_limit } = queueSettings(limits ?? {});
+  const queuePolicy = {
+    ...(time_limit !== undefined && { time_limit }),
+    ...(idle_limit !== undefined && { idle_limit }),
+  };
   const hosts = new Map<
     string,
     { facts: PoolHostFacts; received: number; policy: PoolLimitsPolicy }
@@ -134,17 +193,28 @@ export function createPool(
   }
   const waiting = (host: string) =>
     [...bookings.values()].filter((b) => b.request.hostId === host && b.view.state === "waiting");
+  const queueFor = ({ hostId, size }: PoolSandboxRequest) =>
+    waiting(hostId).filter((b) => !newQueue || b.request.size === size);
+  const estimate = (ahead: number) => (lifespan === null ? null : ahead * lifespan);
   const refresh = () => {
-    const now = Date.now();
+    const time = now();
     for (const b of bookings.values()) {
-      if (b.view.state === "offered" && now >= b.deadline) {
+      if (
+        waitLimit !== null &&
+        (b.view.state === "waiting" || b.view.state === "offered") &&
+        time >= b.queuedAt + waitLimit * 1000
+      ) {
+        b.view = { ...b.view, state: "ended", reason: "expired", place: null, waitSeconds: null };
+        b.offerId = null;
+      } else if (b.view.state === "offered" && time >= b.deadline) {
         b.view = { ...b.view, state: "waiting" };
         b.offerId = null;
       }
-      if (b.view.state === "waiting") {
-        const place = waiting(b.request.hostId).indexOf(b) + 1;
-        b.view = { ...b.view, place, waitSeconds: (place - 1) * lifespan };
-      }
+    }
+    for (const b of bookings.values()) {
+      if (b.view.state !== "waiting") continue;
+      const ahead = queueFor(b.request).indexOf(b);
+      b.view = { ...b.view, place: ahead + 1, waitSeconds: estimate(ahead) };
     }
   };
   const mustHost = (id: string) => hosts.get(id) ?? fail("not_offered", "Host has not reported.");
@@ -153,6 +223,7 @@ export function createPool(
     return b?.owner === owner ? b : fail("not_found", "Unknown sandbox.");
   };
   return {
+    flags,
     founderHosts() {
       return (config?.hosts ?? []).map(({ id }) => {
         const report = hosts.get(id);
@@ -221,10 +292,20 @@ export function createPool(
       if (host !== facts.limits.id) fail("forbidden", "This token belongs to another host.");
       const configured = config?.hosts.find((h) => h.id === host);
       if (!config || !configured) return fail("not_offered", "Unknown pool host.");
-      const policy = { ...clamp(facts, requestedFor(host)), warnings: config.warnings };
+      if (
+        !config.oom_kill &&
+        facts.workspaces.some((seat) => seat.resources.warnings.oomKill !== undefined)
+      )
+        fail("malformed", "oomKill requires the oom_kill Pool flag.");
+      refresh();
+      const policy = {
+        ...clamp(facts, requestedFor(host)),
+        warnings: config.warnings,
+        ...(newQueue && { queuePolicy }),
+      };
       for (const w of facts.workspaces) workspaces.get(w.personId)?.delete(host);
-      hosts.set(host, { facts, received: Date.now(), policy });
-      return { ...policy, directives: directives(host) };
+      hosts.set(host, { facts, received: now(), policy });
+      return { ...policy, ...(flags.length && { flags }), directives: directives(host) };
     },
     ask(owner: string, hostId: string): PoolWorkspace {
       const { facts, policy } = mustHost(hostId);
@@ -295,7 +376,7 @@ export function createPool(
           hostId,
           workspaces: policy.limits.workspaces,
           showNames: policy.limits.showNames,
-          reporting: Date.now() - received < 120000,
+          reporting: now() - received < 120000,
           contention: {
             ...facts.contention,
             freeSlots: Object.fromEntries(
@@ -339,22 +420,34 @@ export function createPool(
       if (!config?.sandboxes.images.some((i) => i.digest === request.image))
         fail("not_offered", "Unknown image digest.");
       if (
-        [...bookings.values()].filter((b) => b.owner === owner && b.view.state === "waiting")
-          .length >= (config?.sandboxes.per_person.waiting ?? 1)
+        [...bookings.values()].filter(
+          (b) =>
+            b.owner === owner &&
+            (b.view.state === "waiting" || (newQueue && b.view.state === "offered")),
+        ).length >= waitCap
       )
-        fail("pool_limit_reached", "One waiting request per person.");
+        fail("pool_limit_reached", "Waiting requests reached the per-person limit.");
+      const ahead = queueFor(request).length;
       const id = NodeCrypto.randomUUID();
       const view: PoolSandbox = {
         taskId: request.taskId ?? null,
         id,
         state: "waiting",
-        place: waiting(request.hostId).length + 1,
-        waitSeconds: waiting(request.hostId).length * lifespan,
+        place: ahead + 1,
+        waitSeconds: estimate(ahead),
         machineId: null,
         endsAt: null,
         reason: null,
       };
-      bookings.set(id, { owner, request, view, proof, deadline: 0, offerId: null });
+      bookings.set(id, {
+        owner,
+        request,
+        view,
+        proof,
+        deadline: 0,
+        queuedAt: now(),
+        offerId: null,
+      });
       return view;
     },
     next(host: string, size: string) {
@@ -369,7 +462,7 @@ export function createPool(
       );
       const pending = held.filter((b) => b.view.state === "offered");
       if (
-        Date.now() - report.received >= 120000 ||
+        now() - report.received >= 120000 ||
         report.facts.contention.busy ||
         held.length >= slotCount(report.policy.limits.sandbox_slots, size) ||
         pending.length >= slotCount(report.facts.contention.freeSlots, size)
@@ -383,10 +476,10 @@ export function createPool(
               active.owner === b.owner &&
               active.view.state !== "waiting" &&
               active.view.state !== "ended",
-          ).length < (config?.sandboxes.per_person.running ?? 1),
+          ).length < runCap,
       );
       if (!b) return { offer: null, directives: directives(host) };
-      b.deadline = Date.now() + 60000;
+      b.deadline = now() + 60000;
       b.offerId = NodeCrypto.randomUUID();
       b.view = { ...b.view, state: "offered", place: null, waitSeconds: null };
       return {
@@ -425,17 +518,29 @@ export function createPool(
     extend(owner: string, id: string) {
       refresh();
       const b = owned(owner, id);
+      const confirmed = b.view.endsAt === null ? null : Date.parse(b.view.endsAt);
       if (
         !b.offerId ||
         b.view.state !== "running" ||
-        !b.view.endsAt ||
-        waiting(b.request.hostId).length
+        confirmed === null ||
+        confirmed <= now() ||
+        extension === "never" ||
+        (extension === "when_line_empty" && waiting(b.request.hostId).length) ||
+        step === null ||
+        lifespan === null
       )
         return fail("pool_limit_reached", "Extension unavailable.");
-      const endsAt = new Date(Date.parse(b.view.endsAt) + extension * 1000).toISOString();
+      if (b.directive?.action === "extend") return { ...b.view, endsAt: b.directive.endsAt };
+      const target = new Date(confirmed + step * 1000);
+      if (
+        !Number.isFinite(target.getTime()) ||
+        target.getUTCFullYear() > 9999 ||
+        (newQueue && target.getTime() > now() + lifespan * 1000)
+      )
+        return fail("pool_limit_reached", "Extension exceeds the running limit.");
+      const endsAt = target.toISOString();
       b.directive = { sandboxId: id, offerId: b.offerId, action: "extend", endsAt };
-      b.view = { ...b.view, endsAt };
-      return b.view;
+      return { ...b.view, endsAt };
     },
     expireOffer(id: string) {
       const b = bookings.get(id);
@@ -454,20 +559,32 @@ export function createPool(
       };
       if (b.offerId !== event.offerId)
         return fail("stale_offer", "Offer is no longer current.", current);
+      if (event.missingSignIns !== undefined && !config?.missing_sign_ins)
+        return fail("malformed", "missingSignIns requires the missing_sign_ins Pool flag.");
+      const acknowledge = () => {
+        const { missingSignIns, ...view } = b.view;
+        const signIns = event.missingSignIns ?? missingSignIns;
+        b.view = { ...view, ...(signIns?.length && { missingSignIns: signIns }) };
+        return view;
+      };
       if (event.endsAt !== undefined) {
         if (
           b.view.state !== "running" ||
           event.state !== "running" ||
-          event.endsAt !== b.view.endsAt ||
+          b.directive?.action !== "extend" ||
+          (newQueue
+            ? Date.parse(event.endsAt) > Date.parse(b.directive.endsAt)
+            : event.endsAt !== b.directive.endsAt) ||
           event.machineId !== b.view.machineId
         )
           return fail("forbidden", "Extension does not match the running sandbox.", current);
         delete b.directive;
-        return b.view;
+        b.view = { ...b.view, endsAt: event.endsAt };
+        return acknowledge();
       }
       if (event.state === "ending" && b.view.state === "ending") {
         delete b.directive;
-        return b.view;
+        return acknowledge();
       }
       const allowed: Record<PoolSandbox["state"], readonly PoolStateUpdate["state"][]> = {
         waiting: [],
@@ -489,11 +606,11 @@ export function createPool(
         machineId: event.machineId,
         reason: event.reason,
         endsAt:
-          event.state === "running"
-            ? new Date(Date.now() + lifespan * 1000).toISOString()
+          event.state === "running" && lifespan !== null
+            ? new Date(now() + lifespan * 1000).toISOString()
             : b.view.endsAt,
       };
-      return b.view;
+      return acknowledge();
     },
   };
 }

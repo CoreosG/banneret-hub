@@ -39,21 +39,37 @@ export type PoolWarnings = {
   };
 };
 
+export type PoolFlag = "queue_policy" | "missing_sign_ins" | "oom_kill";
+
+export type PoolRuntimePolicy = {
+  readonly time_limit?: string;
+  readonly idle_limit?: string;
+};
+
+export type PoolQueuePolicy = PoolRuntimePolicy & {
+  readonly wait_limit?: string;
+  readonly extension?: "never" | "when_line_empty" | "always";
+  readonly extend?: string;
+  readonly per_person?: {
+    readonly running?: number;
+    readonly waiting?: number;
+  };
+};
+
+export type PoolRequirement = { readonly sandboxes: { readonly required: "on" } };
+
 export type PoolConfig = {
   readonly enabled: boolean;
+  readonly queue_policy?: boolean;
+  readonly missing_sign_ins?: boolean;
+  readonly oom_kill?: boolean;
   readonly hosts: ReadonlyArray<PoolHostLimits>;
   readonly warnings: PoolWarnings;
-  readonly sandboxes: {
+  readonly sandboxes: PoolQueuePolicy & {
+    readonly required?: "on" | "off";
     readonly sizes: Readonly<
       Record<string, { readonly cpu: number; readonly memory: string; readonly disk: string }>
     >;
-    readonly time_limit: string;
-    readonly idle_limit: string;
-    readonly extend: string;
-    readonly per_person: {
-      readonly running: number;
-      readonly waiting: number;
-    };
     readonly images: ReadonlyArray<{
       readonly name: string;
       readonly digest: string;
@@ -84,6 +100,7 @@ export type PoolQuota = {
   readonly inodes: PoolMeter | null;
   readonly warnings: {
     readonly memory: boolean;
+    readonly oomKill?: boolean;
     readonly cpu: boolean;
     readonly pids: boolean;
     readonly pressure: boolean;
@@ -143,7 +160,11 @@ export type HostContention = {
   readonly busy: boolean;
 };
 
+export const poolSignInProviders = ["claudeAgent", "codex", "cursor"] as const;
+export type PoolMissingSignIns = ReadonlyArray<(typeof poolSignInProviders)[number]>;
+
 export type PoolSandbox = {
+  readonly missingSignIns?: PoolMissingSignIns;
   readonly taskId: string | null;
   readonly id: string;
   readonly state:
@@ -177,9 +198,13 @@ export type PoolCurrent = {
   readonly offerId?: string;
 };
 
-export type PoolPolicy = PoolLimitsPolicy & { readonly directives: readonly PoolDirective[] };
+export type PoolPolicy = PoolLimitsPolicy & {
+  readonly flags?: readonly PoolFlag[];
+  readonly directives: readonly PoolDirective[];
+};
 
 export type PoolLimitsPolicy = {
+  readonly queuePolicy?: PoolRuntimePolicy;
   readonly limits: PoolHostLimits;
   readonly sizes: PoolConfig["sandboxes"]["sizes"];
   readonly warnings: PoolWarnings;
@@ -265,6 +290,7 @@ export type PoolNextResponse = {
 };
 
 export type PoolStateUpdate = {
+  readonly missingSignIns?: PoolMissingSignIns;
   readonly endsAt?: string;
   readonly offerId: string;
   readonly state: "starting" | "running" | "ending" | "ended" | "cleanup_failed";

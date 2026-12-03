@@ -392,6 +392,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "pool-next.json": "PoolNextResponse",
   "pool-refusal.json": "PoolStateRefusal",
   "pool-state.json": "PoolStateUpdate",
+  "pool-policy.json": "PoolPolicy",
   "pool-facts.json": "PoolHostFacts",
   "alarm.json": "Alarm",
   "today.json": "Today",

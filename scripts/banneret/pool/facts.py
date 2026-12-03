@@ -43,7 +43,7 @@ def quota_rows(output, scale, threshold):
     return rows
 
 
-def collect(root, config, warnings, seats, quotas, history, measured_at, now=None):
+def collect(root, config, warnings, seats, quotas, history, measured_at, now=None, *, oom_kill=False):
     now = time.monotonic() if now is None else now
     cg = root / "sys/fs/cgroup/user.slice"
     pressure = {kind: psi(root / "proc/pressure" / kind) for kind in ("cpu", "io", "memory")}
@@ -83,6 +83,8 @@ def collect(root, config, warnings, seats, quotas, history, measured_at, now=Non
                      pids=high(pids, number(path / "pids.max"), warnings["pids_percent"]),
                      cpu=cpu_warn, pressure=any(sample and sample["some"]["avg60"] > warnings["pressure"][k]
                                                 for k, sample in local.items()))
+        if oom_kill:
+            flags["oomKill"] = oom_warn
         workspaces.append(dict(personId=seat["person"], state="ready_to_join",
                                resources=dict(disk=disk, inodes=inodes, warnings=flags,
                                               notMeasured="missing_files" if incomplete else None)))

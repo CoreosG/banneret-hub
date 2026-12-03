@@ -1,0 +1,59 @@
+{
+  "limits": {
+    "id": "dev",
+    "workspaces": "on",
+    "showNames": "on",
+    "workspaceLimits": {
+      "max": 4,
+      "each": {
+        "cpu": 4,
+        "memory_floor": "1G",
+        "memory_max": "16G",
+        "disk": "60G",
+        "tasks": 4096
+      }
+    },
+    "sandbox_slots": {
+      "small": 3,
+      "large": 1
+    }
+  },
+  "sizes": {
+    "small": {
+      "cpu": 2,
+      "memory": "4G",
+      "disk": "10G"
+    },
+    "large": {
+      "cpu": 4,
+      "memory": "8G",
+      "disk": "20G"
+    }
+  },
+  "warnings": {
+    "quota_percent": 85,
+    "memory_percent": 80,
+    "cpu_throttled_percent": 20,
+    "pids_percent": 80,
+    "pressure": {
+      "cpu": 40,
+      "memory": 10,
+      "io": 10
+    },
+    "host_busy": {
+      "memory_full_avg60": 2,
+      "io_some_avg60": 20,
+      "cpu_some_avg60": 50
+    }
+  },
+  "flags": [
+    "queue_policy",
+    "missing_sign_ins",
+    "oom_kill"
+  ],
+  "queuePolicy": {
+    "time_limit": "2h",
+    "idle_limit": "20m"
+  },
+  "directives": []
+}

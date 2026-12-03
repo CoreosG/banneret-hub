@@ -5,6 +5,13 @@ import { NO_WORKFLOW, readWorkflow } from "./WorkflowDocument.ts";
 const vendor = { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true };
 
 describe("readWorkflow", () => {
+  it("reads a sandbox requirement without a Pool section", () => {
+    const pool = { sandboxes: { required: "on" } };
+    expect(readWorkflow({ sections: [], pool }).pool).toEqual(pool);
+    expect(readWorkflow({ workflow: { pool } }).pool).toBeUndefined();
+    expect(readWorkflow({ pool: { sandboxes: { required: "off" } } }).pool).toBeUndefined();
+  });
+
   it("reads nothing from capabilities without a document", () => {
     expect(readWorkflow({ displayName: "Acme" })).toEqual(NO_WORKFLOW);
     expect(readWorkflow({ workflow: {} })).toEqual(NO_WORKFLOW);

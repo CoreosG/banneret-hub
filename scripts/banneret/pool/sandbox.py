@@ -6,7 +6,7 @@ import pwd
 import re
 import subprocess
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.error import HTTPError
 from urllib.parse import quote
 
@@ -19,10 +19,16 @@ def timestamp(value):
 
 
 def seconds(value):
+    if value is None or value == "none":
+        return None
     match = re.fullmatch(r"([1-9][0-9]*)([smh])", value)
     if not match:
         raise ValueError("Invalid sandbox duration")
     return int(match[1]) * {"s": 1, "m": 60, "h": 3600}[match[2]]
+
+
+def lower_limit(*limits):
+    return min((limit for limit in limits if limit is not None), default=None)
 
 
 class Podman:
@@ -135,11 +141,20 @@ class Bookings:
                                   reason="member_account_missing", machine=None)
             self.persist()
             return
+        queue_policy = policy.get("queuePolicy")
+        local_time = seconds(cfg.get("time_limit"))
+        local_idle = seconds(cfg.get("idle_limit"))
+        if queue_policy is None and (local_time is None or local_idle is None):
+            raise ValueError("The host must set run and idle limits when the relay omits queuePolicy")
+        runtime = queue_policy or {}
         self.jobs[key] = dict(id=offer["id"], offer=offer["offerId"], login=seat["name"], person=offer["personId"],
-                              uid=seat["uid"], idle_limit=seconds(cfg["idle_limit"]), time_limit=seconds(cfg["time_limit"]),
+                              uid=seat["uid"], idle_limit=lower_limit(local_idle, seconds(runtime.get("idle_limit"))),
+                              time_limit=lower_limit(local_time, seconds(runtime.get("time_limit"))),
                               size=size, limits=policy["sizes"][size], image=cfg["images"][digest]+"@"+digest,
                               name="banneret-"+key, origin=self.config["origin"], boot=self.boot, phase="offer",
                               machine=None, reason=None, until=self.now()+180, idle=self.now())
+        if queue_policy is not None:
+            self.jobs[key]["host_time_limit"] = local_time
         self.persist()
 
     def retry_cleanup(self, sandbox_id, offer_id):
@@ -204,10 +219,14 @@ class Bookings:
             if j["boot"] != self.boot or directive.get("action") == "cancel":
                 j.update(phase="ending", reason="host_restarted" if j["boot"] != self.boot else "cancelled")
             elif j["phase"] == "running" and directive.get("action") == "extend":
-                j["until"]=timestamp(directive["endsAt"])
+                proposed = timestamp(directive["endsAt"])
+                j["until"] = lower_limit(proposed, j.get("host_until"))
                 self.persist()
-                self.send(j,"running",endsAt=directive["endsAt"])
-            if now >= j["until"] and j["phase"] in ("running","starting"):
+                applied = directive["endsAt"] if j["until"] == proposed else (
+                    datetime.fromtimestamp(j["until"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                )
+                self.send(j, "running", endsAt=applied)
+            if j["until"] is not None and now >= j["until"] and j["phase"] in ("running","starting"):
                 j.update(reason="expired" if j["phase"]=="running" else "startup_timeout",phase="ending")
             self.persist()
         if j["phase"] == "starting":
@@ -221,14 +240,22 @@ class Bookings:
                     j["machine"]=machine
                     reply=self.send(j,"running")
                     if reply:
-                        j.update(phase="running", idle=now, until=timestamp(reply["endsAt"]) if reply.get("endsAt")
-                                 else now+j["time_limit"])
+                        relay_until = timestamp(reply["endsAt"]) if reply.get("endsAt") is not None else None
+                        limit = j["time_limit"]
+                        effective_until = now + limit if limit is not None else None
+                        if "host_time_limit" in j:
+                            local_limit = j["host_time_limit"]
+                            j["host_until"] = now + local_limit if local_limit is not None else None
+                            until = lower_limit(relay_until, effective_until)
+                        else:
+                            until = relay_until if relay_until is not None else effective_until
+                        j.update(phase="running", idle=now, until=until)
             self.persist()
         if j["phase"] == "running":
             try:
                 if self.runtime.has_work(j):
                     j["idle"]=now
-                elif now-j["idle"] >= j["idle_limit"]:
+                elif j["idle_limit"] is not None and now-j["idle"] >= j["idle_limit"]:
                     j.update(phase="ending", reason="idle_limit")
             except (RuntimeError, subprocess.SubprocessError):
                 j.update(phase="ending",reason="runtime_failed")

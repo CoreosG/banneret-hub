@@ -83,7 +83,8 @@ def main():
             return bookings.retry_cleanup(args.sandbox_id, args.offer_id)
         history = {}
         while True:
-            warnings = json.loads(policy.read_text())["warnings"] if policy.exists() else config["warnings"]
+            previous = json.loads(policy.read_text()) if policy.exists() else {}
+            warnings = previous.get("warnings", config["warnings"])
             seats_path = directory / "seats.json"
             seats = [s for s in json.loads(seats_path.read_text()) if s["ready"]] if seats_path.exists() else []
             quotas = []
@@ -95,7 +96,8 @@ def main():
                     path = root / ("quota" + flag)
                     report = path.read_text() if path.exists() else ""
                 quotas.append(quota_rows(report, scale, warnings["quota_percent"]))
-            facts = collect(root, config, warnings, seats, quotas, history, utc())
+            facts = collect(root, config, warnings, seats, quotas, history, utc(),
+                            oom_kill="oom_kill" in previous.get("flags", ()))
             directives = []
             if bookings:
                 slots = config["limits"]["sandbox_slots"] if config.get("runner") else {}

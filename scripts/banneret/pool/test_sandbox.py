@@ -58,6 +58,31 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual([call.args[1]["state"] for call in self.report.call_args_list],
                          ["starting","running","running","ending","ended"])
 
+    def test_queue_policy_caps_run_and_acknowledges_capped_extension(self):
+        self.policy["queuePolicy"] = {"time_limit": "2h", "idle_limit": "2m"}
+        key = self.accept()
+        self.jobs.step(key, [])
+        job = self.jobs.jobs[key]
+        self.assertEqual(job["until"], 3601)
+        self.assertEqual(job["idle_limit"], 120)
+        self.jobs.step(key, [dict(sandboxId="sandbox", offerId="first", action="extend",
+                                  endsAt="2030-01-01T02:00:00Z")])
+        self.assertEqual(self.report.call_args.args[1]["endsAt"], "1970-01-01T01:00:01.000Z")
+        self.assertEqual(job["until"], 3601)
+
+    def test_queue_policy_can_leave_run_and_idle_unbounded(self):
+        self.policy["queuePolicy"] = {"time_limit": "none"}
+        del self.jobs.config["runner"]["time_limit"]
+        del self.jobs.config["runner"]["idle_limit"]
+        self.report.return_value = {"endsAt": None}
+        key = self.accept()
+        self.jobs.step(key, [])
+        self.runtime.has_work.return_value = False
+        self.jobs.now = lambda: 86_400
+        self.jobs.step(key, [])
+        self.assertEqual(self.jobs.jobs[key]["phase"], "running")
+        self.assertIsNone(self.jobs.jobs[key]["until"])
+
     def test_reboot_and_cleanup_failure_hold_slot(self):
         key=self.accept()
         self.jobs.step(key,[])
