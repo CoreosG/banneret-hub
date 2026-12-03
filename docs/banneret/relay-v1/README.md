@@ -792,6 +792,7 @@ per call. Cursors are opaque and stable while the summary hash holds. Restart fr
 | `team.hallway` | Visible sessions without a board task | 300 sessions, 96 KiB |
 
 Each file is shared across heads and built once per change. Serve gzip when requested. Hash the uncompressed bytes.
+A Team session carries the same provider driver kind as its activity fact.
 The first board in board order containing a session's task gets the session. Match by task ID, or by branch
 and project key. A room is a board. A desk belongs to a person with a claim or agent there.
 Count each lead (no listed parent) once, using the most urgent state in its subtree: waiting, not heard from,
