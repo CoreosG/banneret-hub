@@ -11,7 +11,7 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/en
 import { CompanySearchHost } from "./CompanySearch";
 import { ENROLMENT_POLL_MS, refreshEnrolment } from "./enrolmentStore";
 import { TaskDialogHost } from "./TaskDialog";
-import { useRouteProject } from "./useRouteProject";
+import { useRouteProject, type RouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { ensureLocalApi } from "../localApi";
 import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
@@ -59,8 +59,7 @@ function useWorkspaceSync() {
   }, []);
 }
 
-export function useWorkspaceRouteDecision() {
-  const routed = useRouteProject();
+export function useWorkspaceRouteDecision(routed: RouteProject | null) {
   const project = routed?.project ?? null;
   const workspacesLoaded = useWorkspacesLoaded(project?.environmentId ?? null);
   const workspaces = useWorkspaces();
@@ -87,7 +86,7 @@ export function useWorkspaceRouteDecision() {
 
 /** Every thread route shares this confirmation, including links and widened palette searches. */
 function useWorkspaceSwitchConfirmation() {
-  const { routed, targetId, decision, activeId } = useWorkspaceRouteDecision();
+  const { routed, targetId, decision, activeId } = useWorkspaceRouteDecision(useRouteProject());
   const routeKey = routed?.key ?? null;
   const decided = useRef<string | null>(null);
   const previous = useRef("/");

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
@@ -17,6 +18,9 @@ import * as Path from "effect/Path";
 import { expect } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { makeAgentWorkspaceThreads } from "./agentWorkspaceThreads.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { authorizeScratchLaunch, makeScratchCreation } from "./scratchCreation.ts";
@@ -80,6 +84,80 @@ it.effect("partitions the input to agent counting and pagination by the caller's
     ]);
     expect(yield* filter(projects, environmentId, null, [member, personal])).toEqual([]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "hides direct shell, message, timeline and mutation targets outside an agent workspace",
+  () =>
+    Effect.gen(function* () {
+      yield* put({ workspaces: [company] });
+      yield* recordScratchOwner(companyThread, company.id);
+      const shell = (id: ThreadId) => ({ ...liveThreadShell(id), projectId: scratch });
+      const readShell: ThreadManagementService["Service"]["getThreadShell"] = (id) =>
+        Effect.succeed(id === personalThread || id === companyThread ? shell(id) : null);
+      const called: ThreadId[] = [];
+      const readMessages: ThreadManagementService["Service"]["getMessagesById"] = (id) =>
+        Effect.sync(() => {
+          called.push(id);
+          return new Map();
+        });
+      const shouldNotRun = () => Effect.die("A hidden thread operation was executed");
+      const mocks = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: readShell,
+            getMessagesById: readMessages,
+            getTimelinePage: shouldNotRun,
+            waitForThread: shouldNotRun,
+            sendToThread: shouldNotRun,
+          }),
+          Layer.mock(OrchestratorV2)({ getThreadShell: readShell, getMessagesById: readMessages }),
+        ),
+      );
+      const [threads, engine] = yield* makeAgentWorkspaceThreads(
+        Context.get(mocks, ThreadManagementService),
+        Context.get(mocks, OrchestratorV2),
+        { listShells: () => Effect.succeed([]) },
+      );
+      const agent: McpInvocationContext["Service"] = {
+        environmentId,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+        requestNamespace: "test",
+        thread: { threadId: personalThread } as NonNullable<
+          McpInvocationContext["Service"]["thread"]
+        >,
+        client: undefined,
+      };
+      yield* Effect.gen(function* () {
+        const unknown = ThreadId.make("unknown");
+        expect(yield* threads.getThreadShell(companyThread)).toBe(
+          yield* threads.getThreadShell(unknown),
+        );
+        expect(yield* engine.getThreadShell(companyThread)).toBeNull();
+        yield* engine.getMessagesById(personalThread, []);
+        expect(called).toEqual([personalThread]);
+        const hidden = { projectId: scratch, threadId: companyThread };
+        const missing = { projectId: scratch, threadId: unknown };
+        for (const target of [hidden, missing]) {
+          expect(
+            (yield* Effect.flip(threads.getTimelinePage(target.threadId, { limit: 1 })))._tag,
+          ).toBe("OrchestratorProjectionError");
+          expect((yield* Effect.flip(engine.getMessagesById(target.threadId, [])))._tag).toBe(
+            "OrchestratorProjectionError",
+          );
+          expect(
+            (yield* Effect.flip(threads.waitForThread({ ...target, timeoutMs: 1 })))._tag,
+          ).toBe("ThreadManagementThreadNotFoundError");
+          expect(
+            (yield* Effect.flip(
+              threads.sendToThread(target as Parameters<typeof threads.sendToThread>[0]),
+            ))._tag,
+          ).toBe("ThreadManagementThreadNotFoundError");
+        }
+        expect(called).toEqual([personalThread]);
+      }).pipe(Effect.provideService(McpInvocationContext, agent));
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
 const event = (id: ThreadId, parentThreadId: ThreadId | null) => {

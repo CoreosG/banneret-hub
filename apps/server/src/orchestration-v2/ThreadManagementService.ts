@@ -1,3 +1,4 @@
+import { makeScratchCommandOwnership } from "../banneret/scratchCreation.ts";
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -846,10 +847,12 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const ownScratchCommand = yield* makeScratchCommandOwnership(orchestrator.getThreadShell);
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
+      ownScratchCommand(command),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (

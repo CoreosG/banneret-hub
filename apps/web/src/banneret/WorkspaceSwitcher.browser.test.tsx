@@ -37,13 +37,17 @@ import {
 } from "../state/environments";
 import type { Project } from "../types";
 import { WorkspaceNoThreads } from "./WorkspaceNoThreads";
+import { ToastProvider, toastManager } from "../components/ui/toast";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { makeThreadFixture } from "../test-fixtures";
 import { useScratchOwners } from "./scratchOwnership";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { WorkspacesHost } from "./WorkspacesHost";
 import { useWorkspaceThreadRoute } from "./useWorkspaceThreadRoute";
-import { notificationDescription } from "./workspaceNotifications";
+import {
+  notificationDescription,
+  WorkspaceNotificationDescription,
+} from "./workspaceNotifications";
 import { useEnrolmentStore } from "./enrolmentStore";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { workspaceProjectKey } from "./workspaces.logic";
@@ -326,8 +330,18 @@ describe("WorkspaceSwitcher", () => {
     expect(useWorkspacesStore.getState().activeId).toBe("client");
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
 
+    await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("company");
+    // A settings or other workspace change may leave the URL alone. The content is still gated.
+    await act(() => useWorkspacesStore.setState({ activeId: null }));
+    expect(router.state.location.pathname).toBe("/local/company");
+    await expect.element(page.getByTestId("chat-contents")).not.toBeInTheDocument();
+    await act(() => useWorkspacesStore.setState({ activeId: "client" }));
+    await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("company");
+
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "Personal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    await expect.element(page.getByTestId("chat-contents")).not.toBeInTheDocument();
     await expect.element(personalRow).toBeVisible();
     await expect.element(companyRow).not.toBeInTheDocument();
     await userEvent.click(personalRow);
@@ -372,6 +386,44 @@ describe("WorkspaceSwitcher", () => {
       expect(notificationDescription(thread, true)).toBe("A thread in another workspace finished.");
       useWorkspacesStore.setState({ activeId: "client" });
       expect(notificationDescription(thread, true)).toBe("Private title");
+    } finally {
+      useScratchOwners.setState({ byEnvironment: {} });
+    }
+  });
+
+  it("refreshes the title of a toast that was already open when the workspace changed", async () => {
+    setup();
+    const scratch = { ...project("scratch"), isScratch: true as const };
+    const thread = makeThreadFixture({
+      id: ThreadId.make("company-toast"),
+      projectId: scratch.id,
+      environmentId: LOCAL,
+      title: "Confidential company title",
+    });
+    vi.mocked(readProject).mockReturnValue(scratch);
+    useWorkspacesStore.setState({
+      local: [clientWork([])],
+      activeId: "client",
+      byEnvironment: { [LOCAL]: [] },
+    });
+    useScratchOwners.setState({ byEnvironment: { [LOCAL]: { [thread.id]: "client" } } });
+    await using _screen = await render(
+      <ToastProvider timeout={0}>
+        <span />
+      </ToastProvider>,
+    );
+    const status = "A thread in another workspace finished.";
+    try {
+      await act(() => {
+        toastManager.add({
+          title: "Thread completed",
+          description: <WorkspaceNotificationDescription thread={thread} completion />,
+        });
+      });
+      await expect.element(page.getByText(thread.title, { exact: true })).toBeVisible();
+      await act(() => useWorkspacesStore.setState({ activeId: null }));
+      await expect.element(page.getByText(thread.title, { exact: true })).not.toBeInTheDocument();
+      await expect.element(page.getByText(status, { exact: true })).toBeVisible();
     } finally {
       useScratchOwners.setState({ byEnvironment: {} });
     }

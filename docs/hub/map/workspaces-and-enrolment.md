@@ -123,6 +123,8 @@ Rules:
   matches the relay's repository list; the person may change the selection [EnterpriseWizard.tsx:414-442;
   WorkspaceDialog.tsx:171-186]. The relay is never told which projects a workspace holds. It hears only the
   hashed `projectKey` of a thread's repository in activity facts [relay-v1/README.md:185-188, 287-290].
+  Copies choose their destination before creating the thread. An explicit Personal destination prevents any
+  previous company ownership on the source from being inherited.
 
 ### Joining: the relay's pairing record
 

@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import { useEnvironmentThread } from "../state/threads";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useProject, useThreadShell } from "../state/entities";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import type { Project } from "../types";
 
 export interface RouteProject {
@@ -30,8 +30,14 @@ export interface RouteProject {
 }
 
 export function useRouteProject(): RouteProject | null {
-  const target = resolveThreadRouteTarget(useParams({ strict: false }));
-  const ref = target?.kind === "server" ? target.threadRef : null;
+  return useThreadTargetProject(resolveThreadRouteTarget(useParams({ strict: false })));
+}
+
+export function useThreadTargetProject(target: ThreadRouteTarget | null): RouteProject | null {
+  const promoted = useComposerDraftStore((store) =>
+    target?.kind === "draft" ? store.getPromotedDraftRedirect(target.draftId) : null,
+  );
+  const ref = target?.kind === "server" ? target.threadRef : promoted;
   const shell = useThreadShell(ref);
   const detail = useEnvironmentThread(
     shell === null ? (ref?.environmentId ?? null) : null,

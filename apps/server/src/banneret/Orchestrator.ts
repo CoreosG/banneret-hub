@@ -143,7 +143,7 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
       createdBy: asker === "agent" ? "agent" : "user",
       creationSource: asker === "agent" ? "mcp" : "web",
     })
-    .pipe(withScratchWorkspace(scratchWorkspace));
+    .pipe(withScratchWorkspace(scratchWorkspace ?? null));
   return thread;
 });
 /** Removes a thread made a moment ago whose setup failed; a failure here is only logged. */
@@ -351,7 +351,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       commandId,
       input.model,
       asker,
-      company ? scope.key : undefined,
+      scope.key,
     );
     // The level is part of the setup: when it cannot be applied, the thread is removed rather
     // than left behind undesignated.
@@ -482,7 +482,7 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
         undefined,
         "person",
         (yield* (yield* ManagedProjectFolders).isScratchProject(parent.projectId))
-          ? ((yield* readScratchWorkspaceId(parent.id)) ?? undefined)
+          ? ((yield* readScratchWorkspaceId(parent.id)) ?? "personal")
           : undefined,
       ).pipe(
         Effect.map((t) => ({ id: t.threadId, title: task.title, projectId: parent.projectId })),

@@ -38,6 +38,9 @@ import {
 import { useEnrolmentStore, useEnrolmentViews } from "./enrolmentStore";
 import { useTrackerLogins, accountMatch } from "./accountIdentity";
 import { effectiveWorkspaceId } from "./workspaces.logic";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { useThreadTargetProject } from "./useRouteProject";
+import { useWorkspaceRouteDecision } from "./WorkspacesHost";
 import {
   openWorkspaceDialog,
   setActiveWorkspace,
@@ -58,6 +61,13 @@ export function WorkspaceSwitcher(props: {
 }) {
   const [presenceOpen, showPresence] = useState(false);
   const navigate = useNavigate();
+  const { shownTarget } = useShownThreadRouteTarget();
+  const { targetId } = useWorkspaceRouteDecision(useThreadTargetProject(shownTarget));
+  const selectWorkspace = (value: string) => {
+    const next = value === PERSONAL_VALUE ? null : value;
+    setActiveWorkspace(next);
+    if (shownTarget && targetId !== next) void navigate({ to: "/", replace: true });
+  };
   const workspaces = useWorkspaces();
   const activeId = effectiveWorkspaceId(
     useWorkspacesStore((state) => state.activeId),
@@ -133,10 +143,7 @@ export function WorkspaceSwitcher(props: {
           />
         </SharedTooltipTrigger>
         <MenuPopup align="start" sideOffset={6} className="min-w-56">
-          <MenuRadioGroup
-            value={activeId ?? PERSONAL_VALUE}
-            onValueChange={(value) => setActiveWorkspace(value === PERSONAL_VALUE ? null : value)}
-          >
+          <MenuRadioGroup value={activeId ?? PERSONAL_VALUE} onValueChange={selectWorkspace}>
             <WorkspaceRadioItem value={PERSONAL_VALUE} name="Personal" />
             {workspaces.map((workspace) => (
               <WorkspaceRadioItem

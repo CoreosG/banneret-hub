@@ -79,6 +79,8 @@ export function scratchOwnedStart<
   const owner = scratchDraftOwner(draft?.logicalProjectKey);
   if (!activeProjectIsScratch && owner === undefined) return start(input);
   const workspaceId = owner === undefined ? activeWorkspaceId() : owner;
-  if (workspaceId === null) return start(input);
-  return start({ ...input, input: { ...input.input, scratchWorkspaceId: workspaceId } });
+  return start({
+    ...input,
+    input: { ...input.input, scratchWorkspaceId: workspaceId ?? "personal" },
+  });
 }

@@ -113,6 +113,8 @@ export const recordScratchOwner = (threadId: ThreadId, workspaceId: string, requ
           return yield* new ScratchOwnerConflict({ threadId });
         return;
       }
+      // Personal uses the empty sidecar entry, but checks for another reservation above.
+      if (workspaceId === "personal") return;
       yield* write({ ...owners, [threadId]: workspaceId });
     }),
   );

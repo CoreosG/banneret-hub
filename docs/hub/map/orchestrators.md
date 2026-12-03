@@ -358,8 +358,9 @@ for a No project thread, its stored workspace, with Personal as the fallback. A 
 none and can only use No project. `banneret_thread_move` refuses a target project of another workspace, for `plan`
 and `copy` as well as `move`, and `banneret_orchestrator` refuses another workspace, `get` included, with "Agents work
 in their own workspace (`<name>`) and No project only." A copy an agent asks for is recorded as made by an agent
-through MCP, not by a person in the app. A person's menu has no such limit. Agent thread lists filter to the caller's workspace before counting or paging
-[apps/server/src/banneret/OrchestratorThreadList.ts].
+through MCP, not by a person in the app. A person's menu has no such limit. Agent thread lists filter to the
+caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
+return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 

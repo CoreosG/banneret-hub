@@ -16,6 +16,8 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -74,11 +76,19 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
 ) {
   yield* assertOwnCaller(caller);
   const move = { threadId: input.threadId ?? caller, projectId: input.projectId };
-  if (
-    move.threadId !== caller &&
-    (yield* ownScope(move.threadId))?.key !== (yield* ownScope(caller))?.key
-  )
-    return yield* outside(yield* ownScope(caller));
+  const threads = yield* ThreadManagementService;
+  const thread = yield* threads.getThreadShell(move.threadId);
+  const notFound = () =>
+    new OrchestratorMcpFailure({ code: "thread_not_found", message: "The thread was not found." });
+  if (!thread) return yield* notFound();
+  if (move.threadId !== caller) {
+    const filter = yield* makeWorkspaceThreadListFilter;
+    const projects = yield* ProjectService;
+    const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const source = yield* threads.getThreadShell(caller);
+    if ((yield* filter(projects, environment, source, [thread])).length === 0)
+      return yield* notFound();
+  }
   if (move.projectId !== null) {
     const target = (yield* (yield* ProjectService).listShells()).find(
       (candidate) => candidate.id === move.projectId,
@@ -142,6 +152,11 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
     if (holder !== target) return current;
     return yield* selection({ ...base, ...slot, action: "set", threadId: null });
   }
+  if (!(yield* (yield* ThreadManagementService).getThreadShell(target)))
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: "The thread was not found.",
+    });
   if (!input.projectId) yield* declined();
   return yield* selection({
     ...base,

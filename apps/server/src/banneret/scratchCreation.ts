@@ -6,6 +6,7 @@ import {
   type ThreadId,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -20,19 +21,72 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
-import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
+import {
+  readScratchOwners,
+  readScratchWorkspaceId,
+  recordScratchOwner,
+} from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
 
-const LaunchWorkspace = Context.Reference<string | undefined>("Banneret/ScratchLaunchWorkspace", {
-  defaultValue: () => undefined,
-});
+const LaunchWorkspace = Context.Reference<string | null | undefined>(
+  "Banneret/ScratchLaunchWorkspace",
+  {
+    defaultValue: () => undefined,
+  },
+);
 
 export const withScratchWorkspace =
-  (workspaceId: string | undefined) =>
+  (workspaceId: string | null) =>
   <A, E, R>(launch: Effect.Effect<A, E, R>) =>
-    workspaceId === undefined
-      ? launch
-      : launch.pipe(Effect.provideService(LaunchWorkspace, workspaceId));
+    launch.pipe(Effect.provideService(LaunchWorkspace, workspaceId));
+
+const scratchState = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return undefined;
+  return Context.make(ServerConfig, config.value).pipe(
+    Context.add(FileSystem.FileSystem, fs.value),
+    Context.add(Path.Path, path.value),
+  );
+});
+
+/** Resolve the same-project destination for forks and agent creates, unless their caller already chose it. */
+export const makeScratchCommandOwnership = Effect.fn("Banneret.makeScratchCommandOwnership")(
+  function* (getThreadShell: ThreadManagementService["Service"]["getThreadShell"]) {
+    const state = yield* scratchState;
+    const folders = yield* Effect.serviceOption(ManagedProjectFolders);
+    return (command: OrchestrationV2ServerCommand) =>
+      <A, E, R>(operation: Effect.Effect<A, E, R>) => {
+        if ((command.type !== "thread.fork" && command.type !== "thread.create") || !state)
+          return operation;
+        return Effect.gen(function* () {
+          const requested = yield* LaunchWorkspace;
+          if (requested !== undefined) return yield* operation;
+          const caller = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+          const sourceId =
+            command.type === "thread.fork" ? command.sourceThreadId : caller?.thread?.threadId;
+          const source = sourceId
+            ? yield* getThreadShell(sourceId).pipe(Effect.orElseSucceed(() => null))
+            : null;
+          const destination =
+            command.type === "thread.create" ? command.projectId : source?.projectId;
+          if (
+            destination &&
+            Option.isSome(folders) &&
+            !(yield* folders.value.isScratchProject(destination))
+          )
+            return yield* operation.pipe(withScratchWorkspace(null));
+          if (!sourceId) return yield* operation.pipe(withScratchWorkspace(null));
+          const owner = yield* readScratchWorkspaceId(sourceId).pipe(
+            Effect.provideContext(state),
+            Effect.orElseSucceed(() => null),
+          );
+          return yield* operation.pipe(withScratchWorkspace(owner ?? "personal"));
+        });
+      };
+  },
+);
 
 export const authorizeScratchLaunch =
   (
@@ -52,7 +106,7 @@ export const authorizeScratchLaunch =
       });
     return Effect.gen(function* () {
       if (
-        !session.scopes.includes(AuthEnvironmentMaintainScope) ||
+        (workspaceId !== "personal" && !session.scopes.includes(AuthEnvironmentMaintainScope)) ||
         input.reuseExistingThread ||
         !(yield* folders.isScratchProject(input.projectId))
       )
@@ -60,8 +114,8 @@ export const authorizeScratchLaunch =
       const workspace = (yield* readForMemory.pipe(Effect.mapError(refused))).find(
         (candidate) => candidate.id === workspaceId && !candidate.deleted,
       );
-      if (!workspace) return yield* refused();
-      if (workspace.kind === "enterprise") {
+      if (!workspace && workspaceId !== "personal") return yield* refused();
+      if (workspace?.kind === "enterprise") {
         if (!workspace.relay) return yield* refused();
         const enrolment = yield* (yield* BanneretEnrolment).status(workspace.relay.origin);
         if (enrolment.state !== "configured" || enrolment.workspaceId !== workspace.id)
@@ -74,7 +128,10 @@ export const authorizeScratchLaunch =
           .getThreadShell(input.threadId)
           .pipe(Effect.mapError(refused));
         // A retry may recover its original launch. The request cannot change an existing owner.
-        if ((assigned !== undefined || existing !== null) && assigned !== workspaceId)
+        if (
+          (assigned !== undefined || existing !== null) &&
+          (assigned ?? "personal") !== workspaceId
+        )
           return yield* refused();
       }
       return yield* launch.pipe(withScratchWorkspace(workspaceId));
@@ -87,11 +144,13 @@ export const scratchWorkspaceForMcpLaunch = Effect.fn("Banneret.scratchWorkspace
     environmentId: EnvironmentId,
     target: ProjectId,
   ) {
-    if (!caller || !(yield* (yield* ManagedProjectFolders).isScratchProject(target)))
-      return undefined;
-    return (yield* threadWorkspace(caller.id, caller.projectId, environmentId).pipe(
-      Effect.provide(NodePath.layer),
-    ))?.owner?.id;
+    if (!(yield* (yield* ManagedProjectFolders).isScratchProject(target))) return null;
+    if (!caller) return "personal";
+    return (
+      (yield* threadWorkspace(caller.id, caller.projectId, environmentId).pipe(
+        Effect.provide(NodePath.layer),
+      ))?.owner?.id ?? "personal"
+    );
   },
 );
 
@@ -116,21 +175,20 @@ export const makeScratchLaunch = Effect.fn("Banneret.makeScratchLaunch")(functio
 
 /** Apply the ownership tag before any creation event is stored or emitted. */
 export const makeScratchCreation = Effect.gen(function* () {
-  const config = yield* Effect.serviceOption(ServerConfig);
-  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
-  const path = yield* Effect.serviceOption(Path.Path);
-  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path))
-    return (_events: ReadonlyArray<OrchestrationV2DomainEvent>) => Effect.void;
-  const state = Context.make(ServerConfig, config.value).pipe(
-    Context.add(FileSystem.FileSystem, fs.value),
-    Context.add(Path.Path, path.value),
-  );
+  const state = yield* scratchState;
+  if (!state) return (_events: ReadonlyArray<OrchestrationV2DomainEvent>) => Effect.void;
   return Effect.fn("ScratchOwnership.beforeThreadCreation")(function* (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
   ) {
     const created = events.filter((event) => event.type === "thread.created");
     if (created.length === 0) return;
     const requested = yield* LaunchWorkspace;
+    if (requested === null) return;
+    if (requested !== undefined) {
+      for (const { payload: thread } of created)
+        yield* recordScratchOwner(thread.id, requested, true).pipe(Effect.provideContext(state));
+      return;
+    }
     const caller = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
     const owners = yield* readScratchOwners.pipe(Effect.provideContext(state));
     for (const { payload: thread } of created) {
@@ -139,8 +197,8 @@ export const makeScratchCreation = Effect.gen(function* () {
         (thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : undefined) ??
         caller?.thread?.threadId;
       const owner =
-        requested ?? (parent && Object.hasOwn(owners, parent) ? owners[parent] : undefined);
-      if (owner !== undefined)
+        (parent && Object.hasOwn(owners, parent) ? owners[parent] : undefined) ?? "personal";
+      if (owner !== "personal")
         yield* recordScratchOwner(thread.id, owner, true).pipe(Effect.provideContext(state));
     }
   });

@@ -9,11 +9,14 @@ import {
 } from "./workspaces.logic";
 import { useWorkspacesStore } from "./workspacesStore";
 
-export const notificationDescription = (thread: EnvironmentThreadShell, completion: boolean) => {
-  const { activeId, byEnvironment, local } = useWorkspacesStore.getState();
+const describeNotification = (
+  thread: EnvironmentThreadShell,
+  completion: boolean,
+  { activeId, byEnvironment, local }: ReturnType<typeof useWorkspacesStore.getState>,
+  owners: ReturnType<typeof useScratchOwners.getState>["byEnvironment"],
+) => {
   const workspaces = resolveWorkspaces(local, ...Object.values(byEnvironment));
   const project = readProject({ environmentId: thread.environmentId, projectId: thread.projectId });
-  const owners = useScratchOwners.getState().byEnvironment;
   const ready = Object.hasOwn(byEnvironment, thread.environmentId);
   const knownOwner = thread.source?.scratchWorkspaceId;
   if (
@@ -31,3 +34,24 @@ export const notificationDescription = (thread: EnvironmentThreadShell, completi
     ? "A thread in another workspace finished."
     : "A thread in another workspace needs attention.";
 };
+
+export const notificationDescription = (thread: EnvironmentThreadShell, completion: boolean) =>
+  describeNotification(
+    thread,
+    completion,
+    useWorkspacesStore.getState(),
+    useScratchOwners.getState().byEnvironment,
+  );
+
+/** The toast may outlive the workspace that was active when the event arrived. */
+export function WorkspaceNotificationDescription({
+  thread,
+  completion,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly completion: boolean;
+}) {
+  const workspaces = useWorkspacesStore();
+  const owners = useScratchOwners((state) => state.byEnvironment);
+  return describeNotification(thread, completion, workspaces, owners);
+}

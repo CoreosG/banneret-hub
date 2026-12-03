@@ -412,7 +412,10 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
       createdBy: asker === "agent" ? "agent" : "user",
       creationSource: asker === "agent" ? "mcp" : "web",
     })
-    .pipe(withScratchWorkspace(owner), Effect.mapError(failed("Could not copy the thread.")));
+    .pipe(
+      withScratchWorkspace(target.scratch ? (owner ?? "personal") : null),
+      Effect.mapError(failed("Could not copy the thread.")),
+    );
   const created = yield* readThread(copyId);
   yield* relocate(created, target, "start").pipe(
     // A copy that stays in the old project would be a stray duplicate, so remove it.

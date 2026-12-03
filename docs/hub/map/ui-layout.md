@@ -208,8 +208,12 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - The choice is kept on this device under `banneret:active-workspace` [apps/web/src/banneret/workspacesStore.ts:61-68, 106-111].
 - Sidebar rows keep the current workspace. A direct link, a notification or a widened palette search can open a
   thread in another workspace after confirmation. The confirmation names the workspace, and cancelling returns
-  to the previous route [apps/web/src/banneret/WorkspacesHost.tsx]. A notification for a thread outside the
-  active workspace uses generic text [apps/web/src/banneret/workspaceNotifications.ts].
+  to the previous route [apps/web/src/banneret/WorkspacesHost.tsx]. Chat content is visible only while its
+  thread belongs to the active workspace, including behind a modal. Picking a workspace in the switcher opens
+  Home if the chat belongs elsewhere [apps/web/src/banneret/useWorkspaceThreadRoute.ts]
+  [apps/web/src/banneret/WorkspaceSwitcher.tsx].
+- A notification for a thread outside the active workspace uses generic text. An existing in-app toast also
+  updates when the workspace changes [apps/web/src/banneret/workspaceNotifications.ts].
 - Switching workspaces switches the company pages, because each Enterprise workspace has its own relay
   [apps/web/src/banneret/useEnterpriseFeed.ts:1-3].
 
@@ -254,9 +258,9 @@ workspace in the switcher's order, named after it; long names use the middle cut
   thread or draft belongs to its own workspace, including No project. Company pages,
   channels and linked threads belong to the active one only when it has a relay
   [apps/web/src/banneret/tabs/WorkspaceTabsFollower.tsx:28-101].
-- A tab click returns to that route. A switcher pick leaves the view as it is and saves nothing: a company page
-  is saved only for the workspace chosen when its address came up, and the one found at start waits
-  for the next address.
+- A tab click returns to that route. A switcher pick goes Home when a chat belongs elsewhere. A company page is
+  saved only for the workspace chosen when its address came up, and the one found at start waits for the next
+  address.
 
 | State                               | Kept   | Set by                                                                   | Reset by                                                                |
 | ----------------------------------- | ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |

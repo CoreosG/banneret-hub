@@ -1,7 +1,4 @@
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import { ProjectService } from "../project/ProjectService.ts";
-import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
-import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,40 +11,7 @@ import { Features } from "./Features.ts";
 import { readDesignations } from "./OrchestratorState.ts";
 import * as Workspaces from "./Workspaces.ts";
 
-const WorkspaceListCaller = Context.Reference<McpInvocationScope | undefined>(
-  "Banneret/WorkspaceListCaller",
-  {
-    defaultValue: () => undefined,
-  },
-);
-
-const scopedThreadManagement = Layer.effect(
-  ThreadManagementService,
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService;
-    const projects = yield* ProjectService;
-    const filter = yield* makeWorkspaceThreadListFilter;
-    return ThreadManagementService.of({
-      ...threads,
-      listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
-        const caller = yield* WorkspaceListCaller;
-        const listed = yield* threads.listProjectThreads(input);
-        if (caller === undefined) return listed;
-        const parent =
-          caller.thread === undefined
-            ? caller.client?.linked
-              ? null
-              : undefined
-            : yield* threads
-                .getThreadShell(caller.thread.threadId)
-                .pipe(Effect.orElseSucceed(() => null));
-        return yield* filter(projects, caller.environmentId, parent, listed).pipe(
-          Effect.orElseSucceed(() => []),
-        );
-      }),
-    });
-  }),
-);
+export { scopedThreads } from "./agentWorkspaceThreads.ts";
 
 // Peer forwarding uses the same thread list as a local caller.
 export const layer = Layer.effect(
@@ -69,7 +33,7 @@ export const layer = Layer.effect(
       listThreads: Effect.fn(function* (scope, input) {
         const page = yield* upstream
           .listThreads(scope, input)
-          .pipe(Effect.provideService(WorkspaceListCaller, scope));
+          .pipe(Effect.provideService(McpInvocationContext, scope));
         const markers = yield* Effect.gen(function* () {
           const all = yield* readDesignations;
           const { workspaces } = yield* Workspaces.list();
@@ -95,4 +59,4 @@ export const layer = Layer.effect(
       }),
     } satisfies Orchestrators.OrchestratorMcpService["Service"];
   }),
-).pipe(Layer.provide(Orchestrators.layer.pipe(Layer.provide(scopedThreadManagement))));
+).pipe(Layer.provide(Orchestrators.layer));
