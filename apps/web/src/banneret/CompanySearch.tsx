@@ -20,10 +20,11 @@ import { Kbd } from "../components/ui/kbd";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { cn } from "../lib/utils";
 import { taskRef } from "./board.logic";
-import { opensSearch, searchCompany } from "./boards.logic";
+import { matchingMapItems, opensSearch, searchCompany } from "./boards.logic";
 import { mergeFeedEntries } from "./feed.logic";
 import { neighbourhoodSearch } from "./mapGraph.logic";
-import { safeLinkOut } from "./relayFeed.logic";
+import { readableMaps } from "./mapChoice";
+import { offersSection, safeLinkOut } from "./relayFeed.logic";
 import { StatusMark } from "./StatusLegend";
 import { nameRank, searchPeople } from "./team.logic";
 import {
@@ -62,7 +63,7 @@ const boardsMapFeed: CompanySearchSource = ({ query, enterprise, openTask, navig
   const { feed } = enterprise;
   const hits = searchCompany(query, {
     boards: feed.board?.value ?? null,
-    map: feed.map?.value ?? null,
+    map: null,
     feed: mergeFeedEntries(feed.activity?.value?.entries ?? [], feed.activityOlder?.entries ?? []),
   });
   return [
@@ -77,22 +78,31 @@ const boardsMapFeed: CompanySearchSource = ({ query, enterprise, openTask, navig
         open: () => openTask(card.task),
       };
     }),
-    ...hits.mapItems.map((item) => {
-      const stage = feed.map?.value?.stages.find((candidate) => candidate.id === item.stageId);
-      return {
-        key: `map:${item.id}`,
-        group: "Map items",
-        title: item.title,
-        detail: stage === undefined ? "Build map" : `Build map · ${stage.title}`,
-        status: item.status,
-        open: () => {
-          if (feed.map?.restsOn === true)
-            void navigate({ to: "/map", search: neighbourhoodSearch(item.id) } as never);
-          else if (item.task !== undefined) openTask(item.task);
-          else void navigate({ to: "/map", search: { q: item.title } } as never);
-        },
-      };
-    }),
+    ...(offersSection(feed, "map") ? readableMaps(feed.map) : [])
+      .flatMap(({ id, title, map }) =>
+        matchingMapItems(query, map).map((item) => {
+          const stage = map.stages.find((candidate) => candidate.id === item.stageId);
+          const plan = title ?? "Build map";
+          return {
+            key: `map:${id ?? ""}:${item.id}`,
+            group: "Map items",
+            title: item.title,
+            detail: stage === undefined ? plan : `${plan} · ${stage.title}`,
+            status: item.status,
+            open: () => {
+              const choice = id === undefined ? {} : { plan: id };
+              if (feed.map?.restsOn === true)
+                void navigate({
+                  to: "/map",
+                  search: { ...choice, ...neighbourhoodSearch(item.id) },
+                } as never);
+              else if (item.task !== undefined) openTask(item.task);
+              else void navigate({ to: "/map", search: { ...choice, q: item.title } } as never);
+            },
+          };
+        }),
+      )
+      .slice(0, 20),
     ...hits.feed.map((entry) => {
       const link = safeLinkOut(entry.link);
       return {

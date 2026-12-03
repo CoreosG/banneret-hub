@@ -6,7 +6,7 @@ Approved PRD · 2026-12-01. The Hub and fake relay changes are in review. Deploy
 
 Design approval · 2026-12-03. The build plan picker uses the Hub’s searchable keyboard menu and marks each plan as OK, broken or partial with an accessible label.
 
-## Current behaviour
+## Behaviour before this PR
 
 - The relay reads **one** stage plan, from `stagePlan {source, repo?, path}` in its config. `knowledge` requires
   `repo` to be one of the relay's own `repos` [relay internal/hub/config/config.go:323-329, 490-515].

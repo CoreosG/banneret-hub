@@ -11,7 +11,7 @@ export function FilterBox(props: {
   readonly onChange: (value: string) => void;
   readonly label: string;
   readonly placeholder?: string;
-  readonly className?: string;
+  readonly className?: string | undefined;
 }) {
   const [draft, setDraft] = useState(props.value);
   const [seen, setSeen] = useState(props.value);

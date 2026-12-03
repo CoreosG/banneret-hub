@@ -393,6 +393,12 @@ describe("relay v1 contract", () => {
     expect(checked.ok).toBe(true);
   });
 
+  it("accepts a qualified item reference in a stage plan", () => {
+    const checked = checkStagePlan(readExample("stage-plan-reports.json"), true);
+    expect(checked.ok).toBe(true);
+    if (checked.ok) expect(checked.plan.items[0]?.restsOn).toEqual(["accounts:sign-in"]);
+  });
+
   it.each(NodeFS.readdirSync(`${specDirectory}examples/invalid-stage-plan/`).toSorted())(
     "refuses invalid stage plan %s",
     (file) => {

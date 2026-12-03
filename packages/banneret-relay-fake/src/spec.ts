@@ -121,6 +121,7 @@ export type SchemaName =
   | "SnapshotRepositories"
   | "SnapshotBoards"
   | "SnapshotBoard"
+  | "SnapshotMaps"
   | "SnapshotMap"
   | "FeedPage"
   | "GraveyardPage"
@@ -404,7 +405,9 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "snapshot-repositories.json": "SnapshotRepositories",
   "snapshot-boards.json": "SnapshotBoards",
   "snapshot-board.json": "SnapshotBoard",
+  "snapshot-maps.json": "SnapshotMaps",
   "snapshot-map.json": "SnapshotMap",
+  "snapshot-map-reports.json": "SnapshotMap",
   "snapshot-map-not-measured.json": "SnapshotMap",
   "snapshot-feed.json": "FeedPage",
   "snapshot-graveyard.json": "GraveyardPage",
@@ -445,21 +448,23 @@ const baseInvalidExampleSchema = (file: string): SchemaName =>
                     ? "SnapshotBoards"
                     : file.startsWith("snapshot-board")
                       ? "SnapshotBoard"
-                      : file.startsWith("snapshot-map")
-                        ? "SnapshotMap"
-                        : file.startsWith("snapshot-feed")
-                          ? "FeedPage"
-                          : file.startsWith("snapshot-graveyard")
-                            ? "GraveyardPage"
-                            : file.startsWith("snapshot-team")
-                              ? "SnapshotTeam"
-                              : file.startsWith("task-")
-                                ? "TaskRead"
-                                : file.startsWith("today-")
-                                  ? "Today"
-                                  : file.startsWith("snapshot-health")
-                                    ? "HealthBlock"
-                                    : "FactsRequest");
+                      : file === "snapshot-maps.json"
+                        ? "SnapshotMaps"
+                        : file.startsWith("snapshot-map")
+                          ? "SnapshotMap"
+                          : file.startsWith("snapshot-feed")
+                            ? "FeedPage"
+                            : file.startsWith("snapshot-graveyard")
+                              ? "GraveyardPage"
+                              : file.startsWith("snapshot-team")
+                                ? "SnapshotTeam"
+                                : file.startsWith("task-")
+                                  ? "TaskRead"
+                                  : file.startsWith("today-")
+                                    ? "Today"
+                                    : file.startsWith("snapshot-health")
+                                      ? "HealthBlock"
+                                      : "FactsRequest");
 
 export const invalidExampleSchema = (file: string): SchemaName => {
   if (file.startsWith("ownership-")) return "Capabilities";

@@ -94,9 +94,14 @@ function ItemPicker(props: {
   );
 }
 
-function nodeLabel(map: BanneretMap, node: GraphNode, atWork: boolean): string {
+function nodeLabel(
+  map: BanneretMap,
+  node: GraphNode,
+  atWork: boolean,
+  blockedBy: string | null,
+): string {
   const { item } = node;
-  const status = blockedByLabel(map, item) ?? statusView(item.status).label;
+  const status = blockedBy ?? statusView(item.status).label;
   const place =
     node.side === "centre" ? "centre" : node.side === "up" ? "it rests on" : "rests on it";
   const action =
@@ -114,6 +119,7 @@ function nodeLabel(map: BanneretMap, node: GraphNode, atWork: boolean): string {
 function Node(props: {
   readonly map: BanneretMap;
   readonly node: GraphNode;
+  readonly blockedBy: string | null;
   readonly atWork: boolean;
   readonly onOpenTask: (task: BanneretBoardTask) => void;
   readonly onCentre: (id: string) => void;
@@ -129,7 +135,7 @@ function Node(props: {
     else if (!isCentre) props.onCentre(item.id);
   };
   const clickable = onBoard || !isCentre;
-  const blockedBy = blockedByLabel(props.map, item);
+  const blockedBy = props.blockedBy;
   const meta = [task === undefined ? null : `#${task.ref.key}`, stageTitleOf(props.map, item)]
     .filter((part) => part !== null)
     .join(" · ");
@@ -148,7 +154,7 @@ function Node(props: {
           render={
             <button
               type="button"
-              aria-label={nodeLabel(props.map, node, props.atWork)}
+              aria-label={nodeLabel(props.map, node, props.atWork, blockedBy)}
               aria-disabled={clickable ? undefined : true}
               onClick={clickable ? activate : undefined}
               className={cn(
@@ -235,6 +241,12 @@ function EdgeKey() {
 export function NeighbourhoodView(props: {
   readonly map: BanneretMap;
   readonly centre: BanneretMapItem;
+  readonly blockerLabel?: (item: BanneretMapItem) => string | null;
+  readonly otherPlans?: ReadonlyArray<{
+    readonly key: string;
+    readonly label: string;
+    readonly open: () => void;
+  }>;
   readonly open: ReadonlyArray<string>;
   readonly showAll: boolean;
   readonly atWork: ReadonlySet<string>;
@@ -247,7 +259,10 @@ export function NeighbourhoodView(props: {
   const { map, centre } = props;
   const arrow = useId();
   const layout = neighbourhoodLayout(map, centre.id, props.open, { showAll: props.showAll });
-  const restsOn = centre.restsOn.filter((id) => map.items.some((item) => item.id === id)).length;
+  const otherPlans = props.otherPlans ?? [];
+  const restsOn =
+    centre.restsOn.filter((id) => map.items.some((item) => item.id === id)).length +
+    otherPlans.length;
   const unblocks = map.items.filter((item) => item.restsOn.includes(centre.id)).length;
   const past = layout.hidden.reduce((sum, column) => sum + column.count, 0);
   const isAtWork = (item: BanneretMapItem) =>
@@ -261,6 +276,17 @@ export function NeighbourhoodView(props: {
           {stageTitleOf(map, centre)} · rests on {restsOn} · unblocks {unblocks}
         </span>
       </div>
+      {otherPlans.length > 0 ? (
+        <ul aria-label="Dependencies in other plans" className="flex flex-wrap gap-2">
+          {otherPlans.map(({ key, label, open }) => (
+            <li key={key}>
+              <Button variant="outline" size="sm" onClick={open}>
+                {label}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <EdgeKey />
       <section
         aria-label={`Neighbourhood of ${centre.title}`}
@@ -317,6 +343,9 @@ export function NeighbourhoodView(props: {
               key={node.id}
               map={map}
               node={node}
+              blockedBy={
+                props.blockerLabel ? props.blockerLabel(node.item) : blockedByLabel(map, node.item)
+              }
               atWork={isAtWork(node.item)}
               onOpenTask={props.onOpenTask}
               onCentre={props.onCentre}
@@ -325,7 +354,7 @@ export function NeighbourhoodView(props: {
           ))}
         </div>
       </section>
-      {layout.nodes.length === 1 ? (
+      {layout.nodes.length === 1 && otherPlans.length === 0 ? (
         <p className={TYPE.meta}>{centre.title} rests on nothing and nothing rests on it.</p>
       ) : null}
       {past === 0 ? null : (

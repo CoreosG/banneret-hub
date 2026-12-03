@@ -157,6 +157,17 @@ The fake computes lease state from age on every read: by default, under 6 h `act
 held card with a stale or expired lease is in Stuck, never Free. A fact with a matching `taskId`, or a matching
 `branch` (and `projectKey`, when the task has one), sets `lastSignalAt` to now and returns the lease to `active`.
 
+For several maps, send `{maps: [{id, title, location, plan, statuses?, partial?}, ...]}` to
+`map/seed`. The two entries in [the example index](examples/snapshot-maps.json) use plans
+[Accounts](examples/stage-plan.json) and [Reports](examples/stage-plan-reports.json) from two
+repositories. Attach their contents as the corresponding `plan` values.
+
+The fake advertises `multi_map` and publishes that ordered index with each plan file. It validates
+and resolves blocking across the plans, using the existing seeded board tasks. Use `{unreadable: true}`
+as a plan's value to simulate a file read failure, or `partial: true` on an entry to simulate a tracker
+read failure while keeping the plan. Use `{maps: []}` to publish an empty index. Multi-map
+conformance cases run only against the fake.
+
 `map/seed` takes a stage plan document (README, "Stage plan file") as the whole body, or `{plan, statuses?}` where
 `statuses` maps an item id to a status for items with no `task` (the plan itself carries none). Seeding blockers this
 way shows propagation: an item seeded `needs_you`, `sent_back` or `ruled_dead` blocks the items that rest on it, and

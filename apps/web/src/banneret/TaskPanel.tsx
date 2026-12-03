@@ -45,8 +45,9 @@ import { routeProblem, type LeaseRoute } from "./leaseRoute.logic";
 import type { LeaseEntry } from "./leaseStore";
 import { blockedByName } from "./map.logic";
 import { mapItemForTask, neighbourhoodSearch } from "./mapGraph.logic";
+import { readableMaps } from "./mapChoice";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
-import { safeLinkOut } from "./relayFeed.logic";
+import { offersSection, safeLinkOut } from "./relayFeed.logic";
 import { checkedView, previewStateLabel, restsOnItems, trackerName } from "./task.logic";
 import { openTaskDialog, useTaskRead } from "./taskStore";
 import { decodeTaskSurface, type TaskIdentity, type TaskSurface } from "./taskSurface";
@@ -660,7 +661,9 @@ function TaskPanelBody(props: {
   const boardCards = allBoardCards(feed.board?.value);
   const card = boardCards.find((candidate) => candidate.task.id === taskId) ?? null;
   // The map carries every planned task, closed issues included, that the relay may not serve.
-  const mapItem = feed.map?.value?.items.find((item) => item.task?.id === taskId) ?? null;
+  const plans = offersSection(feed, "map") ? readableMaps(feed.map) : [];
+  const plan = plans.find(({ map }) => map.items.some((item) => item.task?.id === taskId));
+  const mapItem = plan?.map.items.find((item) => item.task?.id === taskId) ?? null;
   // Only a relay that advertises the section serves the read; any other relay answers 404 for a task
   // that exists.
   const offered = feed.joined && feed.sectionsKnown && feed.sections.includes("task");
@@ -675,7 +678,7 @@ function TaskPanelBody(props: {
     task: surface.task,
     card: shown,
     mapItem,
-    map: feed.map?.value ?? null,
+    map: plan?.map ?? null,
     relayTask,
     cards: boardCards,
     notFound,
@@ -715,7 +718,8 @@ function TaskPanelBody(props: {
     feed.map?.restsOn === true
       ? (itemId: string) => {
           openTaskDialog(null);
-          void navigate({ to: "/map", search: neighbourhoodSearch(itemId) } as never);
+          const search = { ...neighbourhoodSearch(itemId), ...(plan?.id && { plan: plan.id }) };
+          void navigate({ to: "/map", search } as never);
         }
       : null;
   const facts = taskFacts(view, {

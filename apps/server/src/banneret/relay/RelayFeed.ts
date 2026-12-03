@@ -11,6 +11,7 @@ import { Features } from "../Features.ts";
 import {
   CHAT_PAUSE_CHANGED_EVENT,
   BANNERET_RELAY_FEED_WS_METHODS,
+  BANNERET_MULTI_MAP_FLAG,
   ChatNotice,
   ChatAsk,
   ChatRead,
@@ -88,6 +89,8 @@ import {
   makeSnapshotReader,
   boardHeadKeys,
   reshapeBoards,
+  reshapeMaps,
+  mapPlanHeadKeys,
   reshapeMap,
   reshapeFeedPage,
   reshapeGraveyardPage,
@@ -743,6 +746,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let mapFlags: ReadonlyArray<string> | null = null;
   let mapRead: BanneretFeedMapRead | null = null;
   let mapSignature = "";
+  let usingMultiMap = false;
   // The feed and graveyard: the feed section's flags (null when not advertised), each last read and
   // the file hash it was built from.
   let feedFlags: ReadonlyArray<string> | null = null;
@@ -1210,7 +1214,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const graveyardOffered = feedFlags?.includes("graveyard") === true;
     const leases = boardFlags?.includes("leases") === true;
     const checked = boardFlags?.includes("checked") === true;
-    const restsOn = mapFlags?.includes("rests_on") === true;
+    const multiMap = mapFlags?.includes(BANNERET_MULTI_MAP_FLAG) === true;
+    const restsOn = multiMap || mapFlags?.includes("rests_on") === true;
     // The sign-off rule is flagged on the board section; a relay may flag the map too.
     const mapChecked = checked || mapFlags?.includes("checked") === true;
     let changed = false;
@@ -1222,7 +1227,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         changed = boardChanged = true;
       }
     }
-    if (mapFlags === null) {
+    if (mapFlags === null || usingMultiMap !== multiMap) {
+      usingMultiMap = multiMap;
       mapSignature = "";
       if (mapRead !== null) {
         mapRead = null;
@@ -1251,7 +1257,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       }
     }
     const fixed = [
-      ...(mapFlags === null ? [] : ["map"]),
+      ...(mapFlags === null ? [] : [multiMap ? "maps" : "map"]),
       ...(boardFlags === null && mapFlags === null ? [] : ["work"]),
       ...(feedFlags === null ? [] : ["feed"]),
       ...(graveyardOffered ? ["graveyard"] : []),
@@ -1262,6 +1268,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     // The boards index and every `board.<id>` the head names; chosen per head read.
     const wanted = (keys: ReadonlyArray<string>) => [
       ...(boardFlags === null ? [] : boardHeadKeys(keys)),
+      ...(multiMap ? mapPlanHeadKeys(keys) : []),
       ...fixed,
     ];
     const at = yield* nowIso;
@@ -1365,20 +1372,36 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           }
         }
         if (mapFlags !== null) {
-          const value = refs.map === undefined ? undefined : reshapeMap(files.map);
-          if (refs.map === undefined) mapProblem(notPublished("build map"));
-          else if (value === undefined) mapProblem(unreadable);
+          const indexKey = multiMap ? "maps" : "map";
+          const maps = multiMap ? reshapeMaps(files.maps, files) : undefined;
+          const value = multiMap ? null : (reshapeMap(files.map) ?? null);
+          if (refs[indexKey] === undefined) mapProblem(notPublished("build map"));
+          else if (maps === undefined && value === null) mapProblem(unreadable);
           else {
-            const tasks = new Set(defined(value.items.map((item) => item.task?.id)));
+            const items = maps?.flatMap((entry) => entry.map?.items ?? []) ?? value?.items ?? [];
+            const tasks = new Set(defined(items.map((item) => item.task?.id)));
             const live = files.work === undefined ? [] : liveTaskIds(files.work);
             const atWork = live.filter((id) => tasks.has(id));
-            // As for the board: the work file changes on every heartbeat; only the ring counts.
-            const signature = `${refs.map} ${atWork.join(",")} ${restsOn} ${mapChecked}`;
+            const mapRefs = maps?.map(({ id, map }) => [id, refs[`map.${id}`], map !== null]);
+            const signature = JSON.stringify([
+              refs[indexKey],
+              mapRefs,
+              atWork,
+              restsOn,
+              mapChecked,
+            ]);
             if (signature === mapSignature && mapRead !== null && mapRead.problem === undefined) {
               mapRead = { ...mapRead, fetchedAt: at };
             } else {
               mapSignature = signature;
-              mapRead = { value, fetchedAt: at, atWork, restsOn, checked: mapChecked };
+              mapRead = {
+                value,
+                ...optional("maps", maps),
+                fetchedAt: at,
+                atWork,
+                restsOn,
+                checked: mapChecked,
+              };
               changed = true;
             }
           }
@@ -1630,6 +1653,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         mapFlags = null;
         mapRead = null;
         mapSignature = "";
+        usingMultiMap = false;
         feedFlags = null;
         feedRead = null;
         feedSignature = "";

@@ -26,7 +26,7 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
 | Column placement                             | relay                                       | Free, Taken, Validating, Stuck, Shipped                    | [relay internal/hub/board/board.go:178-197], [relay internal/hub/enrolment/board.go:242-276]                                                                                |
 | Status rows                                  | relay                                       | First-match status per card                                | [relay internal/hub/enrolment/board.go:126-171]                                                                                                                             |
 | Board file builder                           | relay                                       | Splits cards per configured board, caps                    | [relay internal/hub/relayviews/board.go:91-115], [relay internal/hub/enrolment/board.go:375-436]                                                                            |
-| Stage plan source                            | relay                                       | Reads one plan file from a repository or a local path      | [relay internal/hub/relayviews/stageplan.go:19-33], [relay internal/hub/enrolment/map.go:52-64]                                                                             |
+| Stage plan source                            | relay                                       | Reads plan files from repositories or local paths          | [relay internal/hub/relayviews/stageplan.go:19-33], [relay internal/hub/enrolment/map.go:52-64]                                                                             |
 | Map builder                                  | relay                                       | Joins plan items to card statuses, propagates blocked      | [relay internal/hub/enrolment/map.go:186-258]                                                                                                                               |
 | Board page, card menu, filters, board choice | web                                         | Draws boards; filters in the URL; last board per workspace | [apps/web/src/banneret/BoardPage.tsx], [apps/web/src/banneret/boards.logic.ts:18-68], [apps/web/src/banneret/boardChoice.ts:1-34]                                           |
 | Status words                                 | web                                         | Marks and words for each status                            | [apps/web/src/banneret/board.logic.ts:17-35]                                                                                                                                |
@@ -165,7 +165,8 @@ Today's display of stuck items is in [today and needs you](today-and-needs-you.m
 
 ### Maps: the stage plan
 
-- Config `stagePlan {source, repo?, path}`. `knowledge` reads `path` in `repo` (one of `repos`) at its default
+- A multi-map relay uses the ordered `stagePlans` list defined in the snapshot contract. A single-map relay uses
+  `stagePlan {source, repo?, path}`. `knowledge` reads `path` in `repo` (one of `repos`) at its default
   branch through the relay's read-only repository access; `file` reads an absolute local path. Absent means no map
   [relay internal/hub/config/config.go:188-189, 323-329, 490-515].
 - Plan file: `{version: 1, generatedAt, source?, stages[{id, title, order}], items[{id, stageId, title,
@@ -175,7 +176,7 @@ Today's display of stuck items is in [today and needs you](today-and-needs-you.m
   item; file ≤ 1 MiB [docs/banneret/relay-v1/stage-plan.schema.json:21-85],
   [relay internal/hub/enrolment/map.go:57-62; relay internal/hub/github/contents.go:11, 26].
 - Validation beyond the schema: unique stage and item ids, every `stageId` names a stage, every `restsOn` entry
-  names another item, no cycle. A failing plan is never partly used [docs/banneret/relay-v1/README.md:740-743].
+  names another item in this or another indexed plan, no cycle across the graph. A failing plan is never partly used [docs/banneret/relay-v1/README.md:740-743].
 
 ### Map state
 
@@ -210,7 +211,17 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
 - Views: **List** (stages on a progress line), **Stages** (bubbles, lines join dependent stages, amber while
   blocking) and **Neighbourhood** (one item, two steps of rests-on each way; only when the relay offers
   `rests_on`) [docs/banneret/enterprise.md:183-208], [apps/web/src/banneret/MapPage.tsx:362-374].
-- A broken plan is never shown as an empty one: the page names the reason [apps/web/src/banneret/MapPage.tsx:376-388].
+- When the map section advertises `multi_map`, the Hub reads `maps` and `map.<id>` for each indexed plan.
+  See [the snapshot and configuration contract](../../banneret/relay-v1/README.md#several-build-maps).
+  A relay without this flag uses the single `map` file.
+- With two or more plans, the header shows a searchable build plan picker in relay order. Each option has an
+  accessible OK, Broken or Partial marker. A link naming a plan selects it. Otherwise the page uses the last
+  plan picked in this workspace in this browser, then the first plan if the saved choice is missing.
+- A broken plan shows its diagnostic in place of its items. An unreadable snapshot file keeps its plan in
+  the picker with a notice. A partial plan keeps its items and explains what could not be read.
+- An empty index shows **Set up a plan**, with the schema, example and relay settings.
+- A cross-plan blocker appears as **Blocked by [item] · [plan]** on the item. In Neighbourhood, choosing that
+  dependency opens the other plan centred on the prerequisite and remembers the plan for this workspace.
 - A relay without the map section shows "<company> does not offer a build map."; a valid empty plan shows "This
   relay has no build plan yet." [apps/web/src/banneret/MapPage.tsx:351-357, 384-387].
 
@@ -227,22 +238,22 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                  | Kind                 | Shipped value                                       | Where it is set        | Source                                                                                               |
-| -------------------------------- | -------------------- | --------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
-| Board list                       | mechanism            | one `dev` board with every task                     | `hub.json` `boards`    | [relay internal/hub/config/config.go:215-218]                                                        |
-| Board source kinds               | mechanism            | `filter` only                                       | code                   | [relay internal/hub/config/config.go:262-264]                                                        |
-| Board modes                      | mechanism            | `dev` only                                          | code                   | [relay internal/hub/config/config.go:259-261]                                                        |
-| Which issues are tasks           | default (hard-coded) | issues labelled `delivery`                          | code                   | [relay internal/hub/source/github/poll_work.go:608, 620, 654]                                        |
-| Columns and placement            | default (hard-coded) | five columns, table above                           | code                   | [relay internal/hub/board/board.go:178-197]                                                          |
-| Shipped window                   | default (hard-coded) | 7 days                                              | code                   | [relay internal/hub/board/board.go:124]                                                              |
-| Hand-off-note stuck rule         | default (hard-coded) | 30 min activity / 45 min note                       | code                   | [relay internal/hub/board/board.go:179]                                                              |
-| Status rows and labels           | default (hard-coded) | table above; `needs:*`, `blocked`, `checked` labels | code                   | [relay internal/hub/enrolment/board.go:141-171], [relay internal/hub/relayviews/board.go:316-321]    |
-| Stuck thresholds                 | default (hard-coded) | 1 h / 12 h / 30 min                                 | code                   | [relay internal/hub/source/github/rules.go:5-9]                                                      |
-| Integration branch for `dev_red` | default (hard-coded) | `dev`                                               | code                   | [relay internal/hub/source/github/poll_checks.go:23]                                                 |
-| Branch-to-task link              | default (hard-coded) | `work/<n>-<slug>`; `delivery:` keyword              | code                   | [relay internal/hub/relayviews/board.go:48], [relay internal/hub/source/github/poll_work.go:545-560] |
-| Stage plan                       | mechanism            | none (no map)                                       | `hub.json` `stagePlan` | [relay internal/hub/config/config.go:188-189]                                                        |
-| Plan size                        | safety               | 1 MiB, 2,000 items                                  | code, schema           | [relay internal/hub/enrolment/map.go:57-62; relay internal/hub/github/contents.go:11, 26]            |
-| Board, card, column caps         | safety               | 50 / 1,000 / 51                                     | contract               | [docs/banneret/relay-v1/README.md:415-428]                                                           |
+| Setting or rule                  | Kind                 | Shipped value                                       | Where it is set                        | Source                                                                                               |
+| -------------------------------- | -------------------- | --------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Board list                       | mechanism            | one `dev` board with every task                     | `hub.json` `boards`                    | [relay internal/hub/config/config.go:215-218]                                                        |
+| Board source kinds               | mechanism            | `filter` only                                       | code                                   | [relay internal/hub/config/config.go:262-264]                                                        |
+| Board modes                      | mechanism            | `dev` only                                          | code                                   | [relay internal/hub/config/config.go:259-261]                                                        |
+| Which issues are tasks           | default (hard-coded) | issues labelled `delivery`                          | code                                   | [relay internal/hub/source/github/poll_work.go:608, 620, 654]                                        |
+| Columns and placement            | default (hard-coded) | five columns, table above                           | code                                   | [relay internal/hub/board/board.go:178-197]                                                          |
+| Shipped window                   | default (hard-coded) | 7 days                                              | code                                   | [relay internal/hub/board/board.go:124]                                                              |
+| Hand-off-note stuck rule         | default (hard-coded) | 30 min activity / 45 min note                       | code                                   | [relay internal/hub/board/board.go:179]                                                              |
+| Status rows and labels           | default (hard-coded) | table above; `needs:*`, `blocked`, `checked` labels | code                                   | [relay internal/hub/enrolment/board.go:141-171], [relay internal/hub/relayviews/board.go:316-321]    |
+| Stuck thresholds                 | default (hard-coded) | 1 h / 12 h / 30 min                                 | code                                   | [relay internal/hub/source/github/rules.go:5-9]                                                      |
+| Integration branch for `dev_red` | default (hard-coded) | `dev`                                               | code                                   | [relay internal/hub/source/github/poll_checks.go:23]                                                 |
+| Branch-to-task link              | default (hard-coded) | `work/<n>-<slug>`; `delivery:` keyword              | code                                   | [relay internal/hub/relayviews/board.go:48], [relay internal/hub/source/github/poll_work.go:545-560] |
+| Stage plan                       | mechanism            | none (no map)                                       | `hub.json` `stagePlan` or `stagePlans` | [relay internal/hub/config/config.go:188-189]                                                        |
+| Plan size                        | safety               | 1 MiB, 2,000 items                                  | code, schema                           | [relay internal/hub/enrolment/map.go:57-62; relay internal/hub/github/contents.go:11, 26]            |
+| Board, card, column caps         | safety               | 50 / 1,000 / 51                                     | contract                               | [docs/banneret/relay-v1/README.md:415-428]                                                           |
 
 ## Known gaps
 
@@ -251,8 +262,7 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).
 - GitHub Projects as a board source, `status` mode and drafts are not built →
   [PRD-TASK-project-board-source](../prd/PRD-TASK-project-board-source.md).
-- One plan file only; no cross-plan links; no setup guide when no plan exists →
-  [PRD-TASK-build-maps](../prd/PRD-TASK-build-maps.md).
+- Several plans require a relay that advertises `multi_map`. The fake relay implements this contract.
 - The live board never applies `checked`, and never shows `ruled_dead` or closed-as-completed `built`, because it
   reads open issues only →
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md) R10

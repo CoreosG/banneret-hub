@@ -20,6 +20,7 @@ import type {
   BanneretGraveyardPage,
   BanneretLastRelease,
   BanneretMap,
+  BanneretMapEntry,
   BanneretMapItem,
   BanneretTask,
   BanneretTeamMachine,
@@ -121,12 +122,26 @@ export function makeSnapshotReader(get: SnapshotGet) {
   const keysOf = (wanted: SnapshotWanted) =>
     typeof wanted === "function" ? wanted(Object.keys(refs)) : wanted;
 
-  const readWanted = Effect.fn("BanneretSnapshot.files")(function* (wanted: SnapshotWanted) {
+  const readWanted = Effect.fn("BanneretSnapshot.files")(function* (
+    wanted: SnapshotWanted,
+    retryMissing: boolean,
+  ) {
     const files: Record<string, unknown> = {};
     // Chosen from the head just read, so a retry after a newer head picks up its keys.
     for (const key of keysOf(wanted)) {
       const hex = refs[key];
-      if (hex !== undefined) files[key] = yield* readFile(hex);
+      if (hex === undefined) continue;
+      if (isPlanFile(key)) {
+        const file = yield* readFile(hex).pipe(
+          Effect.catchIf(
+            (error) => error.code !== "not_configured" && (!retryMissing || error.status !== 404),
+            () => Effect.succeed(undefined),
+          ),
+        );
+        if (file !== undefined) files[key] = file;
+      } else {
+        files[key] = yield* readFile(hex);
+      }
     }
     return files;
   });
@@ -134,11 +149,11 @@ export function makeSnapshotReader(get: SnapshotGet) {
   /** Reads the head and the wanted files it names; fails with the relay's error. */
   const read = Effect.fn("BanneretSnapshot.read")(function* (wanted: SnapshotWanted) {
     yield* readHead(true);
-    const files = yield* readWanted(wanted).pipe(
+    const files = yield* readWanted(wanted, true).pipe(
       // A 404 file has aged out of retention: the head moved on. Read it again, once.
       Effect.catchIf(
         (error) => error.status === 404,
-        () => Effect.andThen(readHead(false), readWanted(wanted)),
+        () => Effect.andThen(readHead(false), readWanted(wanted, false)),
       ),
     );
     const named = new Set(Object.values(refs));
@@ -390,7 +405,43 @@ export function reshapeBoards(
   return { boards };
 }
 
-const mapItem = (value: unknown): BanneretMapItem | undefined => {
+const isPlanFile = (key: string) => key.startsWith("map.") && ID.test(key.slice(4));
+
+export const mapPlanHeadKeys = (keys: ReadonlyArray<string>): ReadonlyArray<string> =>
+  keys.filter(isPlanFile).slice(0, 50);
+
+export function reshapeMaps(
+  index: unknown,
+  files: Readonly<Record<string, unknown>>,
+): ReadonlyArray<BanneretMapEntry> | undefined {
+  const source = fields(index);
+  if (!Array.isArray(source?.maps) || source.maps.length > 50) return undefined;
+  const seen = new Set<string>();
+  const entries: BanneretMapEntry[] = [];
+  for (const raw of source.maps) {
+    const entry = fields(raw);
+    const id = text(entry?.id, 65);
+    const title = text(entry?.title, 200);
+    const location = fields(entry?.location);
+    const path = text(location?.path, 2048);
+    const repo = text(location?.repo, 200);
+    if (!id || !ID.test(id) || seen.has(id) || !title || !path) return undefined;
+    const source = location?.source;
+    if (source === "file" ? !path.startsWith("/") : source !== "knowledge" || !repo) {
+      return undefined;
+    }
+    seen.add(id);
+    entries.push({
+      id,
+      title,
+      location: source === "knowledge" && repo ? { source, path, repo } : { source: "file", path },
+      map: reshapeMap(files[`map.${id}`], true) ?? null,
+    });
+  }
+  return entries;
+}
+
+const mapItem = (value: unknown, referenceMax: number): BanneretMapItem | undefined => {
   const source = fields(value);
   const id = text(source?.id, 64);
   const stageId = text(source?.stageId, 64);
@@ -414,8 +465,8 @@ const mapItem = (value: unknown): BanneretMapItem | undefined => {
     status,
     statusWhy,
     ...(task === undefined ? {} : { task }),
-    restsOn: defined(list(source?.restsOn, 100).map((entry) => text(entry, 64))),
-    blockedBy: defined(list(source?.blockedBy, 100).map((entry) => text(entry, 64))),
+    restsOn: defined(list(source?.restsOn, 100).map((entry) => text(entry, referenceMax))),
+    blockedBy: defined(list(source?.blockedBy, 100).map((entry) => text(entry, referenceMax))),
   };
 };
 
@@ -431,9 +482,19 @@ const statusCounts = (value: unknown, max = 32): Record<string, number> => {
 };
 
 /** The `map` file (SnapshotMap); undefined when it is not one. */
-export function reshapeMap(body: unknown): BanneretMap | undefined {
+export function reshapeMap(body: unknown, multiMap = false): BanneretMap | undefined {
   const source = fields(body);
   if (source === undefined || !Array.isArray(source.stages) || !Array.isArray(source.items)) {
+    return undefined;
+  }
+  if (
+    multiMap &&
+    (!["ok", "partial", "not_measured"].includes(String(source.state)) ||
+      !Array.isArray(source.notMeasured) ||
+      fields(source.counters) === undefined ||
+      source.items.length > 2000 ||
+      source.stages.length > 100)
+  ) {
     return undefined;
   }
   const counters = fields(source.counters);
@@ -441,14 +502,14 @@ export function reshapeMap(body: unknown): BanneretMap | undefined {
   for (const [stageId, counts] of Object.entries(fields(counters?.byStage) ?? {}).slice(0, 200)) {
     if (stageId.length <= 64) byStage[stageId] = statusCounts(counts);
   }
-  return {
+  const map = {
     state: text(source.state, 32) ?? "not_measured",
     notMeasured: defined(list(source.notMeasured, 32).map(notMeasured)),
     stages: defined(
       list(source.stages, 200).map((value) => {
         const stage = fields(value);
         const id = text(stage?.id, 64);
-        const title = text(stage?.title, 120);
+        const title = text(stage?.title, multiMap ? 200 : 120);
         const order = stage?.order;
         return id === undefined ||
           title === undefined ||
@@ -458,9 +519,18 @@ export function reshapeMap(body: unknown): BanneretMap | undefined {
           : { id, title, order };
       }),
     ),
-    items: defined(list(source.items, 2000).map(mapItem)),
+    items: defined(list(source.items, 2000).map((item) => mapItem(item, multiMap ? 129 : 64))),
     counters: { byStatus: statusCounts(counters?.byStatus), byStage },
   };
+  if (
+    multiMap &&
+    (map.items.length !== source.items.length ||
+      map.stages.length !== source.stages.length ||
+      (map.state === "not_measured" && (map.items.length !== 0 || map.stages.length !== 0)))
+  ) {
+    return undefined;
+  }
+  return map;
 }
 
 const person = (value: unknown) => {

@@ -2657,6 +2657,91 @@ describe("map and the stage plan", () => {
     await client.control("/map/seed", { plan: null });
   });
 
+  it.skipIf(external)(
+    "publishes ordered build maps and computes blocking across them",
+    async () => {
+      const machine = await enrol();
+      const task = id();
+      const taskFor = await seedBoard(machine, [
+        { id: task, title: "Sign-in screen", status: "needs_you" },
+      ]);
+      const example = readExample("snapshot-maps.json") as {
+        maps: Array<{ id: string; title: string; location: unknown }>;
+      };
+      const [accounts, reports] = example.maps;
+      const stage = { id: "s1", title: "Access", order: 10 };
+      const signIn = { id: "sign-in", stageId: "s1", title: "Sign-in screen", task: taskFor(task) };
+      const permissions = {
+        id: "report-access",
+        stageId: "s1",
+        title: "Report permissions",
+        restsOn: ["accounts:sign-in"],
+      };
+      const plan = (items: unknown[]) => ({ ...base, stages: [stage], items });
+      const readPlans = async () => {
+        const files = await headFiles(machine);
+        expect(files.map).toBeUndefined();
+        return {
+          index: await readFile(machine, files.maps!, "SnapshotMaps"),
+          maps: await Promise.all(
+            example.maps.map(
+              async ({ id }) =>
+                (await readFile(machine, files[`map.${id}`]!, "SnapshotMap")) as MapFile,
+            ),
+          ),
+        };
+      };
+      await client.control("/map/seed", {
+        maps: [
+          { ...accounts, plan: plan([signIn]) },
+          { ...reports, plan: plan([permissions, { ...signIn, id: "shared" }]) },
+        ],
+      });
+      expect((await mapSection(machine))?.flags).toContain("multi_map");
+      const result = await readPlans();
+      expect(result.index).toEqual(example);
+      expect(result.maps[0]?.items[0]).toMatchObject({ status: "needs_you", task: { id: task } });
+      expect(result.maps[1]?.items[0]).toMatchObject({
+        status: "blocked",
+        blockedBy: ["accounts:sign-in"],
+      });
+      expect(result.maps[1]?.items[1]).toMatchObject({ status: "needs_you", task: { id: task } });
+
+      await client.control("/map/seed", {
+        maps: [
+          { ...accounts, plan: plan([signIn]) },
+          { ...reports, plan: plan([{ ...permissions, restsOn: ["accounts:missing"] }]) },
+        ],
+      });
+      const missing = (await readPlans()).maps;
+      expect(missing.map(({ state }) => state)).toEqual(["ok", "not_measured"]);
+      expect(missing[1]?.notMeasured[0]).toMatchObject({
+        reason: "malformed",
+        detail: expect.stringContaining("accounts:missing"),
+      });
+
+      await client.control("/map/seed", {
+        maps: [
+          { ...accounts, plan: plan([{ ...signIn, restsOn: ["reports:report-access"] }]) },
+          { ...reports, plan: plan([permissions]) },
+        ],
+      });
+      expect((await readPlans()).maps.map(({ notMeasured }) => notMeasured[0]?.reason)).toEqual([
+        "malformed",
+        "malformed",
+      ]);
+    },
+  );
+
+  it.skipIf(external)("publishes an empty multi-map index for setup", async () => {
+    const machine = await enrol();
+    await client.control("/map/seed", { maps: [] });
+    expect((await mapSection(machine))?.flags).toContain("multi_map");
+    const files = await headFiles(machine);
+    expect(Object.keys(files).some((key) => key.startsWith("map."))).toBe(false);
+    expect(await readFile(machine, files.maps!, "SnapshotMaps")).toEqual({ maps: [] });
+  });
+
   it("does not advertise the map, or name a file, while no plan is configured", async () => {
     const machine = await enrol();
     await client.control("/map/seed", { plan: null });

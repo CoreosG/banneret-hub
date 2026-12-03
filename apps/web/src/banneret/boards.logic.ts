@@ -205,11 +205,7 @@ export function searchCompany(
       cards.push({ boardId: entry.id, boardTitle: entry.title, card });
     }
   }
-  const mapItems = (data.map?.items ?? [])
-    .filter((item) =>
-      matchesText(query, [item.title, ...(item.task === undefined ? [] : taskText(item.task))]),
-    )
-    .slice(0, LIMIT);
+  const mapItems = matchingMapItems(query, data.map);
   const feed = data.feed
     .filter((entry) =>
       matchesText(query, [
@@ -220,6 +216,15 @@ export function searchCompany(
     )
     .slice(0, LIMIT);
   return { cards, mapItems, feed };
+}
+
+export function matchingMapItems(query: string, map: BanneretMap | null) {
+  if (fold(query) === "") return [];
+  return (map?.items ?? [])
+    .filter((item) =>
+      matchesText(query, [item.title, ...(item.task === undefined ? [] : taskText(item.task))]),
+    )
+    .slice(0, LIMIT);
 }
 
 /** A feed entry's words for the Feed page's text filter. */

@@ -12,14 +12,22 @@ import { TEXT_SUMMARY, TYPE } from "./tokens";
  */
 export function PageHeader(props: {
   readonly title: string;
+  readonly titleAction?: ReactNode;
   readonly summary?: ReactNode;
   readonly children?: ReactNode;
-  readonly className?: string;
+  readonly className?: string | undefined;
 }) {
   return (
     <header className={cn("flex flex-wrap items-end justify-between gap-4", props.className)}>
       <div className="flex min-w-0 flex-col gap-1">
-        <h1 className={TYPE.pageTitle}>{props.title}</h1>
+        {props.titleAction === undefined ? (
+          <h1 className={TYPE.pageTitle}>{props.title}</h1>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className={`${TYPE.pageTitle} shrink-0`}>{props.title}</h1>
+            {props.titleAction}
+          </div>
+        )}
         {props.summary === undefined ? null : (
           <p className="text-muted-foreground" {...TEXT_SUMMARY}>
             {props.summary}

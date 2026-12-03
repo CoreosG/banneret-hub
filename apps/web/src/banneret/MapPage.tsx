@@ -15,6 +15,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { mapItemText, matchesText, queryFromUrl } from "./boards.logic";
+import { BuildPlanPicker } from "./BuildPlanPicker";
+import { BuildPlanSetup } from "./BuildPlanSetup";
+import { chooseMap, crossPlanTarget, rememberMap } from "./mapChoice";
 import { FeedStatus } from "./FeedParts";
 import {
   blockedByLabel,
@@ -51,6 +54,7 @@ import { useUrlSearch } from "./useUrlSearch";
 
 /** What picking an item does; undefined leaves it inert. */
 type PickItem = (item: BanneretMapItem) => (() => void) | undefined;
+type BlockerLabel = (item: BanneretMapItem) => string | null;
 
 const PLAN_REASONS: Readonly<Record<string, string>> = {
   malformed: "the build plan breaks a rule",
@@ -63,14 +67,14 @@ const isAtWork = (item: BanneretMapItem, atWork: ReadonlySet<string>) =>
 
 /** One item as a compact card. A blocked item names what blocks it; the relay's reason is the tooltip. */
 function MapItem(props: {
-  readonly map: BanneretMap;
   readonly item: BanneretMapItem;
   readonly atWork: ReadonlySet<string>;
   readonly onPick: PickItem;
+  readonly blockerLabel: BlockerLabel;
 }) {
   const { item } = props;
   const { task } = item;
-  const blockedBy = blockedByLabel(props.map, item);
+  const blockedBy = props.blockerLabel(item);
   return (
     <li
       className="min-w-0 max-w-full"
@@ -93,11 +97,11 @@ function MapItem(props: {
 }
 
 function StageRow(props: {
-  readonly map: BanneretMap;
   readonly stage: MapStageView;
   readonly spine: SpineState;
   readonly atWork: ReadonlySet<string>;
   readonly onPick: PickItem;
+  readonly blockerLabel: BlockerLabel;
 }) {
   const { stage } = props;
   const { built, total } = stageProgress(stage.counts);
@@ -153,8 +157,8 @@ function StageRow(props: {
           {stage.items.map((item) => (
             <MapItem
               key={item.id}
-              map={props.map}
               item={item}
+              blockerLabel={props.blockerLabel}
               atWork={props.atWork}
               onPick={props.onPick}
             />
@@ -169,6 +173,7 @@ function BuildMapView(props: {
   readonly map: BanneretMap;
   readonly atWork: ReadonlySet<string>;
   readonly onPick: PickItem;
+  readonly blockerLabel: BlockerLabel;
   readonly query: string;
 }) {
   const all = mapStages(props.map);
@@ -191,7 +196,7 @@ function BuildMapView(props: {
       {shown.map(({ stage, spine: state }) => (
         <StageRow
           key={stage.id}
-          map={props.map}
+          blockerLabel={props.blockerLabel}
           stage={stage}
           spine={state}
           atWork={props.atWork}
@@ -204,10 +209,10 @@ function BuildMapView(props: {
 
 /** The stage a bubble expands to: its items, each opening its neighbourhood or its task. */
 function StagePanel(props: {
-  readonly map: BanneretMap;
   readonly stage: MapStageView;
   readonly atWork: ReadonlySet<string>;
   readonly onPick: PickItem;
+  readonly blockerLabel: BlockerLabel;
   readonly onClose: () => void;
 }) {
   const { stage } = props;
@@ -236,8 +241,8 @@ function StagePanel(props: {
           {stage.items.map((item) => (
             <MapItem
               key={item.id}
-              map={props.map}
               item={item}
+              blockerLabel={props.blockerLabel}
               atWork={props.atWork}
               onPick={props.onPick}
             />
@@ -357,9 +362,38 @@ export function MapPage() {
     );
   }
   const read = feed.map;
-  const map = read?.value ?? null;
+  const plans = read?.maps ?? [];
+  const selected = chooseMap(plans, workspace.id, rawSearch.plan);
+  const map = selected === undefined ? (read?.value ?? null) : selected.map;
+  const crossTarget = (reference: string) => crossPlanTarget(plans, selected, reference);
+  const blockerLabel: BlockerLabel = (item) => {
+    if (item.status !== "blocked") return null;
+    const reference = item.blockedBy[0];
+    const target = reference === undefined ? undefined : crossTarget(reference);
+    return target === undefined
+      ? map === null
+        ? null
+        : blockedByLabel(map, item)
+      : `Blocked by ${target.item.title} · ${target.plan.title}${item.blockedBy.length > 1 ? ` and ${item.blockedBy.length - 1} more` : ""}`;
+  };
+  const pickPlan = (id: string, item?: string) => {
+    rememberMap(workspace.id, id);
+    const params = mapViewPatch({
+      ...state,
+      view: item === undefined ? state.view : "neighbourhood",
+      item: item ?? null,
+      stage: null,
+      open: [],
+      all: false,
+    });
+    rememberFilters(workspace.id, "map", params);
+    setSearch({ ...params, q: undefined, plan: id });
+  };
   const atWork = new Set(read?.atWork ?? []);
-  const hasItems = map !== null && map.items.length > 0;
+  const hasItems =
+    map !== null &&
+    map.items.length > 0 &&
+    (selected === undefined || map.state !== "not_measured");
   const restsOnOffered = read?.restsOn === true && hasItems;
   const views: ReadonlyArray<MapView> = restsOnOffered
     ? ["list", "stages", "neighbourhood"]
@@ -374,18 +408,27 @@ export function MapPage() {
   };
 
   let body: ReactNode;
-  if (map === null) {
-    body = read?.problem === undefined && !feed.unreachable ? <QuietLine fact="Loading…" /> : null;
-  } else if (map.items.length === 0) {
-    // A broken plan is never shown as an empty one.
-    body = mapNotMeasured(map) ? (
-      <NotMeasuredNote map={map} />
-    ) : (
-      <QuietLine
-        fact="This relay has no build plan yet."
-        hint="Its stages appear here once the company adds a stage plan."
-      />
+  if (read?.maps?.length === 0) {
+    body = <BuildPlanSetup />;
+  } else if (selected !== undefined && map === null) {
+    body = (
+      <p role="note" className={TYPE.meta}>
+        This build plan could not be read.
+      </p>
     );
+  } else if (map === null) {
+    body = read?.problem === undefined && !feed.unreachable ? <QuietLine fact="Loading…" /> : null;
+  } else if (!hasItems) {
+    // A broken plan is never shown as an empty one.
+    body =
+      mapNotMeasured(map) && (selected === undefined || map.state !== "partial") ? (
+        <NotMeasuredNote map={map} />
+      ) : (
+        <QuietLine
+          fact="This relay has no build plan yet."
+          hint="Its stages appear here once the company adds a stage plan."
+        />
+      );
   } else {
     const statuses = legendStatuses(map.counters.byStatus).filter(
       (status) => read?.checked === true || status !== "checked",
@@ -396,6 +439,19 @@ export function MapPage() {
       view = (
         <NeighbourhoodView
           map={map}
+          blockerLabel={blockerLabel}
+          otherPlans={centre.restsOn.flatMap((reference) => {
+            const target = crossTarget(reference);
+            return target === undefined
+              ? []
+              : [
+                  {
+                    key: reference,
+                    label: `${centre.blockedBy.includes(reference) ? "Blocked by" : "Rests on"} ${target.item.title} · ${target.plan.title}`,
+                    open: () => pickPlan(target.plan.id, target.item.id),
+                  },
+                ];
+          })}
           centre={centre}
           open={state.open}
           showAll={state.all}
@@ -428,7 +484,7 @@ export function MapPage() {
             </p>
           ) : (
             <StagePanel
-              map={map}
+              blockerLabel={blockerLabel}
               stage={stage}
               atWork={atWork}
               onPick={pickItem}
@@ -444,11 +500,19 @@ export function MapPage() {
         </div>
       );
     } else {
-      view = <BuildMapView map={map} atWork={atWork} onPick={pickItem} query={query} />;
+      view = (
+        <BuildMapView
+          blockerLabel={blockerLabel}
+          map={map}
+          atWork={atWork}
+          onPick={pickItem}
+          query={query}
+        />
+      );
     }
     body = (
       <>
-        {mapNotMeasured(map) ? <NotMeasuredNote map={map} /> : null}
+        {selected === undefined && mapNotMeasured(map) ? <NotMeasuredNote map={map} /> : null}
         <StatusLegend
           counts={map.counters.byStatus}
           statuses={statuses}
@@ -463,10 +527,17 @@ export function MapPage() {
     <MapFrame company={workspace.name}>
       <PageHeader
         title="Build map"
+        className={read?.maps === undefined ? undefined : "gap-3"}
+        titleAction={
+          selected && plans.length > 1 ? (
+            <BuildPlanPicker plans={plans} selected={selected} onPick={pickPlan} />
+          ) : undefined
+        }
         summary={hasItems ? mapSummary(map, mapStages(map).length) : undefined}
       >
         {hasItems && active === "list" ? (
           <FilterBox
+            className={read?.maps === undefined ? undefined : "w-32 lg:w-44"}
             label="Filter the map"
             placeholder="Filter the map"
             value={query}
@@ -497,6 +568,13 @@ export function MapPage() {
         fetchedAt={read?.fetchedAt ?? null}
         problem={read?.problem ?? null}
       />
+      {selected && map?.state === "partial" ? (
+        <p role="note" className={TYPE.meta}>
+          {map.notMeasured.some(({ source }) => source === "stage_plan")
+            ? "Some dependencies could not be read. The plan is still visible."
+            : "Some tasks could not be read. The plan is still visible."}
+        </p>
+      ) : null}
       {body}
     </MapFrame>
   );
