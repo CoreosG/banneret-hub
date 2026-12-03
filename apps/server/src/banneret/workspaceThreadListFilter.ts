@@ -33,9 +33,11 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
   return Effect.fn("Banneret.filterWorkspaceThreadList")(function* <T extends ThreadProject>(
     projects: Pick<ProjectService["Service"], "listShells">,
     environmentId: EnvironmentId,
-    caller: ThreadProject | undefined,
+    caller: ThreadProject | null | undefined,
     threads: ReadonlyArray<T>,
   ) {
+    // A linked or unresolved caller has no local workspace identity.
+    if (caller === null) return [];
     if (!state) return threads;
     const workspaces = yield* readForMemory.pipe(Effect.provideContext(state));
     if (workspaces.length === 0) return threads;

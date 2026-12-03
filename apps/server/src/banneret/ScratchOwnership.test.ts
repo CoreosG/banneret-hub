@@ -78,6 +78,7 @@ it.effect("partitions the input to agent counting and pagination by the caller's
     expect(yield* filter(projects, environmentId, undefined, [member, personal])).toEqual([
       personal,
     ]);
+    expect(yield* filter(projects, environmentId, null, [member, personal])).toEqual([]);
   }).pipe(Effect.provide(testLayer)),
 );
 
