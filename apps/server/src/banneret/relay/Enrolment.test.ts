@@ -580,6 +580,53 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live(
+    "retains the last valid feature locks across malformed refreshes and an offline restart",
+    () =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const baseDir = yield* makeBaseDir;
+          const locks = { teamChat: { enabled: false } };
+          yield* Effect.gen(function* () {
+            fake.setFeatureLocks(locks);
+            const joined = yield* join(
+              fake,
+              relay,
+              { login: "member", role: "founder" },
+              "Test machine",
+            );
+            expect(joined.featurePolicy).toEqual(locks);
+            const enrolment = yield* Enrolment.BanneretEnrolment;
+            const enrolled = yield* enrolment.relay(relay.origin);
+            relay.rewrite = (request, body) => {
+              if (request.url !== "/relay/v1/capabilities" || !body) return body;
+              const capabilities = JSON.parse(body);
+              capabilities.workflow.featureLocks = { teamChat: { enabled: "true" } };
+              return JSON.stringify(capabilities);
+            };
+            yield* enrolled!.signedGet("/relay/v1/capabilities");
+            expect((yield* status).featurePolicy).toEqual(locks);
+            yield* Effect.promise(() => relay.close());
+          }).pipe(Effect.provide(hubLayer(baseDir)));
+          yield* Effect.gen(function* () {
+            expect((yield* status).featurePolicy).toEqual(locks);
+            relay.rewrite = undefined;
+            yield* Effect.promise(() => relay.reopen());
+            fake.setFeatureLocks({});
+            yield* waitFor(
+              status,
+              (view) =>
+                view.featurePolicy !== undefined &&
+                view.featurePolicy !== null &&
+                Object.keys(view.featurePolicy).length === 0,
+            );
+            fake.setFeatureLocks();
+            yield* waitFor(status, (view) => view.featurePolicy === undefined);
+          }).pipe(Effect.provide(hubLayer(baseDir)));
+        }),
+      ),
+  );
+
   it.live("refreshes advertised permission keys when the caller's grants stay the same", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

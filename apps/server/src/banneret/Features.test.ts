@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { type BanneretEnrolmentView, ThreadId } from "@t3tools/contracts";
+import {
+  type BanneretFeaturePolicy,
+  type BanneretEnrolmentView,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -22,12 +26,14 @@ it.effect("restores independent Personal and company choices for the enrolled me
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const origin = "https://relay.example.test";
     let memberId = "member-1";
+    let featurePolicy: BanneretFeaturePolicy | undefined;
     const view = Effect.sync(
       () =>
         ({
           state: "configured",
           workspaceId: "company",
           relayOrigin: origin,
+          ...(featurePolicy !== undefined && { featurePolicy }),
           me: {
             id: memberId,
             login: memberId,
@@ -42,7 +48,14 @@ it.effect("restores independent Personal and company choices for the enrolled me
       Layer.provideMerge(
         Layer.succeed(BanneretEnrolment, {
           ...BanneretEnrolment.defaultValue(),
-          status: () => view,
+          status: (requested) =>
+            requested === origin
+              ? view
+              : Effect.succeed({
+                  state: "configured",
+                  workspaceId: "company-b",
+                  relayOrigin: requested,
+                }),
           list: Effect.map(view, (current) => [current]),
         }),
       ),
@@ -79,6 +92,32 @@ it.effect("restores independent Personal and company choices for the enrolled me
       expect(yield* features.enabled("orchestrators")).toBe(true);
       expect(yield* features.enabled("orchestrators", origin)).toBe(false);
       expect(yield* leaseHandlers["memory.targets"]()).toEqual([]);
+      featurePolicy = { orchestrators: { enabled: true }, teamChat: { enabled: false } };
+      expect(yield* features.enabled("orchestrators", origin)).toBe(true);
+      expect(yield* features.enabled("teamChat", origin)).toBe(false);
+      expect(yield* features.enabled("asks", origin)).toBe(false);
+      expect(yield* features.enabled("teamChat", undefined, "company")).toBe(false);
+      expect(yield* features.enabled("teamChat", "https://other.example.test")).toBe(true);
+      expect(yield* features.enabled("teamChat")).toBe(true);
+      expect(
+        yield* Effect.flip(
+          features.set({
+            workspaceId: "company",
+            feature: "orchestrators",
+            enabled: true,
+          }),
+        ),
+      ).toMatchObject({ message: "Locked by your company" });
+      expect(yield* Stream.runHead(features.watch)).toMatchObject({
+        value: { policies: { company: featurePolicy } },
+      });
+      featurePolicy = {};
+      expect(yield* features.enabled("orchestrators", origin)).toBe(false);
+      expect(yield* features.enabled("asks", origin)).toBe(true);
+      featurePolicy = null;
+      expect(yield* features.enabled("boards", origin)).toBe(false);
+      expect(yield* features.enabled("boards")).toBe(true);
+      featurePolicy = undefined;
       memberId = "member-2";
       expect(yield* features.enabled("orchestrators", origin)).toBe(true);
       expect(yield* leaseHandlers["memory.targets"]()).toEqual(["company-main"]);

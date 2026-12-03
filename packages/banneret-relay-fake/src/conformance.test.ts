@@ -911,6 +911,62 @@ describe("capabilities", () => {
     },
   );
 
+  it.skipIf(external)(
+    "publishes, changes and clears feature locks for enrolled machines",
+    async () =>
+      onOwnFake({ workflow: { featureLocks: { orchestrators: { enabled: true } } } }, async () => {
+        const device = await enrol();
+        const path = "/relay/v1/capabilities";
+        const before = await call(device, "GET", path);
+        expectSchema("Capabilities", readExample("capabilities-feature-locks.json"));
+        expect(before.body).toMatchObject({
+          featureSwitchLocks: true,
+          workflow: { featureLocks: { orchestrators: { enabled: true } } },
+        });
+        const anonymous = await client.send(generateMachineKey(), "GET", path, { unsigned: true });
+        expect(anonymous.body).not.toHaveProperty("featureSwitchLocks");
+        expect(anonymous.body).not.toHaveProperty("workflow");
+        const stream = await openEvents(device);
+        try {
+          await expect(
+            client.control("/capabilities/feature-locks", {
+              featureLocks: { today: { enabled: "false" } },
+            }),
+          ).rejects.toThrow("Invalid feature lock configuration");
+          const updated = await client.control("/capabilities/feature-locks", {
+            featureLocks: { today: { enabled: false } },
+          });
+          expect(await nextEvent(stream)).toMatchObject({
+            event: "capabilities.changed",
+            data: updated,
+          });
+          const after = await client.send(device.key, "GET", path, {
+            token: device.token,
+            device: device.machineId,
+            headers: { "If-None-Match": before.headers.get("etag")! },
+          });
+          expect(after.status).toBe(200);
+          expect(after.headers.get("etag")).toBe(`"${updated.capabilitiesVersion}"`);
+          expect(after.body).toMatchObject({
+            workflow: { featureLocks: { today: { enabled: false } } },
+          });
+          expectError(await call(device, "GET", "/relay/v1/today"), 403, "feature_unavailable");
+          expect((await call(device, "GET", "/relay/v1/chat/pause")).status).toBe(200);
+          const facts = await call(device, "POST", "/relay/v1/facts", factsFor(device));
+          expect(facts.body).toMatchObject(updated);
+          await client.control("/capabilities/feature-locks", { featureLocks: {} });
+          const unlocked = await call(device, "GET", path);
+          expect(unlocked.body).toMatchObject({
+            featureSwitchLocks: true,
+            workflow: { featureLocks: {} },
+          });
+          expect((await call(device, "GET", "/relay/v1/today")).status).toBe(200);
+        } finally {
+          await stream.cancel();
+        }
+      }),
+  );
+
   it("answers anyone with the public document only", async () => {
     const reply = await client.send(generateMachineKey(), "GET", "/relay/v1/capabilities", {
       unsigned: true,

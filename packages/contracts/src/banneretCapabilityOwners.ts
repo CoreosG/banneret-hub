@@ -1,3 +1,4 @@
+import type { BanneretFeatureLocks } from "./banneretFeatures.ts";
 import * as Schema from "effect/Schema";
 
 import type { LeaseReasonEntry } from "./leaseProtocol.ts";
@@ -55,11 +56,12 @@ export interface RelaySource {
 export type RelayReleaseReason = LeaseReasonEntry;
 
 /**
- * The company's workflow document (relay-v1 `Workflow`). Only `release.reasons` is specified by the contract;
- * every other key belongs to the area that owns it and is read as unknown data.
+ * The company's workflow document (relay-v1 `Workflow`).
+ * Each key belongs to the area that owns it.
  */
 export interface RelayWorkflow {
   release?: { reasons?: readonly RelayReleaseReason[] };
+  featureLocks?: BanneretFeatureLocks;
   [key: string]: unknown;
 }
 

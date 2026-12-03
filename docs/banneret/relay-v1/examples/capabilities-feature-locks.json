@@ -1,0 +1,23 @@
+{
+  "displayName": "Company workspace",
+  "iconUrl": null,
+  "enrolment": {
+    "start": "/relay/v1/enroll/start",
+    "browser": "/admin/hub/enroll"
+  },
+  "me": {
+    "id": "p_member",
+    "login": "member",
+    "machineId": "m_device",
+    "role": { "id": "member", "name": "Member" },
+    "admission": "member",
+    "permissions": []
+  },
+  "featureSwitchLocks": true,
+  "workflow": {
+    "featureLocks": {
+      "orchestrators": { "enabled": true },
+      "teamChat": { "enabled": false }
+    }
+  }
+}

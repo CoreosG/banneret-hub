@@ -1,6 +1,6 @@
 # Banneret features in Settings
 
-- **Status:** draft. The mockup direction is approved. The [UI map](../map/ui-layout.md#workspace-feature-switches) covers the workspace controls. Company locks and policy refresh remain open.
+- **Status:** draft. The mockup direction is approved. The [UI map](../map/ui-layout.md#workspace-feature-switches) covers the workspace controls. Slice 3 delivers company locks and policy refresh in the Hub and fake relay. The reference relay still needs to publish and enforce the optional contract.
 - **Folds into:** UI layout, Workspaces and joining, Relay, Relay data and configuration, and the feature pages below.
 
 ## Mockup direction
@@ -32,7 +32,8 @@ control and ordinary thread actions belong to their existing Settings categories
 - **Slice 1.** Orchestrators, Pause, Team office, Today and Pinned chats use saved workspace choices.
 - **Slice 2.** Adds Memory, Tasks and leases, Asks, Provider integrations and the finer workspace controls.
   Agent setup sync appears off with an explanation until the feature is built.
-- **Cross-cutting requirements.** Company locks and policy refresh, effective choices across clients,
+- **Slice 3 delivered.** The Hub applies company locks and refreshes policy through signed capabilities. The fake relay implements the contract.
+- **Cross-cutting requirements.** Effective choices across clients,
   and enforcement across agents, plugins, scheduled work, subscriptions and retries. Preserve saved
   choices and feature data through disable, restart and re-enable.
 

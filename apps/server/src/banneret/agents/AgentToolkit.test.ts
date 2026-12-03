@@ -1,3 +1,4 @@
+import type { BanneretFeaturePolicy } from "@t3tools/contracts";
 import * as FeatureSettings from "../Features.ts";
 import { vi } from "vite-plus/test";
 import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
@@ -456,27 +457,46 @@ describe("agent toolkit listing", () => {
   /** The enrolled device chat calls go through; unset, the machine has none. */
   let relayDevice: Enrolment.RelayEnrolment | undefined;
 
+  let featurePolicy: BanneretFeaturePolicy | undefined;
+  let enrolmentChanged = Deferred.makeUnsafe<void>();
+  const changeFeaturePolicy = (policy: BanneretFeaturePolicy | undefined) =>
+    Effect.sync(() => {
+      featurePolicy = policy;
+      const signal = enrolmentChanged;
+      enrolmentChanged = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(signal, Effect.void);
+    });
+  const companyView = Effect.sync(
+    () =>
+      ({
+        state: "configured",
+        workspaceId: "ent-company",
+        relayOrigin: ORIGIN,
+        displayName: "Example Company",
+        ...(featurePolicy !== undefined && { featurePolicy }),
+        me: {
+          login: ME,
+          id: "p_me",
+          permissions: [...relayPermissions],
+          role: { id: "staff", name: "Staff" },
+          admission: "member",
+        },
+      }) satisfies BanneretEnrolmentView,
+  );
+
   const enrolmentStub = Layer.succeed(Enrolment.BanneretEnrolment, {
     ...Enrolment.BanneretEnrolment.defaultValue(),
     relay: () => Effect.sync(() => relayDevice),
     status: (relayOrigin: string) =>
-      Effect.succeed<BanneretEnrolmentView>(
-        relayOrigin === ORIGIN
-          ? {
-              state: "configured",
-              workspaceId: "ent-company",
-              relayOrigin,
-              displayName: "Example Company",
-              me: {
-                login: ME,
-                id: "p_me",
-                permissions: [...relayPermissions],
-                role: { id: "staff", name: "Staff" },
-                admission: "member" as const,
-              },
-            }
-          : { state: "none", workspaceId: "ent-unjoined", relayOrigin },
-      ),
+      relayOrigin === ORIGIN
+        ? companyView
+        : Effect.succeed({
+            state: "none",
+            workspaceId: "ent-unjoined",
+            relayOrigin,
+          }),
+    list: Effect.map(companyView, (view) => [view]),
+    nextChange: Effect.sync(() => Deferred.await(enrolmentChanged)),
   });
 
   const feedStub = Layer.succeed(RelayFeed.BanneretRelayFeed, {
@@ -2189,6 +2209,17 @@ describe("agent toolkit listing", () => {
           );
           expect(yield* toolNames).toContain(tool);
         }
+        yield* changeFeaturePolicy({ teamChat: { enabled: false } });
+        expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+          "notifications/tools/list_changed",
+        );
+        expect(yield* toolNames).not.toContain("banneret_agent_ask");
+        expect(yield* toolNames).not.toContain("banneret_chat_post");
+        yield* changeFeaturePolicy(undefined);
+        expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+          "notifications/tools/list_changed",
+        );
+        expect(yield* toolNames).toContain("banneret_agent_ask");
         // So does the Solo skills switch, which no relay input shows.
         yield* setSoloSkills(false);
         expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(

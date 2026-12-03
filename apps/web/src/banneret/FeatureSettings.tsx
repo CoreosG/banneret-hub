@@ -21,6 +21,7 @@ import { useEnrolmentView } from "./enrolmentStore";
 import {
   useFeatureChoices,
   useFeatureProblems,
+  useFeaturePolicies,
   saveFeature,
   setFeatureCommand,
   useActiveWorkspaceId,
@@ -76,11 +77,28 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
   const [pending, setPending] = useState<BanneretFeature | null>(null);
   const [error, setError] = useState(false);
   const workspaceId = workspace?.id ?? null;
+  const policy = useFeaturePolicies((state) =>
+    workspaceId ? state[environmentId]?.[workspaceId] : undefined,
+  );
 
   const choice = (key: BanneretFeature) =>
     choices?.find((entry) => entry.workspaceId === workspaceId && entry.feature === key)?.enabled;
   const enabled = (key: BanneretFeature) => banneretFeatureEnabled(key, choice);
+  function lockedOff(key: BanneretFeature): BanneretFeature | undefined {
+    if (policy?.[key]?.enabled === false) return key;
+    for (const dependency of banneretFeatureDependencies[key] ?? []) {
+      const locked = lockedOff(dependency);
+      if (locked) return locked;
+    }
+  }
+  function requires(key: BanneretFeature) {
+    const locked = lockedOff(key);
+    if (locked === key) return `Requires ${labels.get(key)}, which your company locked off.`;
+    const reason = `Requires ${labels.get(key)}.`;
+    return locked ? `${reason} Your company locked ${labels.get(locked)} off.` : reason;
+  }
   function reason(key: BanneretFeature): string | null {
+    if (policy === null) return "Company feature settings are unavailable.";
     if (key === "agentSetupSync") return "Agent setup sync will be available in a later update.";
     if (workspace?.kind === "enterprise" && !origin)
       return "Join this workspace on this machine first.";
@@ -95,16 +113,15 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
       return !origin
         ? "Available in a company workspace."
         : "This relay does not offer this feature.";
-    if (details.more.some(([child]) => child === key) && !enabled("more")) return "Requires More.";
     if (
       (banneretFeatureDependencies[key] ?? []).includes("teamChat") &&
       (!origin || (feed.sectionsKnown && !feed.chatFlags?.includes("channels")))
     )
-      return "Requires Team chat.";
+      return requires("teamChat");
     const dependency = banneretFeatureDependencies[key]?.find(
       (item) => !enabled(item) || reason(item),
     );
-    if (dependency) return `Requires ${labels.get(dependency)}.`;
+    if (dependency) return requires(dependency);
     switch (key) {
       case "orchestrators":
         return enrolment?.me?.admission === "outside" ? "Requires company membership." : null;
@@ -132,7 +149,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         const required = banneretTaskFeatures(key === "boards" ? "boards" : "lease", owner).find(
           (feature) => feature !== key && !enabled(feature),
         );
-        return required ? `Requires ${labels.get(required)}.` : null;
+        return required ? requires(required) : null;
       }
       case "memory":
         return workspace === undefined && !enabled("orchestrators")
@@ -161,28 +178,31 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
 
   function row([key, title, description]: FeatureRow) {
     const unavailable = reason(key);
+    const locked = policy?.[key] !== undefined;
+    const notices = [locked ? "Locked by your company" : null, unavailable].filter(Boolean);
     return (
       <SettingsRow
         key={key}
         id={key === "pause" ? "automatic-work" : key}
         title={title}
         description={
-          unavailable ? (
-            <>
-              {description}
-              <br />
-              {unavailable}
-            </>
-          ) : (
-            description
-          )
+          <>
+            {description}
+            {notices.map((notice) => (
+              <span className="block" key={notice}>
+                {notice}
+              </span>
+            ))}
+          </>
         }
         control={
           <Switch
             aria-label={title}
-            aria-description={unavailable ?? undefined}
-            checked={!unavailable && enabled(key)}
-            disabled={!!unavailable || !writable || choices === undefined || pending !== null}
+            aria-description={notices.length ? notices.join(". ") : undefined}
+            checked={policy?.[key]?.enabled ?? (!unavailable && enabled(key))}
+            disabled={
+              locked || !!unavailable || !writable || choices === undefined || pending !== null
+            }
             onCheckedChange={(enabled) => void save({ workspaceId, feature: key, enabled })}
           />
         }
@@ -239,8 +259,8 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
                 </details>
               )}
               {key === "pause" &&
-                !unavailable &&
-                (checked ? (
+                (!unavailable || policy === null) &&
+                (checked && !unavailable ? (
                   <details className="px-3 pb-2 text-sm">
                     <summary className="cursor-pointer text-muted-foreground">
                       Pause controls

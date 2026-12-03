@@ -22,8 +22,8 @@ export const handlers = Effect.fnUntraced(function* (
 ) {
   return {
     ...WorkspaceFiles.rpcHandlers,
-    "banneretPorts.list": () =>
-      Effect.flatMap(BanneretFeatures.machineFeatureEnabled("portsPanel"), (on) =>
+    "banneretPorts.list": ({ workspaceId }: { readonly workspaceId?: string | null }) =>
+      Effect.flatMap(BanneretFeatures.machineFeatureEnabled("portsPanel", workspaceId), (on) =>
         on
           ? ListeningPorts.rpcHandlers["banneretPorts.list"]()
           : Effect.succeed({ ports: [], serverPort: null, code: "feature_unavailable" as const }),

@@ -18,6 +18,11 @@ company talks to it through the open `/relay/v1` contract [docs/banneret/enterpr
   [tasks-and-leases.md](tasks-and-leases.md)). There is no hosted relay; each company runs its own
   ([RELAY-01](../decisions/RELAY-01-self-hosted-outbound-only-relay.md)).
 
+An enrolled capabilities response can include `featureSwitchLocks` and `workflow.featureLocks`.
+These [workspace feature locks](../../banneret/relay-v1/README.md#workspace-feature-locks) come
+from relay configuration and follow capabilities invalidation through the ETag, heartbeat version
+and `capabilities.changed` event.
+
 ## Parts
 
 | Part                             | Where                                                                                                   | Role                                                                                                                                 |

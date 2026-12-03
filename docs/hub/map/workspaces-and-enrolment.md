@@ -54,6 +54,19 @@ the feature's own preferences. The service publishes saved choices to clients th
 `server.banneretFeaturesWatch`. Changing a choice through `server.banneretFeaturesSet` needs Settings write
 access. The setting is local to the service on the selected machine.
 
+For a company workspace, the service reads feature locks from the enrolment's signed capabilities
+and resolves the lock before the saved choice and default. An on lock still requires the feature's
+scope, prerequisites, relay support and permissions. A write to a locked switch is refused and the
+saved choice stays in `features.json`. Personal and other workspaces use their own choices and policy.
+
+The enrolment state file holds the last valid policy for its relay, machine and member. An unreadable
+refresh or a failed connection leaves that policy in force, including across restart. When advertised
+policy has never been read successfully, workspace features are unavailable until a valid read.
+A successful response without locks removes them, as does leaving or losing the membership.
+Policy changes use the same feature-change stream as member edits. Background work and cached tool
+calls check the effective value, and connected agents receive MCP `tools/list_changed`. Turning a
+feature off suspends new work and leaves the safety controls and limits on running work in force.
+
 The service uses defaults if the file is invalid JSON or contains an invalid choice. It moves the
 damaged file alongside the original under a unique `features.json.unreadable-*` name. If that move
 fails, the service retries it before saving a replacement. Settings shows the recovery message

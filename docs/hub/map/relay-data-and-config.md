@@ -19,6 +19,11 @@ The relay can always start from an empty data directory. Work records come back 
 config; chat and alarm history do not [docs/banneret/enterprise.md:373-381]. Keeping the data is
 the relay operator's job ([RELAY-04](../decisions/RELAY-04-relay-data-and-backups.md)).
 
+A company can configure `workflow.featureLocks` with a boolean `enabled` value for each switch it
+locks. The [relay contract](../../banneret/relay-v1/README.md#workspace-feature-locks) defines how
+enrolled machines receive those values. An empty policy leaves all switches to member choices and
+defaults.
+
 ## Parts
 
 | Part               | Where                                                                                                                                                           |

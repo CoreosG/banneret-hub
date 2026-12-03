@@ -14,7 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   banneretFeatureEnabled,
-  type BanneretFeature,
+  banneretFeatureValue,
+  BanneretFeature,
+  type BanneretFeaturePolicy,
+  type BanneretFeatureSettings,
   type BanneretFeatureChoice,
   type ScopedThreadRef,
   EnvironmentId,
@@ -42,6 +45,10 @@ export const setFeatureCommand = createEnvironmentRpcCommand(connectionAtomRunti
 
 export const useFeatureChoices = create<
   Record<string, ReadonlyArray<BanneretFeatureChoice> | undefined>
+>(() => ({}));
+
+export const useFeaturePolicies = create<
+  Record<string, Readonly<Record<string, BanneretFeaturePolicy>> | undefined>
 >(() => ({}));
 
 export const useFeatureProblems = create<Record<string, string | undefined>>(() => ({}));
@@ -205,6 +212,24 @@ function closeUnavailablePanels(id: EnvironmentId) {
   }
 }
 
+export function storeFeatureSettings(id: EnvironmentId, settings: BanneretFeatureSettings) {
+  const { choices, policies } = settings;
+  const effective = choices.filter(
+    ({ workspaceId, feature }) =>
+      workspaceId === null ||
+      banneretFeatureValue(feature, policies?.[workspaceId], undefined) === undefined,
+  );
+  for (const [workspaceId, policy] of Object.entries(policies ?? {})) {
+    for (const feature of BanneretFeature.literals) {
+      const enabled = banneretFeatureValue(feature, policy, undefined);
+      if (enabled !== undefined) effective.push({ workspaceId, feature, enabled });
+    }
+  }
+  useFeatureChoices.setState({ [id]: effective });
+  useFeaturePolicies.setState({ [id]: policies });
+  useFeatureProblems.setState({ [id]: settings.problem });
+}
+
 function FeatureFollower({ id }: { id: EnvironmentId }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shares this machine's server subscription with the fork's entry points
   useEffect(
@@ -213,8 +238,7 @@ function FeatureFollower({ id }: { id: EnvironmentId }) {
         watch({ environmentId: id, input: {} }),
         (result) => {
           if (AsyncResult.isSuccess(result)) {
-            useFeatureChoices.setState({ [id]: result.value.choices });
-            useFeatureProblems.setState({ [id]: result.value.problem });
+            storeFeatureSettings(id, result.value);
             closeUnavailablePanels(id);
           }
         },
@@ -255,14 +279,25 @@ export function WorkspaceFeaturePage({
   children: ReactNode;
 }) {
   const available = useActiveFeature(feature);
+  const environmentId = usePrimaryEnvironmentId();
+  const workspaceId = useActiveWorkspaceId();
+  const policy = useFeaturePolicies((state) =>
+    environmentId && workspaceId ? state[environmentId]?.[workspaceId] : undefined,
+  );
   return available ? (
     children
   ) : (
     <main className="p-6 text-sm">
-      <p>This feature is off in this workspace.</p>
-      <Link to="/settings/banneret" hash={featureSection(feature)} className="underline">
-        Open Banneret settings
-      </Link>
+      {policy?.[feature]?.enabled === false ? (
+        <p>Locked by your company</p>
+      ) : (
+        <>
+          <p>This feature is off in this workspace.</p>
+          <Link to="/settings/banneret" hash={featureSection(feature)} className="underline">
+            Open Banneret settings
+          </Link>
+        </>
+      )}
     </main>
   );
 }

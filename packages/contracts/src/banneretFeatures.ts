@@ -42,19 +42,58 @@ export const BanneretFeature = Schema.Literals([
 ]);
 export type BanneretFeature = typeof BanneretFeature.Type;
 
-const moreKeys: ReadonlySet<BanneretFeature> = new Set([
-  "teamChat",
-  "workspaceTabs",
-  "threadTransfer",
-  "worktreeHousekeeping",
-  "companySearch",
-  "portsPanel",
-  "workspaceFileTransfer",
-]);
+const FeatureLock = Schema.Struct({ enabled: Schema.Boolean });
+export const BanneretFeatureLocks = Schema.Struct(
+  Object.fromEntries(
+    BanneretFeature.literals.map((key) => [key, Schema.optionalKey(FeatureLock)]),
+  ) as Record<BanneretFeature, Schema.optionalKey<typeof FeatureLock>>,
+);
+export type BanneretFeatureLocks = typeof BanneretFeatureLocks.Type;
+export const BanneretFeaturePolicy = Schema.NullOr(BanneretFeatureLocks);
+export type BanneretFeaturePolicy = typeof BanneretFeaturePolicy.Type;
+
+const LockAdvertisement = Schema.Struct({
+  featureSwitchLocks: Schema.optionalKey(Schema.Boolean),
+  workflow: Schema.optionalKey(
+    Schema.Struct({
+      featureLocks: Schema.optionalKey(BanneretFeatureLocks),
+    }),
+  ),
+});
+const lockSupport = Schema.decodeUnknownOption(
+  Schema.Struct({
+    featureSwitchLocks: Schema.optionalKey(Schema.Boolean),
+  }),
+);
+const decodeLocks = Schema.decodeUnknownOption(LockAdvertisement);
+
+/** Undefined means unsupported. Null means advertised policy with no readable snapshot. */
+export function readBanneretFeaturePolicy(body: unknown): BanneretFeaturePolicy | undefined {
+  const support = lockSupport(body);
+  if (support._tag === "None") return null;
+  if (support.value.featureSwitchLocks !== true) return undefined;
+  const decoded = decodeLocks(body);
+  return decoded._tag === "Some" ? (decoded.value.workflow?.featureLocks ?? {}) : null;
+}
+
+export function banneretFeatureValue(
+  feature: BanneretFeature,
+  policy: BanneretFeaturePolicy | undefined,
+  saved: boolean | undefined,
+): boolean | undefined {
+  return policy === null ? false : (policy?.[feature]?.enabled ?? saved);
+}
 
 export const banneretFeatureDependencies: Partial<
   Readonly<Record<BanneretFeature, ReadonlyArray<BanneretFeature>>>
 > = {
+  teamChat: ["more"],
+  workspaceTabs: ["more"],
+  threadTransfer: ["more"],
+  worktreeHousekeeping: ["more"],
+  companySearch: ["more"],
+  portsPanel: ["more"],
+  workspaceFileTransfer: ["more"],
   pinnedChats: ["teamChat"],
   asks: ["teamChat"],
   handoffs: ["teamChat", "tasksAndLeases"],
@@ -68,7 +107,6 @@ export function banneretFeatureEnabled(
   return (
     feature !== "agentSetupSync" &&
     (choice(feature) ?? true) &&
-    (!moreKeys.has(feature) || (choice("more") ?? true)) &&
     (banneretFeatureDependencies[feature]?.every((dependency) =>
       banneretFeatureEnabled(dependency, choice),
     ) ??
@@ -147,6 +185,7 @@ export type BanneretFeatureChoice = typeof BanneretFeatureChoice.Type;
 
 export const BanneretFeatureSettings = Schema.Struct({
   choices: Schema.Array(BanneretFeatureChoice),
+  policies: Schema.optionalKey(Schema.Record(Schema.String, BanneretFeaturePolicy)),
   problem: Schema.optionalKey(Schema.String),
 });
 export type BanneretFeatureSettings = typeof BanneretFeatureSettings.Type;

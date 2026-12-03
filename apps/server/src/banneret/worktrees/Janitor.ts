@@ -784,8 +784,12 @@ export const rpcHandlers = {
     readonly fingerprint: string;
     readonly action: KeptWorktreeAction;
   }) => Effect.flatMap(WorktreeJanitor, (janitor) => janitor.resolve(input)),
-  [BANNERET_WORKTREES_WS_METHODS.disk]: () =>
-    Effect.flatMap(machineFeatureEnabled("worktreeHousekeeping"), (on) =>
+  [BANNERET_WORKTREES_WS_METHODS.disk]: ({
+    workspaceId,
+  }: {
+    readonly workspaceId?: string | null;
+  }) =>
+    Effect.flatMap(machineFeatureEnabled("worktreeHousekeeping", workspaceId), (on) =>
       on
         ? Effect.flatMap(WorktreeJanitor, (janitor) => janitor.disk)
         : Effect.fail(
