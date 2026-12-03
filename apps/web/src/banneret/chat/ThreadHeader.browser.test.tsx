@@ -322,13 +322,15 @@ async function open({
     >
       <MemoryStrip
         {...thread}
-        renderTimeline={(cards) => (
-          <div className="min-h-0 flex-1 overflow-auto p-4">
-            Plan the release.
-            {cards}
-            {desktop?.manyNotes && <button type="button">Approve command</button>}
-          </div>
-        )}
+        renderTimeline={({ footer, wrapTimeline }) =>
+          wrapTimeline(
+            <div className="min-h-0 flex-1 overflow-auto p-4">
+              Plan the release.
+              {footer}
+              {desktop?.manyNotes && <button type="button">Approve command</button>}
+            </div>,
+          )
+        }
       />
       {!desktop && <textarea aria-label="Message" className="shrink-0 rounded border p-4" />}
     </section>

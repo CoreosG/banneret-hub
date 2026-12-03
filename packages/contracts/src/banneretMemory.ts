@@ -50,6 +50,13 @@ const reviewAction = Schema.Union([
 ]);
 export type MemoryReviewAction = typeof reviewAction.Type;
 const reviewNote = Schema.Struct({
+  origin: Schema.optional(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.String,
+      turn: Schema.optional(Schema.String),
+    }),
+  ),
   previousSkill: Schema.optional(Schema.String),
   alternative: Schema.optional(Schema.String),
   key: Schema.String,
@@ -320,7 +327,11 @@ export const MEMORY_RPCS = [
     error,
   }),
   Rpc.make("memory.list", {
-    payload: Schema.Struct({ threadId: ThreadId, pendingOnly: Schema.Boolean }),
+    payload: Schema.Struct({
+      threadId: ThreadId,
+      pendingOnly: Schema.Boolean,
+      forTimeline: Schema.optional(Schema.Boolean),
+    }),
     success: Schema.Array(reviewNote),
     error,
   }),

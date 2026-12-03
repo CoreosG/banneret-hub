@@ -107,6 +107,7 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
+import { placeTimelineCards, useTimelineCards } from "~/banneret/timelineCards";
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -1402,6 +1403,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
+  const cardsAfter = placeTimelineCards(useTimelineCards(), timelineEntries, rows);
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       <div
@@ -1421,6 +1423,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </AudioPreviewUnmountContext>
         </div>
       </div>
+      {cardsAfter?.get(item.id)}
     </TimelineRowCtx>
   );
   const listExtraData = { identity: listIdentityKey, rowCount: rows.length, sharedState };
@@ -1495,7 +1498,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <LegendList<MessagesTimelineRow>
               ref={setTimelineList}
               data={rows}
-              extraData={listExtraData}
+              extraData={cardsAfter ? { listExtraData, cardsAfter } : listExtraData}
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}

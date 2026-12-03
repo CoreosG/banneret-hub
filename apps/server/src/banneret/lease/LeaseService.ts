@@ -1476,18 +1476,31 @@ export const rpcHandlers = {
   "memory.list": Effect.fn("BanneretMemory.list")(function* ({
     threadId,
     pendingOnly,
+    forTimeline,
   }: {
     threadId: ThreadId;
     pendingOnly: boolean;
+    forTimeline?: boolean | undefined;
   }) {
     const access = yield* memoryAccess(
       threadId,
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
+    const timelineThread = forTimeline ? threadId : undefined;
     return yield* access.open((s) => {
-      if (access.orchestrator) return s.list(pendingOnly, access.main);
-      const keys = s.correctionKeys(threadId);
-      return s.list(true).filter((n) => keys.has(n.key));
+      if (access.orchestrator) return s.list(pendingOnly, access.main, timelineThread);
+      const pending = s.correctionKeys(threadId);
+      const local = s.correctionKeys(threadId, false);
+      return s
+        .list(pendingOnly)
+        .filter(
+          (note) =>
+            pending.has(note.key) ||
+            (local.has(note.key) &&
+              note.origin?.threadId === threadId &&
+              note.origin.turn &&
+              !["disputed", "proposed"].includes(note.trust)),
+        );
     });
   }, Effect.mapError(memoryRpcError)),
   "memory.review": Effect.fn("BanneretMemory.review")(function* ({
@@ -1542,7 +1555,7 @@ export const rpcHandlers = {
         };
       }
       const proposed = store.correctionKeys(threadId).size;
-      return proposed || omitted
+      return proposed || omitted || store.correctionKeys(threadId, false).size
         ? { cardsOnly: true, total: proposed, proposed, disputed: 0, omitted }
         : null;
     });

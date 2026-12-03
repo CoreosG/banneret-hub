@@ -317,10 +317,10 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ChatComposer, type ChatComposerHandle, ThreadTimeline } from "../banneret/MemoryComposer";
+import { ProviderSubagentBar, ThreadCards } from "../banneret/ThreadCards";
 import { ChatHeader, embeddedThreadHeader } from "../banneret/chatSeams";
 import { DraftHeroHeadline, linkOriginLabel, openThreadPorts } from "../banneret/MemoryComposer";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
-import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { useSideChat } from "./chat/useSideChat";
@@ -4326,7 +4326,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <ThreadCards {...{ routeThreadRef, isServerThread, isWorking }}>{content}</ThreadCards>
     </FileMetadataThreadProvider>
   );
 }

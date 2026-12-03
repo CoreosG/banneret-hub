@@ -8,3 +8,12 @@ export {
 } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
 export { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";
+import { useScratchProject } from "../hooks/useScratchProject";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
+import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+
+export function useStartFolderThread(handleNewThread: NewThreadHandler) {
+  const { startScratchThread } = useScratchProject();
+  return (group: SidebarProjectSnapshot, target: Parameters<NewThreadHandler>[0]) =>
+    group.isScratch ? startScratchThread(group.environmentId) : handleNewThread(target);
+}

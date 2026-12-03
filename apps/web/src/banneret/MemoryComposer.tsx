@@ -8,6 +8,7 @@ import { memoryThreadKey, useMemoryAvailability, openMemoryCommand } from "./mem
 import { isWorkflowPhrase } from "./WorkflowReview";
 import { useSwitchBanner } from "./ProviderSwitchNotice";
 import { useProviderNotices } from "./UnsupportedProviderNotice";
+import { useDecisionBanner } from "./ThreadCards";
 export type { ChatComposerHandle } from "../components/chat/ChatComposer";
 
 const memory = { name: "memory", description: "Search and review private Banneret notes" };
@@ -24,16 +25,21 @@ export const ChatComposer = memo(function ChatComposer({
     readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   };
 }) {
+  const decision = useDecisionBanner();
   const switching = useSwitchBanner(props);
   const notices = useProviderNotices(
     props,
     providerNotice.selectedProviderEntry,
     providerNotice.providerInstanceEntries,
   );
-  const bannerItems = switching
-    ? [...props.bannerItems, switching, ...notices]
-    : notices.length > 0
-      ? [...props.bannerItems, ...notices]
+  const bannerItems =
+    switching || notices.length > 0 || decision
+      ? [
+          ...props.bannerItems,
+          ...(switching ? [switching] : []),
+          ...notices,
+          ...(decision ? [decision] : []),
+        ]
       : props.bannerItems;
   const ref = props.routeThreadRef;
   const memoryOn = useFeature(ref.environmentId, useThreadWorkspaceId(ref), "memory");
@@ -83,7 +89,7 @@ export const ChatComposer = memo(function ChatComposer({
     />
   );
 });
-export { ThreadTimeline } from "./chat/AgentSettings";
+export { ThreadTimeline } from "./ThreadCards";
 export { DraftHeroHeadline } from "./DraftHeroHeadline";
 export { linkOriginLabel } from "./linkOriginLabel";
 

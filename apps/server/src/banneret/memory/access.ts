@@ -219,6 +219,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       storeId: hash,
       providerInstanceId: thread.providerInstanceId,
       root: thread.worktreePath ?? workspace.root,
+      title: thread.title,
       origin: login ? origin : undefined,
       orchestrator,
       main: workspace.main,

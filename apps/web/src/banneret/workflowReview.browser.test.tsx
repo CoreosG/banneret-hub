@@ -52,6 +52,7 @@ function composer(threadId: ThreadId, onSend: () => void) {
     composerRef: { current: null },
     promptRef: { current: "Review my workflow" },
     providerStatuses: [],
+    bannerItems: [],
     onSend,
   } as unknown as ChatComposerProps;
   return (

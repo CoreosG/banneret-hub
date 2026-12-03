@@ -325,7 +325,7 @@
 [data-workspace-area="conversation"]:has(> [data-banneret-memory-panel])
   [data-testid="timeline-minimap"],
 [data-chat-canvas]:has(
-    [data-banneret-call-approval],
+    [data-banneret-decision-trigger][data-popup-open],
     :is(section, [role="group"])[data-v2-item-type="approval_request"]
   )
   [data-testid="timeline-minimap"],

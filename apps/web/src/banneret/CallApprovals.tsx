@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
@@ -134,43 +135,48 @@ export function CallApprovalCard({
     </section>
   );
 }
-export function CallApprovals({
-  environmentId,
-  threadId,
-}: {
-  environmentId: EnvironmentId;
-  threadId?: ThreadId;
-}) {
-  const result = useAtomValue(feed({ environmentId, input: threadId ? { threadId } : {} }));
-  if (result._tag !== "Success") return null;
-  return (
-    <>
-      {result.value.map((call) => (
-        <CallApprovalCard
-          key={call.id}
-          call={call}
-          decide={async (choice, reason) => {
-            const reply = await runAtomCommand(appAtomRegistry, decision, {
-              environmentId,
-              input: { id: call.id, choice, reason },
-            });
-            if (reply._tag !== "Success") throw new Error("Decision failed.");
-            if (!threadId)
-              toastManager.add({
-                type: "info",
-                title: reply.value.actor
-                  ? "Decided by " + reply.value.actor
-                  : "Call " + reply.value.state,
-                description: call.name,
-              });
-            return reply.value;
-          }}
-        />
-      ))}
-    </>
+const noApprovals = Atom.make(null);
+
+export function useCallApprovalCards(
+  environmentId: EnvironmentId,
+  threadId?: ThreadId,
+  enabled = true,
+) {
+  const result = useAtomValue(
+    enabled ? feed({ environmentId, input: threadId ? { threadId } : {} }) : noApprovals,
   );
+  const cards = (result?._tag === "Success" ? result.value : []).map((call) => ({
+    call,
+    content: (
+      <CallApprovalCard
+        key={call.id}
+        call={call}
+        decide={async (choice, reason) => {
+          const reply = await runAtomCommand(appAtomRegistry, decision, {
+            environmentId,
+            input: { id: call.id, choice, reason },
+          });
+          if (reply._tag !== "Success") throw new Error("Decision failed.");
+          if (!threadId)
+            toastManager.add({
+              type: "info",
+              title: reply.value.actor
+                ? "Decided by " + reply.value.actor
+                : "Call " + reply.value.state,
+              description: call.name,
+            });
+          return reply.value;
+        }}
+      />
+    ),
+  }));
+  return cards;
 }
 export function LocalCallApprovals() {
   const environmentId = usePrimaryEnvironmentId();
-  return environmentId ? <CallApprovals environmentId={environmentId} /> : null;
+  return environmentId ? <LocalApprovalList environmentId={environmentId} /> : null;
+}
+
+function LocalApprovalList({ environmentId }: { environmentId: EnvironmentId }) {
+  return useCallApprovalCards(environmentId).map(({ content }) => content);
 }

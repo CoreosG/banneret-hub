@@ -11,6 +11,7 @@ it("shows the stored arguments, omits always for a restricted call, and returns 
   const call = {
     id: "call",
     threadTitle: "Builder",
+    turn: "run",
     sensitive: true,
     threadId: "thread",
     source: "plugin:tracker",

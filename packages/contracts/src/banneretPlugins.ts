@@ -28,6 +28,7 @@ export const CallApproval = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
   threadTitle: Schema.String,
+  turn: Schema.String,
   sensitive: Schema.Boolean,
   source: Schema.String,
   name: Schema.String,

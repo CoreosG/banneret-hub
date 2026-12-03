@@ -170,9 +170,10 @@ on process restart. See [Secret scans](safety-limits.md#secret-scans).
 
 One timer follows the oldest pending row [plugins/approvals.ts:401-421].
 
-**Where cards appear:** in the thread under the timeline [apps/web/src/banneret/chat/AgentSettings.tsx:365],
-and on the Needs you page for the primary machine only [CallApprovals.tsx:172-175;
-apps/web/src/banneret/NeedsPage.tsx:7].
+**Where cards appear:** the composer's **Review** banner holds calls awaiting a decision. A call
+that has received a decision appears in its calling turn once that turn is loaded. The **Needs you**
+page also lists approvals from the primary machine [apps/web/src/banneret/ThreadCards.tsx;
+apps/web/src/banneret/timelineCards.ts; apps/web/src/banneret/NeedsPage.tsx].
 
 ### Answer turns: read-only by default
 
