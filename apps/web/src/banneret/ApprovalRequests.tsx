@@ -23,7 +23,12 @@ import { Button } from "../components/ui/button";
 import { approvalRequestCommand, approvalRequestRpc } from "./approvalRequestClient";
 import { type RelayTarget, relayKey } from "./enrolmentStore";
 import { safeLinkOut, taskRefLabel } from "./relayFeed.logic";
-import { holdApprovalNeed, refreshApprovalFeeds, useEnvironmentFeed } from "./relayFeedStore";
+import {
+  holdApprovalNeed,
+  refreshApprovalFeeds,
+  releaseApprovalNeed,
+  useEnvironmentFeed,
+} from "./relayFeedStore";
 import { SectionRow } from "./ui/Section";
 import { TYPE } from "./ui/tokens";
 
@@ -131,10 +136,15 @@ function ApprovalCard({
   const action = deciding === "declined" ? "Decline" : "Approve";
   const canDecide = request.canDecide && allowed && state.kind !== "readOnly";
 
+  function confirm(outcome: Outcome, button: HTMLButtonElement) {
+    trigger.current = button;
+    if (need !== undefined) holdApprovalNeed(target, need);
+    setState({ kind: "confirm", outcome });
+  }
+
   async function decide(outcome: Outcome) {
     if (!canDecide || deciding !== outcome || busy.current) return;
     busy.current = true;
-    if (need !== undefined) holdApprovalNeed(target, need);
     setState({ kind: "saving" });
     const result = await approvalRequestRpc.run(target, {
       kind: "decide",
@@ -257,22 +267,13 @@ function ApprovalCard({
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setState({ kind: "confirm", outcome: "approved" });
-            }}
-          >
+          <Button size="sm" onClick={(event) => confirm("approved", event.currentTarget)}>
             Approve
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setState({ kind: "confirm", outcome: "declined" });
-            }}
+            onClick={(event) => confirm("declined", event.currentTarget)}
           >
             Decline
           </Button>
@@ -281,8 +282,9 @@ function ApprovalCard({
       <AlertDialog
         open={deciding !== null && canDecide}
         onOpenChange={(open) => {
-          if (!open)
-            setState((current) => (current.kind === "confirm" ? { kind: "idle" } : current));
+          if (open || deciding === null || busy.current) return;
+          if (need !== undefined) releaseApprovalNeed(target, need.id);
+          setState({ kind: "idle" });
         }}
       >
         <AlertDialogPopup initialFocus={cancel} finalFocus={trigger}>
@@ -340,6 +342,7 @@ function ApprovalNeed({ item, target }: { item: BanneretFeedNeedsItem; target: R
       });
     return () => {
       current = false;
+      releaseApprovalNeed({ environmentId, relayOrigin }, id);
     };
   }, [environmentId, relayOrigin, id]);
   if (result?.kind === "off") return null;

@@ -260,15 +260,14 @@ its http(s) link, else says "on <machine>" [apps/web/src/banneret/relayFeed.logi
 **Needs page.** Header summary "N items listed, most urgent first". Local exact-call approvals and workflow review
 items come first, under All and Reviews, then, under All, the kept worktrees of connected machines (see
 [machines-and-environments.md](machines-and-environments.md), Kept worktrees; they are not in the sidebar count).
-Then come the filters All, Questions, Mentions and Reviews, followed by Approvals on relays and workspaces
-that enable [approval requests](safety.md#approval-requests). The list follows the filters; "Load more" pages on request
-[apps/web/src/banneret/NeedsPage.tsx:24-193]. Asks, hand-offs and join requests render as their own cards when the
-relay's chat flags offer them [apps/web/src/banneret/NeedsPage.tsx:136-171].
+The filters are All, Questions, Mentions and Reviews. Relays and workspaces that enable
+[approval requests](safety.md#approval-requests) also show Approvals. "Load more" reads the next page
+[apps/web/src/banneret/NeedsPage.tsx]. Asks, hand-offs and join requests render as their own cards when the
+relay's chat flags offer them.
 
-**Sidebar count.** The relay's count from the last `needs.changed` event, else the loaded list with "+" when more
-pages wait; above 99 it reads "99+"; zero shows no badge. If workspace switches hide a source the relay counts, the Hub counts the loaded visible
-items instead [apps/web/src/banneret/relayFeed.logic.ts:141-150]
-[apps/web/src/banneret/EnterpriseSidebarRows.tsx:97-101, 134-148].
+**Sidebar count.** Use the relay's count from the last `needs.changed` event when available. Otherwise count the
+loaded, visible items and add "+" when more pages wait. Counts above 99 read "99+". A count of zero has no badge
+[apps/web/src/banneret/relayFeed.logic.ts:141-150] [apps/web/src/banneret/useEnterpriseFeed.ts].
 
 ### Feed and Graveyard
 

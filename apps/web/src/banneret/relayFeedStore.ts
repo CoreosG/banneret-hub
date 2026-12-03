@@ -331,11 +331,15 @@ export function holdApprovalNeed(target: RelayTarget, item: BanneretFeedNeedsIte
     update(target, { heldApprovalNeeds: [...held, item] });
 }
 
+export function releaseApprovalNeed(target: RelayTarget, id: string) {
+  const held = useRelayFeedStore.getState().feeds[relayKey(target)]?.heldApprovalNeeds;
+  if (held?.some((item) => item.id === id))
+    update(target, { heldApprovalNeeds: held.filter((item) => item.id !== id) });
+}
+
 export async function refreshApprovalFeeds(target: RelayTarget, id?: string) {
   await Promise.all([refreshToday(target), refreshNeeds(target)]);
-  const held = useRelayFeedStore.getState().feeds[relayKey(target)]?.heldApprovalNeeds;
-  if (id !== undefined && held)
-    update(target, { heldApprovalNeeds: held.filter((item) => item.id !== id) });
+  if (id !== undefined) releaseApprovalNeed(target, id);
 }
 
 export async function loadMoreNeeds(target: RelayTarget) {

@@ -275,14 +275,17 @@ it("shows the details and links on Today and keeps the decision across a feed re
   await expect.element(confirmation().getByRole("button", { name: "Cancel" })).toHaveFocus();
   await expect.element(confirmation().getByText(request.head)).toBeVisible();
   await confirmation().getByRole("button", { name: "Cancel" }).click();
+  await expect
+    .element(approval().getByRole("button", { name: "Approve", exact: true }))
+    .toHaveFocus();
   expect(call.mock.calls.map(([, action]) => action.kind)).toEqual(["read"]);
 
   const saving = Promise.withResolvers<ApprovalRequestResult>();
   answers.decide = saving.promise;
   await approval().getByRole("button", { name: "Approve", exact: true }).click();
-  await confirmation().getByRole("button", { name: "Approve request" }).click();
-  await expect.element(approval().getByText("Saving your decision…")).toBeVisible();
   await removeFromFeed();
+  await expect.element(confirmation()).toBeVisible();
+  await confirmation().getByRole("button", { name: "Approve request" }).click();
   await expect.element(approval().getByText("Saving your decision…")).toBeVisible();
   await act(() => saving.resolve(decided));
   await expect.element(approval().getByText("You approved this request.")).toBeVisible();

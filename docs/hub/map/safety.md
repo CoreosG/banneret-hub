@@ -438,8 +438,9 @@ Approve and Decline both confirm the exact commit and place initial focus on Can
 action style. Each confirmation sends the displayed fingerprint and accepts one submission while it waits.
 Readers who lack the named deciding permission see the details and a read-only reason. A late permission
 refusal also makes the card read-only. The first-decision receipt names the other decider and outcome. A
-head-change receipt says a fresh request is needed. Refresh rereads the request and the Needs lists. A
-successful local decision stays visible until the person dismisses it or leaves the view.
+head-change receipt says a fresh request is needed. A Needs row stays open during confirmation and while
+the decision is sent, even if a feed update removes the item. Refresh rereads the request and the Needs
+lists. A successful local decision stays visible until the person dismisses it or leaves the view.
 
 The Hub shows and reads approval requests only when the relay offers the signed flag and the workspace turns
 on Asks, Review requests and Provider integrations. It checks these again before dispatch. Tracker-comment
