@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Yield to Node's I/O loop between scanner chunks.
+// @effect-diagnostics nodeBuiltinImport:off -- Yield between chunks and commit closed files without an async gap.
+import * as NodeFS from "node:fs";
 import * as NodeTimersPromises from "node:timers/promises";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
@@ -6,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -15,15 +17,12 @@ import {
 import { builtInSecrets, type SecretScanner } from "./secretScan.ts";
 
 const READ_BYTES = 16 * 1024;
-const MAX_APPEND_BYTES = 10 * 1024 * 1024;
 const MAX_RECORD_LENGTH = 64 * 1024;
 const POLICY_FORMAT = "2:";
 const yieldToIO = Effect.promise(() => NodeTimersPromises.setImmediate());
 
-export function threadLogBasename(name: string, prefix: string): string | undefined {
-  if (!name.startsWith(prefix)) return;
-  const match = /^(.*)\.log(?:\.\d+)?$/s.exec(name.slice(prefix.length));
-  if (match && match[1] !== "_global") return prefix + match[1] + ".log";
+export function providerLogBasename(name: string, prefix: string): string | undefined {
+  if (name.startsWith(prefix)) return /^(.*\.log)(?:\.\d+)?$/s.exec(name)?.[1];
 }
 
 function* maskLine(
@@ -50,7 +49,6 @@ function identity(info: FileSystem.File.Info): string {
     Option.getOrUndefined(info.ino),
     info.size,
     Option.getOrUndefined(info.mtime)?.getTime(),
-    Option.getOrUndefined(info.birthtime)?.getTime(),
   ].join(":");
 }
 
@@ -64,11 +62,31 @@ function ifMissing<A>(fallback: A) {
     );
 }
 
-export const fileIdentity = (fs: FileSystem.FileSystem, file: string) =>
+const fileIdentity = (fs: FileSystem.FileSystem, file: string) =>
   fs.lstat(file).pipe(
     Effect.map((info) => (info.type === "File" ? identity(info) : undefined)),
     ifMissing(undefined),
   );
+
+class ProviderLogFileError extends Schema.TaggedError<ProviderLogFileError>()(
+  "ProviderLogFileError",
+  { cause: Schema.Defect() },
+) {}
+
+export const mutateLogFile = <A>(operation: () => A) =>
+  Effect.try({
+    try: operation,
+    catch: (cause) => new ProviderLogFileError({ cause }),
+  });
+
+export const replaceClosedLog: Swap = ({ file, before, temporary }) =>
+  mutateLogFile(() => {
+    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false, bigint: true });
+    if (!stat?.isFile() || [stat.ino, stat.size, stat.mtime.getTime()].join(":") !== before)
+      return false;
+    NodeFS.renameSync(temporary, file);
+    return true;
+  });
 
 const rewrite = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
@@ -121,15 +139,10 @@ const rewrite = Effect.fnUntraced(function* (
     return safe;
   });
 
-  // Follow appends to this open file, bounded even if a writer never goes idle.
-  const initialSize = Number(stat.size);
-  let readBytes = 0;
   for (;;) {
-    if (!isCurrent()) return "stale" as const;
+    if (!isCurrent()) return "superseded" as const;
     const count = yield* source.read(buffer);
     if (count === 0) break;
-    readBytes += count;
-    if (readBytes > initialSize + MAX_APPEND_BYTES) return "stale" as const;
     const text = decoder.decode(buffer.subarray(0, count), { stream: true });
     let start = 0;
     let output = "";
@@ -149,35 +162,23 @@ const rewrite = Effect.fnUntraced(function* (
     yield* yieldToIO;
   }
 
-  const end = yield* source.stat;
-  const snapshot = identity(end);
-  if (
-    Number(end.size) !== readBytes ||
-    readBytes < initialSize ||
-    (readBytes === initialSize && snapshot !== before)
-  )
-    return "stale" as const;
   take(decoder.decode());
   deadline = performance.now() + 8;
   const last = yield* record();
   if (last !== "") yield* target.writeAll(encoder.encode(last));
   if (changed) yield* target.sync;
-  return { changed, snapshot };
+  return changed;
 });
 
 type Swap = (input: {
   file: string;
   before: string;
   temporary: string;
-  basename: string;
-}) => Effect.Effect<boolean, PlatformError.PlatformError>;
+}) => Effect.Effect<boolean, Error>;
 
 // The format version also covers scanner semantics and the record size limit.
-export const scrubPolicy = (company: readonly SecretScanner[]) => {
-  const scanners = [
-    builtInSecrets,
-    ...company.toSorted((a, b) => a.version.localeCompare(b.version)),
-  ];
+export const scrubPolicy = (company: readonly SecretScanner[], builtIn = builtInSecrets) => {
+  const scanners = [builtIn, ...company.toSorted((a, b) => a.version.localeCompare(b.version))];
   return {
     version: POLICY_FORMAT + scanners.map((scanner) => scanner.version).join(","),
     scanners,
@@ -190,6 +191,7 @@ export const scrubProviderLogs = Effect.fn("ProviderLogCleanup.scrub")(function*
   policy: ReturnType<typeof scrubPolicy>,
   swap: Swap,
   isCurrent: () => boolean,
+  snapshot?: readonly string[],
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -197,13 +199,13 @@ export const scrubProviderLogs = Effect.fn("ProviderLogCleanup.scrub")(function*
   const temporary = path.join(progressDir, ".rewrite");
   const checkpointName = (id: string) => "file-" + id.replaceAll(":", "-");
   yield* fs.makeDirectory(progressDir, { recursive: true, mode: 0o700 });
-  const entries = (yield* fs.readDirectory(directory)).filter(
-    (name) => threadLogBasename(name, prefix) !== undefined,
-  );
-  const failed = new Set<string>();
-  const counts = { total: entries.length, completed: 0, skipped: 0, failed: 0, stale: 0 };
-  const expected = new Map<string, string>();
-  let changedDuringPass = false;
+  const entries =
+    snapshot ??
+    (yield* fs.readDirectory(directory)).filter(
+      (name) => /\.log\.\d+$/.test(name) && providerLogBasename(name, prefix) !== undefined,
+    );
+  const counts = { total: entries.length, completed: 0, skipped: 0, failed: 0 };
+  const checkpoints = new Set<string>();
   yield* Effect.logInfo("Provider log scrub started", { files: counts.total });
 
   yield* Effect.gen(function* () {
@@ -213,43 +215,39 @@ export const scrubProviderLogs = Effect.fn("ProviderLogCleanup.scrub")(function*
       const outcome = yield* Effect.gen(function* () {
         const before = yield* fileIdentity(fs, file);
         if (!before) return "skipped" as const;
+        const previous = checkpointName(before);
         const saved = yield* fs
-          .readFileString(path.join(progressDir, checkpointName(before)))
+          .readFileString(path.join(progressDir, previous))
           .pipe(ifMissing(""));
-        const [savedVersion, savedIdentity] = saved.split("\n");
-        // Every checkpoint in this format includes the built-ins.
-        if (
-          before === savedIdentity &&
-          (savedVersion === policy.version ||
-            (policy.scanners.length === 1 && savedVersion?.startsWith(POLICY_FORMAT)))
-        ) {
-          expected.set(name, before);
+        if (saved === policy.version + "\n" + before) {
+          checkpoints.add(previous);
           return "skipped" as const;
         }
-        const result = yield* rewrite(fs, file, before, temporary, policy.scanners, isCurrent).pipe(
-          Effect.scoped,
-          ifMissing("stale" as const),
-        );
-        if (result === "stale") return result;
-        const after = result.changed ? yield* fileIdentity(fs, temporary) : result.snapshot;
-        if (after === undefined) return "stale" as const;
-        // The receipt describes the resulting file. Until the rename it cannot match the old file.
+        const changed = yield* rewrite(
+          fs,
+          file,
+          before,
+          temporary,
+          policy.scanners,
+          isCurrent,
+        ).pipe(Effect.scoped, ifMissing("stale" as const));
+        if (changed === "superseded" || !isCurrent()) return "skipped" as const;
+        if (changed === "stale") {
+          return (yield* fileIdentity(fs, file)) ? ("failed" as const) : ("skipped" as const);
+        }
+        const after = changed ? yield* fileIdentity(fs, temporary) : before;
+        if (after === undefined) return "failed" as const;
+        const checkpoint = checkpointName(after);
+        // Until the swap, this checkpoint cannot match the original file.
         yield* writeFileStringAtomically({
-          filePath: path.join(progressDir, checkpointName(after)),
+          filePath: path.join(progressDir, checkpoint),
           contents: policy.version + "\n" + after,
         });
-        if (
-          result.changed &&
-          !(yield* swap({
-            file,
-            before: result.snapshot,
-            temporary,
-            basename: threadLogBasename(name, prefix)!,
-          }))
-        ) {
-          return "stale" as const;
+        if (!isCurrent()) return "skipped" as const;
+        if (changed && !(yield* swap({ file, before, temporary }))) {
+          return (yield* fileIdentity(fs, file)) ? ("failed" as const) : ("skipped" as const);
         }
-        expected.set(name, after);
+        checkpoints.add(checkpoint);
         return "completed" as const;
       }).pipe(
         Effect.catch(() =>
@@ -259,26 +257,13 @@ export const scrubProviderLogs = Effect.fn("ProviderLogCleanup.scrub")(function*
         ),
       );
       counts[outcome]++;
-      if (outcome === "failed") failed.add(name);
-      if ((counts.completed + counts.skipped + counts.failed + counts.stale) % 50 === 0) {
+      if ((counts.completed + counts.skipped + counts.failed) % 50 === 0) {
         yield* Effect.logInfo("Provider log scrub progress", { ...counts });
       }
     }
-    // A write can rotate a file into a name absent from the initial listing, or append
-    // after a scan finished. Retry the changed files without holding the store lock.
-    const liveCheckpoints = new Set<string>();
-    for (const name of yield* fs.readDirectory(directory)) {
-      if (threadLogBasename(name, prefix) === undefined || failed.has(name)) continue;
-      const previous = expected.get(name);
-      const current = yield* fileIdentity(fs, path.join(directory, name));
-      if (current === undefined) continue;
-      if (current !== previous) changedDuringPass = true;
-      liveCheckpoints.add(checkpointName(current));
-    }
-    // Rotation changes the pathname but preserves the identity and its receipt.
-    if (changedDuringPass || counts.failed > 0) return;
+    if (counts.failed > 0 || !isCurrent()) return;
     for (const name of yield* fs.readDirectory(progressDir)) {
-      if (name.startsWith("file-") && !liveCheckpoints.has(name)) {
+      if (name.startsWith("file-") && !checkpoints.has(name)) {
         yield* fs.remove(path.join(progressDir, name), { force: true });
       }
     }
@@ -287,11 +272,11 @@ export const scrubProviderLogs = Effect.fn("ProviderLogCleanup.scrub")(function*
     Effect.onExit((exit) =>
       Effect.logInfo("Provider log scrub finished", {
         ...counts,
-        needsRetry: changedDuringPass || counts.stale > 0 || counts.failed > 0,
+        needsRetry: counts.failed > 0,
         status: isCurrent() ? exit._tag : "superseded",
       }),
     ),
   );
 
-  return { ...counts, retry: counts.stale > 0 || changedDuringPass };
+  return counts;
 });

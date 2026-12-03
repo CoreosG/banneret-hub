@@ -683,6 +683,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     current = next;
     onDisk = true;
     yield* notify;
+    yield* requestScrub;
   });
   const setSecret = (name: string, value: Uint8Array) =>
     beforeWrite(`set:${name}`).pipe(Effect.andThen(secrets.set(name, value)), Effect.orDie);
@@ -1231,6 +1232,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         if (!chatPolicy.advertise(from.machineId, me.id, capabilities.body, yield* nowMs()))
           etag = undefined;
         secretPolicy.advertise(from.machineId, capabilities.body);
+        yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
         unreachableSince = undefined;
@@ -1300,6 +1302,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         etag = usable && chatUsable ? reply.etag : undefined;
         if (!secretPolicy.pending(from.machineId) || reply.etag === `"${capabilitiesVersion}"`)
           secretPolicy.advertise(from.machineId, reply.body);
+        yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
       }),
     );

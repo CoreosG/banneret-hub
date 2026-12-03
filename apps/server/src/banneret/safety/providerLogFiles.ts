@@ -1,7 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The old filename hash must match the original writer.
-import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics nodeBuiltinImport:off -- Serialize archive removal with the scrub's synchronous rename.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type { OrchestrationV2StoredEvent, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,22 +15,53 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
-  ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
-  toSafeThreadAttachmentSegment,
-} from "../../attachmentStore.ts";
-import {
   EventNdjsonLogDirectoryError,
   resolveThreadSegment,
   type StoreState,
 } from "../../provider/EventNdjsonLogger.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
-  fileIdentity,
+  mutateLogFile,
+  providerLogBasename,
+  replaceClosedLog,
   scrubPolicy,
   scrubProviderLogs,
-  threadLogBasename,
 } from "./providerLogScrub.ts";
 import { builtInSecrets } from "./secretScan.ts";
+
+// Keep archive paths stable while the scrub reads them. Earlier numbered rotations
+// retain their order, with .1 the newest among those files.
+let nextArchive = 0;
+const archiveName = (active: string, now: number) => {
+  let archive: string;
+  do {
+    nextArchive = Math.max(now * 1_000, nextArchive + 1);
+    archive = active + ".0" + nextArchive;
+  } while (NodeFS.existsSync(archive));
+  return archive;
+};
+
+const removeLog = (file: string) => mutateLogFile(() => NodeFS.rmSync(file, { force: true }));
+
+const rotateProviderLog = Effect.fnUntraced(function* (file: string, maxFiles: number) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* mutateLogFile(() => {
+    const directory = NodePath.dirname(file);
+    const basename = NodePath.basename(file);
+    NodeFS.renameSync(file, archiveName(file, now));
+    const rank = (name: string) => {
+      const suffix = name.slice(basename.length + 1);
+      return suffix.startsWith("0") ? Number(suffix) : -Number(suffix);
+    };
+    const archives = NodeFS.readdirSync(directory)
+      .filter(
+        (name) => name.startsWith(basename + ".") && /^\d+$/.test(name.slice(basename.length + 1)),
+      )
+      .sort((a, b) => rank(b) - rank(a));
+    for (const name of archives.slice(maxFiles))
+      NodeFS.rmSync(NodePath.join(directory, name), { force: true });
+  });
+});
 
 const removeLogFiles = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
@@ -47,7 +80,7 @@ const removeLogFiles = Effect.fnUntraced(function* (
       name === filename ||
       (name.startsWith(filename + ".") && /^\d+$/.test(name.slice(filename.length + 1)))
     ) {
-      yield* fs.remove(path.join(directory, name), { force: true });
+      yield* removeLog(path.join(directory, name));
     }
   }
 });
@@ -70,13 +103,6 @@ export const threadIdsReader = Effect.map(SqlClient.SqlClient, (sql) =>
   ),
 );
 
-function legacyThreadSegment(threadId: string): string | null {
-  const segment = toSafeThreadAttachmentSegment(threadId);
-  if (!segment || threadId.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return segment;
-  const suffix = NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 16);
-  return segment + "-" + suffix;
-}
-
 const reconcileThreadLogs = Effect.fn("ProviderLogCleanup.reconcile")(function* (
   fs: FileSystem.FileSystem,
   path: Path.Path,
@@ -84,35 +110,24 @@ const reconcileThreadLogs = Effect.fn("ProviderLogCleanup.reconcile")(function* 
   prefix: string,
   readThreadIds: ReadThreadIds,
 ) {
+  const global = prefix + resolveThreadSegment(null) + ".log";
   const entries = (yield* fs.readDirectory(directory)).flatMap((name) => {
-    const basename = threadLogBasename(name, prefix);
+    const basename = providerLogBasename(name, prefix);
     return basename === undefined ? [] : [{ name, basename }];
   });
-  const legacyFiles = new Map<string, Set<string>>();
-  if (entries.length === 0) return legacyFiles;
-  const owners = new Map<string, string | null>();
-  for (const id of yield* readThreadIds) {
-    for (const segment of [resolveThreadSegment(id), legacyThreadSegment(id)]) {
-      if (!segment) continue;
-      const basename = prefix + segment + ".log";
-      owners.set(basename, owners.has(basename) && owners.get(basename) !== id ? null : id);
-    }
-  }
+  if (entries.length === 0) return;
+  const live = new Set(
+    (yield* readThreadIds).map((id) => prefix + resolveThreadSegment(id) + ".log"),
+  );
+  live.add(global);
 
   for (const { name, basename } of entries) {
-    const owner = owners.get(basename);
-    const filePath = path.join(directory, name);
-    const info = yield* fs.lstat(filePath);
-    if (info.type === "Directory") continue;
-    if (!owner || info.type !== "File") {
-      yield* fs.remove(filePath, { force: true });
-    } else if (basename !== prefix + resolveThreadSegment(owner) + ".log") {
-      const owned = legacyFiles.get(owner) ?? new Set<string>();
-      owned.add(basename);
-      legacyFiles.set(owner, owned);
+    const file = path.join(directory, name);
+    const info = yield* fs.lstat(file);
+    if (info.type !== "Directory" && (!live.has(basename) || info.type !== "File")) {
+      yield* fs.remove(file, { force: true });
     }
   }
-  return legacyFiles;
 });
 
 type DeleteThread = (threadId: ThreadId) => Effect.Effect<void, Error>;
@@ -182,74 +197,83 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   prefix: string,
   threadLogPath: (directory: string, prefix: string, segment: string) => string,
   readThreadIds: ReadThreadIds | undefined,
+  flush: Effect.Effect<void>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const initializationError = (cause: unknown) =>
     new EventNdjsonLogDirectoryError({ directory, cause });
-  const legacyFiles = readThreadIds
-    ? yield* reconcileThreadLogs(fs, path, directory, prefix, readThreadIds).pipe(
-        Effect.mapError(initializationError),
-      )
-    : new Map<string, Set<string>>();
+  if (readThreadIds) {
+    yield* reconcileThreadLogs(fs, path, directory, prefix, readThreadIds).pipe(
+      Effect.mapError(initializationError),
+    );
+  }
   const secrets = yield* LocalSecretPolicy;
   const deletedSegments = new Set<string>();
 
-  const wake = yield* Queue.sliding<void>(1);
-  let requested = scrubPolicy([]);
-  let completedVersion: string | undefined;
+  type Policy = ReturnType<typeof scrubPolicy>;
+  const wake = yield* Queue.sliding<Policy>(1);
+  let requested: Policy | undefined;
   const requestScrub = Effect.sync(() => {
-    requested = scrubPolicy(
-      (secrets.scanners() ?? []).filter((scanner) => scanner !== builtInSecrets),
-    );
-    Queue.offerUnsafe(wake, undefined);
+    const scanners = secrets.scanners();
+    if (requested && scanners === undefined) return;
+    const policy = scrubPolicy((scanners ?? []).filter((scanner) => scanner !== builtInSecrets));
+    if (requested?.version === policy.version) return;
+    requested = policy;
+    Queue.offerUnsafe(wake, policy);
   });
 
+  const rotateActiveLogs = SynchronizedRef.modifyEffect(stateRef, (state) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const closed = [];
+        for (const name of yield* fs.readDirectory(directory)) {
+          const basename = providerLogBasename(name, prefix);
+          if (!basename) continue;
+          if (name !== basename) {
+            closed.push(name);
+            continue;
+          }
+          const active = path.join(directory, name);
+          if ((yield* fs.lstat(active)).type !== "File") continue;
+          const archive = archiveName(active, now);
+          yield* fs.rename(active, archive);
+          closed.push(path.basename(archive));
+        }
+        return closed;
+      }).pipe(Effect.result);
+      return [result, { ...state, sinks: new Map() }] as const;
+    }),
+  ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
+
   const runScrub = Effect.gen(function* () {
-    yield* Queue.take(wake);
-    const policy = requested;
-    if (policy.version === completedVersion) return;
-    const isCurrent = () => requested.version === policy.version;
-    // Let already-admitted records reach disk through the normal writer before scanning.
-    const pending = new Set((yield* SynchronizedRef.get(stateRef)).pending);
-    while (
-      isCurrent() &&
-      (yield* SynchronizedRef.get(stateRef)).pending.some((record) => pending.has(record))
-    ) {
-      yield* Effect.sleep("100 millis");
-    }
+    const policy = yield* Queue.take(wake);
+    const isCurrent = () => requested === policy;
+    yield* flush;
+    if (!isCurrent()) return;
+    let snapshot: readonly string[] | undefined;
     while (isCurrent()) {
-      const result = yield* scrubProviderLogs(
-        directory,
-        prefix,
-        policy,
-        ({ file, before, temporary, basename }) =>
-          SynchronizedRef.modifyEffect(stateRef, (state) =>
-            Effect.gen(function* () {
-              if (state.closed || !isCurrent() || (yield* fileIdentity(fs, file)) !== before) {
-                return [false, state] as const;
-              }
-              yield* fs.rename(temporary, file);
-              if (path.basename(file) !== basename) return [true, state] as const;
-              const sinks = new Map(state.sinks);
-              for (const id of sinks.keys()) {
-                if (path.basename(threadLogPath(directory, prefix, id)) === basename)
-                  sinks.delete(id);
-              }
-              return [true, { ...state, sinks }] as const;
-            }),
-          ).pipe(Effect.uninterruptible),
-        isCurrent,
+      const completed = yield* Effect.gen(function* () {
+        snapshot ??= yield* rotateActiveLogs;
+        const result = yield* scrubProviderLogs(
+          directory,
+          prefix,
+          policy,
+          replaceClosedLog,
+          isCurrent,
+          snapshot,
+        );
+        return result.failed === 0;
+      }).pipe(
+        Effect.catch(() =>
+          Effect.logWarning("Could not run provider log scrub").pipe(Effect.as(false)),
+        ),
       );
-      if (!isCurrent()) return;
-      if (!result.retry && result.failed === 0) {
-        completedVersion = policy.version;
-        return;
-      }
-      yield* Effect.sleep(result.failed > 0 ? "30 seconds" : "1 second");
+      if (!isCurrent() || completed) return;
+      yield* Effect.sleep("30 seconds");
     }
   }).pipe(
-    Effect.catch(() => Effect.logWarning("Could not run provider log scrub")),
     Effect.forever,
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
@@ -266,11 +290,7 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
         const writtenSinceRetention = new Set(state.writtenSinceRetention);
         writtenSinceRetention.delete(segment);
 
-        const removed = yield* Effect.forEach(
-          [filename, ...(legacyFiles.get(segment) ?? [])],
-          (name) => removeLogFiles(fs, path, directory, name),
-          { discard: true },
-        ).pipe(Effect.result);
+        const removed = yield* removeLogFiles(fs, path, directory, filename).pipe(Effect.result);
         return [
           removed,
           {
@@ -313,6 +333,8 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   return {
     deleteThread,
     isDeleted: (segment: string) => deletedSegments.has(segment),
+    rotate: (file: string, maxFiles: number) =>
+      readThreadIds ? rotateProviderLog(file, maxFiles) : undefined,
     wrapSerializer,
   };
 });

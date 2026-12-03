@@ -93,18 +93,21 @@ lost. The Hub scans strings in every kind of activity item before storing or emi
 The server scans formatted console output and serialized OTLP log bodies. A console entry or OTLP batch
 above the 1 MiB size budget or the scanner's match budget is replaced with a fixed notice. Provider event
 logs mask matches before writing, including global and rotated files. Per-thread filenames include a hash
-of the exact thread ID. Store startup removes per-thread files and rotations that have no matching
-live thread. A committed thread deletion, including one in a project cascade, drops buffered records,
-removes that thread's files and rotations, and ignores later writes for that ID.
+of the exact thread ID. Store startup keeps per-thread files and rotations only when their basenames
+match the hashed name of a live thread. A committed thread deletion, including one in a project cascade,
+drops buffered records, removes the files and rotations for the exact ID, and ignores later writes for that ID.
 
-The server starts a background scrub after publishing readiness. A company policy refresh queues a
-pass when the effective patterns change. The job reads files in 16 KiB chunks and yields to I/O. It
-replaces records longer than 64 Ki UTF-16 code units with a redaction notice. Per-file completion
-records store the policy fingerprint and the resulting file's inode, size, and timestamps. Restart
-skips matching records, including files that rotated to another name. The job scans outside the log store lock and takes the lock to verify file
-identity, atomically replace a changed file, and reset its writer. If writes or rotation change a file
-during the pass, the job retries after one second. File errors retry after 30 seconds. It logs counts at start, every 50 files, and at
-the end of each pass.
+The server starts a background scrub after publishing readiness. Every change to the effective patterns
+queues the latest policy, including a return to a previous policy. At the start of a pass, the store
+flushes buffered records, rotates active per-thread and global logs, and resets the sinks. The job
+scans that set of closed files outside the store lock. Archives keep their names until retention or
+thread deletion removes them. New writes use fresh active files and are masked before storage.
+
+The job reads in 16 KiB chunks, yields to I/O, and replaces records longer than 64 Ki UTF-16 code
+units with a redaction notice. It replaces changed archives atomically. A checkpoint matches only
+when the full built-in and company policy fingerprint, inode, size, and modification time match.
+The job skips matching checkpoints across restarts. File errors retry after 30 seconds. It logs counts
+at start, every 50 files, and at the end of each pass.
 
 Before appending terminal history, the Hub scans the bounded persisted file
 together with the new chunk and rewrites masked history when the combined text matches.

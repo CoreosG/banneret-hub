@@ -3,6 +3,7 @@ import * as NodePerfHooks from "node:perf_hooks";
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
+import publishedPatterns from "./patterns.json" with { type: "json" };
 import { scrubPolicy, scrubProviderLogs } from "./providerLogScrub.ts";
 import { ProviderLogCleanup } from "./providerLogFiles.ts";
 import { LocalSecretPolicy } from "./localSecretPolicy.ts";
@@ -18,15 +20,15 @@ import { makeEventNdjsonLogStore, resolveThreadSegment } from "../../provider/Ev
 
 const watchScrub = Effect.gen(function* () {
   const cleanup = yield* ProviderLogCleanup;
-  const messages = yield* Queue.unbounded<string>();
+  const messages = yield* Queue.unbounded<{ name: string; details: unknown }>();
   const logger = Logger.make(({ message }) => {
-    const first = Array.isArray(message) ? message[0] : message;
+    const [first, details] = Array.isArray(message) ? message : [message];
     if (typeof first === "string" && first.startsWith("Provider log scrub")) {
-      Queue.offerUnsafe(messages, first);
+      Queue.offerUnsafe(messages, { name: first, details });
     }
   });
   const wait = (expected: string) =>
-    Queue.take(messages).pipe(Effect.repeat({ until: (message) => message === expected }));
+    Queue.take(messages).pipe(Effect.repeat({ until: (message) => message.name === expected }));
   yield* cleanup.runScrub.pipe(
     Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
     Effect.forkScoped,
@@ -109,58 +111,52 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
   );
 
   it.effect(
-    "reconciles old and hashed logs on startup and rescans files whose identity changes",
+    "removes legacy logs even for live threads and masks the global log and rotations",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped();
-        const base = path.join(dir, "events.log");
         const live = ThreadId.make("review-a");
-        const orphan =
-          "thread-project-12345678-1234-1234-1234-123456789abc-87654321-4321-4321-4321";
+        const collision = ThreadId.make(resolveThreadSegment(live));
         const names = {
-          oldOrphan: `events.${orphan}-0123456789abcdef.log`,
+          oldOrphan: "events.old-orphan-0123456789abcdef.log",
           hashedOrphan: `events.${resolveThreadSegment("deleted")}.log.2`,
           unknown: "events.unrecognizable.segment.log.3",
           liveLegacy: "events.review-a.log.1",
           liveHashed: `events.${resolveThreadSegment(live)}.log`,
           global: "events._global.log.1",
-          globalBase: "events.log",
+          globalActive: "events._global.log",
         };
         const token = ["gh", "p_", "Z".repeat(30)].join("");
-        const clean = '[2026-12-03T00:00:00.000Z] NTIVE: {"id":"keep"}\r\n';
-        const secret = `[2026-12-03T00:00:00.000Z] NTIVE: {"text":"check ${token}"}\n`;
-        const contents = clean + secret + clean;
-        for (const [key, name] of Object.entries(names)) {
-          yield* fs.writeFileString(path.join(dir, name), key === "liveHashed" ? clean : contents);
-        }
+        const contents = `[2026-12-03T00:00:00.000Z] NTIVE: {"text":"check ${token}"}\n`;
+        const read = (name: string) => fs.readFileString(path.join(dir, name));
+        for (const name of Object.values(names))
+          yield* fs.writeFileString(path.join(dir, name), contents);
 
-        const start = () =>
-          makeEventNdjsonLogStore(base, { loadThreadIds: Effect.succeed([live]) });
-        const store = yield* start();
+        const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
+          loadThreadIds: Effect.succeed([live, collision]),
+        });
+        yield* Effect.addFinalizer(() => store.close());
         for (const name of [names.oldOrphan, names.hashedOrphan, names.unknown]) {
           assert.isFalse(yield* fs.exists(path.join(dir, name)), name);
         }
-        const read = (name: string) => fs.readFileString(path.join(dir, name));
-        assert.strictEqual(yield* read(names.liveLegacy), contents);
         const scrub = yield* watchScrub;
         yield* scrub.finished;
-        assert.strictEqual(yield* read(names.liveLegacy), contents.replace(token, "[redacted]"));
-        assert.strictEqual(yield* read(names.liveHashed), clean);
-        assert.strictEqual(yield* read(names.global), contents);
-        assert.strictEqual(yield* read(names.globalBase), contents);
-        yield* store.close();
-
-        yield* fs.writeFileString(path.join(dir, names.liveLegacy), contents);
-        const restarted = yield* start();
-        const resumed = yield* watchScrub;
-        yield* resumed.finished;
-        assert.strictEqual(yield* read(names.liveLegacy), contents.replace(token, "[redacted]"));
-        yield* restarted.deleteThread(live);
+        assert.strictEqual(yield* read(names.global), contents.replace(token, "[redacted]"));
         assert.isFalse(yield* fs.exists(path.join(dir, names.liveLegacy)));
+        assert.isFalse(yield* fs.exists(path.join(dir, names.globalActive)));
         assert.isFalse(yield* fs.exists(path.join(dir, names.liveHashed)));
-        yield* restarted.close();
+        const files = yield* fs.readDirectory(dir);
+        const liveRotation = files.find((name) => name.startsWith(names.liveHashed + "."))!;
+        const globalRotation = files.find(
+          (name) => name.startsWith(names.globalActive + ".") && name !== names.global,
+        )!;
+        assert.strictEqual(yield* read(globalRotation), contents.replace(token, "[redacted]"));
+        yield* store.deleteThread(collision);
+        assert.strictEqual(yield* read(liveRotation), contents.replace(token, "[redacted]"));
+        yield* store.deleteThread(live);
+        assert.isFalse(yield* fs.exists(path.join(dir, liveRotation)));
       }).pipe(Effect.provide(ProviderLogCleanup.layer), Effect.scoped),
   );
 
@@ -186,7 +182,7 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       const second = "company-fixture-second";
       const compile = (pattern: string) =>
         compileSecretPatterns([{ id: "company", pattern, ignoreCase: false }]);
-      for (const name of ["events.one.log", "events.two.log.1"]) {
+      for (const name of ["events.one.log.1", "events.two.log.1"]) {
         yield* fs.writeFileString(path.join(dir, name), first + "\n" + second + "\n");
       }
       const secondSwap = yield* Deferred.make<{ first: string; unfinished: string }>();
@@ -227,6 +223,32 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       assert.include(yield* pass(second), { completed: 2, skipped: 0 });
       assert.strictEqual(yield* fs.readFileString(rotated), "[redacted]\n[redacted]\n");
       assert.strictEqual(yield* fs.readFileString(files.unfinished), "[redacted]\n[redacted]\n");
+      yield* fs.writeFileString(files.unfinished, second);
+      assert.include(yield* pass(second), { completed: 1, skipped: 1 });
+      assert.strictEqual(yield* fs.readFileString(files.unfinished), "[redacted]");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("invalidates checkpoints when the built-in pattern list changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const token = "new-built-in-fixture";
+      const file = path.join(dir, "events.thread.log.1");
+      yield* fs.writeFileString(file, token);
+      const write = (input: { temporary: string; file: string }) =>
+        fs.rename(input.temporary, input.file).pipe(Effect.as(true));
+      const pass = (patterns: typeof publishedPatterns) => {
+        const updated = compileSecretPatterns(patterns);
+        return scrubProviderLogs(dir, "events.", scrubPolicy([], updated), write, () => true);
+      };
+      assert.include(yield* pass(publishedPatterns), { completed: 1 });
+      assert.include(
+        yield* pass([...publishedPatterns, { id: "fixture", pattern: token, ignoreCase: false }]),
+        { completed: 1, skipped: 0 },
+      );
+      assert.strictEqual(yield* fs.readFileString(file), "[redacted]");
     }).pipe(Effect.scoped),
   );
 
@@ -240,7 +262,10 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
         const thread = ThreadId.make("company-review");
         const file = path.join(dir, "events." + resolveThreadSegment(thread) + ".log");
         const content = "company-fixture-first";
-        let scanner: ReturnType<typeof compileSecretPatterns> | null = null;
+        const first = compileSecretPatterns([
+          { id: "company", pattern: content, ignoreCase: false },
+        ]);
+        let scanner: ReturnType<typeof compileSecretPatterns> | null = first;
         const policy = yield* LocalSecretPolicy;
         policy.register(() => scanner);
         const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
@@ -256,7 +281,21 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
           JSON.stringify({ text: content + "a".repeat(12_000) }) +
           "\n";
         yield* fs.writeFileString(file, record.repeat(96));
-        scanner = compileSecretPatterns([{ id: "company", pattern: content, ignoreCase: false }]);
+        scanner = null;
+        yield* scrub.request;
+        yield* scrub.finished;
+        assert.include(
+          yield* fs.readFileString(
+            path.join(
+              dir,
+              (yield* fs.readDirectory(dir)).find((name) =>
+                name.startsWith(path.basename(file) + "."),
+              )!,
+            ),
+          ),
+          content,
+        );
+        scanner = first;
         const delay = NodePerfHooks.monitorEventLoopDelay({ resolution: 5 });
         yield* Effect.acquireRelease(
           Effect.sync(() => delay.enable()),
@@ -273,15 +312,102 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
         yield* store.logger("native").write({ text: "live write" }, thread);
         const writeMs = NodePerfHooks.performance.now() - writeAt;
         assert.isBelow(writeMs, 100);
-        assert.include(yield* fs.readFileString(file), content);
         yield* scrub.finished;
         const maxDelayMs = delay.max / 1e6;
-        yield* Effect.logInfo("Runtime provider scrub", { writeMs, maxDelayMs });
+        yield* Console.log("Runtime provider scrub", { writeMs, maxDelayMs });
         assert.isAbove(maxDelayMs, 0);
         assert.isBelow(maxDelayMs, 100);
-        const masked = yield* fs.readFileString(file);
-        assert.notInclude(masked, content);
-        assert.include(masked, "live write");
+        assert.include(yield* fs.readFileString(file), "live write");
+        for (const name of yield* fs.readDirectory(dir)) {
+          if (name.startsWith(path.basename(file) + ".")) {
+            assert.notInclude(yield* fs.readFileString(path.join(dir, name)), content);
+          }
+        }
       }).pipe(Effect.provide([LocalSecretPolicy.layer, ProviderLogCleanup.layer]), Effect.scoped),
+  );
+  it.effect(
+    "runs the latest policy even when it supersedes a pass back to the last completed policy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const thread = ThreadId.make("policy-cycle");
+        const first = "first-company-fixture";
+        const second = "second-company-fixture";
+        const compile = (pattern: string) =>
+          compileSecretPatterns([{ id: "company", pattern, ignoreCase: false }]);
+        const a = compile(first);
+        let policy = a;
+        (yield* LocalSecretPolicy).register(() => policy);
+        const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
+          loadThreadIds: Effect.succeed([thread]),
+        });
+        yield* Effect.addFinalizer(() => store.close());
+        const scrub = yield* watchScrub;
+        yield* scrub.finished;
+        const file = path.join(dir, `events.${resolveThreadSegment(thread)}.log.1`);
+        yield* fs.writeFileString(file, first + "\n" + second + "\n");
+        policy = compile(second);
+        yield* scrub.request;
+        yield* scrub.started;
+        policy = a;
+        yield* scrub.request;
+        yield* scrub.finished;
+        const latest = yield* scrub.finished;
+        assert.include(latest.details, { total: 1, completed: 1 });
+        assert.include(yield* fs.readFileString(file), "[redacted]\n");
+        assert.notInclude(yield* fs.readFileString(file), first);
+      }).pipe(Effect.provide([LocalSecretPolicy.layer, ProviderLogCleanup.layer]), Effect.scoped),
+  );
+
+  it.effect("finishes a pass while writes keep appending to the same active log", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const thread = ThreadId.make("busy");
+      const base = path.join(dir, "events.log");
+      const file = path.join(dir, "events." + resolveThreadSegment(thread) + ".log");
+      const token = ["gh", "p_", "Z".repeat(30)].join("");
+      const record = JSON.stringify({ text: token + " ".repeat(12_000) }) + "\n";
+      yield* fs.writeFileString(file, record.repeat(96));
+      const store = yield* makeEventNdjsonLogStore(base, {
+        loadThreadIds: Effect.succeed([thread]),
+        batchWindowMs: 0,
+      });
+      yield* Effect.addFinalizer(() => store.close());
+      const scrub = yield* watchScrub;
+      yield* scrub.started;
+      const write = store.logger("native").write({ text: "live append" }, thread);
+      yield* write;
+      const activeInode = (yield* fs.stat(file)).ino;
+      const startedAt = NodePerfHooks.performance.now();
+      let writes = 0;
+      const appends = yield* write.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            writes++;
+          }),
+        ),
+        Effect.forever,
+        Effect.forkScoped,
+      );
+      const finished = yield* scrub.finished;
+      yield* Fiber.interrupt(appends);
+      yield* Console.log("Provider scrub under sustained appends", {
+        writes,
+        elapsedMs: NodePerfHooks.performance.now() - startedAt,
+      });
+      assert.isAbove(writes, 1);
+      assert.include(finished.details, { total: 1, completed: 1, failed: 0 });
+      assert.deepEqual((yield* fs.stat(file)).ino, activeInode);
+      assert.notInclude(yield* fs.readFileString(file), token);
+      for (const name of yield* fs.readDirectory(dir)) {
+        if (name.startsWith(path.basename(file) + ".")) {
+          assert.notInclude(yield* fs.readFileString(path.join(dir, name)), token);
+        }
+      }
+    }).pipe(Effect.provide(ProviderLogCleanup.layer), Effect.scoped),
   );
 });

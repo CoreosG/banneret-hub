@@ -24,6 +24,7 @@ function startService(baseDir: string, preload?: string) {
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       env: {
         ...process.env,
+        T3CODE_LOG_LEVEL: "Debug",
         NODE_COMPILE_CACHE: NodePath.join(baseDir, "compile-cache"),
         [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify({
           protocol: SERVICE_LAUNCHER_PROTOCOL,
@@ -183,8 +184,9 @@ it("cleans up orphan logs before readiness and serves HTTP with hundreds of MiB 
     service!.server.send("sample-delay");
   });
   expect(service.output()).not.toContain("Provider log scrub finished");
+  expect(service.output()).toContain("Accepting commands");
   expect(service.output().indexOf("Provider log scrub started")).toBeGreaterThan(
-    service.output().indexOf("T3 Code server is ready."),
+    service.output().indexOf("Accepting commands"),
   );
   // @effect-diagnostics-next-line globalConsole:off -- Print measured readiness and lag in the test report.
   console.info("Provider scrub startup", {
@@ -198,4 +200,47 @@ it("cleans up orphan logs before readiness and serves HTTP with hundreds of MiB 
   expect(readyMs - baselineMs).toBeLessThan(1_500);
   expect(maxDelayMs).toBeGreaterThan(0);
   expect(maxDelayMs).toBeLessThan(100);
+});
+
+it("starts the scrub when headless presentation fails after readiness", async ({
+  onTestFinished,
+}) => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "provider-log-service-"));
+  const preload = NodePath.join(root, "fail-presentation.mjs");
+  const directory = NodePath.join(root, "userdata", "logs", "provider");
+  const file = NodePath.join(directory, "events._global.log.1");
+  let service: ReturnType<typeof startService> | undefined;
+  onTestFinished(async () => {
+    await service?.stop();
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  });
+
+  await NodeFSP.mkdir(directory, { recursive: true });
+  const token = ["gh", "p_", "Z".repeat(30)].join("");
+  const line = '[2026-12-03T00:00:00.000Z] NTIVE: {"text":"' + token + '"}\n';
+  await NodeFSP.writeFile(file, line);
+  await NodeFSP.writeFile(
+    preload,
+    `
+      const log = console.log;
+      console.log = (...args) => {
+        if (String(args[0]).includes("T3 Code server is ready.")) {
+          process.stderr.write("headless presentation failed in fixture\\n");
+          throw new Error("headless presentation unavailable");
+        }
+        log(...args);
+      };
+    `,
+  );
+
+  service = startService(root, preload);
+  await service.waitFor(/headless presentation failed in fixture/);
+  await service.waitFor(/Provider log scrub finished/);
+  const scrubSummary = service
+    .output()
+    .split("\n")
+    .filter((line) => /Provider log scrub/.test(line));
+  expect(await NodeFSP.readFile(file, "utf8"), scrubSummary.join("\n")).toBe(
+    line.replace(token, "[redacted]"),
+  );
 });

@@ -188,7 +188,9 @@ export class RotatingFileSink {
 }
 
 export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
-  options: Omit<RotatingFileSinkOptions, "throwOnError">,
+  options: Omit<RotatingFileSinkOptions, "throwOnError"> & {
+    readonly rotateFile?: Effect.Effect<void, Error> | undefined;
+  },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -212,6 +214,7 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
     .makeDirectory(directory, { recursive: true })
     .pipe(Effect.mapError(failure("initialize")));
   yield* Effect.gen(function* () {
+    if (options.rotateFile) return;
     for (const entry of yield* fs.readDirectory(directory)) {
       if (!entry.startsWith(`${basename}.`)) continue;
       const suffixText = entry.slice(basename.length + 1);
@@ -230,6 +233,11 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
   let currentSize = yield* readSize;
   const semaphore = yield* Semaphore.make(1);
   const rotate = Effect.gen(function* () {
+    if (options.rotateFile) {
+      yield* options.rotateFile;
+      currentSize = 0;
+      return;
+    }
     yield* fs.remove(`${options.filePath}.${options.maxFiles}`, { force: true });
     for (let index = options.maxFiles - 1; index >= 1; index--) {
       const source = `${options.filePath}.${index}`;

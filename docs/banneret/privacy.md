@@ -35,10 +35,9 @@ If the relay's secret policy is pending or changes while the write is in flight,
 the next send. A matching chat or memory write is refused before a Hub approval card appears. Other Hub
 approval cards mask matches in their displayed arguments. Tool activity and provider event logs mask
 matches before storage. Deleting a thread removes its provider event files and their rotated copies.
-When the server starts, it also removes per-thread provider logs whose filenames cannot be matched
-to an existing thread. After the server reports ready, a background job scrubs the remaining per-thread files and
-rotations. It resumes after interruption and skips files with a matching policy version and file
-identity. A change to the company patterns queues another pass. Global provider
-logs are masked when written and expire under log retention.
+At startup the server keeps only per-thread logs with a hashed filename that matches a live thread.
+After readiness, a background job rotates the active global and per-thread logs and scrubs the
+rotations. It resumes after interruption and skips a file when the complete policy fingerprint and
+file identity match. A change to either the built-in or company patterns queues another pass.
 
 Message search applies the same read permissions as opening the conversation. Confirming Post to an issue copies the selected message to the issue under your own tracker login. People with access to that issue can read the comment.
