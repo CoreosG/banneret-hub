@@ -57,7 +57,7 @@ import { initial, sourceName, workingTitle, workingTone } from "./today.logic";
 import { ReasonChip } from "./ui/Chips";
 import { StatusPill } from "./ui/StatusPill";
 import { RelativeTime } from "./ui/RelativeTime";
-import { exactTimeLabel } from "./ui/relativeTime";
+import { exactTimeLabel } from "./ui/relativeTimeFormat";
 import { SectionRow } from "./ui/Section";
 import { LAYOUT_PAGE, TYPE, toneProps } from "./ui/tokens";
 

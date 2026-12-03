@@ -16,6 +16,8 @@ For how the Hub works and why, start at the [system map, decisions and requireme
 - **The route tree is regenerated, not merged.** `node scripts/banneret/generate-route-tree.mjs` rewrites `apps/web/src/routeTree.gen.ts` with the TanStack router plugin's generator (needs `vp install --filter=@t3tools/web`). The sync runs it after every merge, so conflicts in that file resolve themselves.
 - **Identity is guarded.** `node scripts/banneret/check-identity.mjs` fails when shipped source names official T3 Code identity (`~/.t3`, `com.t3tools.*`, `pingdotgg/t3code`, the `t3` launcher, `t3code://`, official hosts) beyond the reviewed baseline in `identity-baseline.json`. Bundled source is checked as shipped, after the build's rewrite (below), so it also fails when a rewrite rule stops matching or server copy still names the `t3` command. Rename the new hit, or review it and run with `--update`. `scripts/banneret/brand.test.ts` checks the rewrite rules, and `identity-bundle.test.ts` the built server.
 
+- **Tracked paths must have distinct casing.** PR CI runs `node scripts/banneret/check-path-case.mjs` through its tests and fails when tracked paths differ only by case.
+
 - **Mobile-compatible.** CI runs the stock client from upstream v0.1.13 against the built Hub server. It pairs, opens a company project thread, sends a message and answers a provider request. Run `bash scripts/banneret/mobile/check.sh` when changing these paths. Update the pinned client only when changing the supported mobile release.
 
 ## Layout tests

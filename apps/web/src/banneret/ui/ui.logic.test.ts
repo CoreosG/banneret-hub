@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { healthLabel, leaseLabel, reasonLabel } from "./labels";
-import { agoLabel, durationLabel, exactTimeLabel, spanLabel } from "./relativeTime";
+import { agoLabel, durationLabel, exactTimeLabel, spanLabel } from "./relativeTimeFormat";
 import { legendStatuses, statusView } from "./status";
 
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");

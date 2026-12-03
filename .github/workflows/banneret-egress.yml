@@ -24,6 +24,8 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
+      - name: Check tracked path casing
+        run: vp test run --project root scripts/banneret/check-path-case.test.mjs
       - name: Check that fork plugins leave upstream source alone
         run: node scripts/banneret/check-no-source-patching.mjs
       - run: vp run build:desktop:bundle

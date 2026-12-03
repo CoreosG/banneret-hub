@@ -2,7 +2,7 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { agoLabel, durationLabel, exactTimeLabel, spanLabel } from "./relativeTime";
+import { agoLabel, durationLabel, exactTimeLabel, spanLabel } from "./relativeTimeFormat";
 
 /** The current minute in ms. Reads the minute tick because the compiler caches a render-time Date.now(). */
 export function useNowMs(): number {
