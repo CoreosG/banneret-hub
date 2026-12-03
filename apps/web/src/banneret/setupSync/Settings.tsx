@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  ProjectId,
+  type ProjectId,
   setupSyncMethod,
   setupSyncThreadPrefix,
   ThreadId,
@@ -19,6 +19,7 @@ import {
   SettingsSection,
 } from "../../components/settings/settingsLayout";
 import { useOptionalSettingsScope } from "../../components/settings/SettingsScopeContext";
+import { projectScopeMenuGroups } from "../../components/settings/settingsScopeAxis";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -148,10 +149,12 @@ function ScopePanel({
   environmentId,
   projectId,
   details,
+  showProjectPicker,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
   details: boolean;
+  showProjectPicker: boolean;
 }) {
   const { view, permitted, failure, send } = useSetupSync(environmentId, projectId, true);
   const env = useEnvironment(environmentId);
@@ -212,6 +215,7 @@ function ScopePanel({
       project={project?.title ?? null}
       disabled={!permitted || failure || view === null}
       initialDetails={details}
+      showProjectPicker={showProjectPicker}
       send={send}
       fix={fix}
     />
@@ -219,19 +223,32 @@ function ScopePanel({
 }
 
 export function SetupSyncSettings() {
-  const { syncProject, syncDetails } = useSearch({ from: "/_chat/settings/agent-setup-sync" });
+  const { syncDetails } = useSearch({ from: "/_chat/settings/agent-setup-sync" });
   const primary = usePrimaryEnvironmentId();
   const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
   const navigate = useNavigate();
   const picked = scope?.search.machine;
-  const environmentId = picked
-    ? (environments.find((entry) => entry.environmentId === picked)?.environmentId ?? null)
-    : (scope?.environment?.environmentId ?? primary);
-  const project = syncProject ? ProjectId.make(syncProject) : null;
+  const target = scope?.scope;
+  const isProject = target?.kind === "project" || target?.kind === "checkout";
+  const checkout =
+    target?.kind === "checkout"
+      ? target.checkout
+      : isProject && target.members.length === 1
+        ? target.members[0]
+        : undefined;
+  const environmentId = isProject
+    ? checkout?.environmentId
+    : picked
+      ? environments.find((entry) => entry.environmentId === picked)?.environmentId
+      : (scope?.environment?.environmentId ?? primary);
+  const project = checkout?.id ?? null;
+  const showProjectPicker =
+    scope !== null && projectScopeMenuGroups(scope.groups, scope.search).length > 0;
+  if (target?.kind === "unavailable") return null;
   return (
     <SettingsPageContainer>
-      {!project && environments.length > 1 && (
+      {!isProject && environments.length > 1 && (
         <SettingsSection title="Machine" hideTitle>
           <SettingsRow
             title="Machine"
@@ -244,7 +261,11 @@ export function SetupSyncSettings() {
                 onChange={(event) =>
                   void navigate({
                     to: "/settings/agent-setup-sync",
-                    search: { machine: event.target.value },
+                    search: {
+                      project: undefined,
+                      checkout: undefined,
+                      machine: event.target.value,
+                    },
                   })
                 }
               >
@@ -267,10 +288,13 @@ export function SetupSyncSettings() {
           environmentId={environmentId}
           projectId={project}
           details={syncDetails === true}
+          showProjectPicker={!isProject && showProjectPicker}
         />
       ) : (
         <p className="text-sm text-muted-foreground">
-          Choose a connected machine to manage setup sync.
+          {isProject
+            ? "Choose an environment and checkout to sync this project separately."
+            : "Choose a connected machine to manage setup sync."}
         </p>
       )}
     </SettingsPageContainer>

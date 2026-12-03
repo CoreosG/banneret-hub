@@ -188,8 +188,10 @@ Known gap below.
 ### Agent setup sync
 
 **Settings → Agent setup sync** controls personal provider files on the selected machine. The workspace
-feature row links there. In the project sidebar, **Sync agent setup** opens the same controls for that
-checkout. Both scopes start off. Each choice belongs to the service on that machine. The server requires
+feature row links there. The global switch links to the project picker when projects are available.
+Selecting a project with one matching checkout opens its switch. For a project with several matching
+checkouts, choose a machine or checkout first. In the project sidebar, **Sync agent setup** opens the
+same controls for that checkout. Both scopes start off. Each choice belongs to the service on that machine. The server requires
 Settings write access for the setup sync endpoint and looks up the project path from the registered project ID. Agent setup sync is not supported on mobile
 in v1 because the native app has no setup diff and executable approval surface.
 

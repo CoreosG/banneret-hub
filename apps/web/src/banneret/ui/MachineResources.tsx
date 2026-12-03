@@ -10,9 +10,14 @@ import {
   useEnrolmentStore,
 } from "../enrolmentStore";
 
-export function useReadingOutcome<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
+export function useReadingOutcome<T>(
+  key: string | null,
+  read: () => Promise<RelayOutcome<T>>,
+  refreshDelay: (outcome: RelayOutcome<T>) => number = () => 15000,
+) {
   const [last, setLast] = useState<{ key: string; outcome: RelayOutcome<T> } | null>(null);
   const readCurrent = useEffectEvent(read);
+  const nextDelay = useEffectEvent(refreshDelay);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one current reading only while the machine is visible
   useEffect(() => {
     if (key === null) return;
@@ -22,7 +27,7 @@ export function useReadingOutcome<T>(key: string | null, read: () => Promise<Rel
       const result = await readCurrent();
       if (!active || key === null) return;
       setLast({ key, outcome: result });
-      timer = setTimeout(() => void refresh(), 15000);
+      timer = setTimeout(() => void refresh(), nextDelay(result));
     }
     void refresh();
     return () => {

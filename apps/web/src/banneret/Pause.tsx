@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PauseAction, PauseStatus } from "@t3tools/contracts";
 import { PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { create } from "zustand";
 import { Button } from "../components/ui/button";
 import { StopMachineDialog } from "./chat/StopMachineDialog";
@@ -32,13 +32,23 @@ type Entry = {
   error?: string;
   readError?: string;
   stop?: PauseStatus["stop"];
+  noticeDismissed?: boolean | undefined;
+  noticeOpener?: (() => HTMLElement | null) | undefined;
 };
 export const usePause = create<Record<string, Entry>>(() => ({}));
 export const pauseKey = (id: EnvironmentId, origin?: string) =>
   origin === undefined ? id : `${id}\n${origin}`;
 
 function update(key: string, patch: Entry) {
-  usePause.setState((state) => ({ [key]: { ...state[key], ...patch } }));
+  usePause.setState((state) => ({
+    [key]: {
+      ...state[key],
+      ...patch,
+      ...(patch.status && !patch.status.paused
+        ? { noticeDismissed: undefined, noticeOpener: undefined }
+        : {}),
+    },
+  }));
 }
 
 async function refreshPause(id: EnvironmentId, origin: string | undefined, current = () => true) {
@@ -61,17 +71,28 @@ async function refreshPause(id: EnvironmentId, origin: string | undefined, curre
 export async function changePause(
   id: EnvironmentId,
   input: PauseAction,
-  options?: { noticeKey?: string; refreshOrigin?: string | undefined },
+  options?: {
+    noticeKey?: string;
+    refreshOrigin?: string | undefined;
+    opener?: () => HTMLElement | null;
+  },
 ) {
   const key = pauseKey(id, input.relayOrigin);
   const noticeKey = options?.noticeKey ?? pauseKey(id, options?.refreshOrigin ?? input.relayOrigin);
   if (usePause.getState()[key]?.busy) return;
+  const before = usePause.getState()[key];
+  const focused = document.activeElement;
+  const opener = options?.opener ?? (() => (focused instanceof HTMLElement ? focused : null));
   update(key, { busy: true });
   update(noticeKey, { error: "", stop: undefined });
   try {
     const result = await runAtomCommand(appAtomRegistry, change, { environmentId: id, input });
     if (result._tag !== "Success") throw new Error();
-    update(key, { status: result.value, readError: "" });
+    update(key, {
+      status: result.value,
+      readError: "",
+      ...(result.value.paused && !before?.status?.paused ? { noticeOpener: opener } : {}),
+    });
     if (input.kind === "resumeLocal" && options?.refreshOrigin)
       await refreshPause(id, options.refreshOrigin);
     if (result.value.stop) update(noticeKey, { stop: result.value.stop });
@@ -152,6 +173,7 @@ export function usePauseActions(id: EnvironmentId) {
     origin,
     enabled,
     status,
+    noticeDismissed: entry?.noticeDismissed,
     paused: status?.paused === true,
     disabled: !writable || !!entry?.busy,
     canChange,
@@ -169,6 +191,7 @@ export function PauseBanner({
   disabled,
   origin,
   hideResume = false,
+  onDismiss,
   onAction,
 }: {
   status: PauseStatus;
@@ -176,15 +199,36 @@ export function PauseBanner({
   disabled: boolean;
   origin?: string;
   hideResume?: boolean;
+  onDismiss?: (() => void) | undefined;
   onAction: (action: PauseAction) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const stopTrigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const dismissible = onDismiss !== undefined && !confirming;
+  const dismiss = useEffectEvent(() => onDismiss?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listen for dismissal while the pause notice is visible
+  useEffect(() => {
+    if (!dismissible) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) dismiss();
+    }
+    function onClick(event: MouseEvent) {
+      if (event.target instanceof Node && !panel.current?.contains(event.target)) dismiss();
+    }
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [dismissible]);
   const target = status.targets?.find((company) => company.relayOrigin === origin);
   const scope = origin === undefined ? {} : { relayOrigin: origin };
   const resume = resumeAction(status, origin);
   return (
     <section
+      ref={panel}
       aria-label={status.waiting ? "Waiting for pause state" : "Your agents are paused"}
       className="pointer-events-auto max-h-[50vh] overflow-auto rounded-lg border border-warning/50 bg-background p-4 text-sm shadow-lg"
     >
@@ -286,10 +330,19 @@ function MachineBanner({
   const status = entry?.status;
   return (
     <>
-      {status && (status.paused || status.waiting) && allowed && (
+      {status && (status.waiting || (status.paused && !entry?.noticeDismissed)) && allowed && (
         <PauseBanner
           status={status}
           hideResume={hasPauseChip}
+          onDismiss={
+            status.waiting
+              ? undefined
+              : () => {
+                  update(key, { noticeDismissed: true, noticeOpener: undefined });
+                  const opener = entry?.noticeOpener?.();
+                  if (opener?.isConnected) opener.focus({ preventScroll: true });
+                }
+          }
           {...(selected && { origin: selected })}
           label={label}
           disabled={!writable || !!entry?.busy}
@@ -455,6 +508,7 @@ function EnabledPauseControls({
   const writable = useAtomValue(change.permissionAtom(id));
   // Stop all interrupts every running turn, so one click away from a chat asks first.
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+  const stopTrigger = useRef<HTMLButtonElement>(null);
   const key = pauseKey(id, selected);
   const confirming = confirmingKey === key;
   const target = entry?.status?.targets?.find((candidate) => candidate.relayOrigin === selected);
@@ -471,11 +525,13 @@ function EnabledPauseControls({
         variant="outline"
         size={size}
         disabled={disabled || (!canChange && resume.kind !== "resumeLocal")}
-        onClick={() =>
+        onClick={(event) => {
+          const trigger = event.currentTarget;
           void changePause(id, paused ? resume : { kind: "pause", ...scope }, {
             refreshOrigin: selected,
-          })
-        }
+            opener: () => trigger,
+          });
+        }}
       >
         {paused ? "Resume" : "Pause new work"}
       </Button>
@@ -492,7 +548,13 @@ function EnabledPauseControls({
             disabled={disabled}
             onClick={() => {
               setConfirmingKey(null);
-              void changePause(id, { kind: "stopAll", ...scope });
+              void changePause(
+                id,
+                { kind: "stopAll", ...scope },
+                {
+                  opener: () => stopTrigger.current,
+                },
+              );
             }}
           >
             Stop everything
@@ -506,6 +568,7 @@ function EnabledPauseControls({
           variant="outline"
           size={size}
           disabled={disabled}
+          ref={stopTrigger}
           onClick={() => setConfirmingKey(key)}
         >
           Stop all

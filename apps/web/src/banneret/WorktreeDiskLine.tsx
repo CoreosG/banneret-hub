@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Spinner } from "../components/ui/spinner";
 import { useActiveWorkspaceId, useFeature } from "./featuresStore";
 // Banneret Hub: one line per machine in the Machines dialog with the disk its worktrees use.
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -29,12 +31,7 @@ export const worktreeDiskRpc = {
 };
 
 function worktreeDiskText(usage: WorktreeDiskUsage) {
-  const total =
-    usage.worktreesBytes !== null
-      ? bytes(usage.worktreesBytes)
-      : usage.measuring
-        ? "measuring…"
-        : "not measured";
+  const total = usage.worktreesBytes === null ? "not measured" : bytes(usage.worktreesBytes);
   const free =
     usage.freeBytes === null
       ? "free space not measured"
@@ -42,22 +39,67 @@ function worktreeDiskText(usage: WorktreeDiskUsage) {
   return `Worktrees: ${total} · ${free}`;
 }
 
+const SLOW_SECONDS = 10;
+
+function DiskProgress() {
+  const [elapsed, setElapsed] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- show elapsed time while the server is measuring
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const seconds = Math.floor((Date.now() - start) / 1000);
+      setElapsed(seconds);
+      if (seconds >= SLOW_SECONDS) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="flex items-center gap-1">
+      <Spinner size="xs" aria-hidden="true" />
+      {elapsed >= SLOW_SECONDS ? (
+        <span role="status">
+          {/* oxlint-disable-next-line t3code/no-em-dash-copy -- use the specified slow-measurement copy */}
+          Still measuring — large worktrees take a while
+        </span>
+      ) : (
+        <span>Measuring… {elapsed} s</span>
+      )}
+    </span>
+  );
+}
+
 export function WorktreeDiskLine(props: { readonly environmentId: EnvironmentId }) {
   const workspaceId = useActiveWorkspaceId();
   const available = useFeature(props.environmentId, workspaceId, "worktreeHousekeeping");
-  return available ? <WorktreeDiskValue {...props} workspaceId={workspaceId} /> : null;
+  const key = JSON.stringify([props.environmentId, workspaceId]);
+  return available ? <WorktreeDiskValue key={key} {...props} workspaceId={workspaceId} /> : null;
 }
 
 function WorktreeDiskValue(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceId: string | null;
 }) {
-  const usage = useReadingOutcome(JSON.stringify([props.environmentId, props.workspaceId]), () =>
-    worktreeDiskRpc.disk(props.environmentId, props.workspaceId),
+  const usage = useReadingOutcome(
+    JSON.stringify([props.environmentId, props.workspaceId]),
+    () =>
+      worktreeDiskRpc.disk(props.environmentId, props.workspaceId).catch(() => ({
+        ok: false as const,
+        message: "Disk use could not be read.",
+      })),
+    (outcome) => (outcome.ok && outcome.value.measuring ? 2000 : 15000),
   );
-  return usage === null ? null : (
-    <p className="text-muted-foreground text-xs">
-      {usage.ok ? worktreeDiskText(usage.value) : "Couldn't read disk use"}
-    </p>
+  const reading = usage?.ok ? usage.value : null;
+  const measuring = usage === null || reading?.measuring;
+  return (
+    <div className="text-muted-foreground text-xs">
+      {measuring && <DiskProgress />}
+      {usage?.ok === false && <p>Couldn't read disk use</p>}
+      {reading && (!reading.measuring || reading.worktreesBytes !== null) && (
+        <p>{worktreeDiskText(reading)}</p>
+      )}
+      {reading?.measuring && reading.worktreesBytes === null && reading.freeBytes !== null && (
+        <p>{bytes(reading.freeBytes)} free on their disk</p>
+      )}
+    </div>
   );
 }

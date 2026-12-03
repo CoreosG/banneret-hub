@@ -291,7 +291,9 @@ The thread header, Automatic work settings and command palette use the machine's
 offers **Pause all my agents**. It pauses automatic work across the person's machines joined to that company,
 or on the current machine in Personal and Solo. The client keys pause state by machine and, for a company
 workspace, by relay origin. The **Your agents are paused** chip replaces Resume on the notice for that
-machine and scope. Stop all confirms before interrupting turns. Its workspace choice is
+machine and scope. Escape or a click outside dismisses the paused notice for that pause. Focus returns
+to the control that opened it when that control is still present. The pause and its chip stay in place.
+Stop all confirms before interrupting turns. Its workspace choice is
 local to the confirmation and does not change the active scope. The `banneret_pause` tool uses the same service for a local company orchestrator and goes through exact-call
 approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
 check. Stop and Stop all affect only that machine's running turns.

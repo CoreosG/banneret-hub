@@ -4,6 +4,7 @@ import "../index.css";
 
 import { EnvironmentId, type PauseAction } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { PauseControls, PauseHost, PauseRecovery, PauseSetting, usePause } from "./Pause";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -148,7 +149,13 @@ it.each(["personal", "enrolled-personal"] as const)(
     const row = screen.getByTestId("controls");
     await expect.element(row.getByText(unsupported)).not.toBeInTheDocument();
     await row.getByRole("button", { name: "Pause new work" }).click();
-    await row.getByRole("button", { name: "Resume" }).click();
+    const notice = screen.getByRole("region", { name: "Your agents are paused" });
+    await expect.element(notice).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(notice).not.toBeInTheDocument();
+    const resume = row.getByRole("button", { name: "Resume" });
+    await expect.element(resume).toHaveFocus();
+    await resume.click();
     expect(fixture.actions()).toEqual([
       { environmentId: machine, input: { kind: "pause" } },
       { environmentId: machine, input: { kind: "resume" } },

@@ -11,7 +11,10 @@ function settingsTarget(group: SidebarProjectSnapshot, details?: true) {
     to: "/settings/agent-setup-sync" as const,
     search: {
       machine: group.environmentId,
-      syncProject: group.id,
+      project: group.projectKey,
+      checkout: group.memberProjects.find(
+        (member) => member.id === group.id && member.environmentId === group.environmentId,
+      )?.physicalProjectKey,
       ...(details ? { syncDetails: true } : {}),
     },
   };
