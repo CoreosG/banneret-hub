@@ -204,6 +204,11 @@ describe("company sign-ins", () => {
     await expect
       .element(card("Company servers").getByText(/Cursor handles approvals for its own tools/))
       .toBeVisible();
+    await expect
+      .element(
+        card("Company servers").getByText(/the agent’s shell can reach the network directly/),
+      )
+      .toBeVisible();
   });
 
   it("shows nothing on a machine without company servers", async () => {

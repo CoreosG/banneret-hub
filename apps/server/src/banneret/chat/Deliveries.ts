@@ -401,7 +401,7 @@ export const makeDeliveries = Effect.gen(function* () {
       watched.set(relay.origin, relay);
       return threadId;
     }
-    return yield* invalid("Open a Codex or Claude thread in this company first.");
+    return yield* invalid("Open a thread with an integrated provider in this company first.");
   });
   const drain = Effect.fn("Chat.drain")(function* (relay: RelayEnrolment) {
     yield* drainHeld;

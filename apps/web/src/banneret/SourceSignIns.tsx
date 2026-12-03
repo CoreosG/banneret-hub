@@ -274,8 +274,9 @@ function OwnCopyNotes({
       <strong>Company servers</strong>
       {nativeToolApprovals && (
         <p className="text-xs">
-          Company tools use the Hub’s approvals. Cursor handles approvals for its own tools. Cursor
-          settings from your account and project are off for this chat.
+          Company tools use the Hub’s approvals. Cursor handles approvals for its own tools. In Full
+          access, the agent’s shell can reach the network directly. Cursor settings from your
+          account and project are off for this chat.
         </p>
       )}
       {noted.map(({ relayOrigin, sourceId, title, ownCopy: { settings, off } }) => (

@@ -126,7 +126,11 @@ Hub applies the memory off switch" [docs/banneret/provider-profiles.md:78-115].
 
 The integration registry lists the drivers that can use company sources, take answer turns and report
 activity. Cursor’s company tools use the Hub proxy and its approvals. The Company servers card
-explains that Cursor approves built-in tools itself. Shared hook translation remains open.
+explains that Cursor approves built-in tools itself and that in Full access the agent’s shell can reach
+the network directly [apps/web/src/banneret/SourceSignIns.tsx:274-280]. The dispatcher classifies answer
+turns from the message so Cursor restricts the available tools even when the thread has no active-run
+projection [apps/server/src/orchestration-v2/RunExecutionService.ts:2350; apps/server/src/banneret/plugins/cursor.ts:87].
+Shared hook translation remains open.
 [packages/contracts/src/banneretProviderIntegration.ts; apps/server/src/banneret/plugins/cursor.ts]
 
 ### Source control hosts and issue trackers

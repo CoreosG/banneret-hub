@@ -1,4 +1,9 @@
-import type { OrchestrationV2AppThread, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type {
+  BanneretWorkspace,
+  OrchestrationV2AppThread,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -10,7 +15,6 @@ import { ProjectService } from "../../project/ProjectService.ts";
 import { threadWorkspace } from "./workspace.ts";
 import { readPlugins } from "./registry.ts";
 import { forgetLaunch, markCompanyEntry } from "../sources/ownCopies.ts";
-import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { sourcesFor, type ThreadSource } from "../sources/ThreadSources.ts";
 
 export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
@@ -24,20 +28,35 @@ export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
 export type ThreadPlugin =
   | (Effect.Success<ReturnType<typeof readPlugins>>[number] & { readonly company?: undefined })
   | ThreadSource;
+const offersPlugins = (thread: OrchestrationV2AppThread) =>
+  !thread.guestShare && !thread.linkOrigin && !thread.deletedAt && !thread.archivedAt;
+
+const pluginsForOwner = Effect.fn(function* (owner: BanneretWorkspace | undefined) {
+  if (owner?.kind === "solo") return yield* readPlugins(owner.id);
+  if (owner?.relay) return yield* sourcesFor(owner.relay.origin);
+  return [];
+});
+
 export const pluginsForThread = Effect.fn(function* (
   thread: OrchestrationV2AppThread,
   environmentId: EnvironmentId,
 ) {
-  if (!thread || thread.guestShare || thread.linkOrigin || thread.deletedAt || thread.archivedAt)
-    return [] as ReadonlyArray<ThreadPlugin>;
-  const owner = (yield* threadWorkspace(thread.id, thread.projectId, environmentId))?.owner;
-  const plugins: ReadonlyArray<ThreadPlugin> =
-    owner?.kind === "solo"
-      ? yield* readPlugins(owner.id)
-      : owner?.relay
-        ? yield* sourcesFor(owner.relay.origin)
-        : [];
+  if (!thread || !offersPlugins(thread)) return [] as ReadonlyArray<ThreadPlugin>;
+  const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
+  const plugins: ReadonlyArray<ThreadPlugin> = yield* pluginsForOwner(workspace?.owner);
   return plugins;
+});
+
+const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: EnvironmentId) {
+  const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
+  const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
+  const plugins: ReadonlyArray<ThreadPlugin> = offersPlugins(thread)
+    ? yield* pluginsForOwner(workspace?.owner).pipe(Effect.orElseSucceed(() => []))
+    : [];
+  return {
+    companyWorkspace: workspace === null || workspace.owner?.kind === "enterprise",
+    plugins,
+  };
 });
 
 export type McpSessionRegistry = Registry.McpSessionRegistry;
@@ -62,13 +81,16 @@ export const McpSessionRegistry = Effect.gen(function* () {
     issue: Effect.fn("SoloPlugins.issue")(function* (request: Registry.McpCredentialRequest) {
       const issued = yield* registry.issue(request);
       const session = issued.config;
-      const plugins = yield* threadPlugins(request.threadId, session.environmentId).pipe(
+      const { companyWorkspace, plugins } = yield* sessionPlugins(
+        request.threadId,
+        session.environmentId,
+      ).pipe(
         Effect.provideService(ProjectService, project.value),
         Effect.provideService(ServerConfig, config.value),
         Effect.provideService(Path.Path, path.value),
         Effect.provideService(SecureRandom.SecureRandom, random.value),
         Effect.provideContext(services),
-        Effect.orElseSucceed(() => []),
+        Effect.orElseSucceed(() => ({ companyWorkspace: true, plugins: [] })),
       );
       forgetLaunch(request.threadId);
       const servers = plugins.map(({ manifest, company }) => {
@@ -97,18 +119,7 @@ export const McpSessionRegistry = Effect.gen(function* () {
             pluginClaude: Object.fromEntries(servers.map((s) => [s.name, s.claude])),
             pluginCodex: Object.fromEntries(servers.map((s) => ["mcp_servers." + s.name, s.codex])),
             pluginCursor: Object.fromEntries(servers.map((s) => [s.name, s.claude])),
-            cursorAnswerTurn: Effect.gen(function* () {
-              const store = yield* ProjectionStoreV2;
-              const activeRunId = (yield* store.getThreadShell(request.threadId))?.activeRunId;
-              if (!activeRunId) return false;
-              const { runs } = yield* store.getThreadRecords(request.threadId, ["runs"], {
-                runIds: [activeRunId],
-              });
-              return !runs[0] || answeringAsk(runs[0].userMessageId) !== undefined;
-            }).pipe(
-              Effect.provideContext(services),
-              Effect.orElseSucceed(() => true),
-            ),
+            companyWorkspace,
           },
         },
       };

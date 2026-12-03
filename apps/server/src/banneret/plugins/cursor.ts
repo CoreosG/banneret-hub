@@ -4,21 +4,17 @@ import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk"
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as OwnCopies from "../sources/ownCopyGuards.ts";
+import { AnswerTurnScope } from "../chat/turnPolicy.ts";
 import { hasCompanyEntry, recordLaunch } from "../sources/ownCopies.ts";
 import { cursorOwnCopies } from "../sources/cursorOwnCopies.ts";
 
 type OpenOptions = CursorAgentSdk.CursorAgentSdkOpenInput["options"];
 type SessionMode = "normal" | "company" | "answer";
 
-const modeFor = (session: McpProviderSessionConfig | undefined) =>
-  Effect.map(
-    session?.soloPlugins?.cursorAnswerTurn ?? Effect.succeed(false),
-    (answering): SessionMode => {
-      if (answering) return "answer";
-      return hasCompanyEntry(session?.soloPlugins?.pluginCursor) ? "company" : "normal";
-    },
-  );
+function modeFor(session: McpProviderSessionConfig | undefined, answering: boolean): SessionMode {
+  if (answering) return "answer";
+  return session?.soloPlugins?.companyWorkspace === false ? "normal" : "company";
+}
 
 function guardedOptions(options: OpenOptions, mode: SessionMode): OpenOptions {
   if (mode === "normal") return options;
@@ -66,7 +62,7 @@ export const layer = Layer.effect(
     ) {
       const sessionForThread = sessions.read(input.threadId);
       const initial = yield* sessionForThread;
-      let mode = yield* modeFor(initial);
+      let mode = modeFor(initial, yield* AnswerTurnScope);
       const openWith = (
         session: McpProviderSessionConfig | undefined,
         next: SessionMode,
@@ -88,7 +84,7 @@ export const layer = Layer.effect(
         turn: CursorAgentSdk.CursorAgentSdkSendInput<E>,
       ) {
         const session = yield* sessionForThread;
-        const next = yield* modeFor(session ?? initial);
+        const next = modeFor(session, yield* AnswerTurnScope);
         // Tool and settings-source restrictions live on the SDK agent, so resume with the new
         // restrictions before a turn changes mode. The agent id still names the same history.
         if (next !== mode || agent.isAlive?.() === false) {
@@ -124,7 +120,3 @@ export const layer = Layer.effect(
     return { ...runner, open };
   }),
 );
-
-export const addHubLaunchGuards = <E, R>(
-  runner: Layer.Layer<CursorAgentSdk.CursorAgentSdkRunner, E, R>,
-) => Layer.merge(OwnCopies.layer, layer.pipe(Layer.provide(runner)));

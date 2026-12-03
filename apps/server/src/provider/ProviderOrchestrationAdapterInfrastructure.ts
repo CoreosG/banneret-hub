@@ -6,9 +6,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
-import { addHubLaunchGuards } from "../banneret/plugins/cursor.ts";
 import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
-import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner";
+import * as CursorAgentSdkProcessRunner from "../banneret/plugins/cursorProcessRunner.ts";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -68,7 +67,7 @@ export const layer = Layer.mergeAll(
       const path = yield* Path.Path;
       return CursorAgentSdkProcessRunner.layer(
         resolveCursorWorkerLaunch.pipe(Effect.provideService(Path.Path, path)),
-      ).pipe(addHubLaunchGuards);
+      );
     }),
   ),
   CursorSdk.layer,
