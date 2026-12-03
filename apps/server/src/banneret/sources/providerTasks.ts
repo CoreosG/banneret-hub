@@ -13,6 +13,8 @@ const ProviderCard = Schema.Struct({
   lease: Schema.optional(
     Schema.Struct({
       holder: Person,
+      claim: Schema.optional(Schema.String),
+      machineLabel: Schema.optional(Schema.String),
       state: Schema.String,
       since: Schema.optional(Schema.String),
     }),

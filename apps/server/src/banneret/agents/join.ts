@@ -89,7 +89,14 @@ const externalTasks = (input: JoinInput) => {
     input.offered?.has("banneret_needs") && `banneret_needs for what waits on ${input.login}`,
   ].filter(Boolean);
   return [
-    `Tasks and claims: ${owner.title} owns them. Use the ${serverName(input, owner.source)} tools: ${tool("tasks_list_boards")} and then ${tool("tasks_list_tasks")} to find work, ${tool("tasks_read")} to read a task, ${tool("tasks_claim")} before you change anything, and ${tool("tasks_release")} with a reason when you stop.`,
+    `Tasks and claims: ${owner.title} owns them. Find work with ${serverName(input, owner.source)}: ${tool("tasks_list_boards")} and then ${tool("tasks_list_tasks")}.`,
+    input.offered?.has("banneret_task") && "Read the relay board's task with banneret_task.",
+    input.offered?.has("banneret_lease_check") && "Check its claim with banneret_lease_check.",
+    input.offered?.has("banneret_lease_take")
+      ? "Use banneret_lease_take with the relay board's task ID before you change anything."
+      : "If the common lease tools are unavailable, ask the person you work for to take the task.",
+    input.offered?.has("banneret_lease_release") &&
+      "Use banneret_lease_release with a reason when you stop.",
     views.length ? `Before you claim, check ${views.join(", and ")}.` : "",
     `Tell ${input.login} which task you are about to claim, unless ${input.login} already asked for it. If the task owner is unreachable, stop and tell ${input.login}. Do not edit without a claim.`,
   ]

@@ -6,11 +6,11 @@ import { referenceSkills } from "./referenceSkills.fixture.ts";
 
 describe("external plugin contract", () => {
   const config = {
-    source: "acme",
+    source: "fixture",
     description: "Release playbooks",
     capabilities: ["skills"],
     auth: "service",
-    toolPrefix: "acme_",
+    toolPrefix: "fixture_",
   } as const;
   it("reads the same SKILL.md through both MCP entry points", async () => {
     const hub = fakeHub({ ...config, capabilities: [...config.capabilities] }, referenceSkills());
@@ -62,9 +62,9 @@ describe("external plugin contract", () => {
   });
   it("names repositories by path, nested groups included", () => {
     const can = tools.repoaccess_can_read.input;
-    for (const repository of ["acme/app", "group/subgroup/project"])
+    for (const repository of ["fixture/app", "group/subgroup/project"])
       expect(can.safeParse({ personId: "p1", repository }).success).toBe(true);
-    for (const repository of ["app", "acme/../app", "acme/app/", "https://x/acme/app"])
+    for (const repository of ["app", "fixture/../app", "fixture/app/", "https://x/fixture/app"])
       expect(can.safeParse({ personId: "p1", repository }).success).toBe(false);
   });
   it("lists every published tool under exactly one capability", () => {

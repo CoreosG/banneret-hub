@@ -25,7 +25,7 @@ const joined = (origin: string, login: string, label: string) => ({
 
 describe("machineAgent", () => {
   it("fits the machine label into the claim's agent slot", () => {
-    expect(machineAgent("Ada laptop")).toBe("Ada-laptop");
+    expect(machineAgent("Machine A")).toBe("Machine-A");
     expect(machineAgent("dev.server_1")).toBe("dev.server_1");
     expect(machineAgent("  ")).toBe("hub");
     expect(machineAgent("x".repeat(80))).toHaveLength(64);
@@ -49,7 +49,10 @@ describe("leaseRoute", () => {
     environmentId: DESK,
     label: "Desktop",
     issues: true,
-    enrolments: [joined(RELAY, "ada", "desk"), joined("https://other.example", "ada", "desk")],
+    enrolments: [
+      joined(RELAY, "member-a", "desk"),
+      joined("https://other.example", "member-a", "desk"),
+    ],
   };
 
   it("leaves out a machine another relay both share knows as someone else", () => {
@@ -57,7 +60,7 @@ describe("leaseRoute", () => {
       environmentId: SERVER,
       label: "dev-server",
       issues: true,
-      enrolments: [joined("https://other.example", "bo", "dev-server")],
+      enrolments: [joined("https://other.example", "member-b", "dev-server")],
     };
     const route = leaseRoute({ ...base, environments: [desk, server] });
     expect(
@@ -75,7 +78,7 @@ describe("leaseRoute", () => {
       environmentId: SERVER,
       label: "dev-server",
       issues: true,
-      enrolments: [joined(RELAY, "Ada", "dev-server")],
+      enrolments: [joined(RELAY, "Member A", "dev-server")],
     };
     const environments = [desk, server];
     const chosen = (extra: Partial<LeaseRouteInput>) => {
@@ -97,7 +100,7 @@ describe("plugin claims", () => {
     heldOn: null,
     preferred: [SERVER],
     taskRef: {
-      tracker: "acme_jira",
+      tracker: "fixture_jira",
       host: "jira.example.test",
       scope: "",
       key: "PLAT-9",

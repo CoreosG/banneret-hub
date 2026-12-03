@@ -160,6 +160,24 @@ describe("LeaseService take", () => {
     }),
   );
 
+  it.effect("does not deliver or withdraw when another machine with the same login wins", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      tracker.beforeComment = () => {
+        addComment(tracker, ME, `claim: ${ME}/machine-a`, 1);
+        tracker.assignees = [ME];
+        tracker.labels = ["claimed"];
+      };
+      const service = yield* leases(tracker);
+      const result = yield* service.take({ ...ref, agent: "machine-b", handoffTaskId: "task-a" });
+      expect(result).toMatchObject({ outcome: "lost", detail: "Already taken on machine-a." });
+      expect(result).not.toHaveProperty("handoff");
+      expect(tracker.assignees).toEqual([ME]);
+      expect(tracker.writes.filter((write) => write.includes("lost_claim"))).toEqual([]);
+    }),
+  );
+
   it.effect("breaks a same-second race by the numeric comment id, not the node id", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);

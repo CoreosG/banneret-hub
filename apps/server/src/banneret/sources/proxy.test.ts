@@ -26,6 +26,7 @@ import {
   read,
   shellOf,
   TOOLS,
+  taskToolFixture,
 } from "./company.testkit.ts";
 import { REQUIRED } from "./filters.ts";
 import { sourcesFor } from "./ThreadSources.ts";
@@ -39,6 +40,7 @@ interface Call {
 /** A company MCP server: two pages of tools, and a switch for the status it answers. */
 const companyServer = Effect.gen(function* () {
   const state = { tools: [] as Array<object>, status: 200, calls: [] as Call[] };
+  const taskToolAnswer = taskToolFixture();
   const server = yield* Effect.acquireRelease(
     Effect.promise(async () => {
       const server = NodeHttp.createServer(async (request, response) => {
@@ -65,8 +67,12 @@ const companyServer = Effect.gen(function* () {
               ? { tools: state.tools.slice(half) }
               : { tools: state.tools.slice(0, half), nextCursor: "2" }
             : rpc.method === "tools/call"
-              ? { content: [{ type: "text", text: "company:" + rpc.params.name }] }
-              : { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "acme" } };
+              ? taskToolAnswer(rpc.params.name, rpc.params.arguments ?? {})
+              : {
+                  protocolVersion: "2025-06-18",
+                  capabilities: {},
+                  serverInfo: { name: "fixture" },
+                };
         response.setHeader("content-type", "application/json");
         response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
       });
@@ -93,13 +99,13 @@ describe("company sources in a thread", () => {
 
         const servers = yield* t.issue;
         expect(servers?.pluginClaude).toEqual({
-          "co-acme-gw": {
+          "co-fixture-gw": {
             type: "http",
-            url: "http://localhost/banneret/plugins/co-acme-gw",
+            url: "http://localhost/banneret/plugins/co-fixture-gw",
             headers: { Authorization: "Bearer session" },
           },
         });
-        expect(Object.keys(servers?.pluginCodex ?? {})).toEqual(["mcp_servers.co-acme-gw"]);
+        expect(Object.keys(servers?.pluginCodex ?? {})).toEqual(["mcp_servers.co-fixture-gw"]);
         expect(servers?.pluginCursor).toEqual(servers?.pluginClaude);
         // The CLIs talk to the Hub only; the Hub talks to the company.
         expect(JSON.stringify(servers)).not.toContain(company.url);
@@ -111,42 +117,42 @@ describe("company sources in a thread", () => {
         const listing = yield* t.rpc("tools/list");
         expect(listing.json.result?.nextCursor).toBeUndefined();
         expect(listing.json.result?.tools?.map((tool) => tool.name)).toEqual([
-          "acme_tasks_list_boards",
-          "acme_tasks_list_tasks",
-          "acme_tasks_read",
-          "acme_tasks_claim",
-          "acme_tasks_release",
-          "acme_skills_list",
-          "acme_skills_get",
-          "acme_deploy_status",
-          "acme_delete_database",
+          "fixture_tasks_list_boards",
+          "fixture_tasks_list_tasks",
+          "fixture_tasks_read",
+          "fixture_tasks_claim",
+          "fixture_tasks_release",
+          "fixture_skills_list",
+          "fixture_skills_get",
+          "fixture_deploy_status",
+          "fixture_delete_database",
         ]);
         for (const [name, reason] of [
-          ["acme_memory_search", "is not offered here"],
+          ["fixture_memory_search", "is not offered here"],
           ["memory_person_list", "for a person only"],
-          ["acme_memory_person_confirm", "for a person only"],
+          ["fixture_memory_person_confirm", "for a person only"],
         ] as const)
           expect((yield* t.call(name)).text).toContain(reason);
-        expect((yield* t.call("acme_skills_get")).text).toContain("company:acme_skills_get");
+        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
 
         // E1: the person sets a level for the source like for any other.
         expect(yield* levelHandlers["plugins.levels"]({ threadId })).toEqual([
           { source: "banneret", level: "read_write" },
-          { source: "plugin:co-acme-gw", level: "read_write" },
+          { source: "plugin:co-fixture-gw", level: "read_write" },
         ]);
-        yield* setLevel(threadId, pluginSource("co-acme-gw"), "read");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read");
         expect(yield* t.names).toEqual([
-          "acme_tasks_list_boards",
-          "acme_tasks_list_tasks",
-          "acme_tasks_read",
-          "acme_skills_list",
-          "acme_skills_get",
-          "acme_deploy_status",
+          "fixture_tasks_list_boards",
+          "fixture_tasks_list_tasks",
+          "fixture_tasks_read",
+          "fixture_skills_list",
+          "fixture_skills_get",
+          "fixture_deploy_status",
         ]);
-        expect((yield* t.call("acme_tasks_claim")).text).toContain("is set to read");
-        yield* setLevel(threadId, pluginSource("co-acme-gw"), "none");
-        expect((yield* t.call("acme_tasks_read")).text).toContain("is set to none");
-        yield* setLevel(threadId, pluginSource("co-acme-gw"), "read_write");
+        expect((yield* t.call("fixture_tasks_claim")).text).toContain("is set to read");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "none");
+        expect((yield* t.call("fixture_tasks_read")).text).toContain("is set to none");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
 
         // E3: a write waits for the person, and only the approved call reaches the company.
         const approvals = yield* approvalMachine(environmentId);
@@ -159,24 +165,26 @@ describe("company sources in a thread", () => {
         );
         const writes = () =>
           company.state.calls.filter(
-            (c) => c.method === "tools/call" && c.tool === "acme_tasks_claim",
+            (c) => c.method === "tools/call" && c.tool === "fixture_tasks_claim",
           );
-        const held = yield* t.call("acme_tasks_claim", { key: "A-1" }).pipe(Effect.forkChild);
+        const held = yield* t.call("fixture_tasks_claim", { taskId: "A-1" }).pipe(Effect.forkChild);
         const first = yield* nextCard;
-        expect(first.source).toBe("plugin:co-acme-gw");
+        expect(first.source).toBe("plugin:co-fixture-gw");
         expect(writes()).toEqual([]);
-        yield* approvals.decide(first.id, "once", "Ada", "");
-        expect((yield* Fiber.join(held)).text).toContain("company:acme_tasks_claim");
+        yield* approvals.decide(first.id, "once", "Member A", "");
+        expect((yield* Fiber.join(held)).text).toContain("claimed");
         expect(writes()).toHaveLength(1);
 
         // Owners that change while a call waits take its approval away.
-        const stale = yield* t.call("acme_tasks_claim", { key: "A-2" }).pipe(Effect.forkChild);
+        const stale = yield* t
+          .call("fixture_tasks_claim", { taskId: "A-2" })
+          .pipe(Effect.forkChild);
         const second = yield* nextCard;
-        yield* t.publish({ tasks: { owner: "off" }, skills: external("acme-gw") });
-        yield* approvals.decide(second.id, "once", "Ada", "");
+        yield* t.publish({ tasks: { owner: "off" }, skills: external("fixture-gw") });
+        yield* approvals.decide(second.id, "once", "Member A", "");
         expect((yield* Fiber.join(stale)).text).toContain("The tool source changed.");
         expect(writes()).toHaveLength(1);
-        expect(yield* t.names).not.toContain("acme_tasks_claim");
+        expect(yield* t.names).not.toContain("fixture_tasks_claim");
 
         // The thread's session token is never sent on, and no credential is invented.
         expect(company.state.calls.every((c) => c.authorization === undefined)).toBe(true);
@@ -191,13 +199,13 @@ describe("company sources in a thread", () => {
       Effect.gen(function* () {
         const company = yield* companyServer;
         company.state.tools = ["search", "read", "use", "propose", "flag"].map((verb) =>
-          read("acme_banneret_memory_" + verb),
+          read("fixture_banneret_memory_" + verb),
         );
         const t = yield* hub({ threadId, url: company.url });
-        yield* t.publish({ memory: external("acme-gw") });
+        yield* t.publish({ memory: external("fixture-gw") });
         // The switch is off, which is how every machine starts.
         expect(yield* t.names).toHaveLength(5);
-        expect((yield* t.call("acme_banneret_memory_search")).text).toContain("company:");
+        expect((yield* t.call("fixture_banneret_memory_search")).text).toContain("company:");
       }),
     );
   });
@@ -210,7 +218,7 @@ describe("company sources in a thread", () => {
         const company = yield* companyServer;
         company.state.tools = TOOLS;
         const t = yield* hub({ threadId, url: company.url });
-        expect(Object.keys((yield* t.issue)?.pluginClaude ?? {})).toEqual(["co-acme-gw"]);
+        expect(Object.keys((yield* t.issue)?.pluginClaude ?? {})).toEqual(["co-fixture-gw"]);
         // Owners with nothing external, then a relay without owners: both as before sources.
         for (const owners of [{ memory: { owner: "off" as const } }, null]) {
           yield* t.publish(owners);
@@ -241,10 +249,10 @@ describe("company sources in a thread", () => {
         const file = `${dir}/${relayHash(ORIGIN)}.json`;
         yield* fs.writeFileString(
           file,
-          '{"key":"https://relay.example.test m_1","owners":{"memory":{"owner":"external","source":"acme-gw","title":"Acme gateway","prefix":""},"chat":{"owner":"off"}},"sources":[{"id":"acme-gw","title":"Acme gateway","url":"https://mcp.example.test/gw","prefix":"","provides":["memory"],"auth":"none"}]}',
+          '{"key":"https://relay.example.test m_1","owners":{"memory":{"owner":"external","source":"fixture-gw","title":"Example gateway","prefix":""},"chat":{"owner":"off"}},"sources":[{"id":"fixture-gw","title":"Example gateway","url":"https://mcp.example.test/gw","prefix":"","provides":["memory"],"auth":"none"}]}',
         );
         expect((yield* sourcesFor(ORIGIN)).map((source) => source.manifest.source)).toEqual([
-          "co-acme-gw",
+          "co-fixture-gw",
         ]);
         // A damaged file reads as none, and the thread still starts.
         yield* fs.writeFileString(file, "{");
@@ -278,26 +286,26 @@ describe("company sources in a thread", () => {
       threadId,
       Effect.gen(function* () {
         const company = yield* companyServer;
-        company.state.tools = TOOLS.filter((tool) => tool.name !== "acme_tasks_claim");
+        company.state.tools = TOOLS.filter((tool) => tool.name !== "fixture_tasks_claim");
         const t = yield* hub({ threadId, url: company.url });
         expect(yield* t.names).toEqual([
-          "acme_skills_list",
-          "acme_skills_get",
-          "acme_deploy_status",
-          "acme_delete_database",
+          "fixture_skills_list",
+          "fixture_skills_get",
+          "fixture_deploy_status",
+          "fixture_delete_database",
         ]);
-        expect((yield* t.call("acme_tasks_read")).text).toContain(
-          "Acme gateway does not offer acme_tasks_claim, so its Tasks tools are off in this chat.",
+        expect((yield* t.call("fixture_tasks_read")).text).toContain(
+          "Example gateway does not offer fixture_tasks_claim, so its Tasks tools are off in this chat.",
         );
         expect(
           company.state.calls.some(
-            (c) => c.method === "tools/call" && c.tool === "acme_tasks_read",
+            (c) => c.method === "tools/call" && c.tool === "fixture_tasks_read",
           ),
         ).toBe(false);
         // The rest of the source stays usable.
-        expect((yield* t.call("acme_skills_get")).text).toContain("company:acme_skills_get");
+        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
         company.state.tools = TOOLS;
-        expect(yield* t.names).toContain("acme_tasks_claim");
+        expect(yield* t.names).toContain("fixture_tasks_claim");
       }),
     );
   });
@@ -312,20 +320,20 @@ describe("company sources in a thread", () => {
           ...TOOLS,
           ...REQUIRED.changes
             .filter((name) => name !== "changes_approvers")
-            .map((name) => read("acme_" + name)),
+            .map((name) => read("fixture_" + name)),
         ];
         const t = yield* hub({ threadId, url: company.url });
         yield* t.publish(
-          { tasks: external("acme-gw"), changes: external("acme-gw") },
+          { tasks: external("fixture-gw"), changes: external("fixture-gw") },
           { ...t.source, provides: [...t.source.provides, "changes"] },
         );
         const names = yield* t.names;
-        expect(names).toContain("acme_tasks_claim");
-        expect(names.filter((name) => name.startsWith("acme_changes_"))).toEqual([]);
-        expect((yield* t.call("acme_changes_read")).text).toContain(
-          "Acme gateway does not offer acme_changes_approvers, so its Change requests tools are off in this chat.",
+        expect(names).toContain("fixture_tasks_claim");
+        expect(names.filter((name) => name.startsWith("fixture_changes_"))).toEqual([]);
+        expect((yield* t.call("fixture_changes_read")).text).toContain(
+          "Example gateway does not offer fixture_changes_approvers, so its Change requests tools are off in this chat.",
         );
-        expect((yield* t.call("acme_tasks_read")).text).toContain("company:acme_tasks_read");
+        expect((yield* t.call("fixture_tasks_read")).text).toContain("company:fixture_tasks_read");
       }),
     );
   });
@@ -338,25 +346,25 @@ describe("company sources in a thread", () => {
         const company = yield* companyServer;
         company.state.tools = [
           ...TOOLS,
-          read("acme_repoAccess_list"),
-          read("acme_repoAccess_can_read"),
-          read("acme_repoAccess_grant"),
+          read("fixture_repoAccess_list"),
+          read("fixture_repoAccess_can_read"),
+          read("fixture_repoAccess_grant"),
         ];
         const t = yield* hub({ threadId, url: company.url });
         yield* t.publish(
-          { tasks: external("acme-gw"), repoAccess: external("acme-gw") },
+          { tasks: external("fixture-gw"), repoAccess: external("fixture-gw") },
           { ...t.source, provides: [...t.source.provides, "repoAccess"] },
         );
-        expect(yield* t.names).toContain("acme_repoAccess_grant");
-        yield* setLevel(threadId, pluginSource("co-acme-gw"), "read");
-        expect(yield* t.names).toContain("acme_repoAccess_list");
-        expect(yield* t.names).not.toContain("acme_repoAccess_grant");
-        expect((yield* t.call("acme_repoAccess_grant")).text).toContain("is set to read");
-        yield* setLevel(threadId, pluginSource("co-acme-gw"), "read_write");
+        expect(yield* t.names).toContain("fixture_repoAccess_grant");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read");
+        expect(yield* t.names).toContain("fixture_repoAccess_list");
+        expect(yield* t.names).not.toContain("fixture_repoAccess_grant");
+        expect((yield* t.call("fixture_repoAccess_grant")).text).toContain("is set to read");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
 
         // A write waits for the person whatever the source says of it.
         const approvals = yield* approvalMachine(environmentId);
-        const held = yield* t.call("acme_repoAccess_grant").pipe(Effect.forkChild);
+        const held = yield* t.call("fixture_repoAccess_grant").pipe(Effect.forkChild);
         const card = yield* approvals.updates.pipe(
           Stream.mapEffect(() => approvals.list()),
           Stream.filter((rows) => rows.length > 0),
@@ -364,10 +372,10 @@ describe("company sources in a thread", () => {
           Effect.flatMap(Effect.fromOption),
           Effect.map((rows) => rows[0]!),
         );
-        expect(card.name).toBe("acme_repoAccess_grant");
+        expect(card.name).toBe("fixture_repoAccess_grant");
         expect(company.state.calls.some((c) => c.method === "tools/call")).toBe(false);
-        yield* approvals.decide(card.id, "once", "Ada", "");
-        expect((yield* Fiber.join(held)).text).toContain("company:acme_repoAccess_grant");
+        yield* approvals.decide(card.id, "once", "Member A", "");
+        expect((yield* Fiber.join(held)).text).toContain("company:fixture_repoAccess_grant");
       }),
     );
   });
@@ -399,7 +407,7 @@ describe("company sources in a thread", () => {
           const company = yield* companyServer;
           const t = yield* hub({ threadId, url: company.url, auth });
           // The entry stays, so signing in later does not change the thread's MCP set.
-          expect(Object.keys((yield* t.issue)?.pluginClaude ?? {})).toEqual(["co-acme-gw"]);
+          expect(Object.keys((yield* t.issue)?.pluginClaude ?? {})).toEqual(["co-fixture-gw"]);
           for (const method of ["initialize", "tools/list"])
             expect((yield* t.rpc(method)).json.error?.message).toContain(
               "needs your person to sign in",

@@ -35,7 +35,7 @@ import {
   orchestratorReadTimeout,
   orchestratorReadTimeoutMessage,
 } from "../agents/threadTools.ts";
-import { checkSourceRelease } from "../sources/providerLeases.ts";
+import { callTaskWrite } from "../sources/providerLeases.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
@@ -236,19 +236,40 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             !(yield* memoryEnabled)
           )
             return yield* error("Banneret memory is off on this machine.");
+          const taskTool = plugin.company?.owns.includes("tasks")
+            ? contractName(row.name, plugin.company.prefix)
+            : undefined;
+          if (plugin.company && (taskTool === "tasks_claim" || taskTool === "tasks_release")) {
+            const answer = yield* callTaskWrite(
+              plugin.relayOrigin,
+              plugin.company,
+              thread,
+              taskTool,
+              args,
+            ).pipe(Effect.mapError((failure) => error(failure.detail)));
+            const missed = yield* followClaim({
+              threadId: thread,
+              relayOrigin: plugin.relayOrigin,
+              source: plugin.company,
+              tool: row.name,
+              args,
+              result: { structuredContent: answer },
+              issues: threadIssues,
+              threads,
+            });
+            return new McpSchema.CallToolResult({
+              structuredContent: answer,
+              content: [
+                { type: "text", text: missed ? `${answer.status}. ${missed}` : answer.status },
+              ],
+            });
+          }
           // A company source gets the sign-in as it is now, not as it was when the call was held.
           const access = plugin.company
             ? yield* sourceAccess(plugin.relayOrigin, plugin.company)
             : { state: "ready" as const, token: plugin.token };
           if (access.state !== "ready")
             return yield* error(`You are not signed in to ${plugin.manifest.description}.`);
-          if (
-            plugin.company?.owns.includes("tasks") &&
-            contractName(row.name, plugin.company.prefix) === "tasks_release"
-          )
-            yield* checkSourceRelease(plugin.relayOrigin, plugin.company, args.taskId).pipe(
-              Effect.mapError((failure) => error(failure.detail)),
-            );
           const sent = yield* Effect.tryPromise({
             try: (signal) =>
               forward(
@@ -273,25 +294,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             catch: () => error("The plugin did not return a tool result."),
           });
           if (response.error) return resultError(String(response.error.message));
-          const called = yield* decodeToolResult(response.result);
-          const missed = plugin.company
-            ? yield* followClaim({
-                threadId: thread,
-                relayOrigin: plugin.relayOrigin,
-                source: plugin.company,
-                tool: row.name,
-                args,
-                result: response.result,
-                issues: threadIssues,
-                threads,
-              })
-            : undefined;
-          return missed
-            ? new McpSchema.CallToolResult({
-                ...called,
-                content: [...called.content, { type: "text", text: missed }],
-              })
-            : called;
+          return yield* decodeToolResult(response.result);
         },
         Effect.provideContext(services),
         Effect.match({

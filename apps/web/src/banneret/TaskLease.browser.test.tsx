@@ -60,7 +60,7 @@ vi.mock("../components/issue/IssueDetailPanel", () => ({
 const LOCAL = EnvironmentId.make("local");
 /** The relay the tests' tasks belong to, on this environment. */
 const RELAY = { environmentId: LOCAL, relayOrigin: "https://relay.example.com" };
-const ME = "ada-example";
+const ME = "member-a";
 const MINUTE = 60_000;
 const minuteStart = () => Date.parse(`${minuteTick.getSnapshot()}:00.000Z`);
 const ago = (ms: number) => new Date(minuteStart() - ms).toISOString();
@@ -429,14 +429,14 @@ describe("Take", () => {
         "lost",
         leaseStatus({
           lease: {
-            holder: "bo-example",
+            holder: "member-b",
             state: "active",
             since: ago(MINUTE),
-            claimants: ["bo-example"],
+            claimants: ["member-b"],
           },
           actions: NO_ACTIONS,
         }),
-        "bo-example took it first.",
+        "member-b took it first.",
       ),
     );
     await using _task = await openTask(card());
@@ -445,7 +445,7 @@ describe("Take", () => {
     await userEvent.click(
       page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on desk" }),
     );
-    await expect.element(page.getByText("bo-example took it first.")).toBeVisible();
+    await expect.element(page.getByText("member-b took it first.")).toBeVisible();
     expect(document.querySelector('[data-testid="lease-buttons"] button')).toBeNull();
     expect(rpc.withdraw).not.toHaveBeenCalled();
   });
@@ -455,10 +455,10 @@ describe("Take", () => {
     rpc.check.mockResolvedValue(ok(leaseStatus()));
     const conflict = leaseStatus({
       lease: {
-        holder: "bo-example",
+        holder: "member-b",
         state: "conflict",
         since: ago(MINUTE),
-        claimants: ["bo-example", ME],
+        claimants: ["member-b", ME],
       },
       actions: { ...NO_ACTIONS, withdraw: true },
     });
@@ -466,7 +466,7 @@ describe("Take", () => {
       result(
         "incomplete",
         conflict,
-        "bo-example took it first. Withdrawing your claim failed: The tracker refused the change: The comment was refused.",
+        "member-b took it first. Withdrawing your claim failed: The tracker refused the change: The comment was refused.",
       ),
     );
     rpc.withdraw.mockResolvedValue(result("withdrawn", leaseStatus({ actions: NO_ACTIONS })));
@@ -478,7 +478,7 @@ describe("Take", () => {
     );
 
     await expect
-      .element(page.getByText("bo-example took it first. Withdraw your claim."))
+      .element(page.getByText("member-b took it first. Withdraw your claim."))
       .toBeVisible();
     await userEvent.click(button("Withdraw"));
     expect(rpc.withdraw).toHaveBeenCalledWith(RELAY, expect.objectContaining({ key: "2" }));
@@ -801,7 +801,7 @@ describe("Task dialog facts", () => {
     const shown = card({
       column: "taken",
       lease: {
-        holder: { login: "bo-example" },
+        holder: { login: "member-b" },
         state: "stale",
         since: ago(3 * 24 * 60 * MINUTE),
         lastSignalAt: ago(7 * 60 * MINUTE),
@@ -845,7 +845,7 @@ describe("Task dialog facts", () => {
     // The relay served no task read here, so it has not said whether there is a preview.
     expect(empty("Preview")).toBe("Not known");
     expect(empty("Rests on")).toBe("None");
-    expect(panel().querySelector('[data-slot="lease-chip"]')?.textContent).toBe("bo-examplequiet");
+    expect(panel().querySelector('[data-slot="lease-chip"]')?.textContent).toBe("member-bquiet");
     expect(panel().textContent).not.toContain("claimed 3 d ago");
     expect([...panel().querySelectorAll("[data-pr]")].map((pr) => pr.textContent)).toEqual([
       "#57 merged",
@@ -856,7 +856,7 @@ describe("Task dialog facts", () => {
   it("shows the last release: who, when, why and the note as plain text", async () => {
     const { emit, rpc } = setup();
     const lastRelease = {
-      by: "bo-example",
+      by: "member-b",
       at: ago(2 * 60 * MINUTE),
       reason: "other",
       reasonText: "**moved** to <b>v2</b>",
@@ -865,14 +865,14 @@ describe("Task dialog facts", () => {
     };
     rpc.check.mockResolvedValue(ok(leaseStatus({ lastRelease })));
     const shown = card({
-      lastRelease: { ...lastRelease, by: { login: "bo-example" } },
+      lastRelease: { ...lastRelease, by: { login: "member-b" } },
     });
     await using _task = await openTask(shown);
     await emit(feed([shown]));
     const release = page.getByTestId("task-last-release");
     await expect.element(release).toBeVisible();
     const text = release.element().textContent;
-    expect(text).toContain("bo-example");
+    expect(text).toContain("member-b");
     expect(text).toContain("Other: **moved** to <b>v2</b>");
     expect(release.element().querySelector("time")).toBeNull();
     expect(text).toContain("Free to continue");
@@ -928,7 +928,7 @@ describe("Machines", () => {
           ? leaseStatus({
               viewer: "other",
               availability: "wrong-account",
-              detail: "The tracker is signed in as other, but the relay knows you as ada-example.",
+              detail: "The tracker is signed in as other, but the relay knows you as member-a.",
             })
           : leaseStatus(),
       ),
@@ -939,9 +939,9 @@ describe("Machines", () => {
     const dialog = page.getByTestId("lease-confirm-dialog");
     await vi.waitFor(() => {
       const text = dialog.element().textContent;
-      expect(text).toContain("Claims as ada-example on desk");
+      expect(text).toContain("Claims as member-a on desk");
       expect(text).toContain("Claims as other on dev-server");
-      expect(text).toContain("the relay knows you as ada-example");
+      expect(text).toContain("the relay knows you as member-a");
     });
   });
 
@@ -1015,7 +1015,7 @@ describe("Machines", () => {
   it("ignores a linked server that belongs to someone else", async () => {
     const { emit, rpc } = setup({
       localRepo: false,
-      server: { me: "bo-example", hasRepo: true },
+      server: { me: "member-b", hasRepo: true },
     });
     rpc.check.mockResolvedValue(ok(leaseStatus()));
     await using _task = await openTask(card());
@@ -1040,13 +1040,13 @@ describe("Machines", () => {
 });
 
 describe("A company's own tracker", () => {
-  const TITLE = "Acme Jira";
+  const TITLE = "Example Jira";
   const external = card({
     task: {
       id: "t_2",
       title: "Guild invites",
       ref: {
-        tracker: "acme_jira",
+        tracker: "fixture_jira",
         host: "jira.example.test",
         scope: "PLAT",
         key: "PLAT-2",
@@ -1069,7 +1069,7 @@ describe("A company's own tracker", () => {
   ): BanneretFeedState => ({
     ...feed([shown], false),
     elsewhere: {
-      tasks: { owner: "external", source: "acme-jira", title: TITLE, prefix: "", ...owner },
+      tasks: { owner: "external", source: "fixture-jira", title: TITLE, prefix: "", ...owner },
     },
   });
   const sourceStatus = (extra: Partial<TaskLeaseStatus> = {}) =>
@@ -1091,10 +1091,10 @@ describe("A company's own tracker", () => {
 
     await expect
       .element(page.getByTestId("lease-source"))
-      .toHaveTextContent("Take and release use your sign-in to Acme Jira on desk.");
+      .toHaveTextContent("Take and release use your sign-in to Example Jira on desk.");
     await expect
       .element(page.getByTestId("owner-from-source"))
-      .toHaveTextContent("Nobody holds it, says Acme Jira");
+      .toHaveTextContent("Nobody holds it, says Example Jira");
     await userEvent.click(button("Take on desk"));
     const dialog = page.getByTestId("lease-confirm-dialog");
     await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
@@ -1107,15 +1107,15 @@ describe("A company's own tracker", () => {
     );
     await expect
       .element(page.getByTestId("lease-progress"))
-      .toHaveTextContent("Waiting for Acme Jira…");
+      .toHaveTextContent("Waiting for Example Jira…");
     expect(document.querySelector('[data-slot="read-back-bar"]')).toBeNull();
 
-    await act(() => take.resolve(result("taken", held("alice-at-jira"))));
+    await act(() => take.resolve(result("taken", held("member-a"))));
     await expect
       .element(page.getByTestId("owner-from-source"))
-      .toHaveTextContent("alice-at-jira, says Acme Jira");
+      .toHaveTextContent("member-a, says Example Jira");
     await expect.element(button("Hand off…")).not.toBeInTheDocument();
-    await expect.element(page.getByText("Open on Acme Jira")).toBeVisible();
+    await expect.element(page.getByText("Open on Example Jira")).toBeVisible();
 
     await userEvent.click(button("Release…"));
     await userEvent.click(page.getByRole("radio", { name: "Done" }));
@@ -1125,6 +1125,22 @@ describe("A company's own tracker", () => {
       expect.objectContaining({ taskId: "t_2", reason: "done" }),
     );
     await expect.element(page.getByText("Released.")).toBeVisible();
+  });
+
+  it("hides Release for another member's plugin claim", async () => {
+    const { emit, rpc } = setup({ issues: false });
+    rpc.check.mockResolvedValue(
+      ok({
+        ...held("member-b"),
+        actions: NO_ACTIONS,
+      }),
+    );
+    await using _task = await openTask(external);
+    await emit(companyFeed());
+    await expect
+      .element(page.getByTestId("owner-from-source"))
+      .toHaveTextContent("member-b, says Example Jira");
+    await expect.element(button("Release…")).not.toBeInTheDocument();
   });
 
   it("takes on a second joined machine without a checkout", async () => {
@@ -1154,7 +1170,7 @@ describe("A company's own tracker", () => {
     rpc.check.mockResolvedValue(ok(sourceStatus()));
     rpc.take.mockResolvedValue({
       ok: false,
-      message: "Acme Jira did not answer. Your claim may have gone through. Try again.",
+      message: "Example Jira did not answer. Your claim may have gone through. Try again.",
     });
     await using _task = await openTask(external);
     await emit(companyFeed());
@@ -1165,7 +1181,9 @@ describe("A company's own tracker", () => {
       .click();
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent("Acme Jira did not answer. Your claim may have gone through. Try again.");
+      .toHaveTextContent(
+        "Example Jira did not answer. Your claim may have gone through. Try again.",
+      );
   });
 
   it("offers nothing, and says why, when the relay does not leave claims to the source", async () => {
@@ -1175,7 +1193,7 @@ describe("A company's own tracker", () => {
     await expect
       .element(page.getByTestId("lease-source-off"))
       .toHaveTextContent(
-        "Acme Jira owns tasks, but the relay does not leave claims to it, so take and release are off.",
+        "Example Jira owns tasks, but the relay does not leave claims to it, so take and release are off.",
       );
     await expect.element(button("Take on desk")).not.toBeInTheDocument();
     expect(rpc.check).not.toHaveBeenCalled();
@@ -1184,8 +1202,8 @@ describe("A company's own tracker", () => {
   forEachViewport("company tracker take and release", async (at) => {
     using _storage = keepBrowserStorage();
     const { emit, rpc } = setup({ issues: false });
-    const title = "Acme Corporation Engineering Programme Tracker for Platform";
-    rpc.check.mockResolvedValue(ok(held("alexandria-platform-engineering-rotation")));
+    const title = "Example organization engineering programme issue tracking service";
+    rpc.check.mockResolvedValue(ok(held("member-a-platform-engineering-rotation")));
     rpc.release.mockResolvedValue({
       ok: false,
       message: `${title} says you do not hold this task. An earlier try may have released it.`,

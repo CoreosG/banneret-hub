@@ -1034,11 +1034,14 @@ const make = Effect.gen(function* () {
               message: "Claim from the running sandbox Hub for this task.",
             });
         }
-        const result = yield* takeTask({
-          ...ref,
-          relayOrigin,
-          agent: sandboxId ? "sandbox-" + relayHash(sandboxId) : yield* agentFor(thread),
-        }).pipe(Effect.provideContext(threadContext));
+        const result = yield* takeTask(
+          {
+            ...ref,
+            relayOrigin,
+            agent: sandboxId ? "sandbox-" + relayHash(sandboxId) : yield* agentFor(thread),
+          },
+          thread.threadId,
+        ).pipe(Effect.provideContext(threadContext));
         if (result.outcome === "taken") {
           if (sourceTask)
             yield* updateTaskLink(
@@ -1079,6 +1082,7 @@ const make = Effect.gen(function* () {
               followUps,
             },
             sandboxId ? "sandbox-" + relayHash(sandboxId) : undefined,
+            thread.threadId,
           ).pipe(Effect.provideContext(threadContext));
           if (released.outcome === "released") {
             if (sourceTask)

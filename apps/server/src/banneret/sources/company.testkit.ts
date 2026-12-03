@@ -95,28 +95,73 @@ const layersFor = (threadId: ThreadId) =>
           },
         }),
     }),
-    Layer.succeed(BanneretEnrolment, BanneretEnrolment.defaultValue()),
+    Layer.succeed(BanneretEnrolment, {
+      ...BanneretEnrolment.defaultValue(),
+      status: () =>
+        Effect.succeed({
+          state: "configured",
+          workspaceId: "ent-fixture",
+          relayOrigin: ORIGIN,
+          machineId: "m_1",
+          label: "machine-a",
+          me: {
+            id: "member-a",
+            login: "member-a",
+            admission: "member",
+            role: { id: "staff", name: "Staff" },
+            permissions: [],
+          },
+        }),
+    }),
     ServerConfig.layerTest(process.cwd(), { prefix: "sources-" }),
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
 
 export const external = (source: string) =>
-  ({ owner: "external", source, title: "Acme gateway", prefix: "acme_" }) as const;
+  ({ owner: "external", source, title: "Example gateway", prefix: "fixture_" }) as const;
 
 export const read = (name: string) => ({ name, annotations: { readOnlyHint: true } });
 export const TOOLS = [
-  read("acme_tasks_list_boards"),
-  read("acme_tasks_list_tasks"),
-  read("acme_tasks_read"),
-  { name: "acme_tasks_claim" },
-  { name: "acme_tasks_release" },
-  read("acme_skills_list"),
-  read("acme_skills_get"),
-  read("acme_memory_search"),
+  read("fixture_tasks_list_boards"),
+  read("fixture_tasks_list_tasks"),
+  read("fixture_tasks_read"),
+  { name: "fixture_tasks_claim" },
+  { name: "fixture_tasks_release" },
+  read("fixture_skills_list"),
+  read("fixture_skills_get"),
+  read("fixture_memory_search"),
   read("memory_person_list"),
-  { name: "acme_memory_person_confirm" },
-  read("acme_deploy_status"),
-  { name: "acme_delete_database" },
+  { name: "fixture_memory_person_confirm" },
+  read("fixture_deploy_status"),
+  { name: "fixture_delete_database" },
 ];
+
+export function taskToolFixture() {
+  const claims = new Map<string, string | undefined>();
+  return (name: string, args: { taskId: string; idempotencyKey?: string }) => {
+    if (name === "fixture_tasks_claim") claims.set(args.taskId, args.idempotencyKey);
+    const claim = claims.get(args.taskId);
+    const structuredContent =
+      name === "fixture_tasks_read"
+        ? {
+            task: {
+              id: args.taskId,
+              title: "Task A",
+              ref: {
+                tracker: "github",
+                host: "github.com",
+                scope: "example-org/example-app",
+                key: "1",
+                url: "https://github.com/example-org/example-app/issues/1",
+              },
+            },
+            ...(claim && { lease: { holder: { login: "member-a" }, state: "active", claim } }),
+          }
+        : name === "fixture_tasks_claim"
+          ? { status: "claimed" }
+          : undefined;
+    return { content: [{ type: "text", text: "company:" + name }], structuredContent };
+  };
+}
 
 interface HubInput {
   threadId: ThreadId;
@@ -134,20 +179,20 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
     yield* put({
       workspaces: [
         {
-          id: "ent-acme",
-          name: "Acme",
+          id: "ent-fixture",
+          name: "Example",
           kind: "enterprise",
           updatedAt: "2026-01-01T00:00:00Z",
           projectKeys: ["path:sources-test:/project"],
-          relay: { origin: ORIGIN, displayName: "Acme" },
+          relay: { origin: ORIGIN, displayName: "Example" },
         },
       ],
     });
     const source: SavedSource = {
-      id: "acme-gw",
-      title: "Acme gateway",
+      id: "fixture-gw",
+      title: "Example gateway",
       url: input.url,
-      prefix: "acme_",
+      prefix: "fixture_",
       provides: ["tasks", "skills", "memory"],
       auth: input.auth ?? "none",
     };
@@ -159,7 +204,7 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
         owners && { key: `${ORIGIN} m_1`, owners, sources: external ? [named] : [] },
       );
     };
-    yield* publish({ tasks: external("acme-gw"), skills: external("acme-gw") });
+    yield* publish({ tasks: external("fixture-gw"), skills: external("fixture-gw") });
 
     const activity = yield* Activity.PreviewAgentActivity;
     const endTurn = yield* activity.begin(input.threadId);
@@ -176,7 +221,7 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
     const http = yield* HttpClient.HttpClient;
     /** Without an id the message is a notification. */
     const post = (method: string, params: object = {}, id: number | null = 2) =>
-      http.post("/banneret/plugins/co-acme-gw", {
+      http.post("/banneret/plugins/co-fixture-gw", {
         headers: {
           authorization: "Bearer session",
           accept: "application/json, text/event-stream",

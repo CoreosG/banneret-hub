@@ -15,11 +15,24 @@ import {
   type TaskLeaseResult,
   type TaskLeaseStatus,
   type TaskLeaseTakeInput,
+  type ThreadId,
 } from "@t3tools/contracts";
-import type { TaskHandoff } from "../Orchestrator.ts";
+import { routeTake, sendTask, isNoOrchestrator, isNoModel } from "../Orchestrator.ts";
+import { featureEnabled } from "../Features.ts";
+import { levelFor, pluginSource } from "../plugins/levels.ts";
+import {
+  hasIntent,
+  readIntents,
+  removeIntent,
+  saveIntent,
+  type HandoffIntent,
+} from "./handoffIntents.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -79,32 +92,38 @@ const personFor = Effect.fn("BanneretProviderLeases.personFor")(function* (relay
   const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
   if (view.state !== "configured" || !view.me)
     return yield* unavailable("This machine has not joined the relay.");
-  return view.me;
+  return {
+    ...view.me,
+    machineId: view.machineId ?? "",
+    machineLabel: view.label?.trim().slice(0, 80),
+  };
 });
 
 type Person = Effect.Success<ReturnType<typeof personFor>>;
-const mayRelease = (person: Person, holder: string) =>
-  person.login.toLowerCase() === holder.toLowerCase() ||
-  (person.namedPermissions?.includes("leases.releaseOthers") === true &&
-    person.permissions.includes("leases.releaseOthers"));
+const mayRelease = (person: Pick<Person, "login">, holder: string) =>
+  person.login.toLowerCase() === holder.toLowerCase();
+
+const isCurrentClaim = (
+  card: ProviderCard | undefined,
+  claim: string,
+  person: Pick<Person, "login">,
+) => card?.lease?.claim === claim && mayRelease(person, card.lease.holder.login);
 
 const checkReleaseHolder = (person: Person, card: ProviderCard) =>
   card.lease && !mayRelease(person, card.lease.holder.login)
     ? Effect.fail(refused("You do not have permission to release this claim."))
     : Effect.void;
 
-export const checkSourceRelease = Effect.fn("BanneretProviderLeases.checkSourceRelease")(function* (
-  relayOrigin: string,
+const requireWrite = Effect.fn("BanneretProviderLeases.requireWrite")(function* (
+  threadId: ThreadId | undefined,
   source: CompanySource,
-  taskId: unknown,
 ) {
-  if (typeof taskId !== "string" || taskId === "")
-    return yield* refused("Choose the task to release.");
-  const person = yield* personFor(relayOrigin);
-  const session = yield* openSource(relayOrigin, source).pipe(Effect.mapError(asLeaseError));
-  const card = yield* readTask(session, taskId).pipe(Effect.mapError(asLeaseError));
-  if (!card) return yield* refused(notShown(source));
-  yield* checkReleaseHolder(person, card);
+  if (!threadId) return;
+  const level = yield* levelFor(threadId, pluginSource("co-" + source.id)).pipe(
+    Effect.mapError(() => refused("Could not verify thread access to the task plugin.")),
+  );
+  if (level !== "read_write")
+    return yield* refused(`Write access to ${source.title} is required for this thread.`);
 });
 
 const statusOf = (card: ProviderCard, person: Person, busy: boolean): TaskLeaseStatus => {
@@ -163,7 +182,7 @@ const PENDING_MS = 10 * 60_000;
 const changeOf = (change: Change) => JSON.stringify(change);
 
 const writeKey = (relayOrigin: string, person: Person, source: CompanySource, taskId: string) =>
-  JSON.stringify([relayOrigin, person.id, source.id, taskId]);
+  JSON.stringify([relayOrigin, person.machineId, person.id, source.id, source.url, taskId]);
 
 export const check = Effect.fn("BanneretProviderLeases.check")(function* (
   input: TaskLeaseRef,
@@ -200,14 +219,33 @@ type Change =
   | { readonly tool: "tasks_claim"; readonly args: object }
   | { readonly tool: "tasks_release"; readonly args: object };
 
+const activeHandoffs = new Set<string>();
+
 const write = Effect.fn("BanneretProviderLeases.write")(function* (
-  input: TaskLeaseRef,
+  relayOrigin: string,
   source: CompanySource,
+  target: { readonly board: TaskLeaseRef } | { readonly providerId: string },
   change: Change,
+  threadId?: ThreadId,
+  options?: {
+    readonly key?: string | undefined;
+    readonly handoff?:
+      | { readonly input: TaskLeaseTakeInput; readonly scope: Scope.Scope }
+      | undefined;
+  },
 ) {
-  const person = yield* personFor(input.relayOrigin);
-  const task = yield* boardTask(input, source);
-  const id = writeKey(input.relayOrigin, person, source, task.id);
+  yield* requireWrite(threadId, source);
+  const person = yield* personFor(relayOrigin);
+  const lookup = "providerId" in target ? target : { task: yield* boardTask(target.board, source) };
+  const session = yield* openSource(relayOrigin, source).pipe(Effect.mapError(asLeaseError));
+  // Resolve both tool names to the same provider task and authorize with the person's sign-in.
+  const card = yield* (
+    "providerId" in lookup
+      ? readTask(session, lookup.providerId)
+      : findTask(session, lookup.task.id, lookup.task.ref)
+  ).pipe(Effect.mapError(asLeaseError));
+  if (!card) return yield* refused(notShown(source));
+  const id = writeKey(relayOrigin, person, source, card.task.id);
   const verb = change.tool === "tasks_claim" ? "claim" : "release";
   if (running.has(id))
     return yield* new TaskLeaseError({
@@ -215,32 +253,72 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       detail: `Another change to this task at ${source.title} is still running.`,
     });
   running.add(id);
+  let intent: HandoffIntent | undefined;
   return yield* Effect.gen(function* () {
-    const session = yield* openSource(input.relayOrigin, source).pipe(
-      Effect.mapError(asLeaseError),
-    );
-    // Reading it with the person's own sign-in is what shows they may see it.
-    const card = yield* findTask(session, task.id, task.ref).pipe(Effect.mapError(asLeaseError));
-    if (!card) return yield* refused(notShown(source));
     if (change.tool === "tasks_release") yield* checkReleaseHolder(person, card);
     const now = yield* Clock.currentTimeMillis;
     const fingerprint = changeOf(change);
     const earlier = pending.get(id);
     const entry =
-      earlier && earlier.change === fingerprint && now - earlier.at < PENDING_MS
+      !options?.key && earlier && earlier.change === fingerprint && now - earlier.at < PENDING_MS
         ? earlier
-        : { key: NodeCrypto.randomUUID(), change: fingerprint, at: now };
-    pending.set(id, entry);
-    // The task contract makes a repeat with this key the same call (docs/banneret/plugins.md, Tasks).
-    const args = { ...change.args, taskId: card.task.id, idempotencyKey: entry.key };
+        : { key: options?.key ?? NodeCrypto.randomUUID(), change: fingerprint, at: now };
+    if (!options?.key) pending.set(id, entry);
+    const handoff = options?.handoff;
+    if (handoff && !card.lease) {
+      intent = {
+        claim: entry.key,
+        sourceId: source.id,
+        sourceUrl: source.url,
+        personId: person.id,
+        machineId: person.machineId,
+        providerTaskId: card.task.id,
+        input: {
+          ...handoff.input,
+          ...card.task.ref,
+          tracker: handoff.input.tracker,
+        },
+        url: card.task.ref.url,
+        title: card.task.title,
+        note: card.lastRelease?.note ?? null,
+      };
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          activeHandoffs.add(entry.key);
+          yield* Scope.addFinalizer(
+            handoff.scope,
+            Effect.sync(() => activeHandoffs.delete(entry.key)),
+          );
+        }),
+      );
+      yield* saveIntent(intent).pipe(Effect.mapError((error) => failed(error.message)));
+    }
+    const args = {
+      ...change.args,
+      taskId: card.task.id,
+      idempotencyKey: entry.key,
+      ...(change.tool === "tasks_claim" &&
+        person.machineLabel && { machineLabel: person.machineLabel }),
+    };
+    yield* requireWrite(threadId, source);
     let repeated = entry === earlier;
     const first = yield* Effect.result(session.call(change.tool, args));
     let outcome = first;
     if (first._tag === "Failure" && first.failure.kind === "no_answer") {
       repeated = true;
       outcome = yield* Effect.result(
-        openSource(input.relayOrigin, source).pipe(
-          Effect.flatMap((again) => again.call(change.tool, args)),
+        openSource(relayOrigin, source).pipe(
+          Effect.flatMap((again) =>
+            Effect.result(requireWrite(threadId, source)).pipe(
+              Effect.flatMap((grant) =>
+                grant._tag === "Success"
+                  ? again.call(change.tool, args)
+                  : Effect.fail(
+                      new SourceCallError({ kind: "refused", detail: grant.failure.detail }),
+                    ),
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -250,6 +328,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       // Only the source's own refusal of this call says the write did not happen.
       if (error.kind === "tool") {
         pending.delete(id);
+        if (intent) yield* removeIntent(intent.claim).pipe(Effect.ignore);
         return yield* refused(error.detail);
       }
       if (!repeated) {
@@ -266,20 +345,101 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
         `${source.title} answered in a way the Hub does not understand. Your ${verb} may have gone through.`,
       );
     pending.delete(id);
-    const after = yield* openSource(input.relayOrigin, source).pipe(
+    const after = yield* openSource(relayOrigin, source).pipe(
       Effect.flatMap((again) => readTask(again, card.task.id)),
       Effect.orElseSucceed(() => undefined),
     );
-    return { status, repeated, person, before: card, after, key: entry.key };
+    if (!intent) return { status, repeated, person, after, key: entry.key };
+    if (status !== "claimed" || (after && !isCurrentClaim(after, entry.key, person))) {
+      yield* removeIntent(entry.key).pipe(Effect.ignore);
+      return { status, repeated, person, after, key: entry.key };
+    }
+    return { status, repeated, person, after, key: entry.key, intent };
   }).pipe(Effect.ensuring(Effect.sync(() => running.delete(id))));
 });
 
 const unread = (source: CompanySource, said: string) =>
   off("unsupported", `${said} ${source.title} could not be read back. Open the task again.`);
 
+const losingDetail = (source: CompanySource, card: ProviderCard | undefined) => {
+  const machine = card?.lease?.machineLabel?.replace(/\s+/g, " ").trim().slice(0, 80);
+  const holder = card?.lease?.holder.login;
+  return machine
+    ? `Already taken on ${machine}.`
+    : holder
+      ? `Already taken by ${holder}.`
+      : `${source.title} did not confirm a current claim.`;
+};
+
+function withIntent<A, E, R>(intent: HandoffIntent, run: Effect.Effect<A, E, R>) {
+  return Effect.suspend(() => {
+    if (activeHandoffs.has(intent.claim)) return Effect.undefined;
+    activeHandoffs.add(intent.claim);
+    return run.pipe(Effect.ensuring(Effect.sync(() => activeHandoffs.delete(intent.claim))));
+  });
+}
+
+const currentIntent = Effect.fn("PluginHandoff.current")(function* (intent: HandoffIntent) {
+  const origin = intent.input.relayOrigin;
+  const view = yield* (yield* BanneretEnrolment).status(origin);
+  if (view.state !== "configured") return false;
+  if (!view.me) return yield* unavailable("The joined account is temporarily unavailable.");
+  if (view.me.id !== intent.personId || (view.machineId ?? "") !== intent.machineId) return false;
+  const owner = yield* externalTasks(origin);
+  if (
+    !owner ||
+    "off" in owner ||
+    owner.source.id !== intent.sourceId ||
+    owner.source.url !== intent.sourceUrl
+  )
+    return false;
+  const source = yield* openSource(origin, owner.source).pipe(Effect.mapError(asLeaseError));
+  const card = yield* readTask(source, intent.providerTaskId).pipe(
+    Effect.catchIf(
+      (error) => error.kind === "tool",
+      () => Effect.undefined,
+    ),
+    Effect.mapError(asLeaseError),
+  );
+  return card?.task.ref.url === intent.url && isCurrentClaim(card, intent.claim, view.me);
+});
+
+export const recoverHandoffs = Effect.fn("PluginHandoff.recover")(function* () {
+  for (const intent of yield* readIntents()) {
+    yield* withIntent(
+      intent,
+      Effect.gen(function* () {
+        if (!(yield* hasIntent(intent.claim))) return;
+        if (
+          (yield* featureEnabled("orchestrators", intent.input.relayOrigin)) &&
+          (yield* currentIntent(intent))
+        ) {
+          yield* sendTask(intent.input, intent).pipe(
+            Effect.catchIf(
+              (error) => isNoOrchestrator(error) || isNoModel(error),
+              () => Effect.void,
+            ),
+          );
+        }
+        yield* removeIntent(intent.claim);
+      }),
+    ).pipe(Effect.catch((error) => Effect.logWarning("Could not recover plugin handoff", error)));
+  }
+});
+
+export const handoffRecovery = Layer.effectDiscard(
+  recoverHandoffs().pipe(
+    Effect.catch((error) => Effect.logWarning("Could not scan plugin handoffs", error)),
+    Effect.repeat(Schedule.spaced("30 seconds")),
+    Effect.forkScoped,
+    Effect.asVoid,
+  ),
+);
+
 export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   input: TaskLeaseTakeInput,
   owner: ExternalTasks,
+  threadId?: ThreadId,
 ) {
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
@@ -288,41 +448,59 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
       reason: "invalid",
       detail: "The hand-off names a different task.",
     });
-  const { status, repeated, person, before, after, key } = yield* write(input, source, {
-    tool: "tasks_claim",
-    args: {},
-  });
+  const handoff =
+    input.handoffTaskId && (yield* featureEnabled("orchestrators", input.relayOrigin))
+      ? input
+      : undefined;
+  const { status, person, after, key, intent } = yield* write(
+    input.relayOrigin,
+    source,
+    { board: input },
+    {
+      tool: "tasks_claim",
+      args: {},
+    },
+    threadId,
+    { handoff: handoff && { input: handoff, scope: yield* Effect.scope } },
+  );
   const current = after
     ? statusOf(after, person, false)
     : unread(source, status === "claimed" ? "Your claim was accepted." : "");
-  const holder = current.lease?.holder;
-  const result: TaskLeaseResult & { handoff?: TaskHandoff } =
-    status === "claimed"
-      ? { outcome: "taken", status: current }
-      : {
-          outcome: "lost",
-          detail: holder
-            ? `${source.title} says ${holder} holds this task.`
-            : `${source.title} says someone else holds this task.`,
-          status: current,
-        };
-  if (!input.handoffTaskId || status !== "claimed" || (before.lease && !repeated)) return result;
-  const { task } = before;
-  return {
-    ...result,
-    handoff: {
-      ref: task.ref,
-      url: task.ref.url,
-      title: task.title,
-      note: before.lastRelease?.note ?? null,
-      claim: key,
-    },
-  };
-});
+  if (status !== "claimed" || (after && !isCurrentClaim(after, key, person)))
+    return { outcome: "lost", detail: losingDetail(source, after), status: current } as const;
+  const answer = { outcome: "taken", status: current } as const;
+  if (!intent) return after ? answer : ({ outcome: "incomplete", status: current } as const);
+  return yield* Effect.gen(function* () {
+    if (!(yield* featureEnabled("orchestrators", intent.input.relayOrigin))) {
+      yield* removeIntent(intent.claim).pipe(Effect.ignore);
+      return answer;
+    }
+    const confirmed = yield* Effect.result(currentIntent(intent));
+    if (confirmed._tag === "Failure")
+      return {
+        outcome: "incomplete" as const,
+        status: current,
+        detail: "The Hub will retry the handoff when it can confirm your claim.",
+      };
+    if (!confirmed.success) {
+      yield* removeIntent(intent.claim).pipe(Effect.ignore);
+      return {
+        outcome: "lost",
+        detail: "Your claim is no longer current.",
+        status: current,
+      } as const;
+    }
+    const routed = yield* routeTake(intent.input, intent, answer);
+    if ("orchestratorThreadId" in routed || "handoffFailure" in routed)
+      yield* removeIntent(intent.claim).pipe(Effect.ignore);
+    return routed;
+  });
+}, Effect.scoped);
 
 export const release = Effect.fn("BanneretProviderLeases.release")(function* (
   input: TaskLeaseReleaseInput,
   owner: ExternalTasks,
+  threadId?: ThreadId,
 ) {
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
@@ -338,15 +516,21 @@ export const release = Effect.fn("BanneretProviderLeases.release")(function* (
   ]
     .filter(Boolean)
     .join("\n");
-  const { status, repeated, person, after } = yield* write(input, source, {
-    tool: "tasks_release",
-    args: {
-      reason: input.reason,
-      freeToContinue: input.freeToContinue,
-      ...(reasonText ? { reasonText } : {}),
-      ...(note ? { note } : {}),
+  const { status, repeated, person, after } = yield* write(
+    input.relayOrigin,
+    source,
+    { board: input },
+    {
+      tool: "tasks_release",
+      args: {
+        reason: input.reason,
+        freeToContinue: input.freeToContinue,
+        ...(reasonText ? { reasonText } : {}),
+        ...(note ? { note } : {}),
+      },
     },
-  });
+    threadId,
+  );
   if (status === "not_holder")
     return yield* refused(
       `${source.title} says you do not hold this task.${repeated ? " An earlier try may have released it." : ""}`,
@@ -367,3 +551,49 @@ export const noRepair = (owner: ExternalTasks) =>
         : `${owner.source.title} owns claims here. There is nothing to finish or withdraw.`,
     ),
   );
+
+export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(function* (
+  relayOrigin: string,
+  source: CompanySource,
+  threadId: ThreadId,
+  tool: Change["tool"],
+  args: Readonly<Record<string, unknown>>,
+) {
+  const owner = yield* externalTasks(relayOrigin);
+  if (!owner || "off" in owner || owner.source.id !== source.id || owner.source.url !== source.url)
+    return yield* unavailable(owner && "off" in owner ? owner.off : "The task source changed.");
+  const { taskId, idempotencyKey, reason, freeToContinue, note } = args;
+  if (typeof taskId !== "string" || !taskId) return yield* refused("Choose the task first.");
+  if (
+    idempotencyKey !== undefined &&
+    (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 128)
+  )
+    return yield* refused("Use an idempotency key of 1 to 128 characters.");
+  if (
+    tool === "tasks_release" &&
+    (typeof reason !== "string" ||
+      typeof freeToContinue !== "boolean" ||
+      (note !== undefined && typeof note !== "string"))
+  )
+    return yield* refused("Choose a release reason and say whether the task is free to continue.");
+  const answer = yield* write(
+    relayOrigin,
+    source,
+    { providerId: taskId },
+    {
+      tool,
+      args:
+        tool === "tasks_claim"
+          ? {}
+          : { reason, freeToContinue, ...(note !== undefined && { note }) },
+    },
+    threadId,
+    { key: idempotencyKey },
+  );
+  return {
+    status:
+      answer.status === "claimed" && !isCurrentClaim(answer.after, answer.key, answer.person)
+        ? "conflict"
+        : answer.status,
+  };
+});

@@ -166,7 +166,11 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
           "Clear the claim on release.",
         );
         // A repeated claim by the holder succeeds without a key, so these look at what only a key explains.
-        const claimKey = { ...args, idempotencyKey: NodeCrypto.randomUUID() };
+        const claimKey = {
+          ...args,
+          idempotencyKey: NodeCrypto.randomUUID(),
+          machineLabel: "machine-a",
+        };
         const releaseKey = { ...release, idempotencyKey: NodeCrypto.randomUUID() };
         const keyed = async (tool, input, actor = winner) =>
           (await call(tool, input, actors[actor])).status;
@@ -178,6 +182,16 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
           (await keyed("tasks_claim", claimKey, 1 - winner)) === "conflict",
           "Keep each idempotencyKey to its caller. Another actor's same key is a different call.",
         );
+        await keyed("tasks_claim", {
+          ...args,
+          idempotencyKey: NodeCrypto.randomUUID(),
+          machineLabel: "machine-b",
+        });
+        const { lease } = await call("tasks_read", args, actors[winner]);
+        requireResult(
+          lease?.claim === claimKey.idempotencyKey && lease.machineLabel === claimKey.machineLabel,
+          "Report the original claim idempotencyKey and machineLabel on tasks_read, including after a claim by the same actor from another machine.",
+        );
         for (const time of ["first", "repeated"]) {
           requireResult(
             (await keyed("tasks_release", releaseKey)) === "released",
@@ -188,7 +202,7 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
           (await keyed("tasks_claim", claimKey)) === "claimed",
           "Answer a repeated claim idempotencyKey with its first result, even after a release.",
         );
-        // Not every provider reports leases, so the other actor's claim shows who holds the task.
+        // The other actor must still be able to make a new claim.
         const other = 1 - winner;
         requireResult(
           (await keyed("tasks_claim", args, other)) === "claimed",

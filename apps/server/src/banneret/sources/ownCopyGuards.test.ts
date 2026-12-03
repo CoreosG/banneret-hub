@@ -35,7 +35,7 @@ import { environmentId, inThread, makeHub } from "./company.testkit.ts";
 import { claudeGuard } from "./ownCopyGuards.ts";
 import { signInRows } from "./signInHandlers.ts";
 
-const COMPANY = "https://mcp.acme.test/mcp";
+const COMPANY = "https://mcp.fixture.test/mcp";
 const instance = ProviderInstanceId.make("codex");
 const DEFAULTS = Schema.decodeSync(CodexSettings)({});
 const MODEL = { instanceId: instance, model: "gpt-5.4" } satisfies ModelSelection;
@@ -185,7 +185,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         modelSelection: MODEL,
         runtimePolicy,
       });
-      const hubEntry = config.soloPlugins!.pluginCodex!["mcp_servers.co-acme-gw"];
+      const hubEntry = config.soloPlugins!.pluginCodex!["mcp_servers.co-fixture-gw"];
       return {
         codex,
         hubEntry,
@@ -208,9 +208,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         Effect.gen(function* () {
           const chat = yield* codexChat();
           chat.codex.own({
-            "acme-direct": { url: "https://MCP.acme.test:443/mcp/?team=1", enabled: true },
+            "fixture-direct": { url: "https://MCP.fixture.test:443/mcp/?team=1", enabled: true },
             bridge: { command: "npx", args: ["-y", "mcp-remote", COMPANY] },
-            "acme-gw": { url: "https://mcp.acme.test/personal" },
+            "fixture-gw": { url: "https://mcp.fixture.test/personal" },
             mine: { url: "https://mcp.example.test/mcp" },
           });
 
@@ -221,13 +221,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           const [resumed] = chat.codex.configs("thread/resume");
           for (const config of [started!, resumed!]) {
             expect(mcpKeys(config)).toEqual([
-              "mcp_servers.acme-direct.enabled",
               "mcp_servers.bridge.enabled",
-              "mcp_servers.co-acme-gw",
+              "mcp_servers.co-fixture-gw",
+              "mcp_servers.fixture-direct.enabled",
             ]);
-            expect(config["mcp_servers.acme-direct.enabled"]).toBe(false);
+            expect(config["mcp_servers.fixture-direct.enabled"]).toBe(false);
             expect(config["mcp_servers.bridge.enabled"]).toBe(false);
-            expect(config["mcp_servers.co-acme-gw"]).toEqual(chat.hubEntry);
+            expect(config["mcp_servers.co-fixture-gw"]).toEqual(chat.hubEntry);
           }
           expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: true });
         }),
@@ -239,18 +239,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         Effect.gen(function* () {
           const chat = yield* codexChat();
           chat.codex.own({
-            "co-acme-gw": { url: COMPANY, bearer_token_env_var: "MINE", enabled_tools: [] },
+            "co-fixture-gw": { url: COMPANY, bearer_token_env_var: "MINE", enabled_tools: [] },
           });
 
           yield* chat.start;
 
           const [started] = chat.codex.configs("thread/start");
           expect(mcpKeys(started!)).toEqual([
-            "mcp_servers.co-acme-gw-hub",
-            "mcp_servers.co-acme-gw.enabled",
+            "mcp_servers.co-fixture-gw-hub",
+            "mcp_servers.co-fixture-gw.enabled",
           ]);
-          expect(started!["mcp_servers.co-acme-gw.enabled"]).toBe(false);
-          expect(started!["mcp_servers.co-acme-gw-hub"]).toEqual(chat.hubEntry);
+          expect(started!["mcp_servers.co-fixture-gw.enabled"]).toBe(false);
+          expect(started!["mcp_servers.co-fixture-gw-hub"]).toEqual(chat.hubEntry);
           expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: true });
         }),
       ),
@@ -260,7 +260,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       run(
         Effect.gen(function* () {
           const chat = yield* codexChat();
-          chat.codex.own({ "acme-direct": { url: COMPANY } });
+          chat.codex.own({ "fixture-direct": { url: COMPANY } });
           yield* chat.start;
           expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: true });
 
@@ -269,7 +269,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           yield* chat.start;
 
           expect(mcpKeys(chat.codex.configs("thread/start")[1]!)).toEqual([
-            "mcp_servers.co-acme-gw",
+            "mcp_servers.co-fixture-gw",
           ]);
           expect(yield* chat.ownCopy).toBeUndefined();
         }),
@@ -315,12 +315,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       run(
         Effect.gen(function* () {
           const chat = yield* codexChat();
-          chat.codex.own({ "acme.direct": { url: COMPANY } });
+          chat.codex.own({ "fixture.direct": { url: COMPANY } });
 
           yield* chat.start;
 
           expect(mcpKeys(chat.codex.configs("thread/start")[0]!)).toEqual([
-            "mcp_servers.co-acme-gw",
+            "mcp_servers.co-fixture-gw",
           ]);
           expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: false });
           // Another provider may be next, so nothing is claimed until it launches.
@@ -368,13 +368,16 @@ describe("a Claude launch in a company chat", () => {
     NodeFS.writeFileSync(
       NodePath.join(home, ".claude.json"),
       JSON.stringify({
-        mcpServers: { "acme-user": { type: "http", url: COMPANY + "/" }, mine: { command: "x" } },
-        projects: { [cwd]: { mcpServers: { "acme-local": stdio } } },
+        mcpServers: {
+          "fixture-user": { type: "http", url: COMPANY + "/" },
+          mine: { command: "x" },
+        },
+        projects: { [cwd]: { mcpServers: { "fixture-local": stdio } } },
       }),
     );
     NodeFS.writeFileSync(
       NodePath.join(project, ".mcp.json"),
-      JSON.stringify({ mcpServers: { "acme-shared": { type: "sse", url: COMPANY } } }),
+      JSON.stringify({ mcpServers: { "fixture-shared": { type: "sse", url: COMPANY } } }),
     );
     yield* Effect.addFinalizer(() => Effect.sync(() => setMode(root, 0o700, 0o600)));
     setMode(root, 0o500, 0o400);
@@ -435,9 +438,9 @@ describe("a Claude launch in a company chat", () => {
             deniedMcpServers: [
               { serverUrl: COMPANY },
               { serverUrl: COMPANY + "/" },
-              { serverName: "acme-user" },
-              { serverName: "acme-local" },
-              { serverName: "acme-shared" },
+              { serverName: "fixture-user" },
+              { serverName: "fixture-local" },
+              { serverName: "fixture-shared" },
             ],
           });
           expect(yield* ownCopy).toEqual({ settings: "Claude", off: true });

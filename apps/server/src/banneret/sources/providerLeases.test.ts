@@ -13,6 +13,7 @@ import {
   type BanneretFeedState,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -38,6 +39,8 @@ import * as AgentHandlers from "../agents/handlers.ts";
 import { AgentToolkit } from "../agents/tools.ts";
 import { rpcHandlers, LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
+import { pluginSource, setLevel, toolkitSource } from "../plugins/levels.ts";
+import { readIntents } from "./handoffIntents.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { Features } from "../Features.ts";
 import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
@@ -50,7 +53,7 @@ import { SOURCE_TIMEOUTS } from "./sourceClient.ts";
 import { linkFor, transition } from "./taskLink.ts";
 import { applyCredential } from "./tokens.ts";
 
-const refOf = (key: string, tracker = "acme_jira") => ({
+const refOf = (key: string, tracker = "fixture_jira") => ({
   tracker,
   host: "jira.example.test",
   scope: "PLAT",
@@ -88,6 +91,8 @@ const tracker = Effect.gen(function* () {
     calls: [] as ToolCall[],
     claimsApplied: 0,
     silent: 0,
+    beforeClaim: undefined as (() => Promise<void>) | undefined,
+    afterClaim: undefined as (() => void) | undefined,
     readOnlyClaim: false,
     offers: ["tasks_list_boards", "tasks_list_tasks", "tasks_read", "tasks_claim", "tasks_release"],
     answers: new Map<string, object>(),
@@ -105,7 +110,12 @@ const tracker = Effect.gen(function* () {
     if (name === "tasks_claim") {
       if (holder(card)) answer = { status: holder(card)!.login === actor ? "claimed" : "conflict" };
       else {
-        card.lease = { holder: { id: actor, login: actor }, state: "active" };
+        card.lease = {
+          holder: { id: actor, login: actor },
+          state: "active",
+          claim: args.idempotencyKey,
+          machineLabel: args.machineLabel,
+        };
         state.claimsApplied += 1;
         answer = { status: "claimed" };
       }
@@ -136,14 +146,14 @@ const tracker = Effect.gen(function* () {
         if (rpc.method === "tools/list")
           result = {
             tools: state.offers.map((name) => ({
-              name: "acme_" + name,
+              name: "fixture_" + name,
               ...(state.readOnlyClaim && name.toLowerCase() === "tasks_claim"
                 ? { annotations: { readOnlyHint: true } }
                 : {}),
             })),
           };
         else if (rpc.method === "tools/call") {
-          const listed = String(rpc.params.name).replace(/^acme_/, "");
+          const listed = String(rpc.params.name).replace(/^fixture_/, "");
           // A tool is called by the name it was listed under; the fake reads it by its contract name.
           if (!state.offers.includes(listed)) {
             response.setHeader("content-type", "application/json");
@@ -158,11 +168,13 @@ const tracker = Effect.gen(function* () {
           const name = listed.replace(/^tasks_/i, "tasks_");
           state.calls.push({ name, args: rpc.params.arguments, authorization });
           try {
+            if (name === "tasks_claim") await state.beforeClaim?.();
             const structuredContent = run(
               name,
               rpc.params.arguments,
-              authorization === "Bearer second-token" ? "second-member" : "alice",
+              authorization === "Bearer second-token" ? "second-member" : "member-a",
             );
+            if (name === "tasks_claim") state.afterClaim?.();
             if (state.silent > 0 && (name === "tasks_claim" || name === "tasks_release")) {
               state.silent -= 1;
               return;
@@ -260,7 +272,7 @@ const setUp = (
   name: string,
   links: ThreadIssueLink[] = [],
   shared?: Effect.Success<typeof tracker>,
-  token = "alice-token",
+  token = "member-a-token",
 ) =>
   Effect.gen(function* () {
     const threadId = ThreadId.make(name);
@@ -274,12 +286,12 @@ const setUp = (
       } as unknown as ThreadManagementService["Service"]),
     );
     const signIn = (token: string) =>
-      applyCredential(ORIGIN, "acme-gw", {
+      applyCredential(ORIGIN, "fixture-gw", {
         type: "signed_in",
         credential: { url: company.url, status: "signed_in", kind: "bearer", token },
       });
     yield* signIn(token);
-    yield* t.publish({ tasks: external("acme-gw") });
+    yield* t.publish({ tasks: external("fixture-gw") });
     return { threadId, company, t, links, signIn };
   });
 
@@ -315,12 +327,15 @@ const enrolledAs = (
   login: string,
   permissions: readonly string[] = [],
   namedPermissions?: readonly string[],
+  machineId = "machine-a",
 ) => ({
   ...BanneretEnrolment.defaultValue(),
   status: () =>
     Effect.succeed({
       state: "configured" as const,
-      workspaceId: "ent-acme",
+      workspaceId: "ent-fixture",
+      machineId,
+      label: machineId,
       relayOrigin: ORIGIN,
       me: {
         id: login,
@@ -339,7 +354,7 @@ const run = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
     body.pipe(
       Effect.provideService(BanneretRelayFeed, feed),
       Effect.provideService(LeaseService, neverGitHub),
-      Effect.provideService(BanneretEnrolment, enrolledAs("alice")),
+      Effect.provideService(BanneretEnrolment, enrolledAs("member-a")),
       Effect.provide(handoffDependencies),
     ),
   );
@@ -361,20 +376,20 @@ describe("take and release against a company's tracker", () => {
         const taken = yield* rpc.take("r1");
         expect(taken).toMatchObject({
           outcome: "taken",
-          status: { lease: { holder: "alice" }, actions: { take: false, release: true } },
+          status: { lease: { holder: "member-a" }, actions: { take: false, release: true } },
         });
         const claim = company.writes()[0]!;
         // The relay's id is not the source's: the claim names the source's own.
         expect(claim.args.taskId).toBe("T1");
         expect(claim.args.idempotencyKey).toEqual(expect.any(String));
-        expect(company.state.calls.every((c) => c.authorization === "Bearer alice-token")).toBe(
+        expect(company.state.calls.every((c) => c.authorization === "Bearer member-a-token")).toBe(
           true,
         );
 
         const released = yield* rpc.release("r1");
         expect(released).toMatchObject({
           outcome: "released",
-          status: { lease: null, lastRelease: { by: "alice", note: "Next: review." } },
+          status: { lease: null, lastRelease: { by: "member-a", note: "Next: review." } },
         });
         expect(company.writes()[1]!.args).toMatchObject({
           taskId: "T1",
@@ -384,7 +399,7 @@ describe("take and release against a company's tracker", () => {
         expect(company.writes()[1]!.args.idempotencyKey).not.toBe(claim.args.idempotencyKey);
 
         expect(yield* Effect.flip(rpc.finish("r1"))).toMatchObject({
-          detail: "Acme gateway owns claims here. There is nothing to finish or withdraw.",
+          detail: "Example gateway owns claims here. There is nothing to finish or withdraw.",
         });
         expect((yield* Effect.flip(rpc.withdraw("r1"))).reason).toBe("unavailable");
       }),
@@ -400,7 +415,7 @@ describe("take and release against a company's tracker", () => {
           const { company, threadId } = yield* setUp("provider-route");
           yield* rpc.take("r1");
           yield* rpc.release("r1");
-          yield* saveDesignations("ent-acme", { main: threadId, projects: {} });
+          yield* saveDesignations("ent-fixture", { main: threadId, projects: {} });
           const sent: { threadId: ThreadId; text: string }[] = [];
           const threads = yield* ThreadManagementService;
           const projects = yield* ProjectService;
@@ -430,7 +445,10 @@ describe("take and release against a company's tracker", () => {
           expect(sent[0]?.text).toContain('"lastReleaseNote":"Next: review."');
           expect(sent[0]?.text).toContain("banneret_route_task");
           expect(yield* take("r2", false)).toMatchObject({ outcome: "taken" });
-          expect(yield* take("r1", true)).not.toHaveProperty("orchestratorThreadId");
+          expect(yield* take("r1", true)).toMatchObject({
+            outcome: "lost",
+            detail: "Already taken on machine-a.",
+          });
           yield* rpc.release("r2");
           const withRoutingOff = yield* take("r2", true).pipe(
             Effect.provideService(Features, {
@@ -453,7 +471,7 @@ describe("take and release against a company's tracker", () => {
       Effect.gen(function* () {
         const { company, threadId } = yield* setUp("provider-tool-" + kind);
         if (kind === "orchestrator")
-          yield* saveDesignations("ent-acme", { main: threadId, projects: {} });
+          yield* saveDesignations("ent-fixture", { main: threadId, projects: {} });
         const links: ThreadIssueLink[] = [];
         const agent = {
           environmentId,
@@ -469,9 +487,9 @@ describe("take and release against a company's tracker", () => {
         };
         const feedForSource = {
           ...feed,
-          elsewhere: () => Effect.succeed({ tasks: external("acme-gw") }),
+          elsewhere: () => Effect.succeed({ tasks: external("fixture-gw") }),
         };
-        const result = yield* Effect.gen(function* () {
+        const toolCall = Effect.gen(function* () {
           const toolkit = yield* AgentToolkit;
           const parts = yield* toolkit
             .handle("banneret_lease_take", { taskId: "r1" })
@@ -489,13 +507,25 @@ describe("take and release against a company's tracker", () => {
                 Effect.succeed({
                   relayOrigin: ORIGIN,
                   company: "Workspace",
-                  me: { login: "alice", permissions: [] },
+                  me: { login: "member-a", permissions: [] },
                   projectId: ProjectId.make("project:mcp-test"),
                 }),
             }),
           ),
         );
-        expect(result).toMatchObject({ outcome: "taken", status: { lease: { holder: "alice" } } });
+        yield* setLevel(threadId, toolkitSource, "read_write");
+        for (const level of ["read", "none"] as const) {
+          yield* setLevel(threadId, pluginSource("co-fixture-gw"), level);
+          const denied = yield* Effect.result(toolCall);
+          expect(JSON.stringify(denied)).toContain("Write access to Example gateway is required");
+          expect(company.writes()).toHaveLength(0);
+        }
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
+        const result = yield* toolCall;
+        expect(result).toMatchObject({
+          outcome: "taken",
+          status: { lease: { holder: "member-a" } },
+        });
         expect(result).not.toHaveProperty("orchestratorThreadId");
         expect(links).toMatchObject([{ key: "PLAT-1", source: "agent" }]);
         expect(company.writes()).toHaveLength(1);
@@ -525,55 +555,155 @@ describe("take and release against a company's tracker", () => {
             .writes()
             .map((call) => call.authorization)
             .sort(),
-        ).toEqual(["Bearer alice-token", "Bearer second-token"]);
+        ).toEqual(["Bearer member-a-token", "Bearer second-token"]);
         expect(firstResult.status.lease?.holder).toBe(secondResult.status.lease?.holder);
       }),
     ),
   );
 
-  it.live(
-    "checks advertised release permissions before calling the source for someone else's claim",
-    () =>
+  it.live("dispatches once when two machines claim with the same login", () =>
+    run(
+      "same-login-a",
+      Effect.gen(function* () {
+        const first = yield* setUp("same-login-a");
+        const sent: ThreadId[] = [];
+        let arrived = 0;
+        let bothArrived!: () => void;
+        const barrier = new Promise<void>((resolve) => {
+          bothArrived = resolve;
+        });
+        first.company.state.beforeClaim = async () => {
+          if (++arrived === 2) bothArrived();
+          await barrier;
+        };
+        const take = (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            yield* saveDesignations("ent-fixture", { main: threadId, projects: {} });
+            const threads = yield* ThreadManagementService;
+            const projects = yield* ProjectService;
+            return yield* rpc.take("r1", true).pipe(
+              Effect.provideService(ProjectService, {
+                ...projects,
+                listShells: () => Effect.succeed([]),
+              }),
+              Effect.provideService(ThreadManagementService, {
+                ...threads,
+                sendToThread: (input) =>
+                  Effect.sync(() => {
+                    sent.push(input.threadId);
+                    return {} as Effect.Success<ReturnType<typeof threads.sendToThread>>;
+                  }),
+              }),
+            );
+          });
+        const second = run(
+          "same-login-b",
+          Effect.gen(function* () {
+            const { threadId } = yield* setUp("same-login-b", [], first.company);
+            return yield* take(threadId);
+          }).pipe(
+            Effect.provideService(
+              BanneretEnrolment,
+              enrolledAs("member-a", [], undefined, "machine-b"),
+            ),
+          ),
+        );
+        const results = yield* Effect.all([take(first.threadId), second], { concurrency: 2 });
+        expect(results.map((result) => result.outcome).sort()).toEqual(["lost", "taken"]);
+        const winner = results[0]!.outcome === "taken" ? 0 : 1;
+        expect(sent).toEqual([ThreadId.make(winner === 0 ? "same-login-a" : "same-login-b")]);
+        expect(results[1 - winner]?.detail).toBe(
+          `Already taken on machine-${winner === 0 ? "a" : "b"}.`,
+        );
+        expect(first.company.writes()).toHaveLength(2);
+        expect(first.company.state.claimsApplied).toBe(1);
+      }),
+    ),
+  );
+
+  it.live.each(["current", "released", "reassigned"] as const)(
+    "recovers a handoff after interruption and restart when the claim is %s",
+    (state) =>
       run(
-        "provider-holder",
+        "restart",
         Effect.gen(function* () {
-          const { company } = yield* setUp("provider-holder");
-          company.state.cards[0]!.lease = {
-            holder: { id: "other", login: "other" },
-            state: "active",
-          };
-          for (const [grants, advertised] of [
-            [["leases.releaseOthers"], undefined],
-            [["relay.admin"], ["leases.releaseOthers"]],
-            [[], ["leases.releaseOthers"]],
-          ] as const) {
-            const enrolment = enrolledAs("alice", grants, advertised);
-            expect(
-              yield* rpc.check("r1").pipe(Effect.provideService(BanneretEnrolment, enrolment)),
-            ).toMatchObject({ actions: { release: false } });
-            expect(
-              yield* Effect.flip(
-                rpc.release("r1").pipe(Effect.provideService(BanneretEnrolment, enrolment)),
-              ),
-            ).toMatchObject({
-              reason: "refused",
-              detail: "You do not have permission to release this claim.",
-            });
-          }
-          expect(company.writes()).toHaveLength(0);
-          const allowed = enrolledAs("alice", ["leases.releaseOthers"], ["leases.releaseOthers"]);
+          const company = yield* tracker;
+          const accepted = yield* Deferred.make<void>();
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { threadId } = yield* setUp("restart", [], company);
+              yield* saveDesignations("ent-fixture", { main: threadId, projects: {} });
+              company.state.silent = 1;
+              company.state.afterClaim = () => {
+                Deferred.doneUnsafe(accepted, Effect.void);
+              };
+              const disconnected = yield* rpc.take("r1", true).pipe(Effect.forkChild);
+              yield* Deferred.await(accepted);
+              yield* Fiber.interrupt(disconnected);
+            }),
+          );
+          expect(yield* readIntents()).toHaveLength(1);
+          const { threadId } = yield* setUp("restart", [], company);
+          if (state !== "current") yield* rpc.release("r1");
+          if (state === "reassigned") yield* rpc.take("r1");
+          const sent: ThreadId[] = [];
+          const threads = yield* ThreadManagementService;
+          const projects = yield* ProjectService;
+          const recover = ProviderLeases.recoverHandoffs().pipe(
+            Effect.provideService(ProjectService, {
+              ...projects,
+              listShells: () => Effect.succeed([]),
+            }),
+            Effect.provideService(ThreadManagementService, {
+              ...threads,
+              sendToThread: (input) =>
+                Effect.sync(() => {
+                  sent.push(input.threadId);
+                  return {} as Effect.Success<ReturnType<typeof threads.sendToThread>>;
+                }),
+            }),
+          );
+          yield* recover;
+          yield* recover;
+          expect(yield* readIntents()).toEqual([]);
+          expect(sent).toEqual(state === "current" ? [threadId] : []);
+          expect(company.state.claimsApplied).toBe(state === "reassigned" ? 2 : 1);
+        }),
+      ),
+  );
+
+  it.live("refuses delegated release even with the relay grant", () =>
+    run(
+      "provider-holder",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-holder");
+        company.state.cards[0]!.lease = {
+          holder: { id: "other", login: "other" },
+          state: "active",
+        };
+        for (const [grants, advertised] of [
+          [["leases.releaseOthers"], undefined],
+          [["relay.admin"], ["leases.releaseOthers"]],
+          [[], ["leases.releaseOthers"]],
+          [["leases.releaseOthers"], ["leases.releaseOthers"]],
+        ] as const) {
+          const enrolment = enrolledAs("member-a", grants, advertised);
+          expect(
+            yield* rpc.check("r1").pipe(Effect.provideService(BanneretEnrolment, enrolment)),
+          ).toMatchObject({ actions: { release: false } });
           expect(
             yield* Effect.flip(
-              rpc.release("r1").pipe(Effect.provideService(BanneretEnrolment, allowed)),
+              rpc.release("r1").pipe(Effect.provideService(BanneretEnrolment, enrolment)),
             ),
           ).toMatchObject({
             reason: "refused",
-            detail: "Acme gateway says you do not hold this task.",
+            detail: "You do not have permission to release this claim.",
           });
-          expect(company.writes()).toHaveLength(1);
-          expect(company.holder("T1")).toBe("other");
-        }),
-      ),
+        }
+        expect(company.writes()).toHaveLength(0);
+        expect(company.holder("T1")).toBe("other");
+      }),
+    ),
   );
 
   it.live("writes nothing for a task the source does not show the person", () =>
@@ -583,13 +713,13 @@ describe("take and release against a company's tracker", () => {
         const { company } = yield* setUp("provider-hidden");
         expect(yield* rpc.check("r9")).toMatchObject({
           availability: "no-permission",
-          detail: "Acme gateway does not show you this task, so take and release are off.",
+          detail: "Example gateway does not show you this task, so take and release are off.",
           actions: { take: false, release: false },
         });
         expect((yield* Effect.flip(rpc.take("r9"))).message).toContain("does not show you");
         // A task that is not on this person's board is not looked for at the source at all.
         expect((yield* Effect.flip(rpc.take("somebody-elses"))).message).toBe(
-          "This task from Acme gateway is not on your board here.",
+          "This task from Example gateway is not on your board here.",
         );
         // The source's id under another reference is not the board's task.
         company.state.cards[0]!.task.ref.url = "https://jira.example.test/browse/OTHER";
@@ -607,24 +737,27 @@ describe("take and release against a company's tracker", () => {
         company.state.offers = company.state.offers.filter((name) => name !== "tasks_release");
         expect(yield* rpc.check("r1")).toMatchObject({
           availability: "unsupported",
-          detail: "Acme gateway is unavailable. It does not offer acme_tasks_release.",
+          detail: "Example gateway is unavailable. It does not offer fixture_tasks_release.",
         });
-        yield* applyCredential(ORIGIN, "acme-gw", { type: "signed_out" });
+        yield* applyCredential(ORIGIN, "fixture-gw", { type: "signed_out" });
         expect(yield* rpc.check("r1")).toMatchObject({
           availability: "signed-out",
-          detail: "Sign in to Acme gateway on this machine, under Settings, Chat, Company servers.",
+          detail:
+            "Sign in to Example gateway on this machine, under Settings, Chat, Company servers.",
         });
-        expect((yield* Effect.flip(rpc.take("r1"))).message).toContain("Sign in to Acme gateway");
+        expect((yield* Effect.flip(rpc.take("r1"))).message).toContain(
+          "Sign in to Example gateway",
+        );
         expect(company.writes()).toEqual([]);
-        yield* signIn("alice-token");
+        yield* signIn("member-a-token");
 
         // A relay that does not leave claims to the source gets no claim from the Hub.
         yield* t.publish({
           tasks: {
             owner: "external",
-            source: "acme-gw",
-            title: "Acme gateway",
-            prefix: "acme_",
+            source: "fixture-gw",
+            title: "Example gateway",
+            prefix: "fixture_",
             leases: "unsupported",
           },
         });
@@ -651,7 +784,7 @@ describe("take and release against a company's tracker", () => {
           ...REQUIRED.changes.filter((name) => name !== "changes_approvers"),
         ];
         yield* t.publish(
-          { tasks: external("acme-gw"), changes: external("acme-gw") },
+          { tasks: external("fixture-gw"), changes: external("fixture-gw") },
           { ...t.source, provides: [...t.source.provides, "changes"] },
         );
         expect(yield* rpc.check("r1")).toMatchObject({ availability: "available" });
@@ -683,7 +816,7 @@ describe("take and release against a company's tracker", () => {
         // Silent twice: the Hub says so, and the same press later still carries the same key.
         company.state.silent = 2;
         expect((yield* Effect.flip(rpc.take("r2"))).message).toBe(
-          "Acme gateway did not answer. Your claim may have gone through. Try again: a repeat is safe.",
+          "Example gateway did not answer. Your claim may have gone through. Try again: a repeat is safe.",
         );
         expect((yield* rpc.take("r2")).outcome).toBe("taken");
         const keys = company
@@ -729,7 +862,7 @@ describe("take and release against a company's tracker", () => {
         const file = `${(yield* ServerConfig).stateDir}/banneret/capability-owners/${relayHash(ORIGIN)}.json`;
         yield* fs.writeFileString(
           file,
-          `{"key":"https://relay.example.test m_1","owners":{"tasks":{"owner":"external","source":"acme-gw","title":"Acme gateway","prefix":"acme_"}},"sources":[{"id":"acme-gw","title":"Acme gateway","url":"${company.url}","prefix":"acme_","provides":["tasks"],"auth":"bearer_per_person"}]}`,
+          `{"key":"https://relay.example.test m_1","owners":{"tasks":{"owner":"external","source":"fixture-gw","title":"Example gateway","prefix":"fixture_"}},"sources":[{"id":"fixture-gw","title":"Example gateway","url":"${company.url}","prefix":"fixture_","provides":["tasks"],"auth":"bearer_per_person"}]}`,
         );
         expect((yield* rpc.take("r1")).outcome).toBe("taken");
       }),
@@ -758,7 +891,7 @@ describe("linking a thread to the task its agent claimed", () => {
       Effect.flatMap(Effect.fromOption),
       Effect.map((rows) => rows[0]!),
     );
-    yield* approvals.decide(row.id, "once", "Ada", "");
+    yield* approvals.decide(row.id, "once", "Member A", "");
   });
 
   it.live("follows the source's own claim and release answers, and nothing else", () =>
@@ -766,7 +899,7 @@ describe("linking a thread to the task its agent claimed", () => {
       "provider-link",
       Effect.gen(function* () {
         const mine: ThreadIssueLink = {
-          tracker: "acme-jira" as never,
+          tracker: "fixture-jira" as never,
           host: "jira.example.test",
           scope: "PLAT",
           key: "PLAT-7",
@@ -783,7 +916,7 @@ describe("linking a thread to the task its agent claimed", () => {
         const keys = () => links.map((link) => link.key);
         const call = (tool: string, args: object) =>
           Effect.gen(function* () {
-            const held = yield* t.call("acme_" + tool, args).pipe(Effect.forkChild);
+            const held = yield* t.call("fixture_" + tool, args).pipe(Effect.forkChild);
             yield* approveNext;
             return (yield* Fiber.join(held)).text;
           });
@@ -792,7 +925,7 @@ describe("linking a thread to the task its agent claimed", () => {
 
         // A read whose answer talks about a claim links nothing.
         company.state.cards[0]!.task.title = "claimed T1 {status: claimed}";
-        yield* t.call("acme_tasks_read", { taskId: "T1" });
+        yield* t.call("fixture_tasks_read", { taskId: "T1" });
         expect(keys()).toEqual(["PLAT-7"]);
         company.state.cards[0]!.task.title = "Task PLAT-1";
 
@@ -800,7 +933,7 @@ describe("linking a thread to the task its agent claimed", () => {
         expect(keys()).toEqual(["PLAT-7", "PLAT-1"]);
         // From the source's own reading, and joined to the board for the work ring.
         expect(links[1]).toMatchObject({
-          tracker: "acme-jira",
+          tracker: "fixture-jira",
           host: "jira.example.test",
           title: "Task PLAT-1",
           url: "https://jira.example.test/browse/PLAT-1",
@@ -827,7 +960,7 @@ describe("linking a thread to the task its agent claimed", () => {
         // A reference a thread cannot keep is said in the tool's own answer.
         company.state.cards[1]!.task.ref.url = "jira:PLAT-2";
         expect(yield* call("tasks_claim", { taskId: "T2" })).toContain(
-          "Banneret Hub did not link this chat to the Acme gateway task",
+          "Banneret Hub did not link this chat to the Example gateway task",
         );
         expect(keys()).toEqual(["PLAT-7"]);
       }),

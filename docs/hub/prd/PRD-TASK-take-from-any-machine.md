@@ -27,8 +27,9 @@ Shipped (see [map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routin
 
 ## Acceptance criteria
 
-1. With a plugin owning tasks, Take on a card returns the plugin's `claimed` and opens the orchestrator thread
-   that received the task.
+1. With a plugin owning tasks, a card Take that wins the claim opens the receiving orchestrator thread.
+   A second machine signed in to the same account receives an already-taken result and sends no work.
+   If a connection or Hub stops before sending, recovery checks the winning claim before dispatching.
 2. With "Just claim it", the same Take sends nothing.
 3. The board card menu shows Take on a plugin-owned task.
 
@@ -39,6 +40,11 @@ All mechanism. Default routing table as shipped.
 ## Out of scope
 
 - Moving a running provider session between machines (the move hands off by branch and note).
+
+## Settled points
+
+- **Agent decision.** Release for plugin-owned leases is available only to the holder because the plugin
+  contract covers holder release.
 
 ## Open points
 

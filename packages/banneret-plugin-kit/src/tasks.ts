@@ -35,6 +35,8 @@ const PersonRef = z.object({
 });
 
 const BoardLease = z.object({
+  claim: z.string().min(1).max(128).optional(),
+  machineLabel: z.string().min(1).max(80).optional(),
   holder: PersonRef,
   state: OpenToken,
   since: Timestamp,

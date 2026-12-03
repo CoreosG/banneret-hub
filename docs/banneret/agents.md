@@ -234,15 +234,15 @@ assignee or label, and its lease clocks do not apply.
 - **Only a task the source shows you.** Before every write the Hub reads the task with your sign-in and
   compares its reference with the board's. If the source does not show it to you, nothing is written. The Hub
   tries the board's task id first, then looks through your boards at the source.
-- **The source says who holds it.** To release another person's claim, the relay must advertise
-  `leases.releaseOthers` and grant it to you. The source also checks the release.
+- **The holder can release.** Release for plugin-owned claims is available to the holder. Delegated
+  release requires a capability in the plugin contract.
 - **Take sends work to your orchestrator.** Choose **Just claim it** to keep the claim without sending.
   Hand-off offers, Finish and Withdraw are for built-in claims.
 - **Other relays.** If a relay names a company source for tasks without `leases: provider`, the Hub offers no
   Take or Release and says why.
 
 Each write carries an `idempotencyKey`. The [task contract](plugins.md#repeated-claims-and-releases) makes a
-repeat with the same key the same call. The Hub keeps this state for each task, in memory only.
+repeat with the same key the same call. The Hub keeps the active call and its retry key in memory.
 
 | State   | Event                                                         | Next state                                               |
 | ------- | ------------------------------------------------------------- | -------------------------------------------------------- |
@@ -255,15 +255,21 @@ repeat with the same key the same call. The Hub keeps this state for each task, 
 | Sending | Any other failure on the first try, such as a refused sign-in | Idle                                                     |
 | Unsure  | The same change again, within 10 minutes                      | Sending, with the same key                               |
 | Unsure  | A different change, or the same one after 10 minutes          | Sending, with a new key                                  |
-| Any     | The Hub restarts                                              | Idle. A repeated claim by the holder still succeeds      |
+| Any     | The Hub restarts                                              | Idle for writes. Pending hand-offs are recovered         |
 
-After a write the Hub reads the task again and shows the source's answer.
+The winning Take is the operation whose key matches the current claim on the plugin. Another machine
+signed in as the same person sees where the task was already taken when the source reports a machine
+label. The Hub saves a hand-off intent before claiming when Take asks to send work. After a restart it
+reads the source again, sends work for the same current claim, and drops the intent if the task was
+released or reassigned.
 
 #### Which chat is on which task
 
-A confirmed claim links the calling thread, so the Board and Team show the work. Agents can use the relay's
-common lease tools when offered, or the plugin's `tasks_claim` and `tasks_release` tools. The plugin's answer
-drives the link change. These actions need **Read + write** and the thread's write approval.
+A confirmed claim links the calling thread, so the Board and Team show the work. Use
+`banneret_lease_check`, `banneret_lease_take` and `banneret_lease_release` with the relay's task ID
+when the relay offers them. The common and plugin tool names use the same lease operation. Writes
+need the owning plugin's **Read + write** access and the thread's write approval. The common write
+tools also need **Read + write** on the Banneret toolkit.
 
 The link is the thread's ordinary linked issue, so it survives a restart and you can remove it. The Hub reads
 the task with your sign-in before it links, and takes the title and address from that answer. Links you made

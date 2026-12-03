@@ -331,6 +331,7 @@ const compareLeaseComments = (a: LeaseComment, b: LeaseComment): number =>
   Date.parse(a.createdAt) - Date.parse(b.createdAt) || compareIds(a.id, b.id);
 
 interface Claim {
+  readonly id: string;
   readonly agent?: string;
   readonly login: string;
   readonly at: string;
@@ -340,10 +341,10 @@ interface Claim {
  * The fold (README, "Lease protocol"): the holder is the earliest standing claim, ordered by `createdAt` then
  * comment id; an edited claim or release is ignored; a counted release or the author's withdrawal ends a claim; more than one standing claim is a conflict.
  */
-export const foldLease = (
+export const foldLeaseWithClaim = (
   input: LeaseFoldInput,
   onTransition?: (comment: LeaseComment, holder: string, release?: LeaseRelease) => void,
-): LeaseFoldResult => {
+): LeaseFoldResult & { readonly claim?: { readonly id: string; readonly agent?: string } } => {
   const comments = input.comments
     .map((comment, index) => ({ comment, index }))
     .sort((a, b) => compareLeaseComments(a.comment, b.comment) || a.index - b.index)
@@ -367,6 +368,7 @@ export const foldLease = (
       if (!same(line.login, author) || indexOf(author) >= 0) continue;
       if (!standing.length) onTransition?.(comment, author);
       standing.push({
+        id: comment.id,
         login: author,
         at: comment.createdAt,
         ...(line.agent && { agent: line.agent }),
@@ -442,6 +444,7 @@ export const foldLease = (
   }
 
   return {
+    ...(first && { claim: { id: first.id, ...(first.agent && { agent: first.agent }) } }),
     ...(first?.agent?.startsWith("sandbox-") && { sandboxAgent: first.agent }),
     lease,
     lastRelease:
@@ -459,4 +462,9 @@ export const foldLease = (
           },
     releases,
   };
+};
+
+export const foldLease = (...args: Parameters<typeof foldLeaseWithClaim>): LeaseFoldResult => {
+  const { claim: _claim, ...result } = foldLeaseWithClaim(...args);
+  return result;
 };
