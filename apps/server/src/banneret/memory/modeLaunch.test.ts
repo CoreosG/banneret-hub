@@ -29,16 +29,15 @@ it.effect("only changes Claude's child launch settings for an eligible workspace
       },
       settingSources: ["user", "project", "local"],
     };
-    const target = { threadId: thread, instanceId: instance, sessionId: session };
-    const first = yield* claudeMemoryLaunch(target);
+    const adapter = { instanceId: instance };
+    const first = yield* claudeMemoryLaunch(thread, adapter, { providerSessionId: session });
     yield* first.record;
     banneretOnly = true;
     expect(first.options(options)).toBe(options);
     expect(observedMemoryMode(thread, instance)?.mode).toBe("layered");
 
-    const next = yield* claudeMemoryLaunch({
-      ...target,
-      sessionId: ProviderSessionId.make("next"),
+    const next = yield* claudeMemoryLaunch(thread, adapter, {
+      providerSessionId: ProviderSessionId.make("next"),
     });
     expect(next.options(options)).toEqual({
       ...options,
@@ -51,7 +50,7 @@ it.effect("only changes Claude's child launch settings for an eligible workspace
     expect(options.settings.autoMemoryEnabled).toBe(true);
     yield* next.record;
     expect(observedMemoryMode(thread, instance)?.mode).toBe("unconfirmed");
-    const layered = yield* claudeMemoryLaunch({ ...target, threadId: otherThread });
+    const layered = yield* claudeMemoryLaunch(otherThread, adapter, { providerSessionId: session });
     expect(layered.options(options)).toBe(options);
   }),
 );

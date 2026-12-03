@@ -14155,11 +14155,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const memory = yield* claudeMemoryLaunch({
-            threadId: turnInput.threadId,
-            instanceId: adapterOptions.instanceId,
-            sessionId: input.providerSessionId,
-          });
+          const memory = yield* claudeMemoryLaunch(turnInput.threadId, adapterOptions, input);
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,

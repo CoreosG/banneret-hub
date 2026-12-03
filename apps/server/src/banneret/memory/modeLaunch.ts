@@ -56,9 +56,16 @@ const plan = Effect.fn("MemoryMode.launch")(function* (target: Target) {
 });
 
 export const claudeMemoryLaunch = Effect.fn("MemoryMode.claude")(function* (
-  target: Omit<Target, "driver">,
+  threadId: ThreadId,
+  adapter: { instanceId: ProviderInstanceId },
+  input: { providerSessionId: ProviderSessionId },
 ) {
-  const { switches, record } = yield* plan({ ...target, driver: "claudeAgent" });
+  const { switches, record } = yield* plan({
+    threadId,
+    instanceId: adapter.instanceId,
+    sessionId: input.providerSessionId,
+    driver: "claudeAgent",
+  });
   return {
     record,
     options: <T extends { env?: NodeJS.ProcessEnv; settings?: unknown }>(options: T): T => {

@@ -601,13 +601,20 @@ it.effect("persists modes by workspace and falls back when automatic built-in me
       expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
 
       yield* setupMemoryMode;
-      const target = { threadId, instanceId, sessionId: ProviderSessionId.make("claude-test") };
+      const launch = () =>
+        claudeMemoryLaunch(
+          threadId,
+          { instanceId },
+          {
+            providerSessionId: ProviderSessionId.make("claude-test"),
+          },
+        );
       const options = { env: { CLAUDE_CONFIG_DIR: home } };
-      expect((yield* claudeMemoryLaunch(target)).options(options)).toMatchObject({
+      expect((yield* launch()).options(options)).toMatchObject({
         env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CONFIG_DIR: home },
       });
       yield* rpcHandlers["memory.setSetting"]({ enabled: false });
-      expect((yield* claudeMemoryLaunch(target)).options(options)).toBe(options);
+      expect((yield* launch()).options(options)).toBe(options);
       expect(yield* get(personal)).toMatchObject({
         mode: "banneret_only",
         unavailable: expect.stringContaining("off or unavailable"),
