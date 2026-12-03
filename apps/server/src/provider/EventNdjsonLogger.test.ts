@@ -17,7 +17,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   makeEventNdjsonLogStore,
-  resolveThreadSegment,
   type PendingRecord,
   writeBatchedMessages,
 } from "./EventNdjsonLogger.ts";
@@ -29,7 +28,6 @@ function ownedLogPath(basePath: string, segment: string): string {
   const basename = NodePath.basename(basePath);
   const extension = NodePath.extname(basename);
   const stem = extension.length > 0 ? basename.slice(0, -extension.length) : basename;
-  segment = resolveThreadSegment(segment === "_global" ? null : segment);
   return NodePath.join(NodePath.dirname(basePath), `${stem}.${segment}.log`);
 }
 
@@ -100,7 +98,7 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           const logger = store.logger("orchestration");
 
           yield* logger.write({ id: "evt-no-thread" }, null);
-          yield* logger.write({ id: "evt-invalid-thread" }, "" as ThreadId);
+          yield* logger.write({ id: "evt-invalid-thread" }, "!!!" as unknown as ThreadId);
           yield* store.close();
 
           const globalPath = ownedLogPath(basePath, "_global");

@@ -12,7 +12,7 @@ import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../../cloud/serviceProtocol.ts";
-import { resolveThreadSegment } from "../../provider/EventNdjsonLogger.ts";
+import { resolveThreadSegment } from "./providerLogPaths.ts";
 
 function startService(baseDir: string, preload?: string) {
   const startedAt = performance.now();

@@ -1,14 +1,12 @@
 import Constants from "expo-constants";
 import { Observe } from "expo-observe";
+import { canSendConfiguredCrashReports } from "../../banneret/crashReportConfig";
 
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
 
-export const crashReportingAvailable =
-  process.env.EXPO_PUBLIC_BANNERET_CRASH_REPORTS === "1" &&
-  typeof relayUrl === "string" &&
-  relayUrl.trim() !== "";
+export const crashReportingAvailable = canSendConfiguredCrashReports(relayUrl);
 
 interface PromiseRejectionTracker {
   readonly enablePromiseRejectionTracker?: (options: {

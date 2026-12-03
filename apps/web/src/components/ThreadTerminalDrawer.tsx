@@ -1,3 +1,4 @@
+import { singleTerminalLabel } from "../banneret/terminalGroupLabels";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -1490,7 +1491,7 @@ function TerminalSidebarGroup({
   const terminalCount = terminalGroup.terminalIds.length;
   const isSplitGroup = terminalCount > 1;
   const groupLabel = !isSplitGroup
-    ? gt("One terminal")
+    ? singleTerminalLabel(gt("Single", { $context: "terminal group with one terminal" }))
     : terminalGroup.splitDirection === "vertical"
       ? gt("Stacked", { $context: "terminals split vertically" })
       : gt("Side by side", { $context: "terminals split horizontally" });
