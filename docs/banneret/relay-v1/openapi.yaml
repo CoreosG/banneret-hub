@@ -4305,7 +4305,10 @@ components:
           type: integer
           minimum: 0
     ChatDefaultChannels:
-      description: Relay config chat.defaultChannels. Create these public channels and auto-add members with channels.seePublic, never outside admissions.
+      description: >-
+        Relay config chat.defaultChannels. Create these public channels and auto-add members with
+        channels.seePublic, never outside admissions. When a default channel is full, the relay skips
+        automatic admission to that channel, logs the skip, and continues bootstrap.
       type: array
       uniqueItems: true
       default: [general]

@@ -6146,32 +6146,26 @@ describe("chat contract", () => {
 
   it("counts asks toward the per-minute limit for one pair of agents", async () => {
     const t = await sharedAskThread();
-    const { own, root, personReplies, cancel, refused } = await ownAgents(t);
-    const to = { kind: "agent", handle: await own("helper") };
-    const threadRootId = await root();
-    const mention = async (asHandle: string, name: string) => {
-      const reply = await call(t.asker, "POST", t.chat + "messages", {
+    const { threadRootId } = t;
+    const { personReplies, cancel, refused } = await ownAgents(t);
+    const mention = async () => {
+      const reply = await call(t.answerer, "POST", t.chat + "messages", {
         conversationId: t.conversationId,
         threadRootId,
-        text: "@" + t.from.owner.login + "/" + name + " noted",
-        asHandle,
+        text: "@" + t.from.owner.login + "/builder noted",
+        asHandle: t.to.id,
         key: randomText(8),
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
     };
-    // Twenty pair writes with only ten message posts, within the owner's posting budget.
+    // The pair shares twenty writes across two owners with ten writes each.
     for (let n = 0; n < 20; n++) {
       if (n % 4 === 0) await personReplies(threadRootId);
-      if (n < 10)
-        await cancel(await postAsk(t, { to, threadRootId, question: n + "?", key: "pair" + n }));
-      else await mention(to.handle, "builder");
+      if (n < 10) await cancel(await postAsk(t, { question: n + "?", key: "pair" + n }));
+      else await mention();
     }
     await personReplies(threadRootId);
-    expectError(
-      await refused({ to, threadRootId, question: "One more?", key: "pair20" }),
-      429,
-      "rate_limited",
-    );
+    expectError(await refused({ question: "One more?", key: "pair20" }), 429, "rate_limited");
   });
 
   it("keeps the repeat limit and the chain depth between one owner's agents", async () => {
@@ -9974,15 +9968,6 @@ describe("chat contract", () => {
   });
   it("creates a channel, syncs edits, and keeps each person's read position private", async () => {
     const owner = await enrol();
-    expect(await allConversations(owner)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "general",
-          defaultChannel: true,
-          me: expect.objectContaining({ member: true }),
-        }),
-      ]),
-    );
     const otherMachine = await enrol({ login: owner.login });
     const outsider = await enrol();
     const path = "/relay/v1/chat";
@@ -11110,6 +11095,13 @@ describe.skipIf(external)("chat policy and configurable limits", () => {
     const log: string[] = [];
     await onOwnFake({ chat: { configurableLimits }, log: (line) => log.push(line) }, async () => {
       const admin = await enrol();
+      expect(await allConversations(admin)).toContainEqual(
+        expect.objectContaining({
+          name: "general",
+          defaultChannel: true,
+          me: expect.objectContaining({ member: true }),
+        }),
+      );
       const newcomer = await enrol();
       const { me } = await capabilities(newcomer);
       const members = await allRows(admin, chat + "conversations/c_general/members", "ChatMembers");

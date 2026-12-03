@@ -1567,7 +1567,7 @@ An edit window of zero permits the author to edit at any age. Text and card limi
 | Key | Default |
 |---|---|
 | `chat.enabled` | `false`. Everything below applies only when true |
-| `chat.defaultChannels` | `["general"]`. List of public channel names. Create them on startup. Auto-add only members with `channels.seePublic`. Never auto-add outside collaborators. Eligible members cannot leave. Return `defaultChannel: true` for these channels. |
+| `chat.defaultChannels` | `["general"]`. List of public channel names. Create them on startup. Auto-add only members with `channels.seePublic`. Never auto-add outside collaborators. When a default channel is full, the relay skips automatic admission to that channel, logs the skip, and continues bootstrap. Eligible members cannot leave. Return `defaultChannel: true` for these channels. |
 | `chat.channels.privateAllowed` | `true` |
 | `chat.dms.enabled` / `chat.dms.groupMax` | `true` / `8` |
 | `chat.agents.enabled` | `true` |
