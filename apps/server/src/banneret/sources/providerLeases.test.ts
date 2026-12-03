@@ -25,6 +25,7 @@ import { IssueService } from "../../issue/IssueService.ts";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
@@ -477,6 +478,7 @@ describe("take and release against a company's tracker", () => {
           return parts.at(-1)?.result;
         }).pipe(
           Effect.provide(HandlersLayer.layer(AgentHandlers.layer)),
+          Effect.provide(Layer.mock(OrchestratorV2)({})),
           Effect.provideService(McpInvocationContext, agent),
           Effect.provideService(IssueService, IssueService.of({} as IssueService["Service"])),
           Effect.provideService(ThreadIssueService, threadLinks(threadId, links).issues),
