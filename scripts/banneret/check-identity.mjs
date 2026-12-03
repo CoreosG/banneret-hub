@@ -8,7 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { rebrandText } from "./brand.mjs";
+import { rebrandSource } from "./brand.mjs";
 
 const repoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -66,17 +66,18 @@ const files = NodeChildProcess.execFileSync("git", ["ls-files", "--", ...scanned
 
 const hits = {};
 for (const file of files) {
-  const text = NodeFS.readFileSync(NodePath.join(repoRoot, file), "utf8");
+  const filePath = NodePath.join(repoRoot, file);
+  const text = NodeFS.readFileSync(filePath, "utf8");
   const record = (id, line) => {
     const key = `${file} :: ${id} :: ${line.trim().slice(0, 160)}`;
     hits[key] = (hits[key] ?? 0) + 1;
   };
-  const shipped = bundled.test(file) ? rebrandText(text) : text;
+  const shipped = bundled.test(file) ? rebrandSource(text, filePath) : text;
   for (const line of shipped.split("\n")) {
     for (const { id, regex } of patterns) if (regex.test(line)) record(id, line);
   }
   if (serverBundle.test(file) && /\.[cm]?[jt]sx?$/.test(file)) {
-    for (const line of rebrandText(text, { cli: true }).split("\n")) {
+    for (const line of rebrandSource(text, filePath, { cli: true }).split("\n")) {
       if (!comment.test(line) && cliNamePattern.regex.test(line)) record(cliNamePattern.id, line);
     }
   }

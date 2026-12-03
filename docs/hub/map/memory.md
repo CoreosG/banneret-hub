@@ -303,7 +303,7 @@ Profiles themselves are described on [providers](providers.md).
 Memory lives inside the orchestrator thread, not in a side panel
 [apps/web/src/banneret/chat/ThreadHeader.tsx]:
 
-- **Memory** in the thread title menu opens a panel that fills the conversation area. The note list scrolls
+- **Memory** in the thread title menu opens a panel above the composer, which stays visible and usable. The note list scrolls
   inside the panel. Its header starts at the same left edge as the notes, and **Close Memory** stays clear of
   Thread details. When there are notes, the panel shows counts such as “0 confirmed notes · 1 proposed”,
   followed by a disputed count when there are disputes. Note group headings, import feedback and workflow

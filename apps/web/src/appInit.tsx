@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { createDraftWindowTitle, resolveTitleThreadRef } from "./banneret/documentTitleRoute";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -67,7 +68,7 @@ import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
-import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+import { resolveThreadRouteTarget } from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -138,7 +139,7 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
     target?.kind === "draft"
       ? useComposerDraftStore.getState().getDraftSession(target.draftId)
       : null;
-  return resolveActiveThreadRouteRef(target, draft);
+  return resolveTitleThreadRef(target, draft);
 }
 
 function windowTitleThreadStatus(
@@ -155,6 +156,7 @@ function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
+  const draftTitle = createDraftWindowTitle(router);
   const write = () => {
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage) return;
@@ -179,7 +181,7 @@ function startDocumentTitle(router: AppRouter): void {
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
       projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? null,
+      threadTitle: thread?.title ?? draftTitle.read(),
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
@@ -206,10 +208,12 @@ function startDocumentTitle(router: AppRouter): void {
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
     const nextOnGuestPage = readOnGuestPage();
+    const draftChanged = draftTitle.update();
     if (
       nextOnGuestPage === onGuestPage &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
     ) {
+      if (draftChanged) write();
       return;
     }
     openThreadRef = next;
@@ -223,6 +227,7 @@ function startDocumentTitle(router: AppRouter): void {
   subscribeClientSettings(write);
   subscribeI18n(write);
   router.subscribe("onResolved", updateOpenThread);
+  router.subscribe("onRendered", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
 }
 

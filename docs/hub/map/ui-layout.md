@@ -112,7 +112,7 @@ reconciliation loop per relay when the switch is on.
 
 - A No project draft asks **What should we work on?** and hides **or start without a project**.
   [apps/web/src/banneret/DraftHeroHeadline.tsx] [apps/web/src/components/chat/DraftHeroHeadline.tsx]
-- The conversation gutter hides the minimap when it would show only two turns already in view.
+- The conversation gutter hides the minimap when all turns fit in view.
   [apps/web/src/banneret/chat/chat.css]
 
 ### Shell
@@ -139,6 +139,10 @@ reconciliation loop per relay when the switch is on.
   switcher) [apps/web/src/banneret/tabs/tabsFrame.css:8-17]
   [apps/web/src/banneret/tabs/TabsFrame.tsx:23]. Hiding it never remounts the page
   [apps/web/src/banneret/tabs/TabsFrame.tsx:1-3].
+- **Window title:** follows the open thread and its project. An unsent draft is titled **New thread**
+  [apps/web/src/appInit.tsx].
+- **Notifications:** top-right notifications clear the header and the docked Thread details card
+  [apps/web/src/banneret/tabs/tabsFrame.css].
 - **Agent decision, pending approval.** The first click on an unfocused macOS main window focuses it.
   The window uses focus-only clicks while destructive actions such as role and message deletion can
   execute with one click. Revisit click-through once every destructive action requires confirmation.

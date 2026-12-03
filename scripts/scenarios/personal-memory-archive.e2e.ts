@@ -78,7 +78,7 @@ declare global {
 }
 
 test(
-  "Personal memory dismissal, archive, and Settings keep the app responsive",
+  "Personal Memory dismissal, tab close, archive, and Settings keep the app responsive",
   WEB,
   async ({ t3, browser, screen }) => {
     const project = await t3.project("demo", { "memory-agent.mjs": ACP_AGENT });
@@ -180,18 +180,24 @@ test(
       await memoryPanel.getByRole("button", "Close Memory").tap();
       await expect(memoryPanel).toBeHidden();
 
+      const threadTab = screen.getByRole("tab", TITLE);
+      await expect.poll(() => browser.evaluate(() => document.title)).toContain(TITLE);
+      const closeTab = threadTab.getByRole("button", { name: `Close ${TITLE}`, exact: true });
+      await expect(closeTab).toBeVisible();
+      await closeTab.tap();
+      await expect(threadTab).toBeHidden();
+      await expect(screen.getByRole("tab", "New thread")).toBeVisible();
+      await expect.poll(() => browser.evaluate(() => document.title)).toContain("New thread");
+
+      await screen.getByRole("list", "Personal").getByRole("button", TITLE).tap();
+      await expect(titleMenu).toBeVisible();
+      await expect.poll(() => browser.evaluate(() => document.title)).toContain(TITLE);
       await titleMenu.tap();
       await screen.getByRole("menuitem", "Archive orchestrator").tap();
       await expect(screen.getByRole("button", "Set up orchestrator")).toBeVisible();
-      // The shell can remove the archived tab before the person gets to its close button.
-      await browser.evaluate((label) => {
-        const close = Array.from(
-          document.querySelectorAll<HTMLButtonElement>('[role="tab"] button'),
-        ).find((button) => button.getAttribute("aria-label") === label);
-        close?.click();
-        return null;
-      }, `Close ${TITLE}`);
-      await expect(screen.getByRole("tab", TITLE)).toBeHidden();
+      await expect(threadTab).toBeHidden();
+      await expect(screen.getByRole("tab", "New thread")).toBeVisible();
+      await expect.poll(() => browser.evaluate(() => document.title)).toContain("New thread");
 
       await gear.tap();
       await chatSettings.tap();
