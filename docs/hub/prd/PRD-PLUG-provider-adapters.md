@@ -2,20 +2,22 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. Cursor has a profile and Solo plugins.
+Approved PRD · 2026-12-01. Partly built. Cursor uses the Hub’s session integration with native
+approval for built-in tools.
 
 ## Current behaviour
 
-- Eleven agent drivers can run a thread [apps/server/src/provider/builtInDrivers.ts:33-45].
-- The Hub's supervision features reach only Claude and Codex:
-  - company source servers [apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2930; apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:1734];
-  - the own-copy guard [apps/server/src/banneret/sources/ownCopyGuards.ts:165-169];
-  - answer turns for asks and reviews; any other driver ends the ask with `provider_supervision_unavailable` [apps/server/src/banneret/chat/Deliveries.ts:148-150];
-  - activity facts to the relay; `ActivityFact.provider` is the closed enum `claude | codex` and other sessions are not reported [docs/banneret/relay-v1/openapi.yaml:6269; apps/server/src/banneret/relay/Facts.ts:217-218, 289-292];
-- Profiles exist for `claudeAgent`, `codex` and `cursor` [packages/banneret-plugin-kit/src/providerProfile/builtIn.ts].
-- Cursor sessions in Solo workspaces use the Hub proxy for installed plugins.
-- There is no hook translation: profiles hold hook maps, but no guard runs through them [docs/banneret/provider-profiles.md:112-115].
-- Instruction and memory files are read from fixed `~/.claude` and `~/.codex` paths, not from profiles [apps/server/src/banneret/memory/providerRules.ts:8-31] (MEM area).
+- Claude, Codex and Cursor get Hub plugin and company source servers, own-copy protection, answer
+  turns and activity reporting. Cursor company sessions load company tools through the Hub proxy
+  and leave personal and project settings out of the session. Managed policy remains active.
+- Activity facts report driver kinds. Usage facts continue to report the provider account.
+- Cursor’s profile describes its native hooks. The embedded SDK has no per-session Hub hook
+  registration, so the thread explains which approvals Cursor handles.
+- The [providers map](../map/providers.md) describes the shipped integration.
+
+Remaining provider slices are OpenCode and Antigravity. The shared hook translator and checker
+comparison for providers that can carry the hooks, and profile-driven instruction and memory
+paths, remain open.
 
 ## Requirements
 

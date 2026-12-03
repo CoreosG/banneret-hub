@@ -6776,7 +6776,10 @@ components:
         taskId:
           description: The relay's task id when the Hub knows it from the toolkit; otherwise the relay derives the task from the branch.
           allOf: [{ $ref: "#/components/schemas/Id" }]
-        provider: { type: string, enum: [claude, codex] }
+        provider:
+          type: string
+          pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+          description: The provider driver kind. Known values are claudeAgent, codex, and cursor.
         providerVersion: { type: string, pattern: "^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$" }
         model: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$" }
         persona: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$" }

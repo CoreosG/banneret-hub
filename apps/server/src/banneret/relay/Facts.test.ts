@@ -343,7 +343,7 @@ describe("BanneretFacts heartbeat", () => {
           expect(working).toMatchObject({
             projectKey: projectKeyFromRemote(ENTERPRISE.repositoryIdentity!.locator.remoteUrl),
             branch: "work/42-guild-invites",
-            provider: "claude",
+            provider: "claudeAgent",
             providerVersion: "2.1.0",
             model: "claude-opus-5-5",
             processRunning: true,
@@ -686,12 +686,13 @@ describe("Facts", () => {
     ).toBe(0);
   });
 
-  it("skips threads whose id the contract cannot carry and providers it does not know", () => {
+  it("reports Cursor alongside other integrated drivers and skips unsupported drivers", () => {
     const projects = new Map([[ENTERPRISE.id as string, "sha256:" + "0".repeat(64)]]);
     const facts = Facts.buildActivity({
       threads: [
         thread("th.with.dots", ENTERPRISE),
         thread("th-cursor", ENTERPRISE, { providerInstanceId: ProviderInstanceId.make("cursor") }),
+        thread("th-kiro", ENTERPRISE, { providerInstanceId: ProviderInstanceId.make("kiro") }),
         thread("th-ok", ENTERPRISE),
       ],
       projects,
@@ -703,10 +704,19 @@ describe("Facts", () => {
           version: null,
           auth: { status: "authenticated" },
         },
+        {
+          instanceId: ProviderInstanceId.make("kiro"),
+          driver: ProviderDriverKind.make("kiro"),
+          version: null,
+          auth: { status: "authenticated" },
+        },
       ],
       sessions: new Map(),
     });
-    expect(facts.map((fact) => fact.threadId)).toEqual(["th-ok"]);
+    expect(facts.map(({ threadId, provider }) => ({ threadId, provider }))).toEqual([
+      { threadId: "th-cursor", provider: "cursor" },
+      { threadId: "th-ok", provider: "claudeAgent" },
+    ]);
   });
 
   it("links a live helper to its parent's session", () => {

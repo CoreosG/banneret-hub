@@ -1,6 +1,6 @@
 import {
   PROVIDER_DISPLAY_NAMES,
-  providerIntegration,
+  hasProviderIntegration,
   type ProviderDriverKind,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -120,9 +120,8 @@ export function useProviderNotices(
   const notices = new Map<ProviderDriverKind, ComposerBannerStackItem>();
   for (const provider of targets) {
     const driver = provider.driverKind;
-    const integration = providerIntegration(driver);
     if (
-      integration === "supported" ||
+      hasProviderIntegration(driver) ||
       (!multipleModelSelections && driver === previousDriver) ||
       inMemoryDismissals.includes(driver) ||
       storedDismissals.includes(driver) ||
@@ -135,10 +134,7 @@ export function useProviderNotices(
       id: `banneret-unsupported-provider-${driver}`,
       variant: "info",
       icon: <InfoIcon />,
-      title:
-        integration === "partial"
-          ? `${label} has limited Hub support`
-          : `${label} isn’t integrated with Banneret Hub`,
+      title: `${label} isn’t integrated with Banneret Hub`,
       children: (
         <ComposerBanner.Body className="pb-2 pe-2 text-muted-foreground">
           <p>Unavailable in this thread</p>

@@ -4,7 +4,7 @@ A provider profile describes one coding agent: which instruction files it reads,
 
 Profiles are experimental. The shape may change in any release. They are not part of the plugin manifest contract in [Write a Banneret plugin](plugins.md).
 
-The Hub uses profiles for the provider switch notice below. The integration registry tells the composer which providers have a partial integration. Profiles write no files. This page describes the data and the checks it must pass.
+The Hub uses profiles for the provider switch notice below. The integration registry tells the composer which providers the Hub supervises. Profiles write no files. This page describes the data and the checks it must pass.
 
 ## The switch notice
 

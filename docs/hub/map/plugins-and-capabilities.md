@@ -31,10 +31,10 @@ Agents reach tools through Banneret Hub on their own machine.
 | Saved owners                            | app server `apps/server/src/banneret/sources/ownership.ts`                                                                     | Saves the last owners per relay in `capability-owners/<relay hash>.json` [apps/server/src/banneret/sources/ownership.ts:108-115]                                               |
 | Thread sources                          | app server `sources/ThreadSources.ts`, `sources/proxyGate.ts`, `sources/filters.ts`                                            | One `co-<source>` server per thread and source; per-thread connection state; tool filtering [apps/server/src/banneret/sources/ThreadSources.ts]                                |
 | Sign-ins to company sources             | app server `sources/oauth.ts`, `sources/tokens.ts`, `sources/signInHandlers.ts`; web `apps/web/src/banneret/SourceSignIns.tsx` | MCP OAuth client, bearer tokens, refresh, sign-out [docs/banneret/agents.md:160-224]                                                                                           |
-| Own-copy guard                          | app server `sources/ownCopies.ts`, `sources/ownCopyGuards.ts`                                                                  | Turns off a person's own copy of a company server in Claude and Codex sessions [apps/server/src/banneret/sources/ownCopyGuards.ts:1-2]                                         |
+| Own-copy guard                          | app server `sources/ownCopies.ts`, `sources/ownCopyGuards.ts`                                                                  | Turns off a person's own copy of a company server in Claude, Codex and Cursor sessions [apps/server/src/banneret/sources/ownCopyGuards.ts:1-2]                                 |
 | Plugin proxy                            | app server `apps/server/src/banneret/plugins/proxy.ts`, `transport.ts`, `catalog.ts`                                           | Route `/banneret/plugins/:source` that forwards MCP calls with levels and approvals [apps/server/src/banneret/plugins/proxy.ts:212]                                            |
 | Solo plugins                            | app server `plugins/registry.ts`; web `apps/web/src/banneret/SoloPlugins.tsx`                                                  | Add, list and remove plugins for a Solo workspace [apps/server/src/banneret/plugins/registry.ts:105-151]                                                                       |
-| Thread MCP server list                  | app server `plugins/session.ts`                                                                                                | Adds plugin and source servers to Claude and Codex session config [apps/server/src/banneret/plugins/session.ts:61-101]                                                         |
+| Thread MCP server list                  | app server `plugins/session.ts`                                                                                                | Adds plugin and source servers to Claude, Codex and Cursor session config [apps/server/src/banneret/plugins/session.ts:61-101]                                                 |
 | Plugin kit                              | `packages/banneret-plugin-kit` (`private` workspace package)                                                                   | Zod schemas for the manifest and the 25 tools, tools of each capability, a fake Hub, provider profiles [packages/banneret-plugin-kit/src/index.ts, company.ts; package.json:3] |
 | Conformance checker                     | `packages/banneret-plugin-kit/checker/*.mjs`; release asset `banneret-plugin-check.mjs`                                        | Runs a plugin through discovery, reads, errors, claims, idempotency [docs/banneret/plugins.md:176-189]                                                                         |
 | Template repository                     | public repo `CoreosG/banneret-plugin-template`                                                                                 | Runnable TypeScript server with task, skills and memory providers; `examples/linear-tasks`, `examples/markdown-memory` [docs/banneret/plugins.md:7]                            |
@@ -155,8 +155,8 @@ they need write access and approval [apps/server/src/banneret/sources/proxyGate.
 
 ### A person's own copy of a company server
 
-A person's Claude or Codex settings may list the same company server. Hub tool levels and approvals would not
-cover that copy, so a Claude or Codex chat in the Hub turns it off for its own session. The Hub only reads the
+A person's Claude, Codex or Cursor settings may list the same company server. Hub tool levels and approvals would not
+cover that copy, so a chat on one of those providers in the Hub turns it off for its own session. The Hub only reads the
 person's settings and never changes them [docs/banneret/agents.md:121-127].
 
 A server counts as a copy when its address equals the source's address (ignoring query, trailing slash and host
@@ -167,6 +167,7 @@ case), when it is a command with that address as an argument, or when it is name
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex  | The Hub asks Codex which servers it loads at each start, resume and fork, and sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. A Hub server that collides with a Codex server named `co-<source>` is renamed `co-<source>-hub`, then numbered. |
 | Claude | The session's settings deny the company address (`deniedMcpServers`). The Hub reads `.claude.json` and the folder's `.mcp.json` for the card.                                                                                                                                             |
+| Cursor | The SDK starts company turns without personal, project or plugin settings. The Hub reads the MCP files named in Cursor’s profile for the card.                                                                                                                                            |
 
 Sources: [docs/banneret/agents.md:136-147; apps/server/src/banneret/sources/ownCopyGuards.ts:33-38, 149-169].
 Other agent providers are not checked [docs/banneret/agents.md:147]. A **Company servers** card shows what the
@@ -346,9 +347,9 @@ see [safety](safety.md). The relay never sees an agent's call to a company sourc
 - Load code into the app or the relay. The app is extended only by the capabilities document, data-only cards
   inside fixed sections, agent tools over MCP, and links out [docs/banneret/enterprise.md:417-423].
 - See a person's credential in its manifest or tool arguments [docs/banneret/plugins.md:61].
-- Reach agents on a driver without the matching integration. In Cursor the Hub adds Solo plugin servers at
-  agent open and supplies them again for each turn. The server name is `banneret-plugin-<source>`, and
-  calls use the same thread credential, Hub tool levels and approvals as other drivers.
+- Reach agents on a driver without the matching integration. In Cursor the Hub supplies Solo plugin and
+  company source servers at open and again for each turn. Calls use the same thread credential,
+  tool levels and approvals as on Claude and Codex.
   [apps/server/src/banneret/plugins/session.ts; apps/server/src/banneret/plugins/cursor.ts].
   See [providers](providers.md).
 
@@ -398,7 +399,7 @@ the thread [docs/banneret/agents.md:264-286].
 | Source auth kind                                               | mechanism  | `oauth`, `bearer_per_person`, `none` | relay config       | [plugins.md:77-84]                                       |
 | Sign-in never sent to the relay; HTTPS or private network only | fixed rule | on                                   | Hub code           | [addresses.ts:28-37]                                     |
 | `memory_person_*` tools hidden from agents                     | safety     | on                                   | Hub code           | [filters.ts]                                             |
-| Own copy of a company server turned off in Hub chats           | safety     | on (Claude, Codex)                   | Hub code           | [agents.md:121-127]                                      |
+| Own copy of a company server turned off in Hub chats           | safety     | on (Claude, Codex, Cursor)           | Hub code           | [agents.md:121-127]                                      |
 | Source connection timeout                                      | safety     | 10 s                                 | Hub code           | [proxyGate.ts:25]                                        |
 | OAuth attempt lifetime                                         | safety     | 10 min                               | Hub code           | [oauth.ts:37]                                            |
 | Refresh wait; quiet period after silence                       | safety     | 5 s; 30 s                            | Hub code           | [tokens.ts:218-219]                                      |
@@ -422,7 +423,7 @@ Product code and documentation use no company-specific names. Providers and host
 - Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
-- Company source servers reach only Claude and Codex sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- Company source servers reach Claude, Codex and Cursor sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions
 

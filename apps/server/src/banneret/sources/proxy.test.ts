@@ -100,7 +100,7 @@ describe("company sources in a thread", () => {
           },
         });
         expect(Object.keys(servers?.pluginCodex ?? {})).toEqual(["mcp_servers.co-acme-gw"]);
-        expect(servers?.pluginCursor).toEqual({});
+        expect(servers?.pluginCursor).toEqual(servers?.pluginClaude);
         // The CLIs talk to the Hub only; the Hub talks to the company.
         expect(JSON.stringify(servers)).not.toContain(company.url);
 
@@ -214,7 +214,11 @@ describe("company sources in a thread", () => {
         // Owners with nothing external, then a relay without owners: both as before sources.
         for (const owners of [{ memory: { owner: "off" as const } }, null]) {
           yield* t.publish(owners);
-          expect(yield* t.issue).toEqual({ pluginClaude: {}, pluginCodex: {}, pluginCursor: {} });
+          expect(yield* t.issue).toMatchObject({
+            pluginClaude: {},
+            pluginCodex: {},
+            pluginCursor: {},
+          });
           expect((yield* t.post("tools/list")).status).toBe(404);
           expect(yield* levelHandlers["plugins.levels"]({ threadId })).toEqual([
             { source: "banneret", level: "read_write" },

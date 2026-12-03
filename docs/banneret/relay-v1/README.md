@@ -175,7 +175,7 @@ file contents. Shared threads and messages explicitly posted to chat use separat
   - a random `sessionId` and an optional `parentSessionId`;
   - T3's `threadId` and a `projectKey`;
   - the `branch` name and an optional `taskId`;
-  - `provider` (`claude` or `codex`), its version, `model` and `persona`;
+  - `provider` (an open driver kind; known: `claudeAgent`, `codex`, `cursor`), its version, `model` and `persona`;
   - `state` (`working`, `waiting`, `idle`, `stopped`), with `waiting` (`permission`, `question`, `input`) or
     `stopReason`;
   - the tool `name`, plus an `activity` from a fixed list;

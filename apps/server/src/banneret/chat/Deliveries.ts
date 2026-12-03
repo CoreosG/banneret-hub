@@ -4,6 +4,7 @@ import {
   ChatActiveProgress,
   CommandId,
   MessageId,
+  hasProviderIntegration,
   ThreadId,
   type ThreadChatAction,
   type AskPr,
@@ -159,7 +160,7 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
   if (ask.to.kind !== "agent") return false;
   const handle = ask.to.handle;
   const driver = providers.find((p) => p.instanceId === t.providerInstanceId)?.driver;
-  if (driver !== "codex" && driver !== "claudeAgent")
+  if (!hasProviderIntegration(driver))
     return yield* noAnswer(relay, ask, handle, "provider_supervision_unavailable");
   const key = answerMessageId(ask.id, ask.kind === "review" ? ask.id : delivery.id);
   const caps = yield* answers.policy(relay);
@@ -345,7 +346,7 @@ export const makeDeliveries = Effect.gen(function* () {
     const status = yield* relay.status;
     if (!status.me) return yield* invalid("Join the company to run a self-check.");
     const supported = (yield* providers.getProviders)
-      .filter((p) => p.driver === "codex" || p.driver === "claudeAgent")
+      .filter((p) => hasProviderIntegration(p.driver))
       .map((p) => p.instanceId);
     const snapshot = yield* threads.getShellSnapshot({
       location: "active",

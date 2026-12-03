@@ -33,7 +33,7 @@ const reasons: Readonly<Record<string, Words>> = {
   start_failed: (noun) => `The agent could not start working on this ${noun}.`,
   paused: (noun) => `Agents were paused, so the ${noun} did not run.`,
   provider_supervision_unavailable: (noun) =>
-    `Only Codex and Claude agents can take this ${noun}, and this agent runs on neither.`,
+    `This agent’s provider doesn’t support this ${noun} in Banneret Hub.`,
   token_cap: (noun) => `The agent reached its token limit before the ${noun} finished.`,
   time_cap: (noun) => `The agent reached its time limit before the ${noun} finished.`,
   turn_ended: () => "The agent’s turn ended without a result.",

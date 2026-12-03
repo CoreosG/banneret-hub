@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 
 import { layer } from "./cursor.ts";
+import { markCompanyEntry, suppressedCompanyCopies } from "../sources/ownCopies.ts";
 
 it.effect("maps only the current thread's plugin servers on open and send", () => {
   const threadId = ThreadId.make("cursor-thread");
@@ -29,7 +30,20 @@ it.effect("maps only the current thread's plugin servers on open and send", () =
     ...toolkit,
     url: "http://127.0.0.1:43123/banneret/plugins/example",
   };
-  const openOptions = { mcpServers: { "t3-code": toolkit } };
+  const company = markCompanyEntry(
+    { ...toolkit, url: "http://127.0.0.1:43123/banneret/plugins/co-example" },
+    { threadId, sourceId: "example", url: "https://tools.example.test/mcp" },
+  );
+  expect(
+    suppressedCompanyCopies({ "co-example": company }, [
+      ["my-copy", { url: "https://tools.example.test/mcp/" }],
+    ]),
+  ).toEqual([{ sourceId: "example", off: true }]);
+  let answer = false;
+  const openOptions: CursorAgentSdk.CursorAgentSdkOpenInput["options"] = {
+    local: { settingSources: ["project", "user", "team", "mdm", "plugins"] },
+    mcpServers: { "t3-code": toolkit },
+  };
   const turnOptions = {
     mcpServers: { ...openOptions.mcpServers, "banneret-plugin-example": toolkit },
   };
@@ -70,7 +84,7 @@ it.effect("maps only the current thread's plugin servers on open and send", () =
     const agent = yield* runner.open(openInput);
     yield* runner.open({ ...openInput, threadId: ThreadId.make("other-thread") });
     expect(opened).toEqual([
-      { mcpServers: { "banneret-plugin-example": plugin, "t3-code": toolkit } },
+      { ...openOptions, mcpServers: { "banneret-plugin-example": plugin, "t3-code": toolkit } },
       openOptions,
     ]);
 
@@ -87,6 +101,37 @@ it.effect("maps only the current thread's plugin servers on open and send", () =
       { mcpServers: { "banneret-plugin-example": current, "t3-code": toolkit } },
       openOptions,
     ]);
+
+    const cursorAnswerTurn = Effect.sync(() => answer);
+    yield* sessions.set({
+      ...initial,
+      soloPlugins: { pluginCursor: { "co-example": company }, cursorAnswerTurn },
+    });
+    const withOwnCopy = {
+      mcpServers: {
+        ...openOptions.mcpServers,
+        personal: { type: "stdio" as const, command: "unused" },
+      },
+    };
+    yield* agent.send({ message: "company turn", options: withOwnCopy }).pipe(Effect.ignore);
+    answer = true;
+    yield* agent.send({ message: "answer turn", options: withOwnCopy }).pipe(Effect.ignore);
+    answer = false;
+    yield* agent
+      .send({ message: "another company turn", options: withOwnCopy })
+      .pipe(Effect.ignore);
+    expect(
+      opened.slice(2).map((options) => [options.local?.settingSources, options.tools]),
+    ).toEqual([
+      [["team", "mdm"], undefined],
+      [
+        ["team", "mdm"],
+        ["read", "grep", "glob", "ls", "mcp"],
+      ],
+      [["team", "mdm"], undefined],
+    ]);
+    const throughHub = { mcpServers: { "co-example": company, "t3-code": toolkit } };
+    expect(sent.slice(2)).toEqual([throughHub, throughHub, throughHub]);
   }).pipe(
     Effect.provide(layer.pipe(Layer.provide(base), Layer.provideMerge(McpProviderSessions.layer))),
   );

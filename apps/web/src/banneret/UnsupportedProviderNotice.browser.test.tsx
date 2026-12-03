@@ -279,17 +279,15 @@ it("shows the notice for the handoff destination on a started thread", async () 
   await expect.element(title("Grok")).toBeVisible();
 });
 
-it("shows missing features for a provider with partial integration", async () => {
+it("skips the unsupported provider notice for Cursor", async () => {
   using resources = new DisposableStack();
   setup(resources);
   await using _app = (await start(cursor)).app;
   await expect
     .element(page.getByRole("button", { name: "Cursor model", exact: true }))
     .toBeVisible();
-  await expect
-    .element(page.getByText("Cursor has limited Hub support", { exact: true }))
-    .toBeVisible();
-  await expect.element(page.getByText("Company servers", { exact: true })).toBeVisible();
+  await expect.element(title("Cursor")).not.toBeInTheDocument();
+  await expect.element(copy("Cursor")).not.toBeInTheDocument();
 });
 
 forEachViewport("unsupported provider notice", async (at) => {
