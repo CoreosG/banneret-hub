@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as DesktopCliIdentity from "../banneret/cliNames.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -141,7 +142,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
   environment.path.join(
     environment.baseDir,
     "bin",
-    environment.platform === "win32" ? "banneret.cmd" : "banneret",
+    DesktopCliIdentity.launcherNameForPlatform(environment.platform),
   );
 
 export const install = Effect.gen(function* () {

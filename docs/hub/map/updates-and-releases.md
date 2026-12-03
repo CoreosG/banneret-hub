@@ -21,7 +21,7 @@ and release sources, and CI scans every build for upstream destinations.
 | Version number                       | `scripts/banneret/next-version.mjs`                                                                                     |
 | Sync job                             | `.github/workflows/banneret-sync.yml`                                                                                   |
 | Release job                          | `.github/workflows/banneret-release.yml` (builds through upstream's `release-desktop.yml`)                              |
-| Patch-layer budget                   | `scripts/banneret/hook-budget.mjs`, `hook-budget.json`                                                                  |
+| Patch-layer budget                   | `scripts/banneret/hook-budget.mjs`                                                                                      |
 | Egress rewrite and checks            | `scripts/banneret/egress/brand.mjs`, `bundles.mjs`, `runtime.mjs`, `probe.cjs`; `.github/workflows/banneret-egress.yml` |
 | Installer generator                  | `scripts/banneret/make-install-scripts.mjs`                                                                             |
 | Desktop updater                      | `apps/desktop/src/updates/DesktopUpdates.ts` (electron-updater)                                                         |
@@ -64,8 +64,9 @@ unsigned and unofficial [banneret-release.yml:77-96, 302-310].
 1. **Resolve version:** given, or `next-version.mjs`; must match `^[0-9]+\.[0-9]+\.[0-9]+$`; an existing tag
    fails [banneret-release.yml:57-75].
 2. **Patch budget:** fetch the upstream tag and run `hook-budget.mjs` [banneret-release.yml:77-96].
-3. **Bundle:** check identity, build, then scan the bundle for upstream destinations; build with empty Clerk
-   and relay keys [banneret-release.yml:98-170].
+3. **Bundle:** check shipped identity, including bare `t3` launcher names, across app and package source
+   (including fork-owned `banneret/` directories) and release scripts. Build with empty Clerk and relay
+   keys, then scan the bundle for upstream destinations [banneret-release.yml:98-170].
 4. **Platforms:** Linux x64 AppImage, Windows x64 NSIS, macOS arm64 dmg, each with a CLI archive
    [banneret-release.yml:172-243].
 5. **Publish:** generate `install.sh` / `install.ps1`, rename Windows feed files to `<channel>.yml`, write
@@ -98,16 +99,13 @@ Rules for fork changes [maintaining.md:7-15]:
 - Brand assets overwrite upstream's files in place; installers are generated; the route tree is regenerated.
 
 `hook-budget.mjs` diffs `HEAD` against the pinned upstream tag and counts files and lines changed in files that
-exist upstream [scripts/banneret/hook-budget.mjs:35-73]. It leaves out brand icons, `banneret-*` workflows,
+exist upstream [scripts/banneret/hook-budget.mjs:36-77]. It leaves out brand icons, `banneret-*` workflows,
 `docs/banneret/`, `scripts/banneret/`, lock files and `routeTree.gen.ts` [hook-budget.mjs:10-19].
 
-| Limit         | Value                                                                                           | Kind                                                | Source                              |
-| ------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------- |
-| Hard ceiling  | 900 lines                                                                                       | mechanism                                           | [hook-budget.mjs:26, 78-81]         |
-| Baseline      | 121 files, 845 lines                                                                            | mechanism; raised only with `--update` after review | [scripts/banneret/hook-budget.json] |
-| Over baseline | fails with "Move the new behaviour into new files, or review the growth and run with --update." |                                                     | [hook-budget.mjs:115-123]           |
-
-The budget runs on every PR to `main`, in each release and in the sync [.github/workflows/banneret-egress.yml:16-20].
+The budget fails above 900 changed lines. PR CI measures the PR head. Releases and upstream sync measure the
+revision they are about to ship. The script prints the totals without recording them. For the release delta,
+it measures the previous release tag against that release's pinned upstream tag.
+[hook-budget.mjs](../../../scripts/banneret/hook-budget.mjs) · [PR workflow](../../../.github/workflows/banneret-egress.yml)
 
 ### No traffic to T3's servers
 
@@ -201,8 +199,7 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 | Setting or rule        | Kind                 | Shipped value                                       | Where it is set          | Source                    |
 | ---------------------- | -------------------- | --------------------------------------------------- | ------------------------ | ------------------------- |
 | Sync schedule          | default              | daily 06:17 UTC                                     | `banneret-sync.yml` cron | [sync.yml:13-14]          |
-| Hook budget ceiling    | mechanism            | 900 lines                                           | `hook-budget.mjs`        | [hook-budget.mjs:26]      |
-| Hook budget baseline   | mechanism            | 128 files / 816 lines                               | `hook-budget.json`       |                           |
+| Hook budget ceiling    | mechanism            | 900 lines                                           | `hook-budget.mjs`        | [hook-budget.mjs:25]      |
 | Product analytics      | fixed rule (privacy) | off, not switchable in releases                     | build rewrite            | [egress/brand.mjs:48-50]  |
 | T3 Connect             | fixed rule (privacy) | off in releases; opt-in only in a source build      | build env                | [mobile.md:7]             |
 | Update source          | default              | the fork's GitHub releases (`CoreosG/banneret-hub`) | build rewrite            | [egress/brand.mjs:51-67]  |

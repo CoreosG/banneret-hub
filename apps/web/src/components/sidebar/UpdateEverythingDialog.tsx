@@ -19,8 +19,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
-import * as MachineSelection from "~/banneret/MachineSelection";
-import { UpdateHubVersion as HubVersion } from "~/banneret/UpdateHubVersion";
+import * as Selection from "~/banneret/MachineSelection";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
@@ -42,7 +41,7 @@ const runningThreadCountAtom = Atom.family((environmentIds: string) =>
   ).pipe(Atom.withLabel(`update-everything-running-threads:${environmentIds}`)),
 );
 
-interface UpdateEverythingDialogProps extends MachineSelection.Props {
+interface UpdateEverythingDialogProps extends Selection.Props {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly version: string | null;
@@ -100,7 +99,7 @@ function UpdateEverythingDialogContent({
   rows,
   restarts,
   onConfirm,
-  selectable = false,
+  selectable,
   cancelRef,
   title,
   confirmLabel,
@@ -130,7 +129,7 @@ function UpdateEverythingDialogContent({
   const running = stopped + continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
-  const selection = MachineSelection.useSelection(updating, selectable, onConfirm);
+  const selection = Selection.useSelection(updating, selectable, onConfirm, confirmLabel);
   const skipped = rows.filter((row) => row.skipped !== null);
 
   return (
@@ -192,12 +191,12 @@ function UpdateEverythingDialogContent({
                 className="col-span-full grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0"
               >
                 <span role="cell" className="flex min-w-0 items-center gap-2">
-                  <MachineSelection.Checkbox row={row} selection={selection} />
+                  <Selection.Checkbox row={row} selection={selection} />
                   <span className="sr-only">{row.label}</span>
                   <MiddleTruncate value={row.label} aria-hidden />
                 </span>
                 <span role="cell">
-                  <HubVersion row={row} version={version} app={row.app && m(APP_LABELS[row.app])} />
+                  {Selection.hubVersion(row, version, row.app && m(APP_LABELS[row.app]))}
                   {row.app === null && row.skipped !== null ? (
                     <span className="text-muted-foreground">
                       <T>Skipped</T>
@@ -279,9 +278,7 @@ function UpdateEverythingDialogContent({
           <T>Cancel</T>
         </AlertDialogClose>
         <Button {...selection.confirmButton(disabledReason !== null || busy)}>
-          {selection.label ??
-            confirmLabel ??
-            gt("Update", { $context: "verb, confirms the update" })}
+          {selection.label ?? gt("Update", { $context: "verb, confirms the update" })}
         </Button>
       </AlertDialogFooter>
     </>

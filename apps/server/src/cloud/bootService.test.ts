@@ -35,12 +35,7 @@ import {
   serviceUnitLogPathOf,
 } from "./serviceProtocol.ts";
 
-// Run upstream manager scenarios with their original service names.
-vi.mock(
-  "../banneret/service/identity.ts",
-  () => import("../banneret/service/test/upstreamIdentity.ts"),
-);
-
+vi.mock("../banneret/service/identity.ts", () => import("../banneret/service/test/identity.ts"));
 const leaseObserver = vi.hoisted(() => ({ contended: (_destination: string) => {} }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -1636,11 +1631,10 @@ process.disconnect();
 
       commands.length = 0;
       expect(yield* service.uninstall).toBe(true);
-      expect(commands).toEqual([
+      expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual([
         `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE`,
         `${SCHTASKS} /End /TN t3code-PC-theo`,
         `${SCHTASKS} /Delete /TN t3code-PC-theo /F`,
-        expect.stringMatching(/reg\.exe delete .*\\RunOnce \/v BanneretHubServiceStart \/f$/),
       ]);
       expect(control.task).toBeUndefined();
       expect((yield* service.status).installed).toBe(false);

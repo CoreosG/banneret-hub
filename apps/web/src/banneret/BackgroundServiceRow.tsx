@@ -5,6 +5,8 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { usePrimaryEnvironment } from "../state/environments";
 import { attachedServerOf } from "./attachedServer";
 
+export { ownsBackend } from "./attachedServer";
+
 export function BackgroundServiceRow() {
   const primary = usePrimaryEnvironment();
   const attached = isLocalEnvironmentDisabled()

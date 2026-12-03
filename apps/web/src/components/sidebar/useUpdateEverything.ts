@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 
+import * as UpdateSelection from "~/banneret/selectedUpdateRun";
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
@@ -10,8 +11,6 @@ import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
-import { type SkippedMachines, withoutSkipped } from "~/banneret/updateSelection";
-import { isAttachedPrimary } from "~/banneret/attachedServer";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
@@ -45,7 +44,7 @@ export function isHostedByThisApp(
 ) {
   return (
     isElectron &&
-    !isAttachedPrimary(environment) &&
+    !UpdateSelection.isAttachedPrimary(environment) &&
     (environment.entry.target._tag === "PrimaryConnectionTarget" ||
       isDesktopLocalConnectionTarget(environment.entry.target))
   );
@@ -75,11 +74,11 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
-  const { targets: allServers, skipped } = channelSwitch
+  const { targets: servers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
     : collectServerUpdateTargets(machines, targetVersion, resolve);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
-  const moving = allServers.filter((server) => server.trackOnly !== true);
+  const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
   // A track switch moves app and servers only; provider updates stay a separate choice.
@@ -106,28 +105,21 @@ export function useUpdateEverything(
     resolve,
   );
 
+  const select = UpdateSelection.forTargets(servers, providers);
   return {
-    hasUpdates: allServers.length > 0 || providers.machines.length > 0,
+    hasUpdates: servers.length > 0 || providers.machines.length > 0,
     machines,
     ...view,
     restarts,
-    run: async ({
-      downloadLocal,
-      installLocal,
-      unticked = new Set(),
-    }: {
-      unticked?: SkippedMachines;
-      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-      installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-    }) => {
-      const servers = withoutSkipped(allServers, unticked);
+    run: async (options: UpdateSelection.RunOptions) => {
+      const { downloadLocal, installLocal, servers, providers } = select(options);
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
         localFailures.push(`${title}: ${description}`);
       };
       const startedAt = Date.now();
       const machinesById = new Map<UpdateRunMachine["environmentId"], UpdateRunMachine>();
-      for (const machine of withoutSkipped(providers.machines, unticked)) {
+      for (const machine of providers.machines) {
         machinesById.set(machine.environmentId, {
           environmentId: machine.environmentId,
           label: machine.label,
@@ -168,7 +160,7 @@ export function useUpdateEverything(
         const outcome = await runUpdateEverything({
           ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
           updateProviders: async () => {
-            const runs = await providers.updateAll({ quiet: true, skipped: unticked });
+            const runs = await providers.updateAll({ quiet: true });
             const outcomes = runs.map((run) => {
               const runOutcome = getProviderUpdateRunOutcome(run);
               if (runOutcome.status !== "updated") {
@@ -202,7 +194,7 @@ export function useUpdateEverything(
             );
             return outcomes;
           },
-          ...(withoutSkipped(providers.machines, unticked).length > 0
+          ...(providers.machines.length > 0
             ? {
                 stageServers: () =>
                   new Map(

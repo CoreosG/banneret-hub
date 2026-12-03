@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { UpdateEverythingRow } from "~/components/sidebar/updateEverything.logic";
+import { forTargets } from "./selectedUpdateRun";
 import {
   countSelected,
   hubVersionLabel,
@@ -37,6 +38,33 @@ describe("update selection", () => {
       withoutSkipped([{ environmentId: id("a") }, { environmentId: id("b") }], skipped),
     ).toEqual([{ environmentId: id("a") }]);
     expect(updateButtonLabel(1)).toBe("Update 1 machine");
+  });
+
+  it("runs server and provider updates only for selected machines", async () => {
+    const machines = [{ environmentId: id("a") }, { environmentId: id("b") }];
+    const select = forTargets(machines, {
+      machines,
+      updateAll: async (options) => withoutSkipped(machines, options?.skipped),
+    });
+    const run = async (unticked?: Set<EnvironmentId>) => {
+      const { servers, providers } = select(unticked ? { unticked } : {});
+      return {
+        servers,
+        providerMachines: providers.machines,
+        providerUpdates: await providers.updateAll({ quiet: true }),
+      };
+    };
+
+    expect(await run(new Set([id("b")]))).toEqual({
+      servers: [machines[0]],
+      providerMachines: [machines[0]],
+      providerUpdates: [machines[0]],
+    });
+    expect(await run()).toEqual({
+      servers: machines,
+      providerMachines: machines,
+      providerUpdates: machines,
+    });
   });
 
   it("reaches zero when all are unticked", () => {

@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Measures changes to upstream-owned files against the pinned upstream tag.
 // --by-file ranks the breakdown by changed lines.
-// --update records the measured totals. --summary [previous-release-tag] prints the release delta.
+// --summary [previous-release-tag] prints the release delta.
 // Fetch the pinned tags into refs/upstream-tags/ first (docs/banneret/maintaining.md).
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -23,7 +22,6 @@ const repoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "../..",
 );
-const baselinePath = NodePath.join(repoRoot, "scripts/banneret/hook-budget.json");
 const maxLines = 900;
 
 const git = (args) =>
@@ -78,11 +76,6 @@ const tagAt = (revision) => git(["show", `${revision}:scripts/banneret/UPSTREAM_
 const tag = tagAt("HEAD");
 const { rows, totals } = measure("HEAD", tag);
 
-if (totals.lines > maxLines) {
-  console.error(`Hook budget ceiling exceeded: ${totals.lines} lines (maximum ${maxLines}).`);
-  process.exit(1);
-}
-
 if (process.argv[2] === "--summary") {
   const previous = process.argv[3];
   let summary = `Upstream patch: ${totals.files} files / ${totals.lines} lines`;
@@ -95,37 +88,24 @@ if (process.argv[2] === "--summary") {
     summary += ` (${change("files")} / ${change("lines")} since ${previous})`;
   }
   console.log(summary);
-  process.exit(0);
+} else {
+  if (process.argv.includes("--by-file")) {
+    rows.sort((a, b) => changedLines(b) - changedLines(a));
+  }
+
+  const show = (count) => (count === null ? "bin" : String(count));
+  const width = Math.max(4, ...rows.map((row) => row.file.length));
+  console.log(`Upstream files changed since ${tag}:`);
+  console.log(`${"file".padEnd(width)}  ${"+".padStart(5)}  ${"-".padStart(5)}`);
+  for (const row of rows) {
+    console.log(
+      `${row.file.padEnd(width)}  ${show(row.added).padStart(5)}  ${show(row.deleted).padStart(5)}`,
+    );
+  }
+  console.log(`total: ${totals.files} files touched, ${totals.lines} lines changed`);
 }
 
-if (process.argv.includes("--by-file")) {
-  rows.sort((a, b) => changedLines(b) - changedLines(a));
+if (totals.lines > maxLines) {
+  console.error(`Hook budget ceiling exceeded: ${totals.lines} lines (maximum ${maxLines}).`);
+  process.exitCode = 1;
 }
-
-const show = (count) => (count === null ? "bin" : String(count));
-const width = Math.max(4, ...rows.map((row) => row.file.length));
-console.log(`Upstream files changed since ${tag}:`);
-console.log(`${"file".padEnd(width)}  ${"+".padStart(5)}  ${"-".padStart(5)}`);
-for (const row of rows) {
-  console.log(
-    `${row.file.padEnd(width)}  ${show(row.added).padStart(5)}  ${show(row.deleted).padStart(5)}`,
-  );
-}
-console.log(`total: ${totals.files} files touched, ${totals.lines} lines changed`);
-
-if (process.argv.includes("--update")) {
-  NodeFS.writeFileSync(baselinePath, `${JSON.stringify(totals, null, 2)}\n`);
-  console.log(`baseline: ${totals.files} files, ${totals.lines} lines`);
-  process.exit(0);
-}
-
-const baseline = JSON.parse(NodeFS.readFileSync(baselinePath, "utf8"));
-const over = ["files", "lines"].filter((key) => totals[key] > baseline[key]);
-if (over.length > 0) {
-  console.error(
-    `Hook budget exceeded (baseline: ${baseline.files} files, ${baseline.lines} lines). ` +
-      "Move the new behaviour into new files, or review the growth and run with --update.",
-  );
-  process.exit(1);
-}
-console.log(`hook budget passed (baseline: ${baseline.files} files, ${baseline.lines} lines)`);

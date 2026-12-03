@@ -261,7 +261,7 @@ import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
-} from "./CommandPaletteThreadItems";
+} from "../banneret/workspacePaletteThreads";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
@@ -269,7 +269,6 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import { useBanneretPaletteItems } from "../banneret/workspacePaletteItems";
-import { useWorkspacePaletteThreads } from "../banneret/workspacePaletteThreads";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -1002,10 +1001,7 @@ function OpenCommandPaletteDialog(props: {
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
     withOtherWorkspaces,
-  } = useWorkspacePaletteThreads(
-    useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery }),
-    threadSearchQuery,
-  );
+  } = useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery });
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
   const activeThreadValue = activeThread

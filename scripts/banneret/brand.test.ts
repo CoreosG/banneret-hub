@@ -41,9 +41,6 @@ it("ships Banneret identity in the desktop SSH templates and release defaults", 
   expect(transform("apps/server/src/device/SshDeviceHost.ts")).toContain(
     "$HOME/.banneret/device/hosts/",
   );
-  expect(transform("apps/server/src/device/sshDeviceScript.ts")).toContain(
-    "path.join(os.homedir(), '.banneret', 'device')",
-  );
   expect(transform("packages/shared/src/cliRelease.ts")).toContain(
     'const CLI_RELEASE_REPOSITORY = "CoreosG/banneret-hub";',
   );

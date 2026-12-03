@@ -9,7 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { hintArguments, hostCommand } from "../banneret/service/publicCommand.ts";
+import { hostCommand, hostHint } from "../banneret/service/publicCommand.ts";
 import {
   findPosixLauncher,
   readPosixLauncherTarget,
@@ -190,9 +190,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  const named = yield* hostCommand(yield* resolveEntryPath, subcommand, command, withArgs, (link) =>
-    hostShellWord(platform, link),
-  );
+  const named = yield* hostCommand(yield* resolveEntryPath, command, withArgs, hostShellWord);
   if (Option.isSome(named)) return named.value;
   const onPath = yield* resolveCommandPath("t3");
   if (onPath !== null) {
@@ -235,11 +233,7 @@ export const resolveHostCliHint = (
   subcommand: string,
   baseDir: Option.Option<string>,
   args: ReadonlyArray<string> = [],
-) =>
-  hintArguments(baseDir, args).pipe(
-    Effect.flatMap((all) => resolveHostCliCommand(subcommand, all)),
-    Effect.map(({ command }) => command),
-  );
+) => hostHint(baseDir, args, (all) => resolveHostCliCommand(subcommand, all));
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node
