@@ -4,10 +4,10 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { createDraftWindowTitle, resolveTitleThreadRef } from "./banneret/documentTitleRoute";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -68,7 +68,7 @@ import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
-import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+import { resolveThreadRouteTarget } from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -133,6 +133,15 @@ function startClientAppearance(): void {
   apply();
 }
 
+function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const draft =
+    target?.kind === "draft"
+      ? useComposerDraftStore.getState().getDraftSession(target.draftId)
+      : null;
+  return resolveTitleThreadRef(target, draft);
+}
+
 function windowTitleThreadStatus(
   thread: Parameters<typeof resolveWindowTitleThreadStatus>[0] | null,
 ): string | null {
@@ -144,9 +153,10 @@ function windowTitleThreadStatus(
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
-  let openThreadRef: ScopedThreadRef | null = null;
-  let onGuestPage = false;
-  let onDraftPage = false;
+  const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
+  let openThreadRef = readOpenThreadRef(router);
+  let onGuestPage = readOnGuestPage();
+  const draftTitle = createDraftWindowTitle(router);
   const write = () => {
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage) return;
@@ -171,7 +181,7 @@ function startDocumentTitle(router: AppRouter): void {
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
       projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? (onDraftPage ? m(msg("New thread")) : null),
+      threadTitle: thread?.title ?? draftTitle.read(),
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
@@ -194,42 +204,31 @@ function startDocumentTitle(router: AppRouter): void {
             write,
           );
   };
-  const updateRoute = () => {
-    const matches = router.state.matches;
-    const target = resolveThreadRouteTarget(matches.at(-1)?.params ?? {});
-    const drafts = useComposerDraftStore.getState();
-    const draftId = target?.kind === "draft" ? target.draftId : null;
-    const next = resolveActiveThreadRouteRef(
-      target,
-      draftId === null ? null : drafts.getDraftSession(draftId),
-      draftId === null ? null : drafts.getPromotedDraftRedirect(draftId),
-    );
-    const nextKey = next === null ? null : scopedThreadKey(next);
-    const currentKey = openThreadRef === null ? null : scopedThreadKey(openThreadRef);
-    const nextOnGuestPage = matches.some((match) => match.routeId === "/guest");
-    const nextOnDraftPage = draftId !== null;
+  // The draft store changes on every keystroke; only a new open thread matters here.
+  const updateOpenThread = () => {
+    const next = readOpenThreadRef(router);
+    const nextOnGuestPage = readOnGuestPage();
+    const draftChanged = draftTitle.update();
     if (
-      nextKey === currentKey &&
       nextOnGuestPage === onGuestPage &&
-      nextOnDraftPage === onDraftPage
-    )
+      (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
+    ) {
+      if (draftChanged) write();
       return;
-    onGuestPage = nextOnGuestPage;
-    onDraftPage = nextOnDraftPage;
-    if (nextKey !== currentKey) {
-      openThreadRef = next;
-      watchOpenThread();
     }
+    openThreadRef = next;
+    onGuestPage = nextOnGuestPage;
+    watchOpenThread();
     write();
   };
-  updateRoute();
+  watchOpenThread();
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
   subscribeI18n(write);
-  router.subscribe("onResolved", updateRoute);
-  router.subscribe("onRendered", updateRoute);
-  useComposerDraftStore.subscribe(updateRoute);
+  router.subscribe("onResolved", updateOpenThread);
+  router.subscribe("onRendered", updateOpenThread);
+  useComposerDraftStore.subscribe(updateOpenThread);
 }
 
 /**
