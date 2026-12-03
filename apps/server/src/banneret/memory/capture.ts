@@ -11,7 +11,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { hubServes, memoryAccess } from "./access.ts";
-import { readCaptureSettings } from "./captureSettings.ts";
+import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
 import { personalMessage } from "./corrections.ts";
 import { safeMemoryPayload } from "./files.ts";
 
@@ -72,7 +72,8 @@ export const setupCapture = Effect.gen(function* () {
         selected?.model ?? (provider && DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver]);
       const generator = selected ? yield* generators.runner(instanceId) : undefined;
       const runner = generator ?? instance?.textGeneration.runStructured;
-      if (!model || !runner || (!generator && (!provider?.enabled || !provider.installed))) return;
+      if (!model || !runner || (!generator && (!provider || !mayCaptureWithProvider(provider))))
+        return;
 
       const scan = yield* access.secretScan;
       const transcript = messages

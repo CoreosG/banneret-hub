@@ -5,6 +5,7 @@ import {
   textGeneratorForSelection,
   type BanneretWorkspace,
   type MemoryMode,
+  type MemoryProviderImport,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ThreadId,
@@ -16,14 +17,15 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { PERSONAL_KEY } from "../OrchestratorScope.ts";
+import { readDesignations } from "../OrchestratorState.ts";
 import { threadWorkspace } from "../plugins/workspace.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { memoryAccess, workspaceServesMemory } from "./access.ts";
-import { readCaptureSettings } from "./captureSettings.ts";
-import { safeMemoryPayload } from "./files.ts";
+import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
+import { safeMemoryPayload, parseImport, isMemoryFileError } from "./files.ts";
 import { installMemoryMode, memoryLaunchSwitch, observedMemoryMode } from "./modeLaunch.ts";
 import { readMemoryMode, writeMemoryMode } from "./modeStore.ts";
-import { memoryEnabled } from "./settings.ts";
 
 const error = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
 const asRpcError = Effect.mapError((cause: { message: string }) => error(cause.message));
@@ -54,9 +56,6 @@ const unknownSwitch = (driver: ProviderDriverKind) =>
 const runnable = (provider: ServerProvider) =>
   provider.enabled && provider.installed && provider.auth.status !== "unauthenticated";
 
-const mayCapture = (provider: ServerProvider) =>
-  runnable(provider) && provider.supportsTextGeneration !== false;
-
 const unavailableReason = Effect.fn("MemoryMode.unavailableReason")(function* (
   owner: BanneretWorkspace | undefined,
   instanceId?: ProviderInstanceId,
@@ -85,14 +84,16 @@ const unavailableReason = Effect.fn("MemoryMode.unavailableReason")(function* (
       generator
         ? generator.enabled
         : providers.some(
-            (provider) => provider.instanceId === selection.instanceId && mayCapture(provider),
+            (provider) =>
+              provider.instanceId === selection.instanceId && mayCaptureWithProvider(provider),
           )
     )
       return null;
   } else if (
     supported.some(
       (provider) =>
-        mayCapture(provider) && DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver],
+        mayCaptureWithProvider(provider) &&
+        DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver],
     )
   ) {
     return null;
@@ -113,23 +114,83 @@ const view = Effect.fn("MemoryMode.view")(function* (
 export const setupMemoryMode = Effect.gen(function* () {
   const choose = Effect.fn("MemoryMode.choose")(
     function* (target: Parameters<Parameters<typeof installMemoryMode>[0]>[0]) {
-      if (!(yield* memoryEnabled)) return "layered" as const;
       const scope = yield* threadScope(target.threadId);
       if (!scope) return "layered" as const;
       const { mode } = yield* readMemoryMode(scope.owner?.id ?? null);
       if (mode === "layered") return mode;
-      if (yield* unavailableReason(scope.owner, target.instanceId)) return "unavailable" as const;
+      const unavailable = yield* unavailableReason(scope.owner, target.instanceId);
+      if (unavailable) return { unavailable };
       const access = yield* memoryAccess(target.threadId, scope.environment);
       const scan = yield* access.secretScan;
-      return safeMemoryPayload("", scan) ? mode : ("unavailable" as const);
+      return safeMemoryPayload("", scan)
+        ? mode
+        : { unavailable: "The workspace's memory secret scanner is unavailable." };
     },
-    Effect.catchCause(() => Effect.succeed("unavailable" as const)),
+    Effect.catchCause(() =>
+      Effect.succeed({ unavailable: "Could not check built-in memory for this session." }),
+    ),
   );
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof choose>>>();
   yield* installMemoryMode((target) => choose(target).pipe(Effect.provideContext(context)));
 });
 
+const importTarget = Effect.fn("MemoryMode.importTarget")(function* (workspaceId: string | null) {
+  const owner = yield* workspace(workspaceId);
+  if (!(yield* workspaceServesMemory(owner)))
+    return yield* error("Built-in memory is unavailable in this workspace.");
+  const role = (yield* readDesignations)[workspaceId ?? PERSONAL_KEY];
+  const targets = role ? [role.main, ...Object.values(role.projects)] : [];
+  for (const threadId of targets) {
+    if (!threadId) continue;
+    const scope = yield* threadScope(threadId);
+    if (!scope || (scope.owner?.id ?? null) !== workspaceId) continue;
+    const access = yield* memoryAccess(threadId, scope.environment);
+    if (access.orchestrator) return access;
+  }
+  return yield* error("Designate an orchestrator in this workspace to import provider notes.");
+});
+
 export const memoryModeHandlers = {
+  "memory.importProvider": Effect.fn("MemoryMode.importProvider")(function* ({
+    workspaceId,
+    provider,
+    files,
+    batch,
+  }: MemoryProviderImport) {
+    const access = yield* importTarget(workspaceId);
+    const scan = yield* access.secretScan;
+    return yield* access.open(
+      (store) => {
+        const proposals = [];
+        let staged = 0;
+        let skipped = 0;
+        for (const { name, content } of files) {
+          try {
+            scan(name);
+            const notes = parseImport(name, content, scan);
+            if (!safeMemoryPayload(notes, scan)) {
+              skipped++;
+              continue;
+            }
+            if (batch !== null) {
+              const result = store.importFile(name, content, batch, provider);
+              staged += result.proposed;
+              skipped += result.skipped + Number(!!result.reason);
+            } else {
+              proposals.push(
+                ...notes.map(({ key, text }) => ({ provider, file: name, key, text })),
+              );
+            }
+          } catch (cause) {
+            if (!isMemoryFileError(cause)) throw cause;
+            skipped++;
+          }
+        }
+        return { proposals, staged, skipped };
+      },
+      batch === null ? "watcher" : undefined,
+    );
+  }, asRpcError),
   "memory.getMode": Effect.fn("MemoryMode.getWorkspace")(function* ({
     workspaceId,
   }: {
@@ -160,25 +221,29 @@ export const memoryModeHandlers = {
     const { providerThreads } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, [
       "providerThreads",
     ]);
-    const provider =
-      providerThreads.find(({ id }) => id === scope.thread.activeProviderThreadId) ??
-      providerThreads.findLast(
-        (entry) =>
-          entry.providerInstanceId === scope.thread.providerInstanceId && entry.status !== "closed",
-      );
     const instance = scope.thread.providerInstanceId;
+    const live = providerThreads.filter(
+      (entry) =>
+        entry.providerInstanceId === instance &&
+        (entry.status === "idle" || entry.status === "active"),
+    );
+    const provider =
+      live.find(({ id }) => id === scope.thread.activeProviderThreadId) ?? live.at(-1);
     const snapshot = (yield* (yield* ProviderRegistry).getProviders).find(
       (candidate) => candidate.instanceId === instance,
     );
     const driver = provider?.driver ?? snapshot?.driver ?? null;
     const current = yield* view(scope.owner, instance ?? undefined, driver ?? undefined);
     const receipt = instance ? observedMemoryMode(threadId, instance) : undefined;
+    const matched =
+      receipt && provider?.providerSessionId === receipt.sessionId ? receipt : undefined;
     const session =
-      receipt && provider?.providerSessionId === receipt.sessionId
-        ? receipt.mode
-        : driver && !memoryLaunchSwitch(driver) && current.mode === "banneret_only"
-          ? ("unavailable" as const)
-          : null;
-    return { ...current, driver, session };
+      matched?.mode ??
+      (driver && !memoryLaunchSwitch(driver) && current.mode === "banneret_only"
+        ? "unavailable"
+        : driver && memoryLaunchSwitch(driver) && provider?.providerSessionId
+          ? "unconfirmed"
+          : null);
+    return { ...current, driver, session, sessionReason: matched?.reason ?? null };
   }, asRpcError),
 };

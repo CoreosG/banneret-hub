@@ -2,15 +2,14 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partial implementation. The server stores and applies the mode. The Settings
-chooser, provider import offer and Memory strip notices await design approval under
-[UI-03](../decisions/UI-03-mockup-first-six-sizes.md).
+Approved PRD · 2026-12-01. Implementation includes the server and the approved Settings and Memory strip
+design. Live provider and macOS acceptance checks are pending.
 
 ## Current behaviour
 
-The [memory map](../map/memory.md#workspace-memory-mode) describes workspace settings and provider launch
-behaviour. The existing Markdown import can stage provider notes for review. The Hub's provider interfaces
-do not confirm the effective learned-memory state, so the session reports the override as unconfirmed.
+The [memory map](../map/memory.md#workspace-memory-mode) describes workspace settings, launch behaviour,
+Memory notices and the explicit import flow. The provider replies do not establish the effective learned-memory
+state, so an applied override is reported as unconfirmed.
 
 ## Requirements
 

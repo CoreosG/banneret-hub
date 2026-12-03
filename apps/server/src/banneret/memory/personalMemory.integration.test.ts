@@ -6,6 +6,8 @@ import {
   MessageId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
+  type OrchestrationV2ProviderThread,
   ProviderDriverKind,
   type ServerProvider,
   ThreadId,
@@ -62,7 +64,7 @@ import { setupWatcher } from "./watcher.ts";
 import { setupCapture } from "./capture.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { setupMemoryMode } from "./mode.ts";
-import { claudeMemoryLaunch } from "./modeLaunch.ts";
+import { claudeMemoryLaunch, observedMemoryMode } from "./modeLaunch.ts";
 import { put } from "../Workspaces.ts";
 
 const threadId = ThreadId.make("personal-main");
@@ -95,6 +97,7 @@ const openProfile = (
   messages: readonly OrchestrationV2ConversationMessage[] = [],
   onThreadRead: () => void = () => {},
   providers: ReadonlyArray<ServerProvider> = [],
+  providerThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [],
 ) => {
   const enrolment = enrolmentLayer({}).pipe(
     Layer.provide(Layer.mergeAll(ServerSecretStore.layer, Layer.mock(BanneretFacts)({}))),
@@ -110,7 +113,7 @@ const openProfile = (
       getThreadRecords: () =>
         Effect.sync(() => {
           onThreadRead();
-          return { ...idleThreadProjection(shell), messages };
+          return { ...idleThreadProjection(shell), messages, providerThreads };
         }),
     }),
     Layer.mock(OrchestratorV2)({
@@ -541,29 +544,55 @@ it.effect("captures a builder's task in the background and waits for confirmatio
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+const memoryModeProfile = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "memory-mode-" });
+  const instanceId = shell.providerInstanceId;
+  const sessionId = ProviderSessionId.make("claude-test");
+  const healthy = {
+    instanceId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    status: "ready",
+    auth: { status: "authenticated" },
+    enabled: true,
+    installed: true,
+  } as ServerProvider;
+  const providers = [healthy];
+  const profile = openProfile(
+    home,
+    () => {
+      throw new Error("Personal and Solo need no relay.");
+    },
+    [],
+    undefined,
+    providers,
+    [
+      {
+        id: ProviderThreadId.make("native"),
+        providerSessionId: sessionId,
+        providerInstanceId: instanceId,
+        driver: healthy.driver,
+        status: "active",
+      } as OrchestrationV2ProviderThread,
+    ],
+  );
+  const launch = () =>
+    claudeMemoryLaunch(threadId, { instanceId }, { providerSessionId: sessionId });
+  return {
+    profile,
+    launch,
+    instanceId,
+    providers,
+    healthy,
+    options: { env: { CLAUDE_CONFIG_DIR: home } },
+  };
+});
+
 it.effect("persists modes by workspace and falls back when automatic built-in memory is off", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "memory-mode-" });
-    const instanceId = shell.providerInstanceId;
-    const profile = openProfile(
-      home,
-      () => {
-        throw new Error("Personal and Solo need no relay.");
-      },
-      [],
-      undefined,
-      [
-        {
-          instanceId,
-          driver: ProviderDriverKind.make("claudeAgent"),
-          auth: { status: "authenticated" },
-          enabled: true,
-          installed: true,
-        } as ServerProvider,
-      ],
-    );
+    const { profile } = yield* memoryModeProfile;
     const personal = { workspaceId: null } as const;
     const solo = { workspaceId: "sandbox" } as const;
     const get = rpcHandlers["memory.getMode"];
@@ -600,21 +629,37 @@ it.effect("persists modes by workspace and falls back when automatic built-in me
       });
       expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
 
-      yield* setupMemoryMode;
-      const launch = () =>
-        claudeMemoryLaunch(
-          threadId,
-          { instanceId },
-          {
-            providerSessionId: ProviderSessionId.make("claude-test"),
-          },
-        );
-      const options = { env: { CLAUDE_CONFIG_DIR: home } };
-      expect((yield* launch()).options(options)).toMatchObject({
-        env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CONFIG_DIR: home },
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+      const incoming = {
+        workspaceId: null,
+        provider: "Claude",
+        files: [
+          { name: "testing.md", content: "Use npm test." },
+          { name: "private.md", content: "-----BEGIN PRIVATE KEY-----" },
+        ],
+      } as const;
+      const imported = rpcHandlers["memory.importProvider"];
+      const list = rpcHandlers["memory.list"]({ threadId, pendingOnly: true });
+      expect(yield* imported({ ...incoming, batch: null })).toEqual({
+        proposals: [
+          { provider: "Claude", file: "testing.md", key: "testing", text: "Use npm test." },
+        ],
+        staged: 0,
+        skipped: 1,
       });
+      expect(yield* list).toEqual([]);
+      expect(yield* imported({ ...incoming, batch: "provider-import" })).toEqual({
+        proposals: [],
+        staged: 1,
+        skipped: 1,
+      });
+      expect(yield* list).toMatchObject([
+        { text: "Use npm test.", source: "Claude · testing.md", trust: "proposed" },
+      ]);
       yield* rpcHandlers["memory.setSetting"]({ enabled: false });
-      expect((yield* launch()).options(options)).toBe(options);
+      expect(yield* Effect.flip(imported({ ...incoming, batch: null }))).toMatchObject({
+        detail: expect.stringContaining("Built-in memory is unavailable"),
+      });
       expect(yield* get(personal)).toMatchObject({
         mode: "banneret_only",
         unavailable: expect.stringContaining("off or unavailable"),
@@ -629,5 +674,68 @@ it.effect("persists modes by workspace and falls back when automatic built-in me
       expect(yield* set({ ...personal, mode: "layered" })).toMatchObject({ mode: "layered" });
       expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
     }).pipe(Effect.provide(profile));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const enableMemory = rpcHandlers["memory.setSetting"]({ enabled: true });
+const selectBanneretOnly = rpcHandlers["memory.setMode"]({
+  workspaceId: null,
+  mode: "banneret_only",
+});
+
+it.effect("rejects a capture provider with a known error at selection and launch", () =>
+  Effect.gen(function* () {
+    const { profile, launch, instanceId, options, providers, healthy } = yield* memoryModeProfile;
+    yield* Effect.gen(function* () {
+      yield* enableMemory;
+      const unhealthy = { ...healthy, status: "error", auth: { status: "unknown" } } as const;
+      providers[0] = unhealthy;
+      expect(yield* Effect.flip(selectBanneretOnly)).toMatchObject({
+        detail: expect.stringContaining("Automatic memory capture has no available model"),
+      });
+      providers[0] = healthy;
+      yield* selectBanneretOnly;
+      yield* setupMemoryMode;
+      expect((yield* launch()).options(options)).toMatchObject({
+        env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+      });
+      providers[0] = unhealthy;
+      const afterError = yield* launch();
+      expect(afterError.options(options)).toBe(options);
+      yield* afterError.record;
+      expect(observedMemoryMode(threadId, instanceId)).toMatchObject({
+        mode: "unavailable",
+        reason: expect.stringContaining("Automatic memory capture"),
+      });
+    }).pipe(Effect.scoped, Effect.provide(profile));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("records an unavailable launch when built-in memory is switched off after saving", () =>
+  Effect.gen(function* () {
+    const { profile, launch, instanceId, options } = yield* memoryModeProfile;
+    yield* Effect.gen(function* () {
+      yield* enableMemory;
+      yield* selectBanneretOnly;
+      yield* setupMemoryMode;
+      yield* rpcHandlers["memory.setSetting"]({ enabled: false });
+      const disabled = yield* launch();
+      expect(disabled.options(options)).toBe(options);
+      yield* disabled.record;
+      expect(observedMemoryMode(threadId, instanceId)).toMatchObject({
+        mode: "unavailable",
+        reason: expect.stringContaining("Built-in memory is off"),
+      });
+    }).pipe(Effect.scoped, Effect.provide(profile));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports an active Claude session without a launch record as unconfirmed", () =>
+  Effect.gen(function* () {
+    const { profile } = yield* memoryModeProfile;
+    const state = yield* rpcHandlers["memory.sessionMode"]({ threadId }).pipe(
+      Effect.provide(profile),
+    );
+    expect(state).toMatchObject({ driver: "claudeAgent", session: "unconfirmed" });
   }).pipe(Effect.provide(NodeServices.layer)),
 );

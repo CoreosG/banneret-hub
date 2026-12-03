@@ -10,7 +10,7 @@ export function memoryLaunchSwitch(driver: string) {
 }
 
 export type LaunchMode = "layered" | "unconfirmed" | "unavailable";
-type Choice = "layered" | "banneret_only" | "unavailable";
+type Choice = "layered" | "banneret_only" | { unavailable: string };
 type Target = {
   threadId: ThreadId;
   driver: string;
@@ -20,7 +20,10 @@ type Target = {
 
 type Resolve = (target: Target) => Effect.Effect<Choice>;
 let resolve: Resolve | undefined;
-const launches = new Map<string, { sessionId: ProviderSessionId; mode: LaunchMode }>();
+const launches = new Map<
+  string,
+  { sessionId: ProviderSessionId; mode: LaunchMode; reason: string | null }
+>();
 const key = (thread: ThreadId, instance: ProviderInstanceId) => JSON.stringify([thread, instance]);
 
 export const installMemoryMode = (choose: Resolve) =>
@@ -40,6 +43,15 @@ export const installMemoryMode = (choose: Resolve) =>
 export const observedMemoryMode = (thread: ThreadId, instance: ProviderInstanceId) =>
   launches.get(key(thread, instance));
 
+export function allowsLearnedRules(
+  thread: ThreadId,
+  instance: ProviderInstanceId,
+  session: ProviderSessionId | null,
+) {
+  const receipt = observedMemoryMode(thread, instance);
+  return receipt?.sessionId === session && receipt.mode === "layered";
+}
+
 const plan = Effect.fn("MemoryMode.launch")(function* (target: Target) {
   if (!resolve) return { switches: undefined, record: Effect.void };
   const choice = yield* resolve(target);
@@ -49,7 +61,11 @@ const plan = Effect.fn("MemoryMode.launch")(function* (target: Target) {
   const record = Effect.sync(() => {
     const id = key(target.threadId, target.instanceId);
     launches.delete(id);
-    launches.set(id, { sessionId: target.sessionId, mode });
+    launches.set(id, {
+      sessionId: target.sessionId,
+      mode,
+      reason: typeof choice === "object" ? choice.unavailable : null,
+    });
     if (launches.size > 4096) launches.delete(launches.keys().next().value!);
   });
   return { switches, record };

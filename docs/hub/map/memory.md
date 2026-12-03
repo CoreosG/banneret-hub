@@ -106,7 +106,8 @@ session. Returning to Layered passes the provider's own settings to future sessi
 outside the Hub keep their provider settings.
 
 The server accepts Banneret-only when the machine switch and the workspace's built-in memory are on,
-the workspace keeps the built-in capability, and automatic capture has an available generator.
+the workspace keeps the built-in capability, and automatic capture has an available generator. A provider
+reporting an error does not qualify as a capture generator.
 Launch also checks the actual thread and provider instance, and requires the applicable secret scanner.
 A launch that cannot use this mode keeps the provider settings. A saved choice is kept if availability
 changes. Confirmed notes and proposals stay in the same store and still pass the existing model-output
@@ -118,11 +119,21 @@ gate, including its access and secret checks.
 | Codex                                                                                 | Native start, fork and resume after unload use thread-level `memories.use_memories=false` and `memories.generate_memories=false`. A resume that reattaches to a loaded thread keeps its launch mode. |
 | Cursor, OpenCode, Pi, Muse Code, Antigravity, Grok, Kiro, fx, ACP Registry and Replay | The adapter leaves memory settings alone because it has no supported switch for learned memory.                                                                                                      |
 
-`memory.getMode` returns the workspace choice, change time and any reason Banneret-only is unavailable.
-`memory.setMode` requires settings write access. `memory.sessionMode` reports the latest observed launch
-for the thread's current provider session. A successful launch with the overrides reports **unconfirmed**.
-The provider replies available to the Hub do not attest to effective learned-memory state. The reminder
-watcher uses only instruction files for those launches.
+In Settings → Chat → Memory, the person picks a workspace on a machine and chooses its mode. Choosing
+Banneret-only opens an import offer. Cancel keeps Layered, and Skip import saves Banneret-only without
+reading files. The person can explicitly choose Markdown files and identify their provider. The preview
+shows each accepted proposal with its provider and source file. Files caught by the secret scanner are
+omitted in full, including their names. Import saves proposals to the workspace orchestrator for review.
+Returning to Layered keeps the notes and restores provider settings on the next launch.
+
+`memory.getMode` returns the workspace choice, change time and any availability reason.
+`memory.setMode` and `memory.importProvider` require settings write access. Import accepts up to 16 selected
+Markdown files of at most 65,536 characters each. It scans again before staging and never opens a provider
+file on the host. `memory.sessionMode` reports the latest matching launch for the thread's current provider
+session. A known Claude or Codex session with no record is **unconfirmed**. A launch that could not apply the
+stored choice reports **unavailable** with its reason. The Memory strip shows these states and tells the
+person when the next session takes the new mode. The reminder watcher reads learned files only with a
+matching Layered launch. Instruction files keep their normal access checks.
 [apps/server/src/banneret/memory/mode.ts], [apps/server/src/banneret/memory/modeLaunch.ts],
 [apps/server/src/banneret/memory/modeStore.ts], [packages/contracts/src/banneretMemory.ts].
 
@@ -438,8 +449,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
 ## Known gaps
 
-- The Settings mode chooser, provider import offer and Memory strip status are pending UI design approval. See
-  [PRD-MEM-banneret-only-mode](../prd/PRD-MEM-banneret-only-mode.md).
 - The provider rule reader uses fixed Claude and Codex paths, not provider profiles
   [apps/server/src/banneret/memory/providerRules.ts:23-31]. Owned by [providers](providers.md).
 - The public-issue button for drafts cannot be changed or hidden. See

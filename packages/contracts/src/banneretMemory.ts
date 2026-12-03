@@ -17,6 +17,17 @@ const bounded = (max: number) =>
 export const MemoryMode = Schema.Literals(["layered", "banneret_only"]);
 export type MemoryMode = typeof MemoryMode.Type;
 const memoryModeWorkspace = Schema.NullOr(bounded(256));
+const memoryImportProvider = Schema.Literals(["Claude", "Codex"]);
+const providerImport = Schema.Struct({
+  workspaceId: memoryModeWorkspace,
+  provider: memoryImportProvider,
+  files: Schema.Array(Schema.Struct({ name: bounded(255), content: bounded(65536) })).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(16),
+  ),
+  batch: Schema.NullOr(bounded(64)),
+});
+export type MemoryProviderImport = typeof providerImport.Type;
 const launchMode = Schema.Literals(["layered", "unconfirmed", "unavailable"]);
 const modeView = Schema.Struct({
   mode: MemoryMode,
@@ -345,6 +356,22 @@ export const MEMORY_RPCS = [
     error,
   }),
   Rpc.make("memory.review", { payload: memoryReviewInput, success: Schema.Void, error }),
+  Rpc.make("memory.importProvider", {
+    payload: providerImport,
+    success: Schema.Struct({
+      proposals: Schema.Array(
+        Schema.Struct({
+          provider: memoryImportProvider,
+          file: Schema.String,
+          key: Schema.String,
+          text: Schema.String,
+        }),
+      ),
+      staged: Schema.Int,
+      skipped: Schema.Int,
+    }),
+    error,
+  }),
   Rpc.make("memory.getMode", {
     payload: Schema.Struct({ workspaceId: memoryModeWorkspace }),
     success: modeView,
@@ -361,6 +388,7 @@ export const MEMORY_RPCS = [
       Schema.Struct({
         ...modeView.fields,
         session: Schema.NullOr(launchMode),
+        sessionReason: Schema.NullOr(Schema.String),
         driver: Schema.NullOr(ProviderDriverKind),
       }),
     ),
@@ -397,6 +425,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.list": AuthOrchestrationOperateScope,
   "memory.switchNotice": AuthOrchestrationOperateScope,
   "memory.summary": AuthOrchestrationOperateScope,
+  "memory.importProvider": AuthSettingsWriteScope,
   "memory.getMode": AuthOrchestrationReadScope,
   "memory.setMode": AuthSettingsWriteScope,
   "memory.sessionMode": AuthOrchestrationReadScope,
@@ -423,6 +452,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.list": "leases",
   "memory.switchNotice": "leases",
   "memory.summary": "leases",
+  "memory.importProvider": "leases",
   "memory.getMode": "leases",
   "memory.setMode": "leases",
   "memory.sessionMode": "leases",

@@ -45,17 +45,27 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
 });
 
 it("changes only the selected environment and preserves its switch on a failed write", async () => {
-  respond.mockResolvedValue({ _tag: "Success", value: false });
+  let failWrite = false;
+  respond.mockImplementation(async (_registry, { tag }, { input }) => {
+    if (tag === "memory.setSetting")
+      return failWrite ? { _tag: "Failure" } : { _tag: "Success", value: input.enabled };
+    return {
+      _tag: "Success",
+      value:
+        tag === "memory.getMode" ? { mode: "layered", updatedAt: null, unavailable: null } : false,
+    };
+  });
   await using screen = await render(<MemorySettings />);
   const remote = screen.getByRole("switch", { name: "Use Banneret memory on Remote" });
   const local = screen.getByRole("switch", { name: "Use Banneret memory on Local" });
   await expect.element(remote).toBeEnabled();
-  respond.mockResolvedValueOnce({ _tag: "Success", value: true });
   await remote.click();
   await expect.element(remote).toBeChecked();
   await expect.element(local).not.toBeChecked();
-  expect(respond.mock.lastCall?.[2]).toEqual({ environmentId: "remote", input: { enabled: true } });
-  respond.mockResolvedValueOnce({ _tag: "Failure" });
+  expect(
+    respond.mock.calls.findLast(([, command]) => command.tag === "memory.setSetting")?.[2],
+  ).toEqual({ environmentId: "remote", input: { enabled: true } });
+  failWrite = true;
   await remote.click();
   await expect.element(screen.getByText("Could not save memory setting.")).toBeVisible();
   await expect.element(remote).toBeChecked();

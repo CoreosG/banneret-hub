@@ -153,6 +153,7 @@ export function parseNote(filename: string, content: string, scan = scanMemory) 
 export function parseImport(name: string, content: string, scan = scanMemory) {
   if (!/^(?:AGENTS|CLAUDE|MEMORY|memory_summary)\.md$/i.test(name) || content.length <= 4096)
     return [parseNote(name, content, scan).note];
+  scan(name);
   scan(content);
   const parts: Proposal[] = [];
   let rest = content.replaceAll("\r\n", "\n");

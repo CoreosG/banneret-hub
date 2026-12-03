@@ -6,6 +6,7 @@ import {
   claudeMemoryLaunch,
   codexMemoryRequests,
   installMemoryMode,
+  allowsLearnedRules,
   memoryLaunchSwitch,
   observedMemoryMode,
 } from "./modeLaunch.ts";
@@ -97,6 +98,7 @@ it.effect(
       expect(observedMemoryMode(thread, instance)).toEqual({
         sessionId: session,
         mode: "unconfirmed",
+        reason: null,
       });
       expect(observedMemoryMode(otherThread, instance)?.mode).toBe("layered");
       yield* memory.resume(undefined, { threadId: "test-2", memoryThread: thread, config });
@@ -123,3 +125,23 @@ it("uses no provider memory override where the adapter has no verified switch", 
   ])
     expect(memoryLaunchSwitch(driver)).toBeUndefined();
 });
+
+it.effect("requires a matching Layered launch to read learned rules after receipt eviction", () =>
+  Effect.gen(function* () {
+    yield* installMemoryMode(() => Effect.succeed("layered"));
+    const start = (threadId: ThreadId) =>
+      claudeMemoryLaunch(
+        threadId,
+        { instanceId: instance },
+        {
+          providerSessionId: session,
+        },
+      );
+    expect(allowsLearnedRules(thread, instance, session)).toBe(false);
+    yield* (yield* start(thread)).record;
+    expect(allowsLearnedRules(thread, instance, session)).toBe(true);
+    expect(allowsLearnedRules(thread, instance, ProviderSessionId.make("other"))).toBe(false);
+    for (let n = 0; n < 4096; n++) yield* (yield* start(ThreadId.make(`thread-${n}`))).record;
+    expect(allowsLearnedRules(thread, instance, session)).toBe(false);
+  }),
+);

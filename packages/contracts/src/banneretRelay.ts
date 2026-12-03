@@ -447,5 +447,6 @@ export {
   type MemoryCaptureConfirmation,
   type MemoryConfirmImportInput,
   type MemoryPreferencesInput,
+  type MemoryProviderImport,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";

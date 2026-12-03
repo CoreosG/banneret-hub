@@ -1,3 +1,4 @@
+import { MemoryModeNotice } from "./MemoryModeNotice";
 import { WorkflowReview, workflowAction } from "./WorkflowReview";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
@@ -340,6 +341,13 @@ export function useMemoryStrip(
       }}
     />
   );
+  const modeNotice = enabled && permitted && (
+    <MemoryModeNotice
+      key={scope}
+      {...ref}
+      revision={JSON.stringify([revision, working, expanded])}
+    />
+  );
   const footer = (
     <>
       {visible &&
@@ -351,6 +359,7 @@ export function useMemoryStrip(
             apply={(action) => apply(c.a, action)}
           />
         ))}
+      {(!expanded || !visible) && modeNotice}
       {!expanded && workflow}
       {allowed && counts?.cardsOnly && !!counts.omitted && (
         <p className="chat-content-lane text-xs text-muted-foreground">
@@ -386,6 +395,7 @@ export function useMemoryStrip(
           </div>
           <div data-memory-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className="chat-content-lane grid min-w-0 gap-2 px-4 py-3 text-xs">
+              {modeNotice}
               <p className="text-muted-foreground">Stored unencrypted on this machine</p>
               {counts.total === 0 ? (
                 <p>Notes will appear here when an agent saves something to remember.</p>

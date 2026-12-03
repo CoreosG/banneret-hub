@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -36,3 +36,10 @@ export const readCaptureSettings = Effect.gen(function* () {
     ),
   );
 });
+
+export const mayCaptureWithProvider = (provider: ServerProvider) =>
+  provider.enabled &&
+  provider.installed &&
+  provider.status !== "error" &&
+  provider.auth.status !== "unauthenticated" &&
+  provider.supportsTextGeneration !== false;
