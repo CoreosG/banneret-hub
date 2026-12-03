@@ -19,6 +19,7 @@ import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../../test/fakeEn
 import { act, render } from "../../../test/render";
 import { useOrchestrators } from "../orchestratorStore";
 import { keepBrowserStorage } from "../test/browserStorage";
+import { appRegion as region, expectNoDragControls } from "../test/dragRegions";
 import { expectClickable, forEachViewport } from "../test/viewports";
 
 const { thread } = await vi.hoisted(async () => {
@@ -60,9 +61,6 @@ async function openThread() {
   return render(<AppRoot router={router} />, { router: false });
 }
 
-const region = (element: Element) =>
-  getComputedStyle(element).getPropertyValue("-webkit-app-region");
-
 it("keeps every supported control out of the native drag region", async () => {
   const controls = {
     button: <button type="button">Action</button>,
@@ -92,6 +90,7 @@ it("keeps every supported control out of the native drag region", async () => {
   );
   const fixture = page.getByTestId("drag-fixture").element();
   expect(region(fixture)).toBe("drag");
+  expectNoDragControls(fixture);
   Object.keys(controls).forEach((name, index) => {
     const control = fixture.children[index]?.firstElementChild;
     expect(control, name).toBeTruthy();
@@ -107,11 +106,15 @@ it("opens the real thread title menu with a pointer", async () => {
   await expect.element(title).toBeVisible();
   expect(region(title.element().closest(".drag-region")!)).toBe("drag");
   expect(region(title.element())).toBe("no-drag");
+  for (const bar of document.querySelectorAll(".drag-region")) {
+    if (bar.checkVisibility() && bar.querySelector("button")) expectNoDragControls(bar);
+  }
   expectClickable(title.element(), "the thread title");
   await title.click();
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread", exact: true }))
     .toBeVisible();
+  expectNoDragControls(page.getByRole("menu").element());
   await userEvent.keyboard("{Escape}");
 });
 
@@ -159,12 +162,14 @@ it("opens the narrow macOS switcher and dismisses sidebar tooltips when the shee
   expectClickable(switcher.element(), "the narrow switcher");
   await switcher.click();
   await expect.element(page.getByRole("menuitemradio", { name: "Personal" })).toBeVisible();
+  expectNoDragControls(page.getByRole("menu").element());
   await userEvent.keyboard("{Escape}");
 
   await page.getByRole("button", { name: "Toggle main sidebar" }).click();
   const newThread = page.getByRole("button", { name: "New thread in render" });
   const sidebarSwitcher = page.getByRole("button", { name: "Switch workspace" });
   await expect.element(sidebarSwitcher.getByText("Personal", { exact: true })).toBeVisible();
+  expectNoDragControls(sidebarSwitcher.element().closest(".drag-region")!);
   expect(sidebarSwitcher.element().querySelector("[data-brand-label]")?.checkVisibility()).toBe(
     false,
   );
@@ -197,6 +202,7 @@ forEachViewport(
     const tab = files.element().closest("[data-active-tab]")!;
     expect(tab.getBoundingClientRect().left).toBeGreaterThanOrEqual(90);
     expectClickable(files.element(), "the Files panel tab");
+    expectNoDragControls(files.element().closest("[data-right-panel-tabbar]")!);
     await at.screenshot();
     await userEvent.keyboard("{Escape}");
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });

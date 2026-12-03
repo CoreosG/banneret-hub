@@ -260,6 +260,7 @@ export function MemoryStrip({
       {visible && expanded && (
         <section
           aria-label="Memory"
+          data-banneret-memory-panel
           className="max-h-[min(37dvh,24rem)] shrink-0 overflow-auto overscroll-contain border-b"
         >
           <div className="chat-content-lane grid gap-2 px-4 py-3 text-xs">

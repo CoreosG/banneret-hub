@@ -155,14 +155,37 @@ body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"]
   }
 }
 
-.drag-region
+[data-banneret-memory-panel],
+[data-context-menu] {
+  -webkit-app-region: no-drag;
+}
+
+:is(
+    .drag-region,
+    [data-banneret-memory-panel],
+    [data-right-panel-tabbar],
+    [data-slot="menu-positioner"],
+    [data-context-menu],
+    [data-slot="popover-positioner"],
+    [data-slot="dialog-viewport"],
+    [data-slot="alert-dialog-viewport"]
+  )
   :is(
+    button,
+    input,
+    textarea,
+    select,
+    a[href],
     summary,
     [contenteditable=""],
     [contenteditable="true" i],
     [contenteditable="plaintext-only" i],
     [tabindex],
     [role="tab"],
+    [role="switch"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
     [role="button"],
     [role="separator"]
   ) {
@@ -170,7 +193,8 @@ body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"]
 }
 
 /* A modal's portalled controls can overlap a native drag rectangle. */
-body:has([data-slot="dialog-viewport"][data-open]) .drag-region {
+body:has(:is([data-slot="dialog-viewport"], [data-slot="alert-dialog-viewport"])[data-open])
+  .drag-region {
   -webkit-app-region: initial;
 }
 

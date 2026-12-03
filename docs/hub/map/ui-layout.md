@@ -73,6 +73,10 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   switcher) [apps/web/src/banneret/tabs/tabsFrame.css:8-17]
   [apps/web/src/banneret/tabs/TabsFrame.tsx:23]. Hiding it never remounts the page
   [apps/web/src/banneret/tabs/TabsFrame.tsx:1-3].
+- **Agent decision, pending approval.** The macOS main window passes the first click through to its controls
+  when it gains focus. This makes header controls respond on the first click. **Stop all…** still opens a
+  confirmation and requires a separate click to stop running work.
+  [apps/desktop/src/window/DesktopWindow.ts] [apps/web/src/banneret/chat/StopMachineDialog.tsx]
 - **Page area:** every company page is `h-dvh` with `overflow-hidden`; only its inner region scrolls
   [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamFrame.tsx:10-38].
 - **Right panel:** T3's tabbed panel. The fork adds three surfaces: **Ports**, **Task** (one task with its
@@ -101,7 +105,8 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - Closing the sidebar sheet dismisses its tooltips. When the right panel sheet reaches the macOS window
   buttons, its tabs start to their right. Drag regions leave pointer input available to buttons, inputs,
   textareas, selects, links, summary elements, editable elements, elements with a tab index, and controls
-  with the tab, button or separator role.
+  with the tab, button, switch, menu item or separator role. Header menus and dialogs, the Memory
+  panel, and right-panel tabs also keep their controls available to the pointer.
   [apps/web/src/banneret/tabs/tabsFrame.css] [apps/web/src/components/ui/shared-tooltip.tsx]
 
 - A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:122-137].

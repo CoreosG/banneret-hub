@@ -9,7 +9,7 @@ import { makeLegacyScratchClassifier } from "./legacyScratch.ts";
 
 const project = (id: string, workspaceRoot: string): OrchestrationProjectShell => ({
   id: ProjectId.make(id),
-  title: id,
+  title: "No project",
   workspaceRoot,
   defaultModelSelection: null,
   scripts: [],
@@ -18,57 +18,64 @@ const project = (id: string, workspaceRoot: string): OrchestrationProjectShell =
 });
 
 it.layer(NodeServices.layer)("legacy scratch", (it) => {
-  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "uses the exact scratch path under the server account",
+  it.effect(
+    "classifies missing roots and trailing slashes using both account and service homes",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const classify = yield* makeLegacyScratchClassifier;
         const temp = yield* fs.makeTempDirectoryScoped();
-        const home = path.join(temp, "server-home");
-        const legacy = path.join(home, ".t3", "scratch");
-        const sibling = path.join(home, ".T3", "Scratch");
-        const otherHome = path.join(temp, "other-home", ".t3", "scratch");
-        for (const root of [legacy, sibling, otherHome]) {
-          yield* fs.makeDirectory(root, { recursive: true });
-        }
+        const account = path.join(temp, "account");
+        const service = path.join(temp, "service");
+        const configured = path.join(temp, "desktop");
+        const classify = yield* makeLegacyScratchClassifier(account, configured).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, service),
+        );
+        const accountScratch = path.join(account, ".t3", "scratch");
         const projects = [
-          project("legacy", legacy),
-          project("sibling", sibling),
-          project("other", otherHome),
+          project("account", accountScratch),
+          project("service", path.join(service, ".t3", "scratch") + path.sep),
+          project("desktop", path.join(configured, ".t3", "scratch")),
+          project("other", path.join(temp, "other", ".t3", "scratch")),
+          project("child", path.join(accountScratch, "thread")),
+          project("similar", accountScratch + "-notes"),
+          project("current", path.join(account, ".banneret", "scratch")),
         ];
-        expect(yield* classify(projects, home)).toEqual([
+        expect(yield* classify(projects)).toEqual([
           { ...projects[0], legacyScratch: true },
-          projects[1],
-          projects[2],
+          { ...projects[1], legacyScratch: true },
+          { ...projects[2], legacyScratch: true },
+          ...projects.slice(3),
         ]);
+        expect(yield* fs.readDirectory(temp)).toEqual([]);
       }),
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "classifies scratch without writing through a symlink",
+    "recognizes a saved canonical home through a home symlink without opening scratch",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const classify = yield* makeLegacyScratchClassifier;
-        const home = yield* fs.makeTempDirectoryScoped();
-        const legacy = path.join(home, ".t3", "scratch");
-        const hub = path.join(home, ".banneret", "scratch");
-        yield* fs.makeDirectory(legacy, { recursive: true });
-        yield* fs.makeDirectory(path.join(home, ".banneret"));
-        yield* fs.symlink(legacy, hub);
-        yield* fs.writeFileString(path.join(legacy, "existing.txt"), "keep");
-        const snapshot = fs
-          .readDirectory(home, { recursive: true })
-          .pipe(Effect.map((names) => names.sort()));
-        const before = yield* snapshot;
-
-        const saved = project("saved", legacy);
-        expect(yield* classify([saved], home)).toEqual([{ ...saved, legacyScratch: true }]);
-        expect(yield* snapshot).toEqual(before);
-        expect(yield* fs.readFileString(path.join(hub, "existing.txt"))).toBe("keep");
+        const temp = yield* fs.makeTempDirectoryScoped();
+        const account = path.join(temp, "account");
+        const alias = path.join(temp, "alias");
+        yield* fs.makeDirectory(account);
+        yield* fs.symlink(account, alias);
+        const classify = yield* makeLegacyScratchClassifier(alias).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, alias),
+        );
+        const reverse = yield* makeLegacyScratchClassifier(account).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, account),
+        );
+        const canonical = project("canonical", path.join(account, ".t3", "scratch"));
+        const linked = project("linked", path.join(alias, ".t3", "scratch"));
+        expect(yield* classify([canonical, linked])).toEqual([
+          { ...canonical, legacyScratch: true },
+          { ...linked, legacyScratch: true },
+        ]);
+        expect(yield* reverse([linked])).toEqual([{ ...linked, legacyScratch: true }]);
+        expect(yield* fs.readDirectory(account)).toEqual([]);
       }),
   );
 });

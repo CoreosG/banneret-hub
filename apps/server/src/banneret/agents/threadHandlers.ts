@@ -104,7 +104,7 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
     readonly moveIn?: boolean | undefined;
   },
 ) {
-  yield* assertOwnCaller(caller);
+  if (input.action !== "get") yield* assertOwnCaller(caller);
   const scope = yield* ownScope(caller);
   if (!scope || (input.workspace !== undefined && input.workspace.trim() !== scope.key))
     return yield* outside(scope);

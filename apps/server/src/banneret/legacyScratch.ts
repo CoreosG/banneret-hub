@@ -1,42 +1,56 @@
-// @effect-diagnostics nodeBuiltinImport:off - userInfo reads the server account's home independently of HOME.
+// @effect-diagnostics nodeBuiltinImport:off - userInfo reads the account's home independently of HOME.
 import * as NodeOS from "node:os";
 import type { OrchestrationProjectShell } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-export const makeLegacyScratchClassifier = Effect.gen(function* () {
+const legacyDataFolder = ".t3";
+
+const readAccountHome = () => {
+  try {
+    return NodeOS.userInfo().homedir;
+  } catch {
+    return undefined;
+  }
+};
+
+export const makeLegacyScratchClassifier = Effect.fn("Banneret.legacyScratchClassifier")(function* (
+  accountHome = readAccountHome(),
+  configuredHome?: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const canonical = (target: string) => fs.realPath(target).pipe(Effect.option);
-  const accountHome = Effect.sync(() => {
-    try {
-      return NodeOS.userInfo().homedir;
-    } catch {
-      return undefined;
-    }
-  });
+  const processHome = yield* HostProcess.HomeDirectory;
+  const homes = new Set<string>();
+  const realHome = (home: string) => fs.realPath(home).pipe(Effect.option);
+  // Resolve only the home. A saved scratch root can be valid even when the old data is gone.
+  for (const home of new Set([processHome, accountHome, configuredHome])) {
+    if (!home || !path.isAbsolute(home)) continue;
+    homes.add(path.resolve(home));
+    const real = yield* realHome(home);
+    if (Option.isSome(real)) homes.add(real.value);
+  }
 
-  return Effect.fn("Banneret.classifyLegacyScratch")(function* (
-    projects: ReadonlyArray<OrchestrationProjectShell>,
-    home?: string,
-  ) {
-    if (projects.length === 0) return projects;
-    const serverHome = home ?? (yield* accountHome);
-    if (!serverHome) return projects;
-    const scratch = yield* canonical(path.join(serverHome, ".t3", "scratch"));
-    if (scratch._tag === "None") return projects;
-    return yield* Effect.forEach(
+  return (projects: ReadonlyArray<OrchestrationProjectShell>) =>
+    Effect.forEach(
       projects,
-      (project) =>
-        canonical(project.workspaceRoot).pipe(
-          Effect.map((root) =>
-            root._tag === "Some" && root.value === scratch.value
-              ? { ...project, legacyScratch: true as const }
-              : project,
-          ),
-        ),
+      Effect.fnUntraced(function* (project) {
+        if (!path.isAbsolute(project.workspaceRoot)) return project;
+        const root = path.resolve(project.workspaceRoot);
+        const data = path.dirname(root);
+        if (path.basename(root) !== "scratch" || path.basename(data) !== legacyDataFolder)
+          return project;
+        const home = path.dirname(data);
+        if (homes.has(home)) return { ...project, legacyScratch: true as const };
+        if (home.split(path.sep).includes(legacyDataFolder)) return project;
+        const real = yield* realHome(home);
+        return Option.isSome(real) && homes.has(real.value)
+          ? { ...project, legacyScratch: true as const }
+          : project;
+      }),
       { concurrency: 16 },
     );
-  });
 });

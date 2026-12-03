@@ -3,6 +3,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import { ServerConfig } from "../config.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeLegacyScratchClassifier } from "./legacyScratch.ts";
@@ -11,7 +13,11 @@ export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const store = yield* ProjectStoreV2;
     const projects = yield* ProjectService;
-    const classify = yield* makeLegacyScratchClassifier;
+    const path = yield* Path.Path;
+    const { baseDir } = yield* ServerConfig;
+    const configuredHome =
+      path.basename(baseDir) === ".banneret" ? path.dirname(baseDir) : undefined;
+    const classify = yield* makeLegacyScratchClassifier(undefined, configuredHome);
     const classifyOne = <E>(shell: Effect.Effect<Option.Option<OrchestrationProjectShell>, E>) =>
       shell.pipe(
         Effect.flatMap((project) => classify(Option.toArray(project))),

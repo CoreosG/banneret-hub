@@ -49,6 +49,7 @@ import {
   type BanneretWorkspace,
   EnvironmentId,
   EventId,
+  GuestShareId,
   MessageId,
   type OrchestrationProjectShell,
   type OrchestrationV2Run,
@@ -781,47 +782,49 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("reads the orchestrator without writing a pending legacy transcript", () => {
-    const stores = Layer.mergeAll(
-      EventStore.layer,
-      ProjectionStore.layer,
-      CommandReceiptStore.layer,
-    ).pipe(Layer.provideMerge(layerReaderDatabase));
-    const replay = ProviderReplayHarness.layerWithRegistry(
-      { name: "orchestrator-get-legacy-caller" },
-      ProviderAdapterRegistry.layerFromAdapters([]),
-      { databaseLayer: layerReaderDatabase, runEffectWorker: false },
-    );
-    const importer = LegacyImporter.layer.pipe(Layer.provide(Layer.merge(stores, replay)));
-    const threadManagement = ThreadManagementService.layerWithLegacyImporter.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          stores,
-          replay,
-          importer,
-          ServerSettings.layerTest(),
-          Layer.mock(ThreadWorktreeRestore)({}),
+  it.live.each(["local", "linked", "shared"] as const)(
+    "reads the orchestrator for a %s thread without writing a pending transcript",
+    (origin) => {
+      const stores = Layer.mergeAll(
+        EventStore.layer,
+        ProjectionStore.layer,
+        CommandReceiptStore.layer,
+      ).pipe(Layer.provideMerge(layerReaderDatabase));
+      const replay = ProviderReplayHarness.layerWithRegistry(
+        { name: "orchestrator-get-legacy-caller" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: layerReaderDatabase, runEffectWorker: false },
+      );
+      const importer = LegacyImporter.layer.pipe(Layer.provide(Layer.merge(stores, replay)));
+      const threadManagement = ThreadManagementService.layerWithLegacyImporter.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            stores,
+            replay,
+            importer,
+            ServerSettings.layerTest(),
+            Layer.mock(ThreadWorktreeRestore)({}),
+          ),
         ),
-      ),
-    );
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const legacy = yield* LegacyImporter.LegacyV1ThreadImporter;
-        const sink = yield* EventSink.EventSinkV2;
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const threads = yield* ThreadManagementService.ThreadManagementService;
-        const threadId = scopes.get("scratch-solo")!.thread.threadId;
-        const messageId = MessageId.make("legacy-question");
-        const runId = RunId.make("active");
-        const providerInstanceId = ProviderInstanceId.make("codex");
-        const now = DateTime.makeUnsafe(UPDATED_AT);
-        yield* sql`
+      );
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const legacy = yield* LegacyImporter.LegacyV1ThreadImporter;
+          const sink = yield* EventSink.EventSinkV2;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const threadId = scopes.get("scratch-solo")!.thread.threadId;
+          const messageId = MessageId.make("legacy-question");
+          const runId = RunId.make("active");
+          const providerInstanceId = ProviderInstanceId.make("codex");
+          const now = DateTime.makeUnsafe(UPDATED_AT);
+          yield* sql`
           INSERT INTO projection_projects (
             project_id, title, workspace_root, scripts_json, created_at, updated_at
           ) VALUES ('scratch', 'No project', '/scratch', '[]', ${UPDATED_AT}, ${UPDATED_AT})
         `;
-        yield* sql`
+          yield* sql`
           INSERT INTO projection_threads (
             thread_id, project_id, title, model_selection_json, runtime_mode,
             interaction_mode, created_at, updated_at
@@ -830,7 +833,7 @@ describe("agent toolkit listing", () => {
             'full-access', 'default', ${UPDATED_AT}, ${UPDATED_AT}
           )
         `;
-        yield* sql`
+          yield* sql`
           INSERT INTO projection_thread_messages (
             message_id, thread_id, role, text, is_streaming, created_at, updated_at
           ) VALUES
@@ -838,62 +841,116 @@ describe("agent toolkit listing", () => {
               '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
             (${messageId}, ${threadId}, 'user', 'Latest question', 0, ${UPDATED_AT}, ${UPDATED_AT})
         `;
-        yield* legacy.reconcileShells;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("active-run"),
-              type: "run.created",
-              threadId,
-              runId,
-              driver: ProviderDriverKind.make("codex"),
-              providerInstanceId,
-              occurredAt: now,
-              payload: {
-                id: runId,
+          yield* legacy.reconcileShells;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("active-run"),
+                type: "run.created",
                 threadId,
-                ordinal: 1,
+                runId,
+                driver: ProviderDriverKind.make("codex"),
                 providerInstanceId,
-                modelSelection: { instanceId: providerInstanceId, model: "test" },
-                providerThreadId: null,
-                userMessageId: messageId,
-                rootNodeId: null,
-                activeAttemptId: null,
-                status: "running",
-                requestedAt: now,
-                startedAt: now,
-                completedAt: null,
-                checkpointId: null,
-                contextHandoffId: null,
+                occurredAt: now,
+                payload: {
+                  id: runId,
+                  threadId,
+                  ordinal: 1,
+                  providerInstanceId,
+                  modelSelection: { instanceId: providerInstanceId, model: "test" },
+                  providerThreadId: null,
+                  userMessageId: messageId,
+                  rootNodeId: null,
+                  activeAttemptId: null,
+                  status: "running",
+                  requestedAt: now,
+                  startedAt: now,
+                  completedAt: null,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
               },
-            },
-          ],
-        });
-        expect((yield* threads.getThreadShell(threadId))?.activeRunId).toBe(runId);
-        expect(yield* legacy.pendingThreadCount).toBe(1);
-        yield* serveAgents({
-          threadServices: Layer.merge(
-            Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
-            Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
-          ),
-        });
-        const personal = yield* (yield* mcpSessions)("scratch-solo");
-        const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`;
-        const before = yield* changes;
-        const reply = yield* personal.call("banneret_orchestrator", { action: "get" });
-        expect(reply.result?.structuredContent).toEqual({ main: null, projects: {} });
-        expect(yield* changes).toEqual(before);
-        expect(yield* legacy.pendingThreadCount).toBe(1);
+            ],
+          });
+          if (origin !== "local") {
+            const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("thread-origin"),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...thread,
+                    ...(origin === "linked"
+                      ? { linkOrigin: { sessionId: "linked-session", label: "Linked environment" } }
+                      : {
+                          guestShare: {
+                            id: GuestShareId.make("shared-thread"),
+                            host: "share.example.test",
+                            createdAt: UPDATED_AT,
+                            expiresAt: "2027-01-01T00:00:00Z",
+                            guestName: null,
+                            messages: [],
+                          },
+                        }),
+                  },
+                },
+              ],
+            });
+          }
+          expect((yield* threads.getThreadShell(threadId))?.activeRunId).toBe(runId);
+          expect(yield* legacy.pendingThreadCount).toBe(1);
+          const { readOrchestrators } = yield* serveAgents({
+            threadServices: Layer.merge(
+              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+            ),
+          });
+          const personal = yield* (yield* mcpSessions)("scratch-solo");
+          const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`;
+          const before = yield* changes;
+          const beforeDesignations = yield* readOrchestrators;
+          const reply = yield* personal.call("banneret_orchestrator", { action: "get" });
+          expect(reply.result?.structuredContent).toEqual({ main: null, projects: {} });
+          expect(yield* changes).toEqual(before);
+          expect(yield* readOrchestrators).toBe(beforeDesignations);
+          const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+          expect(yield* approvals.list()).toEqual([]);
+          expect(yield* legacy.pendingThreadCount).toBe(1);
 
-        yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
-        expect(yield* legacy.pendingThreadCount).toBe(0);
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(stores, replay, importer, threadManagement, NodeHttpServer.layerTest),
-      ),
-    );
-  });
+          yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+          expect(yield* legacy.pendingThreadCount).toBe(0);
+          if (origin !== "local") {
+            for (const [name, params] of [
+              ["banneret_orchestrator", { action: "set" }],
+              ["banneret_orchestrator", { action: "clear" }],
+              ["banneret_orchestrator", { action: "create" }],
+              ["banneret_thread_move", { action: "move", projectId: null }],
+            ] as const) {
+              const call = yield* personal.call(name, params).pipe(Effect.forkScoped);
+              const pending = yield* approvals.updates.pipe(
+                Stream.mapEffect(() => approvals.list()),
+                Stream.filter((rows) => rows.length > 0),
+                Stream.runHead,
+                Effect.timeout("2 seconds"),
+              );
+              yield* approvals.decide(Option.getOrThrow(pending)[0]!.id, "once", "Owner", "");
+              const denied = yield* Fiber.join(call);
+              expect(denied.result).toMatchObject({ isError: true });
+              expect(JSON.stringify(denied.result)).toContain("capability_denied");
+            }
+          }
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(stores, replay, importer, threadManagement, NodeHttpServer.layerTest),
+        ),
+      );
+    },
+  );
 
   it.live("returns a plain error when the designation lock is busy", () =>
     Effect.scoped(

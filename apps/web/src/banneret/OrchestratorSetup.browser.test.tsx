@@ -598,6 +598,41 @@ forEachViewport("the setup card with a long workspace name and a two-line error"
   await at.screenshot();
 });
 
+forEachViewport(
+  "the setup card fits a long title and model with Memory on the screen",
+  async (at) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    machine();
+    const modelName = "Long model name for dependable work across a broad range of projects";
+    const modelEntry = provider.models[0]!;
+    using _modelName = {
+      [Symbol.dispose]: () => Object.assign(modelEntry, { name: "Codex default" }),
+    };
+    Object.assign(modelEntry, { name: modelName });
+    await using _screen = await render(app().view);
+    openSetupCard({ kind: "setup", scope: { ...personal, name: LONG } });
+
+    const title = card().getByRole("heading", { name: new RegExp(LONG) });
+    const model = card().getByRole("button", { name: "Model", exact: true });
+    const memory = card().getByRole("switch", { name: "Use Banneret memory on this machine" });
+    await expect.element(model).toHaveTextContent(modelName);
+    const popup = card().element();
+    for (const control of [title, model, memory]) {
+      expectInside(
+        control.element(),
+        popup.getBoundingClientRect(),
+        control.element().textContent ?? "",
+      );
+    }
+    expect(popup.scrollWidth).toBeLessThanOrEqual(popup.clientWidth);
+    expectNoPageScroll();
+    expectClickable(memory.element(), "the Memory switch");
+    await at.screenshot();
+  },
+  [{ id: "400x700", width: 400, height: 700, deviceScaleFactor: 1 }],
+);
+
 it.each(["archive", "delete", "remount"] as const)(
   "offers to set up Personal after %s",
   async (event) => {
