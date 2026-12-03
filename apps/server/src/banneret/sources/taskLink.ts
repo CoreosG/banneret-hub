@@ -1,7 +1,5 @@
-// Banneret Hub: links a thread to the company task its agent claimed. Only the answer to an exact
-// `<prefix>tasks_claim` or `<prefix>tasks_release` call on the company's server counts; text never links.
-// The state is the thread's saved issue links and nothing else, so a restart changes nothing. The table is
-// in docs/banneret/agents.md, and `transition` is its only writer.
+// A confirmed plugin claim links the calling thread. The saved issue links hold the state across restarts.
+// `transition` implements the table in docs/banneret/agents.md.
 import {
   IssueTrackerKind,
   threadIssueKeysEqual,

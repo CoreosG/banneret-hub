@@ -261,10 +261,9 @@ After a write the Hub reads the task again and shows the source's answer.
 
 #### Which chat is on which task
 
-When an agent in a thread claims a task at the company's server, the Hub links the thread to it, so the Board
-and Team show the work. Only the answer to the server's own `tasks_claim` and `tasks_release` tools counts.
-Nothing written in the chat links a task. Both tools always count as writes, whatever the server says about
-them, so they need **Read + write** and your approval.
+A confirmed claim links the calling thread, so the Board and Team show the work. Agents can use the relay's
+common lease tools when offered, or the plugin's `tasks_claim` and `tasks_release` tools. The plugin's answer
+drives the link change. These actions need **Read + write** and the thread's write approval.
 
 The link is the thread's ordinary linked issue, so it survives a restart and you can remove it. The Hub reads
 the task with your sign-in before it links, and takes the title and address from that answer. Links you made

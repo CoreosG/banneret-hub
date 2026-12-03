@@ -2,9 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Implementation is in review.
+Approved PRD · 2026-12-01. Implementation is in review for `main`.
 
-The [task and lease map](../map/tasks-and-leases.md#take-and-release-at-a-company-tracker) describes the
+The [task and lease map](../map/tasks-and-leases.md#take-and-release-when-a-plugin-owns-tasks) describes the
 implementation in this change.
 
 ## Current behaviour
@@ -46,4 +46,4 @@ None.
 
 ## Folds into
 
-[map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routing" and "Take and Release at a company tracker".
+[map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routing" and "Take and Release when a plugin owns tasks".

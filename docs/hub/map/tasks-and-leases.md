@@ -296,7 +296,8 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   [apps/web/src/banneret/leaseRoute.logic.ts:62-70].
 - **Where the work goes.** A successful Take sends the task and last release note to the person's orchestrator
   on the chosen machine; **Just claim it** skips that [docs/banneret/enterprise.md:156-169],
-  [apps/server/src/banneret/lease/LeaseService.ts:983-1004]:
+  [apps/server/src/banneret/lease/LeaseService.ts:781-809]. The claim also stays in place
+  when Orchestrators is off for the workspace.
 
 | State on the chosen machine                       | Take sends to                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -323,10 +324,10 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - A thread gets the tools only in an Enterprise project (or the designated main orchestrator), on a joined machine,
   when the relay lists them in `mcpTools` [docs/banneret/agents.md:317-327].
 
-### Take and Release at a company tracker (plugin owns tasks)
+### Take and Release when a plugin owns tasks
 
 When the relay's capabilities give `owners.tasks` to an external source with `leases: provider`, Take and Release call that source's
-`tasks_claim` and `tasks_release` with the person's own sign-in. the Hub writes no comment, assignee or label, and
+`tasks_claim` and `tasks_release` with the person's own sign-in. The Hub writes no comment, assignee or label, and
 its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/src/banneret/sources/providerLeases.ts:33-52].
 
 - Before each write the Hub reads the task with the person's sign-in and matches its `ref` to the board.

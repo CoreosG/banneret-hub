@@ -38,6 +38,7 @@ import { AgentToolkit } from "../agents/tools.ts";
 import { rpcHandlers, LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
+import { Features } from "../Features.ts";
 import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
@@ -159,7 +160,7 @@ const tracker = Effect.gen(function* () {
             const structuredContent = run(
               name,
               rpc.params.arguments,
-              authorization === "Bearer bob-token" ? "bob" : "alice",
+              authorization === "Bearer second-token" ? "second-member" : "alice",
             );
             if (state.silent > 0 && (name === "tasks_claim" || name === "tasks_release")) {
               state.silent -= 1;
@@ -428,8 +429,18 @@ describe("take and release against a company's tracker", () => {
           expect(sent[0]?.text).toContain("banneret_route_task");
           expect(yield* take("r2", false)).toMatchObject({ outcome: "taken" });
           expect(yield* take("r1", true)).not.toHaveProperty("orchestratorThreadId");
+          yield* rpc.release("r2");
+          const withRoutingOff = yield* take("r2", true).pipe(
+            Effect.provideService(Features, {
+              ...Features.defaultValue(),
+              enabled: (feature) => Effect.succeed(feature !== "orchestrators"),
+            }),
+          );
+          expect(withRoutingOff).toMatchObject({ outcome: "taken" });
+          expect(withRoutingOff).not.toHaveProperty("orchestratorThreadId");
+          expect(withRoutingOff).not.toHaveProperty("handoffFailure");
           expect(sent).toHaveLength(1);
-          expect(company.state.claimsApplied).toBe(3);
+          expect(company.state.claimsApplied).toBe(4);
         }),
       ),
   );
@@ -498,9 +509,9 @@ describe("take and release against a company's tracker", () => {
         const second = run(
           "provider-race-second",
           Effect.gen(function* () {
-            yield* setUp("provider-race-second", [], company, "bob-token");
+            yield* setUp("provider-race-second", [], company, "second-token");
             return yield* rpc.take("r1");
-          }).pipe(Effect.provideService(BanneretEnrolment, enrolledAs("bob"))),
+          }).pipe(Effect.provideService(BanneretEnrolment, enrolledAs("second-member"))),
         );
         const [firstResult, secondResult] = yield* Effect.all([rpc.take("r1"), second], {
           concurrency: 2,
@@ -512,7 +523,7 @@ describe("take and release against a company's tracker", () => {
             .writes()
             .map((call) => call.authorization)
             .sort(),
-        ).toEqual(["Bearer alice-token", "Bearer bob-token"]);
+        ).toEqual(["Bearer alice-token", "Bearer second-token"]);
         expect(firstResult.status.lease?.holder).toBe(secondResult.status.lease?.holder);
       }),
     ),
@@ -800,7 +811,10 @@ describe("linking a thread to the task its agent claimed", () => {
         yield* release("T1");
         expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
         // Someone else's claim: a conflict links nothing.
-        company.state.cards[0]!.lease = { holder: { id: "bob", login: "bob" }, state: "active" };
+        company.state.cards[0]!.lease = {
+          holder: { id: "second-member", login: "second-member" },
+          state: "active",
+        };
         yield* call("tasks_claim", { taskId: "T1" });
         expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
         yield* call("tasks_claim", { taskId: "missing" });
