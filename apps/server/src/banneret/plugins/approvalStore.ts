@@ -1,6 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashing and SQLite writes are synchronous within one decision.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
+import {
+  REDACTED,
+  REDACTED_JSON,
+  redactSecretJson,
+  redactSecretText,
+} from "../safety/localSecretPolicy.ts";
+import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 
 export interface HeldCall {
   threadId: string;
@@ -38,7 +45,24 @@ function canonical(value: unknown): string {
 
 // Open once per machine process. Pending rows retain the transport context needed to run;
 // an interrupted running row has no safe retry, whether the remote write returned or not.
-export function approvalStore(db: NodeSqlite.DatabaseSync) {
+export function approvalStore(
+  db: NodeSqlite.DatabaseSync,
+  scanners: () => readonly SecretScanner[] | undefined = () => [builtInSecrets],
+) {
+  function mask<T extends HeldCall>(call: T): T {
+    const policy = scanners();
+    const args = redactSecretJson(call.args, policy) ?? REDACTED_JSON;
+    const threadTitle = redactSecretText(call.threadTitle, policy) ?? REDACTED;
+    const withheld = args !== call.args || redactSecretJson(call.context, policy) !== call.context;
+    return {
+      ...call,
+      threadTitle,
+      args,
+      context: withheld ? "null" : call.context,
+      allowAlways: !withheld && call.allowAlways,
+    };
+  }
+
   db.exec(`CREATE TABLE IF NOT EXISTS calls (
     id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turn TEXT NOT NULL, source TEXT NOT NULL,
     threadTitle TEXT NOT NULL,destination TEXT NOT NULL,sensitive INTEGER NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, context TEXT NOT NULL, hash TEXT NOT NULL,
@@ -55,11 +79,11 @@ export function approvalStore(db: NodeSqlite.DatabaseSync) {
     ).run();
   }
   function unpack(row: Record<string, unknown>) {
-    return {
+    return mask({
       ...row,
       sensitive: !!row.sensitive,
       allowAlways: !!row.allowAlways,
-    } as unknown as Approval;
+    } as unknown as Approval);
   }
   function get(id: string) {
     expireOld();
@@ -77,7 +101,8 @@ export function approvalStore(db: NodeSqlite.DatabaseSync) {
           : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
       ).map(unpack);
     },
-    hold(call: HeldCall, exactArgs = call.args) {
+    hold(input: HeldCall, exactArgs = input.args) {
+      const call = mask(input);
       const { threadId, turn, source, name, args, context, allowAlways } = call;
       const digest =
         context === "null"

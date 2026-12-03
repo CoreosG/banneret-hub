@@ -4,9 +4,10 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { ProviderLogCleanup } from "./providerLogFiles.ts";
 import { LocalSecretPolicy } from "./localSecretPolicy.ts";
 import { compileSecretPatterns } from "./secretScan.ts";
-import { makeEventNdjsonLogStore } from "../../provider/EventNdjsonLogger.ts";
+import { makeEventNdjsonLogStore, resolveThreadSegment } from "../../provider/EventNdjsonLogger.ts";
 
 it.layer(NodeServices.layer)("provider log secrets", (it) => {
   it.effect("masks current and rotated provider logs and blocks writes after cleanup", () =>
@@ -33,7 +34,9 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
       }
       const files = yield* fs.readDirectory(dir);
       assert.isTrue(files.some((name) => name.startsWith("events._global.log.")));
-      assert.isTrue(files.some((name) => name.startsWith("events.thread-private.log.")));
+      assert.isTrue(
+        files.some((name) => name.startsWith(`events.${resolveThreadSegment(thread)}.log.`)),
+      );
       for (const name of files) {
         const contents = yield* fs.readFileString(path.join(dir, name));
         assert.notInclude(contents, token);
@@ -48,5 +51,44 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
         (yield* fs.readDirectory(dir)).every((name) => name.startsWith("events._global.")),
       );
     }).pipe(Effect.provide(LocalSecretPolicy.layer), Effect.scoped),
+  );
+  it.effect("deletes only the exact thread's log and blocks only that thread's late writes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"), {
+        batchWindowMs: 0,
+      });
+      yield* Effect.addFinalizer(() => store.close());
+      const native = store.logger("native");
+      const deleted = ThreadId.make("review-a");
+      const kept = ThreadId.make("review--a");
+      yield* native.write({ text: "deleted original" }, deleted);
+      yield* native.write({ text: "kept original" }, kept);
+      yield* store.deleteThread(deleted);
+      yield* native.write({ text: "deleted late" }, deleted);
+      yield* native.write({ text: "kept late" }, kept);
+
+      const names = yield* fs.readDirectory(dir);
+      assert.lengthOf(names, 1);
+      const contents = yield* fs.readFileString(path.join(dir, names[0]!));
+      assert.include(contents, "kept original");
+      assert.include(contents, "kept late");
+      assert.notInclude(contents, "deleted");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports cleanup failure when the log store could not initialize", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fs.makeTempFileScoped();
+      const init = yield* Effect.result(makeEventNdjsonLogStore(path.join(temp, "events.log")));
+      assert.strictEqual(init._tag, "Failure");
+      const cleanup = yield* ProviderLogCleanup;
+      const result = yield* Effect.result(cleanup.deleteThread(ThreadId.make("review-a")));
+      assert.strictEqual(result._tag, "Failure");
+    }).pipe(Effect.provide(ProviderLogCleanup.layer), Effect.scoped),
   );
 });

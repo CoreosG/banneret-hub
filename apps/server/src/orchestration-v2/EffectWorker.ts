@@ -1,4 +1,4 @@
-import { ProviderLogCleanup } from "../banneret/safety/providerLogFiles.ts";
+import { deleteProviderLogs } from "../banneret/safety/providerLogFiles.ts";
 import { CommandId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -109,7 +109,6 @@ export const layerExecutor: Layer.Layer<
   OrchestrationEffectExecutorV2,
   Effect.gen(function* () {
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
-    const { deleteThread: deleteProviderLogs } = yield* ProviderLogCleanup;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -685,8 +684,8 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return deleteProviderLogs(effect.threadId).pipe(
-              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
+            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+              Effect.tap(() => deleteProviderLogs(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

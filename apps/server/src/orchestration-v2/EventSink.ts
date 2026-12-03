@@ -411,12 +411,12 @@ const layerBase: Layer.Layer<
         ),
       );
       return Effect.forEach(
-        events,
+        redactToolActivity.events(events),
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
             ? turnItemPositions
                 .normalize(
-                  redactToolActivity(event.payload),
+                  event.payload,
                   event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
                 )
                 .pipe(Effect.map((payload) => ({ ...event, payload })))

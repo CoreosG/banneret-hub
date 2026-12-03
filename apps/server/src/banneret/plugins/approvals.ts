@@ -1,3 +1,4 @@
+import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { approvalSecrets } from "../safety/approvalSecrets.ts";
 import { unavailableMessage } from "../Features.ts";
 import { pluginToolAvailable } from "./features.ts";
@@ -164,7 +165,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         Effect.sync(() => new NodeSqlite.DatabaseSync(file)),
         (db) => Effect.sync(() => db.close()),
       );
-      const store = approvalStore(db);
+      const store = approvalStore(db, (yield* LocalSecretPolicy).scanners);
       const services =
         yield* Effect.context<
           Effect.Services<ReturnType<typeof pluginsForThread> | ReturnType<typeof levelFor>>

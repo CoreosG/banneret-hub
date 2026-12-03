@@ -1,7 +1,7 @@
 import {
   CHAT_SECRET_NOTICE,
   CHAT_SECRET_PATTERNS_NOTICE,
-  isBanneretChatWriteTool,
+  chatToolHistoryInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
@@ -17,7 +17,7 @@ export const approvalSecrets = Effect.fnUntraced(function* (
   context: string,
 ) {
   // Agent answers have their own redaction policy and do not go through the approval machine.
-  if (isBanneretChatWriteTool(name) || refusingMemoryWrite.test(name)) {
+  if (chatToolHistoryInput(name, null) !== null || refusingMemoryWrite.test(name)) {
     const scanner = origin
       ? yield* (yield* BanneretEnrolment).relay(origin).pipe(
           Effect.flatMap((relay) => relay?.secretScanner ?? Effect.undefined),

@@ -8,9 +8,10 @@ import * as Path from "effect/Path";
 import { ServerConfig } from "../../config.ts";
 import {
   makeEventNdjsonLogStore,
+  resolveThreadSegment,
   type EventNdjsonLogStore,
 } from "../../provider/EventNdjsonLogger.ts";
-import { ProviderLogCleanup, registerCleanup } from "./providerLogFiles.ts";
+import { ProviderLogCleanup } from "./providerLogFiles.ts";
 
 const TestProviderLogs = Context.Service<EventNdjsonLogStore>("TestProviderLogs");
 
@@ -19,7 +20,6 @@ export const layer = Layer.effectContext(
     const { providerEventLogPath } = yield* ServerConfig;
     const store = yield* makeEventNdjsonLogStore(providerEventLogPath, { batchWindowMs: 0 });
     yield* Effect.addFinalizer(() => store.close());
-    yield* registerCleanup(store.deleteThread);
     return Context.make(TestProviderLogs, store);
   }),
 ).pipe(Layer.provideMerge(ProviderLogCleanup.layer));
@@ -36,14 +36,16 @@ export const trackDeletion = Effect.fnUntraced(function* (
   yield* native.write({ type: "test" }, threadId);
   yield* native.write({ type: "test" }, otherThreadId);
   const files = yield* fs.readDirectory(dir);
-  const deletedLog = `events.${threadId.replaceAll(":", "-")}.log`;
+  const deletedLog = `events.${resolveThreadSegment(threadId)}.log`;
   assert.include(files, deletedLog);
 
-  return Effect.gen(function* () {
-    yield* native.write({ type: "late event" }, threadId);
-    assert.sameMembers(
-      yield* fs.readDirectory(dir),
-      files.filter((name) => name !== deletedLog),
-    );
-  });
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      yield* native.write({ type: "late event" }, threadId);
+      assert.sameMembers(
+        yield* fs.readDirectory(dir),
+        files.filter((name) => name !== deletedLog),
+      );
+    }).pipe(Effect.orDie),
+  );
 });

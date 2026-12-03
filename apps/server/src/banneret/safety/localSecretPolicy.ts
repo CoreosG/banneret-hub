@@ -31,15 +31,12 @@ export class LocalSecretPolicy extends Context.Reference<{
   });
 }
 
-// Walk decoded JSON so expressions see literal string values. Check the wire form too,
-// since it also contains credential assignments and headers spanning keys and values.
-export function redactSecretJson(
-  json: string,
+// Keep untouched values (including schema values like DateTime) shared with the input.
+export function redactSecretFields(
+  value: unknown,
   scanners: readonly SecretScanner[] | undefined,
-): string | undefined {
+): unknown {
   if (!scanners) return undefined;
-  let value: unknown = JSON.parse(json);
-  let serialized = json;
   for (const scanner of scanners) {
     const strings: string[] = [];
     const collect = (node: unknown) => {
@@ -58,19 +55,39 @@ export function redactSecretJson(
       let index = 0;
       const replace = (node: unknown): unknown => {
         if (typeof node === "string") return redacted[index++];
-        if (Array.isArray(node)) return node.map(replace);
-        if (node !== null && typeof node === "object")
-          return Object.fromEntries(
-            Object.entries(node).map(([, nested]) => [redacted[index++]!, replace(nested)]),
-          );
+        if (Array.isArray(node)) {
+          const values = node.map(replace);
+          return values.some((value, index) => value !== node[index]) ? values : node;
+        }
+        if (node !== null && typeof node === "object") {
+          let changed = false;
+          const entries = Object.entries(node).map(([key, nested]) => {
+            const safeKey = redacted[index++]!;
+            const safeValue = replace(nested);
+            changed ||= safeKey !== key || safeValue !== nested;
+            return [safeKey, safeValue] as const;
+          });
+          return changed ? Object.fromEntries(entries) : node;
+        }
         return node;
       };
       value = replace(value);
-      serialized = JSON.stringify(value);
     }
-    if (scanner.has(serialized)) return undefined;
   }
-  return serialized;
+  return value;
+}
+
+// Also check the wire form for patterns spanning keys and values.
+export function redactSecretJson(
+  json: string,
+  scanners: readonly SecretScanner[] | undefined,
+): string | undefined {
+  if (!scanners) return undefined;
+  const decoded: unknown = JSON.parse(json);
+  const value = redactSecretFields(decoded, scanners);
+  if (value === undefined) return undefined;
+  const serialized = value === decoded ? json : JSON.stringify(value);
+  return scanners.some((scanner) => scanner.has(serialized)) ? undefined : serialized;
 }
 
 export function redactSecretText(

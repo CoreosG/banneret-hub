@@ -1,10 +1,12 @@
+import type { ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import type { EventNdjsonLogStore, StoreState } from "../../provider/EventNdjsonLogger.ts";
+import type { StoreState } from "../../provider/EventNdjsonLogger.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 
 const removeLogFiles = Effect.fnUntraced(function* (
@@ -29,15 +31,25 @@ const removeLogFiles = Effect.fnUntraced(function* (
   }
 });
 
-type DeleteThread = EventNdjsonLogStore["deleteThread"];
+type DeleteThread = (threadId: ThreadId) => Effect.Effect<void, Error>;
+
+class ProviderLogCleanupUnavailable extends Schema.TaggedError<ProviderLogCleanupUnavailable>()(
+  "ProviderLogCleanupUnavailable",
+  { message: Schema.String },
+) {}
 
 function makeCleanup() {
-  let cleanup: DeleteThread = () => Effect.void;
+  let cleanup: DeleteThread = () =>
+    Effect.fail(
+      new ProviderLogCleanupUnavailable({
+        message: "Provider event logs could not be deleted because the log store is unavailable.",
+      }),
+    );
   return {
     register: (deleteThread: DeleteThread) => {
       cleanup = deleteThread;
     },
-    deleteThread: (threadId: Parameters<DeleteThread>[0]) => cleanup(threadId),
+    deleteThread: ((threadId) => cleanup(threadId)) satisfies DeleteThread,
   };
 }
 
@@ -50,25 +62,22 @@ export class ProviderLogCleanup extends Context.Reference<ReturnType<typeof make
 
 export const layerPrivacy = Layer.merge(ProviderLogCleanup.layer, LocalSecretPolicy.layer);
 
-export const registerCleanup = Effect.fnUntraced(function* (deleteThread: DeleteThread) {
-  const cleanup = yield* ProviderLogCleanup;
-  cleanup.register(deleteThread);
-});
+export const deleteProviderLogs = (threadId: Parameters<DeleteThread>[0]) =>
+  Effect.flatMap(ProviderLogCleanup, (cleanup) => cleanup.deleteThread(threadId));
 
 export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   stateRef: SynchronizedRef.SynchronizedRef<StoreState>,
-  threadLogPath: (segment: string) => string | undefined,
+  directory: string,
+  prefix: string,
+  threadLogPath: (directory: string, prefix: string, segment: string) => string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const secrets = yield* LocalSecretPolicy;
   const deletedSegments = new Set<string>();
 
-  const deleteSegment = Effect.fnUntraced(function* (segment: string) {
-    const file = threadLogPath(segment);
-    if (file === undefined) return;
-    const directory = path.dirname(file);
-    const filename = path.basename(file);
+  const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
+    const filename = path.basename(threadLogPath(directory, prefix, segment));
     yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
       Effect.gen(function* () {
         deletedSegments.add(segment);
@@ -103,8 +112,10 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
       );
   };
 
+  const cleanup = yield* ProviderLogCleanup;
+  cleanup.register(deleteThread);
   return {
-    deleteSegment,
+    deleteThread,
     isDeleted: (segment: string) => deletedSegments.has(segment),
     wrapSerializer,
   };

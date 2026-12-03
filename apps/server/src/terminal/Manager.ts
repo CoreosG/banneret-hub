@@ -2406,7 +2406,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* registerKillFiber(process, fiber);
   });
 
-  const persistedHistory = yield* makeTerminalHistoryPrivacy;
+  const persistedHistory = yield* makeTerminalHistoryPrivacy(historyByteLimit * 2);
   const persistWorker = yield* makeKeyedCoalescingWorker<
     string,
     PersistHistoryRequest,
@@ -2427,7 +2427,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         return;
       }
 
-      const update = persistedHistory.prepare(request.history, request.immediate);
+      const update = yield* persistedHistory.prepare(request, historyPath(threadId, terminalId));
       if (update.append && update.data.length === 0) return;
       // An append may partially succeed before failing. Retry from a full snapshot,
       // never from an uncertain file offset.
@@ -2437,7 +2437,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           flag: update.append ? "a" : "w",
         })
         .pipe(
-          Effect.tap(() => Effect.sync(update.commit)),
+          Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
           Effect.catch((error) =>
             Effect.logWarning("failed to persist terminal history", {
               threadId,

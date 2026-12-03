@@ -290,7 +290,6 @@ const layerProviderEventLoggers = Layer.effect(
       ),
     );
     if (!store) return ProviderEventLoggers.NoOpProviderEventLoggers;
-    yield* ProviderLogFiles.registerCleanup(store.deleteThread);
     yield* Effect.addFinalizer(() => store.close());
     return { native: store.logger("native"), canonical: store.logger("canonical") };
   }),

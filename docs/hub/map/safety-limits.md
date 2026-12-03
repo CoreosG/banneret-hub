@@ -84,15 +84,21 @@ Agent replies and asks scan caller-supplied destinations before looking them up.
 instructions without repeating the requested handle. Turn details omit the supplied arguments for chat posts,
 replies and asks, agent asks, and agent answers. Providers can report arguments before the write policy is known.
 Hub call approvals scan chat and memory writes against the destination's policy before storing an approval.
-A matching write that the policy would refuse returns the plain secret notice without opening a card. Other
-held calls show masked arguments. A masked call's original arguments and transport stay in the live request,
-and the call expires if that request is lost. Tool activity masks matching inputs and outputs before storing them.
+A matching write that the policy would refuse returns the plain secret notice without opening a card. The
+approval store masks matching arguments, context and titles on writes and on reads, including existing rows.
+A masked call's original arguments and transport stay in the live request. The call expires if that request is
+lost. The Hub scans strings in every kind of activity item before storing or emitting it.
 
-Provider event logs, including global and rotated segments, and persisted terminal history mask matches before
-writing. Local diagnostics use built-in patterns and the current published policies of enrolled companies. If a
+Server logs and provider event logs mask matches before output, including console, OTLP, and global and
+rotated provider log files. Per-thread provider filenames include a hash of the exact thread ID. Deletion
+removes that thread's log files and ignores later writes for that ID. A log store initialization failure
+surfaces as a cleanup failure. Before appending terminal history, the Hub scans the bounded persisted file
+together with the new chunk and rewrites masked history when the combined text matches.
+
+Local diagnostics use built-in patterns and the current published policies of enrolled companies. If a
 company policy is unavailable, the Hub withholds diagnostic content while it waits for the policy. Extracted
-attachment text is masked before caching. An MCP app document that needs masking is skipped so it cannot change
-meaning in the cache.
+attachment text is scanned before caching and whenever a cached sidecar is resolved. An MCP app document that
+needs masking is skipped so it cannot change meaning in the cache.
 
 A private Git copy reports a scan refusal without the note key.
 

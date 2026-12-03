@@ -30,7 +30,7 @@ export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtracted
     const extension = path.split(".").at(-1)?.toLowerCase();
     if (!extension || !extensions.has(extension)) return;
     const fs = yield* FileSystem.FileSystem;
-    return yield* fs.exists(path + ".txt").pipe(
+    return yield* DocumentTextCache.hasSidecar(fs, path + ".txt").pipe(
       Effect.map((exists) => (exists ? path + ".txt" : undefined)),
       Effect.orElseSucceed(() => undefined),
     );
@@ -46,7 +46,7 @@ export class DocumentText extends Context.Service<
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const redact = yield* DocumentTextCache.makeRedactor;
+  const sidecars = yield* DocumentTextCache.makeSidecarAccess(fs);
   const executable = yield* HostProcess.ExecutablePath;
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
@@ -63,7 +63,7 @@ const make = Effect.gen(function* () {
   const extract = Effect.fn("DocumentText.extract")(function* (path: string) {
     const extension = path.split(".").at(-1)!.toLowerCase();
     const sidecar = `${path}.txt`;
-    if (yield* fs.exists(sidecar)) return sidecar;
+    if (yield* sidecars.has(sidecar)) return sidecar;
     if ((failed.get(path) ?? 0) > clock.currentTimeMillisUnsafe()) return;
     const info = yield* fs.stat(path);
     if (Number(info.size) > 16 * 1024 * 1024) return;
@@ -101,11 +101,9 @@ const make = Effect.gen(function* () {
         return Effect.logWarning("Document text extraction failed.", { extension });
       }),
     );
-    const safe = redact(content);
-    if (safe === undefined) return;
     const pending = `${sidecar}.${attempt++}.part`;
     yield* fs
-      .writeFileString(pending, safe)
+      .writeFileString(pending, yield* sidecars.redactForWrite(content))
       .pipe(
         Effect.andThen(fs.rename(pending, sidecar)),
         Effect.ensuring(fs.remove(pending, { force: true }).pipe(Effect.ignore)),
@@ -119,7 +117,7 @@ const make = Effect.gen(function* () {
       const extension = path.split(".").at(-1)?.toLowerCase();
       if (!extension || !extensions.has(extension)) return;
       const sidecar = `${path}.txt`;
-      if (yield* fs.exists(sidecar)) return sidecar;
+      if (yield* sidecars.has(sidecar)) return sidecar;
       return yield* Cache.get(extracting, path);
     },
     Effect.orElseSucceed(() => undefined),

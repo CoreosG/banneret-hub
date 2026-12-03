@@ -50,3 +50,34 @@ test("pending survives restart and a destructive call cannot create or use an al
   expect(recovered.get(sensitive.id).state).toBe("pending");
   expect(() => recovered.decide(sensitive.id, "always", "Ana", "")).toThrow();
 });
+
+test("masks approval fields on storage and when serving existing SQLite rows", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const token = ["gh", "p_", "Z".repeat(36)].join("");
+  const raw = {
+    ...call,
+    threadTitle: token,
+    args: JSON.stringify({ text: token }),
+    context: JSON.stringify({ value: token }),
+  };
+  const store = approvalStore(db);
+  const stored = store.hold(raw);
+  const onDisk = db
+    .prepare("SELECT args, context, threadTitle FROM calls WHERE id=?")
+    .get(stored.id);
+  db.prepare("UPDATE calls SET args=?, context=?, threadTitle=? WHERE id=?").run(
+    raw.args,
+    raw.context,
+    raw.threadTitle,
+    stored.id,
+  );
+  const reopened = approvalStore(db);
+  expect(
+    JSON.stringify({ one: reopened.get(stored.id), all: reopened.list(call.threadId) }),
+  ).not.toContain(token);
+  expect(onDisk).toEqual({
+    args: '{"text":"[redacted]"}',
+    context: "null",
+    threadTitle: "[redacted]",
+  });
+});
