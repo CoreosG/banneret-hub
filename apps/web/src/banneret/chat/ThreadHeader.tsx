@@ -17,6 +17,13 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
+import {
+  Popover,
+  PopoverClose,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../../components/ui/popover";
 import { changePause, registerPauseChip, usePauseActions } from "../Pause";
 import { LevelsPanel, useThreadToolLevels } from "../ThreadToolLevels";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
@@ -225,24 +232,34 @@ function ThreadHeader({
       >
         {children}
         {showPauseChip && (
-          <Badge
-            size="sm"
-            variant="warning"
-            render={
-              <button
-                type="button"
-                className="[-webkit-app-region:no-drag]"
-                disabled={disabled || !canResume}
-              />
-            }
-            aria-label="Your agents are paused. Resume automatic work"
-            onClick={() => {
-              titleButton()?.focus({ preventScroll: true });
-              void changePause(id, resume, { refreshOrigin: origin });
-            }}
-          >
-            Your agents are paused
-          </Badge>
+          <Popover key={scopeKey}>
+            <PopoverTrigger
+              render={
+                <Badge
+                  size="sm"
+                  variant="warning"
+                  render={<button type="button" className="[-webkit-app-region:no-drag]" />}
+                />
+              }
+              disabled={disabled || !canResume}
+            >
+              Your agents are paused
+            </PopoverTrigger>
+            <PopoverPopup>
+              <PopoverTitle>Automatic work is paused</PopoverTitle>
+              <div className="mt-3 flex justify-end">
+                <PopoverClose
+                  render={<Button size="sm" />}
+                  onClick={() => {
+                    titleButton()?.focus({ preventScroll: true });
+                    void changePause(id, resume, { refreshOrigin: origin });
+                  }}
+                >
+                  Resume
+                </PopoverClose>
+              </div>
+            </PopoverPopup>
+          </Popover>
         )}
         {memoryOpen && (
           <Badge

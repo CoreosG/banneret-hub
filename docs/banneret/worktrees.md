@@ -66,7 +66,7 @@ the action, it is moved back at the next start. When something else is at the pa
 and the server log names them.
 
 **Settings → Worktrees → Disk use** shows, for each connected machine, what its worktrees use and the free space
-on their disk. Searching Settings for "disk" or "storage" finds it. The **Machines** dialog (workspace switcher →
+on their disk. Linked machines without a direct connection show a note asking you to connect. Searching Settings for "disk" or "storage" finds it. The **Machines** dialog (workspace switcher →
 Machines…, for a company workspace) shows the same line for each of your machines. Worktrees with unsaved work
 are listed in **Needs you** (sidebar, for a company workspace; or `/needs`). They appear only once a worktree is
 kept, so the page has none until then. Every removal is written to the server log.

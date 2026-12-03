@@ -62,6 +62,10 @@ const rules = {
   "packages/shared/src/cliRelease.ts": [
     ["baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL", "CLI_RELEASE_DEFAULT_BASE_URL"],
   ],
+  "apps/server/src/device/SshDeviceHost.ts": [["$HOME/.t3/device/", "$HOME/.banneret/device/"]],
+  "apps/server/src/device/sshDeviceScript.ts": [
+    ["path.join(os.homedir(), '.t3', 'device')", "path.join(os.homedir(), '.banneret', 'device')"],
+  ],
   "packages/ssh/src/tunnel.ts": [
     ["$HOME/.t3", "$HOME/.banneret"],
     ["readlink .t3)", "readlink .banneret)"],

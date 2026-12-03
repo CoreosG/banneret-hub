@@ -249,6 +249,11 @@ Its name ends in `-on-<base commit>` when it has a base commit. `git apply` rest
 
 #### Worktree disk
 
+In **Settings → Worktrees → Disk use**, the app also lists the linked machines named by the selected
+connected environments. It reads disk use directly from connected machines. For a machine known only
+through a link, it asks the person to connect to see disk use.
+[apps/web/src/banneret/WorktreeDiskSettings.tsx]
+
 Free space comes from the file system holding the current worktree folder. The total walks every managed worktree
 folder in the background, one walk at a time, reuses the result for 10 minutes, does not follow links and counts a
 hard-linked file once [apps/server/src/banneret/worktrees/disk.ts:5-96] [Janitor.ts:682-696].

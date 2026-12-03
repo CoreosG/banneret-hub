@@ -8,7 +8,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -70,7 +70,7 @@ function openRoute(path: string) {
   return router.load().then(() => render(<AppRoot router={router} />, { router: false }));
 }
 
-function openSavedNoProjectDraft(stack: DisposableStack) {
+function openNoProjectDraft(stack: DisposableStack, saved = true) {
   stack.use(installFakeEnvironment([]));
   const projectId = ProjectId.make("old-scratch");
   const at = "2026-01-01T00:00:00.000Z";
@@ -102,6 +102,7 @@ function openSavedNoProjectDraft(stack: DisposableStack) {
       ]),
     ),
   );
+  if (!saved) return openRoute("/");
   const draftId = DraftId.make("saved-no-project-draft");
   useComposerDraftStore
     .getState()
@@ -132,9 +133,28 @@ const reply = () => page.getByText("Answer 1 for Weekend.", { exact: true });
 it("asks a plain question in a saved No project draft", async () => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
-  await using _app = await openSavedNoProjectDraft(stack);
+  await using _app = await openNoProjectDraft(stack);
   await expect.element(question()).toBeVisible();
   await expect.element(page.getByText("or start without a project")).not.toBeInTheDocument();
+});
+
+it("starts exactly one turn on first Return in a No project draft", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const launch = vi.fn(() => Effect.never);
+  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  await using _app = await openNoProjectDraft(stack, false);
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(question()).toBeVisible();
+  await composer.fill("Plan the weekend.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+  expect(launch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId: ProjectId.make("old-scratch"),
+      initialMessage: expect.objectContaining({ text: "Plan the weekend." }),
+    }),
+  );
 });
 
 it("does not show bare minimap strokes next to two visible turns", async () => {
@@ -166,7 +186,7 @@ it("keeps the gutter clear when three short turns already fit", async () => {
 forEachViewport("a saved No project draft asks what to work on", async (at) => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
-  await using _app = await openSavedNoProjectDraft(stack);
+  await using _app = await openNoProjectDraft(stack);
   await expect.element(page.getByText("No project", { exact: true }).first()).toBeVisible();
   await at.screenshot();
   expectUnclipped(question().element(), "Draft heading");

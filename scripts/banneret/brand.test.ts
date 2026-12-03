@@ -38,6 +38,12 @@ it("ships Banneret identity in the desktop SSH templates and release defaults", 
     "install banneret %s on it with https://github.com/CoreosG/banneret-hub/releases/latest/download/install.sh (BANNERET_VERSION=%s; BANNERET_RELEASE_BASE_URL selects a mirror)",
   );
   expect(tunnel).not.toMatch(/t3\.codes\/install\.sh|\$HOME\/\.t3\b|command -v t3\b/);
+  expect(transform("apps/server/src/device/SshDeviceHost.ts")).toContain(
+    "$HOME/.banneret/device/hosts/",
+  );
+  expect(transform("apps/server/src/device/sshDeviceScript.ts")).toContain(
+    "path.join(os.homedir(), '.banneret', 'device')",
+  );
   expect(transform("packages/shared/src/cliRelease.ts")).toContain(
     'const CLI_RELEASE_REPOSITORY = "CoreosG/banneret-hub";',
   );
