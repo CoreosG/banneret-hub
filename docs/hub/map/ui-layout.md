@@ -118,6 +118,9 @@ reconciliation loop per relay when the switch is on.
 
 - A No project draft asks **What should we work on?** and hides **or start without a project**.
   [apps/web/src/banneret/DraftHeroHeadline.tsx] [apps/web/src/components/chat/DraftHeroHeadline.tsx]
+- If Return submits a draft while the provider catalog is loading, the composer holds that send until the
+  catalog arrives. Editing the prompt or leaving the draft cancels the queued send.
+  [apps/web/src/banneret/useHeldProviderSend.ts]
 - The conversation gutter hides the minimap when all turns fit in view.
   [apps/web/src/banneret/chat/chat.css]
 

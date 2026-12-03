@@ -1,23 +1,44 @@
 import "../index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ProjectId } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  WS_METHODS,
+  type ProjectReadFileInput,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2ThreadLaunchResult,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  DraftId,
+  subscribeDraftThreadPromotion,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadShells } from "~/state/threads";
 import {
   answerRpc,
   ENVIRONMENT_ID,
+  fakeDriver,
   installFakeEnvironment,
+  projectionOf,
+  PROJECT_ID,
+  shellOf,
+  type FakeThread,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
@@ -60,53 +81,68 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
 });
 
-function openRoute(path: string) {
+function openRoute(
+  path: string,
+  router = getRouter(createMemoryHistory({ initialEntries: [path] })),
+) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   // AppRoot mounts this router itself.
   return router.load().then(() => render(<AppRoot router={router} />, { router: false }));
 }
 
-function openNoProjectDraft(stack: DisposableStack, saved = true) {
-  stack.use(installFakeEnvironment([]));
-  const projectId = ProjectId.make("old-scratch");
+function openNoProjectDraft(
+  stack: DisposableStack,
+  launch?: {
+    readonly router: ReturnType<typeof getRouter>;
+    readonly threads: FakeThread[];
+    readonly published: Deferred.Deferred<FakeThread>;
+  },
+) {
+  const scratchProjectId = launch ? PROJECT_ID : ProjectId.make("old-scratch");
+  stack.use(installFakeEnvironment(launch?.threads ?? []));
   const at = "2026-01-01T00:00:00.000Z";
   stack.use(
-    answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
-      Stream.fromIterable([
-        {
-          kind: "snapshot",
-          snapshot: {
-            schemaVersion: 1,
-            snapshotSequence: 0,
-            projects: [
-              {
-                id: projectId,
-                title: "No project",
-                legacyScratch: true,
-                defaultModelSelection: null,
-                workspaceRoot: "/Users/test-user/.t3/scratch",
-                scripts: [],
-                createdAt: at,
-                updatedAt: at,
-              },
-            ],
-            threads: [],
-            archivedThreads: [],
-          },
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => {
+      const snapshot = (thread?: FakeThread): OrchestrationV2ShellStreamItem => ({
+        kind: "snapshot",
+        snapshot: {
+          schemaVersion: 1,
+          snapshotSequence: thread ? 1 : 0,
+          projects: [
+            {
+              id: scratchProjectId,
+              title: "No project",
+              legacyScratch: true,
+              defaultModelSelection: null,
+              workspaceRoot: "/Users/test-user/.t3/scratch",
+              scripts: [],
+              createdAt: at,
+              updatedAt: at,
+            },
+          ],
+          threads: thread ? [shellOf(thread)] : [],
+          archivedThreads: [],
         },
+      });
+      const initial = Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+        snapshot(),
         { kind: "synchronized" },
-      ]),
-    ),
+      ]);
+      if (!launch) return initial;
+      return initial.pipe(
+        Stream.concat(Stream.fromEffect(Effect.map(Deferred.await(launch.published), snapshot))),
+        Stream.concat(Stream.never),
+      );
+    }),
   );
-  if (!saved) return openRoute("/");
+  if (launch) return openRoute("/", launch.router);
   const draftId = DraftId.make("saved-no-project-draft");
   useComposerDraftStore
     .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, projectId), draftId);
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, scratchProjectId), draftId);
   return openRoute(`/draft/${draftId}`);
 }
 
@@ -138,23 +174,105 @@ it("asks a plain question in a saved No project draft", async () => {
   await expect.element(page.getByText("or start without a project")).not.toBeInTheDocument();
 });
 
-it("starts exactly one turn on first Return in a No project draft", async () => {
+it("starts exactly one turn on first Return while a No project draft loads providers", async () => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
-  const launch = vi.fn(() => Effect.never);
-  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
-  await using _app = await openNoProjectDraft(stack, false);
-  const composer = page.getByTestId("composer-editor");
-  await expect.element(question()).toBeVisible();
-  await composer.fill("Plan the weekend.");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
-  expect(launch).toHaveBeenCalledWith(
-    expect.objectContaining({
-      projectId: ProjectId.make("old-scratch"),
-      initialMessage: expect.objectContaining({ text: "Plan the weekend." }),
+  stack.defer(
+    subscribeDraftThreadPromotion({
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
     }),
   );
+  const ready = Deferred.makeUnsafe<void>();
+  const connect = fakeDriver.connect;
+  using _connection = vi.spyOn(fakeDriver, "connect").mockImplementation((entry) =>
+    Effect.map(connect(entry), (lease) => ({
+      ...lease,
+      session: {
+        ...lease.session,
+        // Let the shell subscribe while the full configuration is still on its way.
+        initialConfig: Effect.flatMap(Deferred.isDone(ready), (done) =>
+          done
+            ? lease.session.initialConfig
+            : Effect.fail(
+                new ConnectionTransientError({
+                  reason: "session-pending",
+                  detail: "Loading providers",
+                }),
+              ),
+        ),
+        subscribeServerConfig: () =>
+          Stream.concat(
+            Stream.fromEffect(Deferred.await(ready)).pipe(Stream.drain),
+            lease.session.subscribeServerConfig(),
+          ),
+      },
+    })),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
+      Effect.succeed({
+        relativePath,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+    ),
+  );
+  const launched = Deferred.makeUnsafe<OrchestrationV2ThreadLaunchResult>();
+  const launch = vi.fn((_input: OrchestrationV2ThreadLaunchInput) => Deferred.await(launched));
+  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const threads: FakeThread[] = [];
+  const published = Deferred.makeUnsafe<FakeThread>();
+  await using _app = await openNoProjectDraft(stack, { router, threads, published });
+
+  const composer = page.getByTestId("composer-editor");
+  const prompt = "Plan the weekend.";
+  await expect.element(question()).toBeVisible();
+  await composer.fill(prompt);
+  await userEvent.keyboard("{Enter}");
+  expect(launch).not.toHaveBeenCalled();
+  Deferred.doneUnsafe(ready, Effect.void);
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+  const [{ threadId, projectId, initialMessage, title, modelSelection }] = launch.mock.calls[0]!;
+  expect(projectId).toBe(PROJECT_ID);
+  expect(initialMessage?.text).toBe(prompt);
+  if (!threadId || !initialMessage?.messageId) throw new Error("Missing first message identity");
+
+  const fixture = threadWithHistory(threadId, 1, modelSelection);
+  const userMessage = fixture.items.find((item) => item.type === "user_message")!;
+  const thread = {
+    ...fixture,
+    title,
+    items: [{ ...userMessage, messageId: initialMessage.messageId, text: initialMessage.text }],
+  };
+  threads.push(thread);
+  Deferred.doneUnsafe(
+    launched,
+    Effect.succeed({
+      threadId,
+      projection: projectionOf(thread),
+      resumed: false,
+      sequence: 1,
+    }),
+  );
+  Deferred.doneUnsafe(published, Effect.succeed(thread));
+
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${threadId}`),
+  );
+  const message = page.getByText(prompt, { exact: true });
+  await expect.element(message).toBeVisible();
+  await vi.waitFor(() => expect(composer.element().textContent).toBe(""));
+  expect(message.elements()).toHaveLength(1);
+  expect(launch).toHaveBeenCalledOnce();
+  expect(useComposerDraftStore.getState().listDraftThreadKeys()).not.toContain(
+    `${ENVIRONMENT_ID}:${threadId}`,
+  );
+  await expect.element(page.getByText("Unsent draft", { exact: true })).not.toBeInTheDocument();
 });
 
 it("does not show bare minimap strokes next to two visible turns", async () => {

@@ -10,8 +10,8 @@ import {
   useEnrolmentStore,
 } from "../enrolmentStore";
 
-export function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
-  const [last, setLast] = useState<{ key: string; value: T | null } | null>(null);
+export function useReadingOutcome<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
+  const [last, setLast] = useState<{ key: string; outcome: RelayOutcome<T> } | null>(null);
   const readCurrent = useEffectEvent(read);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one current reading only while the machine is visible
   useEffect(() => {
@@ -21,7 +21,7 @@ export function useReading<T>(key: string | null, read: () => Promise<RelayOutco
     async function refresh() {
       const result = await readCurrent();
       if (!active || key === null) return;
-      setLast({ key, value: result.ok ? result.value : null });
+      setLast({ key, outcome: result });
       timer = setTimeout(() => void refresh(), 15000);
     }
     void refresh();
@@ -30,7 +30,12 @@ export function useReading<T>(key: string | null, read: () => Promise<RelayOutco
       clearTimeout(timer);
     };
   }, [key]);
-  return key !== null && last?.key === key ? last.value : null;
+  return key !== null && last?.key === key ? last.outcome : null;
+}
+
+export function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
+  const outcome = useReadingOutcome(key, read);
+  return outcome?.ok ? outcome.value : null;
 }
 export function usePoolResources(target: RelayTarget | null, enabled: boolean) {
   const id = target?.environmentId,

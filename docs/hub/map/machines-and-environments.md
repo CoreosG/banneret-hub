@@ -107,7 +107,8 @@ Open it from the workspace switcher in an Enterprise workspace: **Machines…** 
 - Each **Your machines** row has one disk line: what that machine's worktrees use, and the free space on the disk
   that holds the current worktree folder [apps/web/src/banneret/WorktreeDiskLine.tsx:26-46] [apps/web/src/banneret/MachinesDialog.tsx:115].
 - **Settings → Worktrees → Disk use** shows the same line for every connected machine, also in a Personal
-  workspace, which has no Machines dialog. The settings search finds it as "Worktrees on each machine"
+  workspace, which has no Machines dialog. A connected machine whose disk read fails shows
+  **Couldn't read disk use**. The settings search finds this section as "Worktrees on each machine"
   [apps/web/src/banneret/WorktreeDiskSettings.tsx] [apps/web/src/banneret/settingsSearch.ts].
 
 **Leave** has two modes [MachinesDialog.tsx:305-389]:

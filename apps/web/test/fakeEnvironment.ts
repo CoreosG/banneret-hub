@@ -733,3 +733,5 @@ export async function emitThreadEvent(
     } as OrchestrationV2ThreadStreamItem),
   );
 }
+
+export { projectionOf, shellOf };

@@ -9,7 +9,7 @@ import {
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { bytes, useReading } from "./ui/MachineResources";
+import { bytes, useReadingOutcome } from "./ui/MachineResources";
 
 const diskCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:worktree-disk",
@@ -52,10 +52,12 @@ function WorktreeDiskValue(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceId: string | null;
 }) {
-  const usage = useReading(props.environmentId, () =>
+  const usage = useReadingOutcome(JSON.stringify([props.environmentId, props.workspaceId]), () =>
     worktreeDiskRpc.disk(props.environmentId, props.workspaceId),
   );
   return usage === null ? null : (
-    <p className="text-muted-foreground text-xs">{worktreeDiskText(usage)}</p>
+    <p className="text-muted-foreground text-xs">
+      {usage.ok ? worktreeDiskText(usage.value) : "Couldn't read disk use"}
+    </p>
   );
 }

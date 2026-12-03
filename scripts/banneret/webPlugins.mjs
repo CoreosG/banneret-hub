@@ -41,6 +41,48 @@ function terminalSidebarCopy() {
   };
 }
 
+const repository = "https://github.com/CoreosG/banneret-hub";
+const latestRelease = repository + "/releases/latest";
+const webIdentityRules = {
+  "/apps/web/src/branding.ts": [
+    ['?.baseName ?? "T3 Code"', '?.baseName ?? "Banneret Hub"'],
+    ["https://t3.codes/download", latestRelease],
+  ],
+  "/apps/web/src/components/InstallT3Commands.tsx": [
+    ["https://t3.codes/install.sh", latestRelease + "/download/install.sh"],
+    ["https://t3.codes/install.ps1", latestRelease + "/download/install.ps1"],
+  ],
+  "/apps/web/src/legalLinks.ts": [
+    ["https://t3.codes/privacy-policy", repository + "/blob/main/docs/banneret/privacy.md"],
+  ],
+  "/apps/web/src/lib/bootError.ts": [
+    ["https://github.com/pingdotgg/t3code/issues/new", repository + "/issues/new"],
+  ],
+};
+
+function webIdentity() {
+  return {
+    name: "banneret:web-identity",
+    enforce: "pre",
+    transformIndexHtml(html) {
+      return html
+        .replace('aria-label="T3 Code splash screen"', 'aria-label="Banneret Hub splash screen"')
+        .replace('alt="T3 Code"', 'alt="Banneret Hub"');
+    },
+    transform(code, id) {
+      const file = id.split("?")[0].replaceAll("\\", "/");
+      const rules = Object.entries(webIdentityRules).find(([suffix]) => file.endsWith(suffix))?.[1];
+      if (!rules) return null;
+      for (const [from, to] of rules) {
+        if (!code.includes(from))
+          throw new Error(`Update Banneret web identity for ${file}: ${from}`);
+        code = code.replaceAll(from, to);
+      }
+      return { code, map: null };
+    },
+  };
+}
+
 export function banneretWebPlugins() {
-  return [banneretBrandPlugin({ vite: true }), terminalSidebarCopy()];
+  return [webIdentity(), banneretBrandPlugin({ vite: true }), terminalSidebarCopy()];
 }
