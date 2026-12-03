@@ -178,7 +178,10 @@ export function SetupSyncSettings() {
   const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
   const navigate = useNavigate();
-  const environmentId = scope?.environment?.environmentId ?? primary;
+  const picked = scope?.search.machine;
+  const environmentId = picked
+    ? (environments.find((entry) => entry.environmentId === picked)?.environmentId ?? null)
+    : (scope?.environment?.environmentId ?? primary);
   const project = syncProject ? ProjectId.make(syncProject) : null;
   return (
     <SettingsPageContainer>

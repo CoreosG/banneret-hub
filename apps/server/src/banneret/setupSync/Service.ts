@@ -10,12 +10,11 @@ import { ServerConfig } from "../../config.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { makeSetupSync } from "./engine.ts";
 
-export class SetupSync extends Context.Service<
-  SetupSync,
-  {
-    readonly run: (input: SetupSyncInput) => Effect.Effect<SetupSyncView, SetupSyncError>;
-  }
->()("t3/banneret/SetupSync") {}
+export class SetupSync extends Context.Reference<{
+  readonly run: (input: SetupSyncInput) => Effect.Effect<SetupSyncView, SetupSyncError>;
+}>("t3/banneret/setupSync/Service/SetupSync", {
+  defaultValue: () => ({ run: () => Effect.fail(new SetupSyncError({ reason: "unavailable" })) }),
+}) {}
 
 const global = "global";
 

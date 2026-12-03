@@ -49,7 +49,7 @@ in `banneret/features.json` in its state directory. A choice names a workspace, 
 value. Company choices use the member ID from that machine's enrolment. Personal choices have no
 workspace or member ID and require no relay. Named Solo choices use the workspace ID with no member ID.
 
-Switches default to on where supported. Agent setup sync stays off while unavailable. Turning a switch off keeps the underlying data and
+Switches default to on where supported. [Agent setup sync](skills-and-instructions.md#agent-setup-sync) has independent machine and project opt-ins. Turning a switch off keeps the underlying data and
 the feature's own preferences. The service publishes saved choices to clients through
 `server.banneretFeaturesWatch`. Changing a choice through `server.banneretFeaturesSet` needs Settings write
 access. The setting is local to the service on the selected machine.

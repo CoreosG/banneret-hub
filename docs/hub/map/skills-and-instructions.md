@@ -184,3 +184,46 @@ Known gap below.
 
 - [MEM-03 Layered skills with company locks](../decisions/MEM-03-layered-skills-with-company-locks.md)
 - [MEM-04 One instructions source, changed only on a machine that opts in](../decisions/MEM-04-one-instructions-source.md)
+
+### Agent setup sync
+
+**Settings → Agent setup sync** controls personal provider files on the selected machine. The workspace
+feature row links there. In the project sidebar, **Sync agent setup** opens the same controls for that
+checkout. Both scopes start off. Each choice belongs to the service on that machine. The server requires
+Settings write access for the setup sync endpoint and looks up the project path from the registered project ID.
+
+| Provider    | Personal setup                                                                                              | Project setup                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Claude Code | `~/.claude/skills/`, `~/.claude/commands/`, `~/.claude/settings.json` hooks, `~/.claude.json` MCP inventory | `.claude/skills/`, `.claude/commands/`, `.claude/settings.local.json` hooks, `.mcp.json` |
+| Codex       | `~/.agents/skills/`, `~/.codex/prompts/`, `~/.codex/hooks.json`, `~/.codex/config.toml` MCP table           | `.agents/skills/`, `.codex/hooks.json`, `.codex/config.toml` MCP table                   |
+| Cursor      | No adapter                                                                                                  | No adapter                                                                               |
+
+The first preview lists each item, its provider, the destination file and the portable values on either side
+of the change. Cancelling leaves the scope off. If the providers disagree, the review preselects **Keep both
+versions separate**. That choice leaves both files in place and keeps the item outside subsequent batches.
+The person may otherwise select a provider and confirm a second preview. Other items remain eligible.
+
+| State           | Entry and next action                                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pending         | An eligible edit starts a five-minute wait in its scope. Another edit restarts the wait. The wait can be configured. **Sync now** prepares the preview immediately.                         |
+| Syncing         | A later portable addition or edit has a 30-second preview. Apply at expiry or stop it with **Cancel sync**.                                                                                 |
+| Synced          | The scope is up to date. Sync's own outputs do not start a batch.                                                                                                                           |
+| Needs attention | The scope has a conflict, skip, approval or confirmation. Deletions and server command or address changes require confirmation. Hooks have a separate approval for the reviewed definition. |
+
+The icon opens details for its own scope. The service stores approved choices, observed hashes and backups
+under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service journals its sanitized
+file changes. Completed changes remain available for undo for 30 days. A changed destination requires another
+preview. Turning off a scope stops polling its provider files and discards pending writes. Restart clears
+previews and starts a fresh wait for unsynced edits.
+
+The adapters carry bounded skill text and text companions, plain prompt text where both providers have a
+mapping, a narrow portable subset of MCP definitions, and literal `SessionStart` hooks. Secret-bearing and
+unfamiliar fields are skipped. A mixed document whose recovery would require saving unrecognized settings
+is ineligible for writes. Linked, tracked and managed paths are protected. The service publishes absent files
+exclusively on Linux. An existing destination is left in place when the filesystem offers no guarded
+replacement, including removal during undo. **Fix with agent** opens a draft in Plan mode on the chosen
+provider and project or **No project**. It prefills a sanitized request for a proposed diff.
+
+Native permission changes, external adapter execution, canonical instruction proposals, and direct application
+of an agent's proposed diff are outside the currently implemented adapter coverage. Shared instruction files
+remain under the canonical instructions flow.

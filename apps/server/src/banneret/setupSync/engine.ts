@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The journal needs durable file and directory handles before starting provider writes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -5,7 +6,7 @@ import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
 
 import { nativeFiles, type SetupFiles } from "./files.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint } from "./model.ts";
-import { planSetup, refusal, scanSetup, type Versions, type Write } from "./plan.ts";
+import { declaredPath, planSetup, refusal, scanSetup, type Versions, type Write } from "./plan.ts";
 
 type Action = SetupSyncInput["action"];
 type Change = SetupSyncView["outcomes"][number];
@@ -19,6 +20,7 @@ type Batch = {
 type Backup = {
   path: string;
   writes: readonly Write[];
+  hashes: readonly { before: string | null; after: string | null }[];
   time: number;
   root: string | null;
   undoOf?: string;
@@ -27,7 +29,9 @@ type Saved = {
   enabled: boolean;
   batchMinutes: number;
   agreed: Versions;
+  separate: readonly string[];
   observed: string | null;
+  writeSkips?: SetupSyncView["skips"];
   root: string | null;
 };
 type Phase =
@@ -89,6 +93,7 @@ export function makeSetupSync(
 ) {
   const base = NodePath.join(stateDir, "banneret", "setup-sync");
   const scopes = new Map<string, Scope>();
+  const disablePending = new Set<string>();
   let queue = Promise.resolve();
   function serial<T>(run: () => Promise<T>) {
     const next = queue.then(run);
@@ -114,12 +119,13 @@ export function makeSetupSync(
               enabled: false,
               batchMinutes: DEFAULT_BATCH_MS / 60_000,
               agreed: {},
+              separate: [],
               observed: null,
               root,
             },
       phase: { kind: "watching" },
       conflicts: [],
-      skips: [],
+      skips: saved?.root === root ? (saved.writeSkips ?? []) : [],
       outcomes: [],
       backups: [],
       lastScan: null,
@@ -139,10 +145,14 @@ export function makeSetupSync(
         continue;
       }
       const completed: Write[] = [];
-      for (const write of backup.writes) {
+      for (const [index, write] of backup.writes.entries()) {
+        if (!declaredPath(write.file.path, home, root)) continue;
+        const hash = backup.hashes?.[index];
+        if (!hash) continue;
         const current = await files.read(write.file.path).catch(() => undefined);
-        if (current === write.file.after) completed.push(write);
-        else if (current !== write.file.before && current !== undefined) {
+        const version = current == null ? current : fingerprint(current);
+        if (version === hash.after) completed.push(write);
+        else if (version !== hash.before && current !== undefined) {
           scope.skips = [
             ...scope.skips,
             { id: write.change.id, provider: write.change.provider, reason: "changed" },
@@ -158,6 +168,12 @@ export function makeSetupSync(
 
   function persist(key: string, scope: Scope) {
     return saveJson(NodePath.join(folder(key), "scope.json"), scope.saved, platform);
+  }
+
+  async function expire(scope: Scope) {
+    const expired = scope.backups.filter((backup) => now() - backup.time >= RETENTION_MS);
+    for (const backup of expired) await NodeFSP.rm(backup.path, { force: true });
+    if (expired.length) scope.backups = scope.backups.filter((backup) => !expired.includes(backup));
   }
 
   function undoCandidate(scope: Scope) {
@@ -218,7 +234,7 @@ export function makeSetupSync(
   }
 
   function prepare(scope: Scope, first: boolean) {
-    const plan = planSetup(scope.lastScan!, scope.saved.agreed);
+    const plan = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate);
     scope.conflicts = plan.conflicts;
     scope.skips = plan.skips;
     if (first || plan.writes.length || plan.hooks.length) {
@@ -248,36 +264,62 @@ export function makeSetupSync(
       else grouped.set(write.file.path, [write]);
     }
     const successful: Change[] = [];
-    for (const group of grouped.values()) {
-      const write = group.at(-1)!;
-      const path = NodePath.join(folder(key), `backup-${NodeCrypto.randomUUID()}.json`);
-      const backup: Backup = {
-        path,
-        writes: [write],
-        root: scope.saved.root,
-        time: now(),
-        ...(undoOf ? { undoOf } : {}),
-      };
+    const after = [...grouped.values()].map((group) => group.at(-1)!);
+    const path = NodePath.join(folder(key), `backup-${NodeCrypto.randomUUID()}.json`);
+    const backup: Backup = {
+      path,
+      writes: after,
+      root: scope.saved.root,
+      time: now(),
+      ...(undoOf ? { undoOf } : {}),
+      hashes: after.map(({ file }) => ({
+        before: file.before === null ? null : fingerprint(file.before),
+        after: file.after === null ? null : fingerprint(file.after),
+      })),
+    };
+    if (after.length) await saveJson(path, backup, platform);
+    const writeSkips: SetupSyncView["skips"][number][] = [];
+    const completed: Write[] = [];
+    for (const write of after) {
+      if (disablePending.has(key)) break;
+      const group = grouped.get(write.file.path)!;
       try {
-        await saveJson(path, backup, platform);
+        if (!declaredPath(write.file.path, home, scope.saved.root)) throw new Error("protected");
         await files.replace(write.file);
-        scope.backups.push(backup);
+        completed.push(write);
         successful.push(...group.map(({ change }) => change));
       } catch (error) {
-        scope.skips = [
-          ...scope.skips,
+        writeSkips.push(
           ...group.map(({ change }) => ({
             id: change.id,
             provider: change.provider,
             reason: refusal(error),
           })),
-        ];
+        );
       }
     }
+    scope.skips = [...scope.skips, ...writeSkips];
+    scope.saved.writeSkips = writeSkips;
+    if (completed.length) scope.backups.push({ ...backup, writes: completed });
+    if (after.length && completed.length === 0) await NodeFSP.rm(path, { force: true });
+    const reviewed = scope.lastScan?.versions ?? {};
     const result = await scan(scope, files);
     scope.saved.observed = result.revision;
-    for (const { id } of successful) scope.saved.agreed[id] = result.versions[id] ?? absent;
+    for (const { id } of successful) {
+      const current = result.versions[id] ?? absent;
+      if (current.claudeCode === current.codex) scope.saved.agreed[id] = current;
+    }
     if (suppress) scope.saved.agreed = result.versions;
+    const appliedIds = new Set(successful.map(({ id }) => id));
+    if (
+      Object.keys(result.versions).some(
+        (id) =>
+          !appliedIds.has(id) &&
+          JSON.stringify(result.versions[id]) !== JSON.stringify(reviewed[id]),
+      )
+    ) {
+      scope.saved.observed = null;
+    }
     if (successful.length) scope.outcomes = successful;
     await persist(key, scope);
   }
@@ -285,25 +327,32 @@ export function makeSetupSync(
   async function tick(key: string, scope: Scope, files: SetupFiles) {
     const previous = scope.lastScan;
     const result = await scan(scope, files);
-    if ((previous?.revision ?? scope.saved.observed) !== result.revision) {
+    if (
+      (previous?.revision ?? scope.saved.observed) !== result.revision ||
+      (scope.saved.observed === null && scope.phase.kind === "watching")
+    ) {
       scope.phase = { kind: "pending", deadline: now() + scope.saved.batchMinutes * 60_000 };
       return;
     }
     if (!previous && scope.saved.observed === result.revision) {
-      const plan = planSetup(result, scope.saved.agreed);
+      const plan = planSetup(result, scope.saved.agreed, scope.saved.separate);
       scope.conflicts = plan.conflicts;
       scope.skips = [...scope.skips, ...plan.skips];
     }
     const phase = scope.phase;
     if (phase.kind === "pending" && phase.deadline <= now()) {
       prepare(scope, false);
+      if (scope.phase.kind === "watching") {
+        scope.saved.observed = result.revision;
+        await persist(key, scope);
+      }
     } else if (
       phase.kind === "preview" &&
       phase.batch.preview.deadline !== null &&
       phase.batch.preview.deadline <= now()
     ) {
       await apply(key, scope, files, phase.batch.writes);
-      const hooks = planSetup(scope.lastScan!, scope.saved.agreed).hooks;
+      const hooks = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate).hooks;
       if (hooks.length) setPreview(scope, "confirm", [], hooks);
       else scope.phase = { kind: "watching" };
     }
@@ -318,6 +367,7 @@ export function makeSetupSync(
 
   return {
     run(key: string, root: string | null, action: Action) {
+      if (action.kind === "disable") disablePending.add(key);
       return serial(async () => {
         const scope = await load(key, root);
         const files = filesFor(root);
@@ -338,8 +388,11 @@ export function makeSetupSync(
             scope.conflicts = [];
             scope.outcomes = [];
             scope.saved.agreed = {};
+            scope.saved.separate = [];
+            delete scope.saved.writeSkips;
             scope.saved.observed = null;
             await persist(key, scope);
+            disablePending.delete(key);
             break;
           case "batch":
             scope.saved.batchMinutes = action.minutes;
@@ -362,12 +415,12 @@ export function makeSetupSync(
               throw new Error("stale");
             const result = await scan(scope, files);
             if (action.choice === "separate") {
-              scope.saved.agreed[action.id] = result.versions[action.id] ?? absent;
+              scope.saved.separate = [...scope.saved.separate, action.id];
               scope.conflicts = scope.conflicts.filter(({ id }) => id !== action.id);
               scope.saved.observed = result.revision;
               await persist(key, scope);
             } else {
-              const plan = planSetup(result, scope.saved.agreed, {
+              const plan = planSetup(result, scope.saved.agreed, scope.saved.separate, {
                 id: action.id,
                 from: action.choice,
               });
@@ -406,7 +459,7 @@ export function makeSetupSync(
             }
             if (action.kind === "apply" && batch.preview.kind === "first")
               scope.saved.enabled = true;
-            if (!scope.saved.enabled) throw new Error("stale");
+            if (!scope.saved.enabled || disablePending.has(key)) throw new Error("stale");
             const candidate = batch.preview.kind === "undo" ? undoCandidate(scope) : undefined;
             if (batch.preview.kind === "undo" && (!candidate || !batch.writes.length))
               throw new Error("stale");
@@ -421,10 +474,16 @@ export function makeSetupSync(
             });
             const savedSkips = scope.skips;
             scope.phase = { kind: "watching" };
-            const next = planSetup(scope.lastScan!, scope.saved.agreed);
+            const next = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate);
             const failed = new Set(savedSkips.map(({ id }) => id));
             const hooks = next.hooks.filter(({ change }) => !failed.has(change.id));
-            if (hooks.length) setPreview(scope, "confirm", [], hooks);
+            const remaining =
+              action.kind === "approveHook"
+                ? next.writes.filter(({ change }) =>
+                    batch.writes.some((entry) => entry.change.id === change.id),
+                  )
+                : [];
+            if (hooks.length || remaining.length) setPreview(scope, "confirm", remaining, hooks);
             scope.conflicts = next.conflicts;
             scope.skips = savedSkips;
             break;
@@ -436,6 +495,7 @@ export function makeSetupSync(
     tick(key: string, root: string | null) {
       return serial(async () => {
         const scope = await load(key, root);
+        await expire(scope);
         if (scope.saved.enabled) await tick(key, scope, filesFor(root));
       });
     },

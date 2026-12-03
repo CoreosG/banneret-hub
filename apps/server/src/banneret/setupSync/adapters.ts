@@ -1,5 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
 import * as NodePath from "node:path";
 import { parse, stringify } from "smol-toml";
+import { scanMemory } from "../memory/files.ts";
 import type { Portable, Provider } from "./model.ts";
 
 type Fields = Record<string, unknown>;
@@ -11,7 +13,7 @@ export type Refusal =
   | "unreadable"
   | "unguarded"
   | "changed";
-export type Item = { value: Portable } | { reason: Refusal };
+export type Item = { value: Portable } | { reason: Refusal; source?: string };
 
 export interface SetupReader {
   read(path: string): Promise<string | null>;
@@ -45,10 +47,25 @@ export const safeName = (name: string) =>
   /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(name) && safeText(name);
 
 const credential =
-  /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]|\s)\s*["']?[^\s$]|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,}|\b[A-Za-z0-9_+/=-]{36,}\b)/i;
+  /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]|\s)\s*["']?[^\s$]|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
+
+const opaqueToken =
+  /\b(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Z])(?=[A-Za-z0-9+_-]*[a-z])[A-Za-z0-9+_-]{36,}\b/;
 
 export function safeText(value: string) {
-  return value.length <= 64 * 1024 && !value.includes("\0") && !credential.test(value);
+  if (
+    value.length > 64 * 1024 ||
+    value.includes("\0") ||
+    credential.test(value) ||
+    opaqueToken.test(value)
+  )
+    return false;
+  try {
+    scanMemory(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function json(text: string) {
@@ -111,20 +128,25 @@ function hooks(text: string) {
     const handler =
       Array.isArray(group.hooks) && group.hooks.length === 1 ? record(group.hooks[0]) : {};
     const command = handler.command;
-    // These literal built-ins neither reference scripts nor consume provider-specific input.
-    if (
-      event === "SessionStart" &&
+    // A literal built-in has no script dependency or provider-specific input.
+    const literal =
       Object.keys(group).length === 1 &&
       Object.keys(handler).length === 2 &&
       handler.type === "command" &&
       typeof command === "string" &&
       /^echo '[A-Za-z0-9 .,!?_-]{1,120}'$/.test(command) &&
-      safeText(command)
-    ) {
+      safeText(command);
+    if (event === "SessionStart" && literal) {
       result.set(event, { value: { kind: "hook", command, event } });
     } else {
-      result.set(event, { reason: "unsupported" });
+      result.set(event, {
+        reason: "unsupported",
+        ...(literal ? { source: JSON.stringify({ event, command }) } : {}),
+      });
     }
+  }
+  if (Object.hasOwn(json(text), "permissions")) {
+    result.set("permissions", { reason: "unsupported" });
   }
   return result;
 }
@@ -158,6 +180,29 @@ function renderServer(
   }
   config[field] = servers;
   return claude ? JSON.stringify(config, null, 2) + "\n" : stringify(config);
+}
+
+export function portableDocument(kind: Portable["kind"], provider: Provider, text: string | null) {
+  if (text === null) return true;
+  if (!safeText(text)) return false;
+  if (kind === "server") {
+    const claude = provider === "claudeCode";
+    const field = claude ? "mcpServers" : "mcp_servers";
+    const config = claude ? json(text) : record(parse(text));
+    const entries = Object.entries(record(config[field]));
+    return (
+      Object.keys(config).every((key) => key === field) &&
+      entries.every(([name, value]) => safeName(name) && "value" in server(value, claude))
+    );
+  }
+  if (kind === "hook") {
+    const config = json(text);
+    return (
+      Object.keys(config).every((key) => key === "hooks") &&
+      [...hooks(text).values()].every((item) => "value" in item)
+    );
+  }
+  return true;
 }
 
 function renderHook(text: string | null, value: Portable) {

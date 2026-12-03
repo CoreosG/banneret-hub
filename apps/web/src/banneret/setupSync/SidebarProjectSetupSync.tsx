@@ -9,7 +9,11 @@ import { useSetupSync } from "./Settings";
 function settingsTarget(group: SidebarProjectSnapshot, details?: true) {
   return {
     to: "/settings/agent-setup-sync" as const,
-    search: { machine: group.environmentId, syncProject: group.id, syncDetails: details },
+    search: {
+      machine: group.environmentId,
+      syncProject: group.id,
+      ...(details ? { syncDetails: true } : {}),
+    },
   };
 }
 

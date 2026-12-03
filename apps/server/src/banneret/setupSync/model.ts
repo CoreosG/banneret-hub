@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Stable synchronous fingerprints let the comparison remain pure.
 import * as NodeCrypto from "node:crypto";
 
 export const DEFAULT_BATCH_MS = 5 * 60_000;

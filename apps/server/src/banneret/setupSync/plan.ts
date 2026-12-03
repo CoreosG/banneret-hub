@@ -1,7 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The planner assembles paths without performing filesystem I/O.
 import * as NodePath from "node:path";
 import type { SetupSyncView } from "@t3tools/contracts";
 import {
   adapters,
+  portableDocument,
   safeName,
   safeText,
   type Item,
@@ -10,7 +12,7 @@ import {
   type SetupFile,
   type SetupReader,
 } from "./adapters.ts";
-import { compare, fingerprint, providers, version, type Provider } from "./model.ts";
+import { compare, fingerprint, providers, version, type Portable, type Provider } from "./model.ts";
 
 type Pair<T> = Record<Provider, T>;
 export type Versions = Record<string, Pair<string | null>>;
@@ -48,28 +50,27 @@ function refusal(error: unknown): Refusal {
 }
 export { refusal };
 
-async function readFolder(
-  reader: SetupReader,
-  root: string,
-  dir = "",
-  depth = 0,
-): Promise<Record<string, string>> {
-  if (depth > 4) throw new Error("unsafe");
-  const entries = await reader.list(NodePath.join(root, dir));
-  if (entries.length > 32) throw new Error("unsafe");
+async function readFolder(reader: SetupReader, root: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
-  for (const name of entries) {
-    if (!safeName(name)) throw new Error("unsafe");
-    const path = NodePath.join(dir, name);
-    if (!/\.(?:md|txt)$/i.test(name)) {
-      Object.assign(files, await readFolder(reader, root, path, depth + 1));
-      continue;
+  let remaining = 32;
+  async function visit(dir: string, depth: number) {
+    if (depth > 4) throw new Error("unsafe");
+    const entries = await reader.list(NodePath.join(root, dir));
+    remaining -= entries.length;
+    if (remaining < 0) throw new Error("unsafe");
+    for (const name of entries) {
+      if (!safeName(name)) throw new Error("unsafe");
+      const path = NodePath.join(dir, name);
+      if (!/\.(?:md|txt)$/i.test(name)) {
+        await visit(path, depth + 1);
+        continue;
+      }
+      const value = await reader.read(NodePath.join(root, path));
+      if (value === null || !safeText(value)) throw new Error("unsafe");
+      files[path] = value;
     }
-    const value = await reader.read(NodePath.join(root, path));
-    if (value === null || !safeText(value)) throw new Error("unsafe");
-    files[path] = value;
   }
-  if (Object.keys(files).length > 32) throw new Error("unsafe");
+  await visit("", 0);
   return files;
 }
 
@@ -79,6 +80,15 @@ async function scanAdapter(
   home: string,
   project: string | null,
 ) {
+  let remainingBytes = 2 * 1024 * 1024;
+  const read = async (path: string) => {
+    if (remainingBytes <= 0) throw new Error("unsafe");
+    const text = await reader.read(path);
+    remainingBytes -= Buffer.byteLength(text ?? "");
+    if (remainingBytes < 0) throw new Error("unsafe");
+    return text;
+  };
+  const bounded: SetupReader = { list: reader.list, read };
   const paths = adapter.paths(home, project);
   const items = new Map<string, Entry>();
   const docs = new Map<string, string | null>();
@@ -89,7 +99,7 @@ async function scanAdapter(
     ["hook", paths.hooks, adapter.readHooks],
   ] as const) {
     try {
-      const text = await reader.read(path);
+      const text = await read(path);
       docs.set(path, text);
       if (text !== null) {
         for (const [name, item] of parse(text))
@@ -118,17 +128,17 @@ async function scanAdapter(
         const id = `${kind}:${kind === "prompt" ? name.replace(/\.md$/, "") : name}`;
         try {
           if (kind === "prompt" && name.endsWith(".md")) {
-            const text = await reader.read(entryPath);
+            const text = await read(entryPath);
             if (text === null) continue;
             if (!safeText(text)) throw new Error("unsafe");
             if (/\$[1-9]|\$ARGUMENTS|!\x60|@(?:\.\/|\/)/.test(text)) {
-              items.set(id, { reason: "unsupported", paths: [entryPath] });
+              items.set(id, { reason: "unsupported", source: text, paths: [entryPath] });
               continue;
             }
             items.set(id, { value: { kind: "prompt", text }, paths: [entryPath] });
             docs.set(entryPath, text);
           } else if (kind === "skill") {
-            const files = await readFolder(reader, entryPath);
+            const files = await readFolder(bounded, entryPath);
             if (!files["SKILL.md"]) throw new Error("unsafe");
             const filePaths = Object.keys(files).map((file) => NodePath.join(entryPath, file));
             items.set(id, { value: { kind: "skill", files }, paths: filePaths });
@@ -147,6 +157,25 @@ async function scanAdapter(
   return { items, docs, blocked, paths };
 }
 
+export function declaredPath(path: string, home: string, project: string | null) {
+  if (!safeText(path) || !NodePath.isAbsolute(path) || NodePath.normalize(path) !== path)
+    return false;
+  return adapters.some((adapter) => {
+    const allowed = adapter.paths(home, project);
+    if (path === allowed.servers || path === allowed.hooks) return true;
+    if (allowed.prompts && NodePath.dirname(path) === allowed.prompts) {
+      return NodePath.basename(path).endsWith(".md") && safeName(NodePath.basename(path));
+    }
+    const parts = NodePath.relative(allowed.skills, path).split(NodePath.sep);
+    return (
+      parts.length >= 2 &&
+      parts.length <= 6 &&
+      parts.every(safeName) &&
+      /\.(?:md|txt)$/i.test(parts.at(-1)!)
+    );
+  });
+}
+
 function value(entry: Entry | undefined) {
   return entry && "value" in entry ? entry.value : undefined;
 }
@@ -163,7 +192,16 @@ export async function scanSetup(
   const ids = new Set([...scan.claudeCode.items.keys(), ...scan.codex.items.keys()]);
   const skips = providers.flatMap((provider) =>
     [...scan[provider].items].flatMap(([id, entry]) =>
-      "reason" in entry ? [{ id, provider, reason: entry.reason }] : [],
+      "reason" in entry
+        ? [
+            {
+              id,
+              provider: entry.source ? providers.find((other) => other !== provider)! : provider,
+              reason: entry.reason,
+              ...(entry.source ? { source: entry.source } : {}),
+            },
+          ]
+        : [],
     ),
   );
   const versions: Versions = Object.fromEntries(
@@ -213,6 +251,7 @@ function display(entry: Entry | undefined) {
 export function planSetup(
   snapshot: ScanResult,
   agreed: Versions,
+  separate: readonly string[],
   resolution?: { id: string; from: Provider },
 ) {
   const { scan, versions } = snapshot;
@@ -223,7 +262,7 @@ export function planSetup(
   const afterByPath = new Map<string, string | null>();
   const absent = { claudeCode: null, codex: null };
   for (const id of new Set([...Object.keys(versions), ...Object.keys(agreed)])) {
-    if (resolution && id !== resolution.id) continue;
+    if (resolution ? id !== resolution.id : separate.includes(id)) continue;
     const separator = id.indexOf(":");
     if (separator === -1) continue;
     const kind = id.slice(0, separator);
@@ -272,8 +311,8 @@ export function planSetup(
       const before = docs.get(path) ?? null;
       if (
         !safeText(path) ||
-        (before !== null && !safeText(before)) ||
-        (after !== null && !safeText(after))
+        !portableDocument(kind as Portable["kind"], to, before) ||
+        !portableDocument(kind as Portable["kind"], to, after)
       ) {
         skips.push({ id, provider: to, reason: "unsafe" });
         return;
