@@ -1,3 +1,14 @@
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { Switch } from "../components/ui/switch";
+import { Textarea } from "../components/ui/textarea";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEnvironmentSettings } from "../hooks/useSettings";
@@ -28,11 +39,16 @@ export function MemoryPreferences({ environmentId, threadId }: ScopedThreadRef) 
     if (result._tag !== "Success") throw new Error("Could not read memory preferences.");
     return result.value;
   }, [environmentId, threadId].join(":"));
+  const generatorItems = Object.entries(generators)
+    .filter(([, generator]) => generator.enabled)
+    .map(([value, generator]) => ({ value, label: generator.label || generator.baseUrl }));
   if (!state.value) return state.error ? <p role="alert">{state.error}</p> : null;
+  const generator = generatorItems.find(({ value }) => value === state.value?.watcher?.generator);
   return (
-    <details className="px-3 py-2 text-sm">
-      <summary>Memory preferences</summary>
+    <details className="rounded-lg border border-border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Memory preferences</summary>
       <form
+        className="mt-3"
         onSubmit={async (event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
@@ -63,54 +79,66 @@ export function MemoryPreferences({ environmentId, threadId }: ScopedThreadRef) 
         }}
       >
         <fieldset disabled={saving} className="grid gap-2">
-          <label>
+          <label className="grid gap-1.5">
             Workspace knowledge folders on this machine, one absolute path per line
-            <textarea
-              className="block w-full border"
-              name="folders"
-              defaultValue={state.value.folders.join("\n")}
-            />
+            <Textarea name="folders" defaultValue={state.value.folders.join("\n")} />
           </label>
           <OwnedElsewhere capabilities={["search"]} />
-          <label>
-            <input type="checkbox" name="nudges" defaultChecked={state.value.nudges} /> Find
-            repeated corrections in this orchestrator
+          <label className="flex items-center gap-2">
+            <Switch size="sm" name="nudges" disabled={saving} defaultChecked={state.value.nudges} />
+            Find repeated corrections in this orchestrator
           </label>
-          <label>
-            <input type="checkbox" name="watcher" defaultChecked={state.value.watcher?.enabled} />{" "}
+          <label className="flex items-center gap-2">
+            <Switch
+              size="sm"
+              name="watcher"
+              disabled={saving}
+              defaultChecked={state.value.watcher?.enabled}
+            />
             Rule reminders for this orchestrator
           </label>
-          <p>
+          <p className="text-xs text-muted-foreground">
             The selected generator compares matching activity, Banneret notes and excerpts from
             provider memory. You choose how to resolve possible contradictions.
           </p>
-          <label>
-            Text generator{" "}
-            <select name="generator" defaultValue={state.value.watcher?.generator}>
-              <option value="">Choose a configured text generator</option>
-              {Object.entries(generators)
-                .filter(([, g]) => g.enabled)
-                .map(([id, g]) => (
-                  <option key={id} value={id}>
-                    {g.label || g.baseUrl}
-                  </option>
+          <div className="grid gap-1.5">
+            <span>Text generator</span>
+            <Select
+              name="generator"
+              items={generatorItems}
+              defaultValue={generator?.value ?? null}
+              disabled={saving}
+            >
+              <SelectTrigger aria-label="Text generator">
+                <SelectValue placeholder="Choose a configured text generator" />
+              </SelectTrigger>
+              <SelectPopup>
+                {generatorItems.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
                 ))}
-            </select>
-          </label>
-          <label>
-            Reminder model{" "}
-            <input
+              </SelectPopup>
+            </Select>
+          </div>
+          <label className="grid gap-1.5">
+            Reminder model
+            <Input
               name="model"
               maxLength={128}
               defaultValue={state.value.watcher?.model}
               placeholder="Model ID from the generator"
             />
           </label>
-          <label>
-            Muted rule keys, one per line{" "}
-            <textarea name="muted" defaultValue={state.value.watcher?.muted.join("\n")} />
+          <label className="grid gap-1.5">
+            Muted rule keys, one per line
+            <Textarea name="muted" defaultValue={state.value.watcher?.muted.join("\n")} />
           </label>
-          <button type="submit">Save preferences</button>
+          <div>
+            <Button type="submit" size="sm" variant="outline">
+              Save preferences
+            </Button>
+          </div>
           {error && <p role="alert">{error}</p>}
         </fieldset>
       </form>

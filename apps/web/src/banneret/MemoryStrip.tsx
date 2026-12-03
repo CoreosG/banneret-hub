@@ -2,7 +2,7 @@ import { WorkflowReview, workflowAction } from "./WorkflowReview";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { MemoryContradictionCard } from "./MemoryContradictionCard";
-import { countLabel } from "./countLabel";
+import { memoryCountsLabel } from "./memoryCounts";
 import { MemoryPreferences } from "./MemoryPreferences";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -239,6 +239,18 @@ export function MemoryStrip({
         <MemoryNotes notes={notes.value} expanded={false} writable={writable} apply={apply} />
       </div>
     ) : null;
+  const workflow = main && writable && (
+    <WorkflowReview
+      runInHeader
+      key={`workflow-${memoryThreadKey(ref)}`}
+      {...ref}
+      revision={revision}
+      openProposal={(key) => {
+        setMemoryCard(ref, key);
+        setMemoryPanel(ref, false);
+      }}
+    />
+  );
   const cards = (
     <>
       {visible &&
@@ -250,15 +262,7 @@ export function MemoryStrip({
             apply={(action) => apply(c.a, action)}
           />
         ))}
-      {main && writable && (
-        <WorkflowReview
-          runInHeader
-          key={memoryThreadKey(ref)}
-          {...ref}
-          revision={revision}
-          openProposal={(key) => setMemoryCard(ref, key)}
-        />
-      )}
+      {!expanded && workflow}
       {reviewCards}
     </>
   );
@@ -268,10 +272,10 @@ export function MemoryStrip({
         <section
           aria-label="Memory"
           data-banneret-memory-panel
-          className="max-h-[min(37dvh,24rem)] shrink-0 overflow-auto overscroll-contain border-b"
+          className="absolute inset-0 z-[19] flex min-h-0 flex-col bg-background"
         >
-          <div className="chat-content-lane grid gap-2 px-4 py-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
+          <div className="shrink-0 border-b border-border">
+            <div className="chat-content-lane flex items-center gap-3 px-4 py-3 text-sm">
               <h2 className="font-semibold">Memory</h2>
               <Button
                 size="xs"
@@ -285,61 +289,65 @@ export function MemoryStrip({
                 Close Memory
               </Button>
             </div>
-            <p className="text-muted-foreground">Stored unencrypted on this machine</p>
-            {counts.total === 0 ? (
-              <p>Notes will appear here when an agent saves something to remember.</p>
-            ) : (
-              <p>
-                {countLabel(counts.total, "note")} · {counts.proposed} proposed · {counts.disputed}{" "}
-                disputed
-              </p>
-            )}
-            {main && writable && (
-              <div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={reviewing}
-                  onClick={async () => {
-                    setReviewing(true);
-                    try {
-                      await workflowAction(ref, "run");
-                    } catch {
-                      toastManager.add({
-                        type: "error",
-                        title: "Could not run the workflow review.",
-                      });
-                    }
-                    setReviewing(false);
-                  }}
-                >
-                  Review my workflow
-                </Button>
-              </div>
-            )}
-            <MemoryOwnerLine />
-            {counts.reminders && (
-              <div>
-                Rule reminders: {counts.reminders.fired} fired · {counts.reminders.acknowledged}{" "}
-                acknowledged · {counts.reminders.contested} contested
-                {counts.reminders.latest.map((note) => (
-                  <aside key={note.key} className="my-2 rounded border-l-2 bg-muted p-2">
-                    <strong>Rule reminder · {note.key}</strong>
-                    <blockquote className="whitespace-pre-wrap">{note.text}</blockquote>
-                    <span>Source: {note.source}</span>
-                  </aside>
-                ))}
-              </div>
-            )}
-            {loadNotes && notes.error && <p role="alert">{notes.error}</p>}
-            {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
-            {notes.value && notes.value.length > 0 && (
-              <MemoryNotes expanded notes={notes.value} writable={writable} apply={apply} />
-            )}
+          </div>
+          <div data-memory-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <div className="chat-content-lane grid min-w-0 gap-2 px-4 py-3 text-xs">
+              <p className="text-muted-foreground">Stored unencrypted on this machine</p>
+              {counts.total === 0 ? (
+                <p>Notes will appear here when an agent saves something to remember.</p>
+              ) : (
+                <p>{memoryCountsLabel(counts)}</p>
+              )}
+              {main && writable && (
+                <div>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={reviewing}
+                    onClick={async () => {
+                      setReviewing(true);
+                      try {
+                        await workflowAction(ref, "run");
+                      } catch {
+                        toastManager.add({
+                          type: "error",
+                          title: "Could not run the workflow review.",
+                        });
+                      }
+                      setReviewing(false);
+                    }}
+                  >
+                    Review my workflow
+                  </Button>
+                </div>
+              )}
+              {workflow}
+              <MemoryOwnerLine />
+              {counts.reminders && (
+                <div>
+                  Rule reminders: {counts.reminders.fired} fired · {counts.reminders.acknowledged}{" "}
+                  acknowledged · {counts.reminders.contested} contested
+                  {counts.reminders.latest.map((note) => (
+                    <aside key={note.key} className="my-2 rounded border-l-2 bg-muted p-2">
+                      <strong>Rule reminder · {note.key}</strong>
+                      <blockquote className="whitespace-pre-wrap">{note.text}</blockquote>
+                      <span>Source: {note.source}</span>
+                    </aside>
+                  ))}
+                </div>
+              )}
+              {loadNotes && notes.error && <p role="alert">{notes.error}</p>}
+              {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
+              {notes.value && notes.value.length > 0 && (
+                <MemoryNotes expanded notes={notes.value} writable={writable} apply={apply} />
+              )}
+            </div>
           </div>
         </section>
       )}
-      {renderTimeline ? renderTimeline(cards) : cards}
+      <div className="contents" inert={visible && expanded}>
+        {renderTimeline ? renderTimeline(cards) : cards}
+      </div>
     </>
   );
 }

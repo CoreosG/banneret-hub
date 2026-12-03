@@ -17,6 +17,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { banneretBrandPlugin } from "../../scripts/banneret/brand.mjs";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { banneretBrowserCommands } from "./vite/banneretBrowserCommands";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -143,8 +144,7 @@ const browserTestProject = {
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
       commands: {
-        companyChat: async (_, ...args: [string, unknown?]) =>
-          (await import("../../scripts/banneret/chat-browser.mjs")).command(...args),
+        ...banneretBrowserCommands,
         // Playwright's mouse outlives each test, so whatever mounts under its last
         // position starts hovered. test/browserSetup.ts parks it off the page before each test.
         resetPointer: async ({ page }) => {

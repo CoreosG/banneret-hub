@@ -1,3 +1,6 @@
+import { Button } from "../components/ui/button";
+import { Switch } from "../components/ui/switch";
+import { SettingsRow } from "../components/settings/settingsLayout";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
@@ -251,16 +254,25 @@ export function WorkflowReview({
   if (!state.value) return state.error && !settings ? <p role="alert">{state.error}</p> : null;
   return (
     <fieldset disabled={busy} className="grid gap-1">
-      {!runInHeader && <button onClick={() => void act("run")}>Review my workflow</button>}
       {settings && (
-        <label>
-          <input
-            type="checkbox"
-            checked={state.value.weekly}
-            onChange={(e) => void act(e.target.checked ? "enable" : "disable")}
-          />{" "}
-          Weekly workflow review
-        </label>
+        <SettingsRow
+          title="Weekly workflow review"
+          control={
+            <Switch
+              aria-label="Weekly workflow review"
+              disabled={busy}
+              checked={state.value.weekly}
+              onCheckedChange={(checked) => void act(checked ? "enable" : "disable")}
+            />
+          }
+        />
+      )}
+      {!runInHeader && (
+        <div>
+          <Button type="button" size="sm" variant="outline" onClick={() => void act("run")}>
+            Review my workflow
+          </Button>
+        </div>
       )}
       {state.value.report && (
         <WorkflowResult

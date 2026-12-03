@@ -133,17 +133,16 @@ function MemoryRow({
       id={first ? setting("banneret-memory").id : undefined}
       status={status}
       control={
-        <>
-          {writable && <MemoryImportSetting environmentId={environmentId} />}
-          <Switch
-            aria-label={`Use Banneret memory on ${label}`}
-            disabled={disabled}
-            checked={checked}
-            onCheckedChange={onCheckedChange}
-          />
-        </>
+        <Switch
+          aria-label={`Use Banneret memory on ${label}`}
+          disabled={disabled}
+          checked={checked}
+          onCheckedChange={onCheckedChange}
+        />
       }
-    />
+    >
+      {writable && <MemoryImportSetting environmentId={environmentId} />}
+    </SettingsRow>
   );
 }
 
