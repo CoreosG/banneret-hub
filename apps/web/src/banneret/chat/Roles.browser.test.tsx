@@ -114,14 +114,15 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
   await button("Reviewer (1)").click();
   await button("Delete role").click();
   await expect
-    .element(screen.getByText("Move members first. Built-in templates cannot be removed."))
-    .toBeVisible();
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Move members before removing this role.");
+  await expect.element(button("Reviewer (1)")).toBeVisible();
   await button(/^Staff \(/).click();
   await screen.getByLabelText("Assign to person").fill(member.id);
   await button("Assign role").click();
   await button("Reviewer (0)").click();
   await button("Delete role").click();
-  await expect.element(button("Reviewer (0)")).not.toBeInTheDocument();
+  await expect.element(button(/^Reviewer \(/)).not.toBeInTheDocument();
 });
 
 const role = (permissions: Record<string, unknown> = {}) => ({
