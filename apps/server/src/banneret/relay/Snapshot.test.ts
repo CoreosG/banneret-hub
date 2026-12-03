@@ -1,3 +1,4 @@
+import projectBoard from "../../../../../docs/banneret/relay-v1/examples/snapshot-project-board.json" with { type: "json" };
 import * as FeatureSettings from "../Features.ts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off globalTimersInEffect:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeOS from "node:os";
@@ -5,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
   allBoardCards,
@@ -17,8 +19,12 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TaskLeaseError,
+  TASK_LEASE_WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -30,6 +36,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { checkTask, LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
+import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
+import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as Enrolment from "./Enrolment.ts";
 import * as Facts from "./Facts.ts";
@@ -314,6 +323,235 @@ const SEED = {
 };
 
 describe("BanneretRelayFeed board from the snapshot", () => {
+  it.live("keeps the lease when the project status write fails and retries the same change", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const joined = yield* join(fake, relay);
+        const login = joined.me!.login;
+        const tracker = newTracker({ viewer: login });
+        const service = yield* leases(tracker, enrolledAs(login));
+        let allowStatus = false;
+        let allowConversion = false;
+        const writes: Array<Parameters<TrackerProjects["status"]>[0]> = [];
+        const conversions: Array<Parameters<TrackerProjects["convert"]>[0]> = [];
+        const projects: TrackerProjects = {
+          convert: (input) =>
+            Effect.suspend(() => {
+              conversions.push(input);
+              return allowConversion
+                ? Effect.succeed("7")
+                : Effect.fail(
+                    new TaskLeaseError({
+                      reason: "failed",
+                      detail: "The login cannot create an issue.",
+                    }),
+                  );
+            }),
+          status: (input) =>
+            Effect.suspend(() => {
+              writes.push(input);
+              return allowStatus
+                ? Effect.void
+                : Effect.fail(
+                    new TaskLeaseError({
+                      reason: "failed",
+                      detail: "The login cannot update the project.",
+                    }),
+                  );
+            }),
+        };
+        yield* control(fake, "/board/seed", {
+          boards: [
+            { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+          ],
+          tasks: [{ id: "draft", projectItem: projectBoard.cards[0]!.projectItem }],
+        });
+        const command = {
+          relayOrigin: relay.origin,
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "example-org/example-app",
+          key: "1",
+          projectBoard: {
+            boardId: "delivery",
+            itemId: "item_shortcut",
+            draftRepository: "example-org/example-app",
+          },
+        };
+        const take = service.take(command, true);
+        yield* Effect.gen(function* () {
+          const denied = yield* Effect.flip(take);
+          expect(denied.detail).toContain("cannot create an issue");
+          expect(tracker.writes).toEqual([]);
+
+          allowConversion = true;
+          const answer = yield* take;
+          expect(answer.outcome).toBe("taken");
+          expect(answer.status.lease?.holder).toBe(login);
+          expect(answer.projectStatusProblem?.message).toContain("Could not update");
+          expect((yield* checkTask(command)).pendingProjectStatus).toMatchObject({
+            change: answer.projectStatusProblem!.change,
+            projectBoard: command.projectBoard,
+          });
+          expect(writes).toMatchObject([{ viewer: login, key: "7", option: "option_working" }]);
+          expect(conversions).toMatchObject([
+            { viewer: login },
+            { viewer: login, resolveOnly: false },
+            { viewer: login, resolveOnly: true },
+          ]);
+
+          const reopened = yield* leases(tracker, enrolledAs(login));
+          expect(
+            (yield* checkTask(command).pipe(Effect.provideService(LeaseService, reopened)))
+              .pendingProjectStatus?.change,
+          ).toEqual(answer.projectStatusProblem!.change);
+          allowStatus = true;
+          const retry = {
+            ...command,
+            retryProjectStatus: answer.projectStatusProblem!.change,
+          };
+          const before = [...tracker.writes];
+          yield* service.take(retry, true);
+          expect(conversions.at(-1)?.resolveOnly).toBe(true);
+          expect(tracker.writes).toEqual(before);
+          expect(writes).toHaveLength(2);
+          expect((yield* checkTask({ ...command, key: "7" })).pendingProjectStatus).toBeUndefined();
+          expect(
+            (yield* Effect.flip(
+              service.take({
+                ...retry,
+                retryProjectStatus: { ...retry.retryProjectStatus, at: "1900-01-01T00:00:00Z" },
+              }),
+            )).detail,
+          ).toContain("no longer applies");
+          expect(writes).toHaveLength(2);
+        }).pipe(
+          Effect.provideService(LeaseService, service),
+          Effect.provideService(Trackers, () => ({
+            tracker: "github",
+            name: "GitHub",
+            issues: undefined,
+            pullRequests: null,
+            commentEdits: undefined,
+            headRef: undefined,
+            projects,
+          })),
+        );
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        onFreshHub({ threads: [], reads: 0 }),
+      ),
+    ),
+  );
+
+  it.live.each(["local", "remote", "remote with read failure"] as const)(
+    "reconciles a slow mapped take after a %s release",
+    (location) =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const joined = yield* join(fake, relay);
+          const login = joined.me!.login;
+          const tracker = newTracker({ viewer: login });
+          const service = yield* leases(tracker, enrolledAs(login));
+          yield* control(fake, "/board/seed", {
+            boards: [
+              { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+            ],
+            tasks: [
+              {
+                id: "issue",
+                repository: "example-org/example-app",
+                projectItem: { id: "item_issue", status: "ready" },
+              },
+            ],
+          });
+          const working = yield* Deferred.make<void>();
+          const unblock = yield* Deferred.make<void>();
+          const options: string[] = [];
+          const projects: TrackerProjects = {
+            convert: () => Effect.die("existing issue"),
+            status: ({ option }) =>
+              Effect.gen(function* () {
+                if (option === "option_working") {
+                  yield* Deferred.succeed(working, undefined);
+                  yield* Deferred.await(unblock);
+                }
+                options.push(option);
+                if (option === "option_working" && location === "remote with read failure")
+                  tracker.failDetails = 1;
+              }),
+          };
+          const command = {
+            relayOrigin: relay.origin,
+            tracker: IssueTrackerKind.make("github"),
+            host: "github.com",
+            scope: "example-org/example-app",
+            key: "1",
+            projectBoard: { boardId: "delivery", itemId: "item_issue" },
+          };
+          const release = { ...command, reason: "done", freeToContinue: true };
+          yield* Effect.gen(function* () {
+            const taking = yield* Effect.forkChild(service.take(command, true));
+            yield* Deferred.await(working);
+            if (location !== "local") {
+              const otherMachine = yield* leases(tracker, enrolledAs(login));
+              const { projectBoard: _project, ...remoteRelease } = release;
+              expect((yield* otherMachine.release(remoteRelease)).outcome).toBe("released");
+              yield* Deferred.succeed(unblock, undefined);
+            } else {
+              const releasing = yield* Effect.forkChild(service.release(release));
+              yield* Effect.yieldNow;
+              expect((yield* service.check(command)).lease?.holder).toBe(login);
+              yield* Deferred.succeed(unblock, undefined);
+              expect((yield* Fiber.join(releasing)).outcome).toBe("released");
+            }
+            yield* Fiber.join(taking);
+            if (location === "remote with read failure") {
+              expect(options).toEqual(["option_working"]);
+              const reloaded = yield* leases(tracker, enrolledAs(login));
+              const status = yield* reloaded.check(command);
+              expect(status.lease).toBeNull();
+              expect(status.pendingProjectStatus?.change).toMatchObject({
+                action: "release",
+                optionId: "option_ready",
+              });
+              const problems = rpcHandlers[TASK_LEASE_WS_METHODS.projectProblems]({
+                relayOrigin: relay.origin,
+              }).pipe(Effect.provideService(LeaseService, reloaded));
+              expect(yield* problems).toEqual([status.pendingProjectStatus]);
+              const leaseWrites = [...tracker.writes];
+              yield* reloaded.take({
+                ...command,
+                retryProjectStatus: status.pendingProjectStatus!.change,
+              });
+              expect(tracker.writes).toEqual(leaseWrites);
+              expect((yield* reloaded.check(command)).pendingProjectStatus).toBeUndefined();
+              expect(yield* problems).toEqual([]);
+            }
+            expect(options).toEqual(["option_working", "option_ready"]);
+            expect((yield* service.check(command)).lease).toBeNull();
+            expect((yield* service.finish(command)).outcome).toBe("released");
+            expect(options.at(-1)).toBe("option_ready");
+            expect(options).toHaveLength(3);
+          }).pipe(
+            Effect.provideService(LeaseService, service),
+            Effect.provideService(Trackers, () => ({
+              tracker: "github",
+              name: "GitHub",
+              issues: undefined,
+              pullRequests: null,
+              commentEdits: undefined,
+              headRef: undefined,
+              projects,
+            })),
+          );
+        }).pipe(
+          Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+          onFreshHub({ threads: [], reads: 0 }),
+        ),
+      ),
+  );
+
   it.live("an environment that has not joined reads no snapshot, nor anything else", () =>
     withFake((_fake, relay) =>
       Effect.gen(function* () {
@@ -848,6 +1086,35 @@ describe("BanneretRelayFeed task read", () => {
 });
 
 describe("snapshot reshaping", () => {
+  it("keeps project boards in both modes and decodes project metadata with the flag", () => {
+    const index = {
+      boards: [
+        {
+          id: "project",
+          title: "Delivery",
+          mode: "status",
+          source: { kind: "project" },
+          counts: { ready: 1 },
+        },
+        { id: "dev", title: "Development", mode: "dev", source: { kind: "filter" }, counts: {} },
+      ],
+    };
+    const files = { "board.project": projectBoard };
+    const plain = reshapeBoards(index, files)?.boards;
+    expect(plain?.map(({ id }) => id)).toEqual(["project", "dev"]);
+    expect(plain?.[0]?.board?.columns).toEqual(projectBoard.columns);
+    expect(plain?.[0]?.board?.cards[0]?.task).toEqual(projectBoard.cards[0]?.task);
+    expect(plain?.[0]?.board?.project).toBeUndefined();
+    expect(plain?.[0]?.board?.cards[0]?.projectItem).toBeUndefined();
+    const entry = reshapeBoards(index, files, true)?.boards[0];
+    expect(entry?.board?.project).toEqual(projectBoard.project);
+    expect(entry?.board?.columns).toEqual(projectBoard.columns);
+    expect(entry?.board?.cards[0]?.projectItem).toEqual({
+      ...projectBoard.cards[0]?.projectItem,
+      assignee: { login: "member-a" },
+    });
+  });
+
   it("joins the work file's live sessions by task id", () => {
     const work = {
       working: {

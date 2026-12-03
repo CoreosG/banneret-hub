@@ -2,11 +2,13 @@ import { useRelayFeature } from "./featuresStore";
 // Banneret Hub: a board card's menu. Take, Continue, Release, Finish and Withdraw follow the server's
 // `leases.check`, read only when the menu opens, never for every card on the board, on the machine the
 // route picked (leaseRoute.logic).
+import { useAtomValue } from "@effect/atom-react";
 import { useBoardChat } from "./offices/OfficeChat";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentFeed } from "./relayFeedStore";
 import type { BanneretBoardCard, BanneretBoardTask } from "@t3tools/contracts";
 import { EllipsisVerticalIcon } from "lucide-react";
+import { useId } from "react";
 
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import type { RelayTarget } from "./enrolmentStore";
@@ -14,16 +16,24 @@ import { isFreeToContinue } from "./lease.logic";
 import { routeMachine, startLease, takeLabel, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem } from "./leaseRoute.logic";
-import { useLeaseEntry } from "./leaseStore";
+import { takeCommand, useLeaseEntry, type BoardLeaseContext } from "./leaseStore";
 
 function LeaseItems(props: {
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly project?: BoardLeaseContext | undefined;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { card, target } = props;
   const route = useLeaseRoute(target, card.task);
-  const entry = useLeaseCheck(target, card.task.id, routeMachine(route), true);
+  const entry = useLeaseCheck(
+    target,
+    card.task.id,
+    routeMachine(route),
+    true,
+    undefined,
+    props.project?.selection,
+  );
   if (route.kind !== "ready") {
     return (
       <MenuItem disabled data-testid="lease-menu-off">
@@ -41,7 +51,7 @@ function LeaseItems(props: {
             (status ? "Take and release are off for this task." : "Checking who holds it…")}
         </MenuItem>
         {message && route.source !== undefined && route.machines.length > 1 && (
-          <MenuItem onClick={() => props.onOpen(card.task)}>Choose machine…</MenuItem>
+          <MenuItem onClick={() => props.onOpen?.(card.task)}>Choose machine…</MenuItem>
         )}
       </>
     );
@@ -55,15 +65,22 @@ function LeaseItems(props: {
         title: card.task.title,
         route,
         openDestination: !!route.source,
+        project: props.project,
       },
       operation,
     );
   const items = [
     status.actions.take
-      ? isFreeToContinue(card)
+      ? !props.project && isFreeToContinue(card)
         ? // Continue shows the last holder's note first, in the Task dialog, then takes from there.
-          { id: "continue", label: "Continue…", act: () => props.onOpen(card.task) }
-        : { id: "take", label: takeLabel(route, false), act: () => run("take") }
+          { id: "continue", label: "Continue…", act: () => props.onOpen?.(card.task) }
+        : {
+            id: "take",
+            label: props.project?.takeStatus
+              ? `Take · ${props.project.takeStatus}…`
+              : takeLabel(route, false),
+            act: () => run("take"),
+          }
       : null,
     status.actions.takeover
       ? { id: "takeover", label: "Request takeover…", act: () => run("takeover") }
@@ -71,7 +88,9 @@ function LeaseItems(props: {
     status.actions.release
       ? {
           id: "release",
-          label: "Release…",
+          label: props.project?.releaseStatus
+            ? `Release · ${props.project.releaseStatus}…`
+            : "Release…",
           act: () => run("release"),
         }
       : null,
@@ -95,6 +114,48 @@ function LeaseItems(props: {
   ));
 }
 
+function DraftTakeItem(props: {
+  readonly target: RelayTarget;
+  readonly card: BanneretBoardCard;
+  readonly project: BoardLeaseContext;
+  readonly triggerId: string;
+}) {
+  const repository = props.project.selection.draftRepository!;
+  const route = useLeaseRoute(props.target, {
+    ...props.card.task,
+    ref: { ...props.card.task.ref, scope: repository, key: "1" },
+  });
+  const allowed = useAtomValue(
+    takeCommand.permissionAtom(
+      route.kind === "ready" ? route.chosen.environmentId : props.target.environmentId,
+    ),
+  );
+  if (route.kind !== "ready") {
+    return <MenuItem disabled>{routeProblem(route) ?? "Finding a joined machine…"}</MenuItem>;
+  }
+  if (!allowed) return <MenuItem disabled>Taking tasks is off on this machine.</MenuItem>;
+  return (
+    <MenuItem
+      data-lease-action="take"
+      onClick={() =>
+        startLease(
+          {
+            target: props.target,
+            taskId: props.card.task.id,
+            title: props.card.task.title,
+            route,
+            project: props.project,
+            triggerId: props.triggerId,
+          },
+          "take",
+        )
+      }
+    >
+      {props.project.takeStatus ? `Take · ${props.project.takeStatus}…` : "Take…"}
+    </MenuItem>
+  );
+}
+
 function SandboxMenuItem({ target, taskId }: { target: RelayTarget; taskId: string }) {
   const navigate = useNavigate();
   const feed = useEnvironmentFeed(target);
@@ -106,6 +167,7 @@ function SandboxMenuItem({ target, taskId }: { target: RelayTarget; taskId: stri
 }
 
 export function BoardCardMenu(props: {
+  readonly project?: BoardLeaseContext | undefined;
   readonly leases: boolean;
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
@@ -119,20 +181,10 @@ export function BoardCardMenu(props: {
     "sharedMachines",
   );
   const chat = useBoardChat();
-  if (!props.leases && !chat) return null;
+  if (props.card.kind === "draft" || (!props.leases && !chat)) return null;
   return (
     <Menu>
-      <MenuTrigger
-        render={
-          <button
-            type="button"
-            aria-label={`Actions for ${props.card.task.title}`}
-            className="absolute top-2 right-2 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          />
-        }
-      >
-        <EllipsisVerticalIcon aria-hidden className="size-4" />
-      </MenuTrigger>
+      <CardMenuTrigger title={props.card.task.title} />
       <MenuPopup align="end" sideOffset={4} className="min-w-48">
         {props.onOpen && (
           <MenuItem onClick={() => props.onOpen?.(props.card.task)}>Open task</MenuItem>
@@ -172,8 +224,51 @@ export function BoardCardMenu(props: {
               A change to this task is running…
             </MenuItem>
           ) : (
-            <LeaseItems target={props.target} card={props.card} onOpen={props.onOpen} />
+            <LeaseItems
+              target={props.target}
+              card={props.card}
+              project={props.project}
+              onOpen={props.onOpen}
+            />
           ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function CardMenuTrigger({ title, id }: { readonly title: string; readonly id?: string }) {
+  return (
+    <MenuTrigger
+      render={
+        <button
+          type="button"
+          id={id}
+          aria-label={`Actions for ${title}`}
+          className="absolute top-2 right-2 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+    >
+      <EllipsisVerticalIcon aria-hidden className="size-4" />
+    </MenuTrigger>
+  );
+}
+
+export function DraftBoardCardMenu(props: {
+  readonly target: RelayTarget;
+  readonly card: BanneretBoardCard;
+  readonly project: BoardLeaseContext;
+}) {
+  const triggerId = useId();
+  const entry = useLeaseEntry(props.target, props.card.task.id);
+  return (
+    <Menu>
+      <CardMenuTrigger title={props.card.task.title} id={triggerId} />
+      <MenuPopup align="end" sideOffset={4} className="min-w-48">
+        {entry?.phase.kind === "running" ? (
+          <MenuItem disabled>A change to this task is running…</MenuItem>
+        ) : (
+          <DraftTakeItem {...props} triggerId={triggerId} />
+        )}
       </MenuPopup>
     </Menu>
   );

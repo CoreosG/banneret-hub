@@ -49,6 +49,7 @@ import {
   type ElsewhereOwners,
   elsewhereOwners,
 } from "@t3tools/contracts";
+import { BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1422,7 +1423,18 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         leases,
         checked,
       };
-      board = problemOn(base, message);
+      // Project access can change independently of repository and relay access.
+      // Keep those titles and cards only while this machine can read its scoped head.
+      board = problemOn(
+        {
+          ...base,
+          value: base.value && {
+            boards: base.value.boards.filter((entry) => entry.source.kind !== "project"),
+          },
+        },
+        message,
+      );
+      boardChanged = true;
       changed = true;
     };
     const mapProblem = (message: string) => {
@@ -1478,7 +1490,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       } else {
         const { refs, files } = outcome.success;
         if (boardFlags !== null) {
-          const value = refs.boards === undefined ? undefined : reshapeBoards(files.boards, files);
+          const statusColumns = boardFlags.includes(BANNERET_STATUS_COLUMNS_FLAG);
+          const value =
+            refs.boards === undefined
+              ? undefined
+              : reshapeBoards(files.boards, files, statusColumns);
           if (refs.boards === undefined) boardProblem(notPublished("boards"));
           else if (value === undefined) boardProblem(unreadable);
           else {
@@ -1489,7 +1505,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
               .toSorted()
               .join(",");
             // The work file changes on every heartbeat; only the ring it yields counts.
-            const signature = `${boardRefs} ${atWork.join(",")} ${leases} ${checked}`;
+            const signature = `${boardRefs} ${atWork.join(",")} ${leases} ${checked} ${statusColumns}`;
             if (signature === boardSignature && board !== null && board.problem === undefined) {
               // Unchanged: keep the newer age for the next publish without sending it again.
               board = { ...board, fetchedAt: at };

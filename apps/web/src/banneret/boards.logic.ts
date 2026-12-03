@@ -86,8 +86,12 @@ export function matchesText(query: string, fields: ReadonlyArray<string | undefi
   return words.every((word) => haystack.includes(word));
 }
 
-const cardPeople = (card: Pick<BanneretBoardCard, "lease" | "assignees">) => {
-  const logins = [card.lease?.holder.login, ...card.assignees.map((person) => person.login)];
+const cardPeople = (card: Pick<BanneretBoardCard, "lease" | "assignees" | "projectItem">) => {
+  const logins = [
+    card.lease?.holder.login,
+    card.projectItem?.assignee?.login,
+    ...card.assignees.map((person) => person.login),
+  ];
   return logins.map((login) => cleanLogin(login)).filter((login) => login !== "");
 };
 
@@ -99,7 +103,8 @@ const taskText = (task: BanneretBoardTask) => {
 
 /** The words a card is found by: title, repository, number, people and status. */
 const cardText = (card: BanneretBoardCard) => [
-  ...taskText(card.task),
+  ...(card.kind === "draft" ? [card.task.title, "Draft"] : taskText(card.task)),
+  card.projectItem?.dueDate,
   ...cardPeople(card),
   statusWord(card.status).word,
 ];

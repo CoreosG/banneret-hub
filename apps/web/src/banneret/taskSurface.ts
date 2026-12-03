@@ -13,11 +13,12 @@ export interface TaskSurface {
   /** The relay the task belongs to: a machine can join several companies. */
   readonly relayOrigin: string;
   readonly task: TaskIdentity;
+  readonly boardId?: string;
 }
 
 export function taskSurface(
   where: { readonly environmentId: string; readonly relayOrigin: string },
-  task: TaskIdentity,
+  task: TaskIdentity & { readonly boardId?: string },
 ): TaskSurface {
   const { environmentId, relayOrigin } = where;
   return {
@@ -25,6 +26,7 @@ export function taskSurface(
     kind: "task",
     environmentId,
     relayOrigin,
+    ...(task.boardId !== undefined && { boardId: task.boardId }),
     task: {
       id: task.id,
       title: task.title,
@@ -48,7 +50,7 @@ const isName = (value: unknown): value is string => isText(value) && value.trim(
  */
 export function decodeTaskSurface(surface: unknown): TaskSurface | null {
   if (typeof surface !== "object" || surface === null) return null;
-  const { environmentId, relayOrigin, task } = surface as Record<string, unknown>;
+  const { environmentId, relayOrigin, task, boardId } = surface as Record<string, unknown>;
   if (!isName(environmentId) || !isName(relayOrigin)) return null;
   if (typeof task !== "object" || task === null) return null;
   const { id, title, ref } = task as Record<string, unknown>;
@@ -63,6 +65,7 @@ export function decodeTaskSurface(surface: unknown): TaskSurface | null {
       id,
       title,
       ref: { tracker, host, scope, key, url },
+      ...(isName(boardId) && { boardId }),
     },
   );
 }

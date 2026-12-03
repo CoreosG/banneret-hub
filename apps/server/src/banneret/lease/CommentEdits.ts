@@ -1,6 +1,6 @@
 // When protocol comments were last edited, for the lease fold: an edited `claim:` or `release:`
 // counts for nothing (docs/banneret/relay-v1/README.md, "Lease protocol"). Upstream's issue comments
-// carry no edit time, so it comes from the driver's `banneretCommentEdits` hook (GitHub and GitLab
+// carry no edit time, so it comes from the driver's comment-edit hook (GitHub and GitLab
 // ship one). A tracker without the hook cannot hold a lease: its read fails rather than skip the rule.
 import type { IssueTrackerKind } from "@t3tools/contracts";
 import * as Context from "effect/Context";

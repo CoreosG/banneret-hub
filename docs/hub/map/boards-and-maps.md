@@ -44,16 +44,16 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
 - Config `boards[]`: each `{id, title, mode, source{kind, repos?, labels?, url?}}`
   [relay internal/hub/config/config.go:198-213]. Validation [relay internal/hub/config/config.go:244-285]:
 
-| Field           | Rule                                           |
-| --------------- | ---------------------------------------------- |
-| `id`            | `^[A-Za-z0-9_-]{1,64}$`, unique                |
-| `title`         | 1–60 characters                                |
-| `mode`          | must be `dev`                                  |
-| `source.kind`   | must be `filter`                               |
-| `source.repos`  | each one of the relay's `repos`                |
-| `source.labels` | at most 100, each one line of 1–100 characters |
-| `source.url`    | https, ≤ 2,048                                 |
-| board count     | ≤ 50                                           |
+| Field           | Rule                                               |
+| --------------- | -------------------------------------------------- |
+| `id`            | `^[A-Za-z0-9_-]{1,64}$`, unique                    |
+| `title`         | 1–60 characters                                    |
+| `mode`          | `dev` or `status`                                  |
+| `source.kind`   | `filter` with `dev`, or `project` with either mode |
+| `source.repos`  | each one of the relay's `repos`                    |
+| `source.labels` | at most 100, each one line of 1–100 characters     |
+| `source.url`    | https, ≤ 2,048                                     |
+| board count     | ≤ 50                                               |
 
 - No `boards` configured means one default board: `dev`, "Development", mode `dev`, a filter with no repositories
   and no labels [relay internal/hub/config/config.go:215-218].
@@ -61,8 +61,35 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
   `labels` (any, when empty) [relay internal/hub/config/config.go:228-237]. A task on two boards is one card
   computed once [relay internal/hub/relayviews/board.go:88-115].
 - `mode` and `source.kind` are open tokens in the contract. A client draws an unknown mode as plain columns
-  [docs/banneret/relay-v1/README.md:420-423]. The flag `status_columns` is reserved and not sent
-  [docs/banneret/relay-v1/README.md:409-410].
+  [docs/banneret/relay-v1/README.md:420-423]. The flag `status_columns` enables project metadata and write actions. Without it, the Hub draws the board as plain columns. The Hub and
+  fake relay support it. Live relays advertise it when they implement configured project sources.
+  [docs/banneret/relay-v1/README.md, "Project sources"].
+
+### Tracker project boards
+
+- The relay scopes the index, counts and board files to the viewer's project and repository access. Search draws
+  from those same files. Team sessions and their counts follow card scope. Presence events include a seat only
+  for viewers who can see its board. Repository grants use the project tracker host and repository path.
+  Draft references identify the project and item. Drafts carry an empty PR list and contribute no items to
+  Today's Shipped block. A conversion target is visible only to viewers who can access its repository on that host.
+- The board picker is searchable and takes keyboard input. It sits in the empty state when a project has no
+  visible cards. Status options appear in the tracker's order and empty columns collapse. A development board
+  shows the tracker status on the card. Project cards show the supplied assignee and due date.
+- Take on a draft requires a visible conversion target. The confirmation names the repository, tracker login and
+  machine. The selected machine converts the draft in place and takes the resulting issue. Retrying resolves the
+  same item, so it can resume after the issue already exists. Existing issues use the company task owner’s
+  claim path when one is configured. A task owner must support draft conversion to offer it.
+- Take and Release use the existing claim path and release reasons. A board can map either action to a tracker
+  status. Both writes use the selected machine's verified tracker login. The card follows the status from the
+  refreshed snapshot.
+- Agent decision. If a mapped status write fails, the claim or release stands. The machine saves the outcome for
+  that company, member and project item. The board, task panel, Needs you and agent tools offer Retry for the
+  status alone. Retry checks that the same claim or release and mapping still apply. The machine orders status
+  writes with lease changes for the same issue. When a remote lease change overlaps a status write, it checks
+  the lease again and applies the current generation’s mapped status. If the follow-up read fails, the machine
+  retains the need to reconcile. The next successful read resolves Retry to the current lease generation and
+  mapped status.
+  [docs/banneret/relay-v1/README.md, "Project sources"].
 
 ### Board files and limits
 
@@ -247,8 +274,8 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
 | Setting or rule                  | Kind                 | Shipped value                                       | Where it is set                        | Source                                                                                               |
 | -------------------------------- | -------------------- | --------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | Board list                       | mechanism            | one `dev` board with every task                     | `hub.json` `boards`                    | [relay internal/hub/config/config.go:215-218]                                                        |
-| Board source kinds               | mechanism            | `filter` only                                       | code                                   | [relay internal/hub/config/config.go:262-264]                                                        |
-| Board modes                      | mechanism            | `dev` only                                          | code                                   | [relay internal/hub/config/config.go:259-261]                                                        |
+| Board source kinds               | mechanism            | `filter` or `project`                               | code                                   | [relay internal/hub/config/config.go:262-264]                                                        |
+| Board modes                      | mechanism            | `dev` or `status`                                   | code                                   | [relay internal/hub/config/config.go:259-261]                                                        |
 | Which issues are tasks           | default (hard-coded) | issues labelled `delivery`                          | code                                   | [relay internal/hub/source/github/poll_work.go:608, 620, 654]                                        |
 | Columns and placement            | default (hard-coded) | five columns, table above                           | code                                   | [relay internal/hub/board/board.go:178-197]                                                          |
 | Shipped window                   | default (hard-coded) | 7 days                                              | code                                   | [relay internal/hub/board/board.go:124]                                                              |
@@ -266,7 +293,7 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
 - Only issues labelled `delivery` become tasks; the `dev` integration branch, the `merge-blocker` label, the
   `work/<n>-<slug>` branch link, columns, status rows, stuck rules and thresholds are code →
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).
-- GitHub Projects as a board source, `status` mode and drafts are not built →
+- Live relay support for configured projects is pending →
   [PRD-TASK-project-board-source](../prd/PRD-TASK-project-board-source.md).
 - Several plans require a relay that advertises `multi_map`. The fake relay implements this contract.
 - The live board never applies `checked`, and never shows `ruled_dead` or closed-as-completed `built`, because it

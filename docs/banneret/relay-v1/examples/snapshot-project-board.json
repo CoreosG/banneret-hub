@@ -1,0 +1,53 @@
+{
+  "state": "ok",
+  "notMeasured": [],
+  "columns": [
+    { "id": "ready", "title": "Ready" },
+    { "id": "working", "title": "In progress" },
+    { "id": "done", "title": "Done" }
+  ],
+  "project": {
+    "id": "project_delivery",
+    "host": "github.com",
+    "statusFieldId": "field_status",
+    "statusOptions": [
+      { "id": "ready", "title": "Ready", "optionId": "option_ready" },
+      { "id": "working", "title": "In progress", "optionId": "option_working" },
+      { "id": "done", "title": "Done", "optionId": "option_done" }
+    ],
+    "conversionTarget": { "repository": "example-org/example-app", "repositoryId": "repo_app" },
+    "takeStatus": "working",
+    "releaseStatus": "ready"
+  },
+  "cards": [
+    {
+      "task": {
+        "id": "draft-shortcut",
+        "title": "Add a keyboard shortcut to switch boards",
+        "ref": {
+          "tracker": "github",
+          "host": "github.com",
+          "scope": "example-org/projects/1",
+          "key": "item_shortcut",
+          "url": "https://github.com/orgs/example-org/projects/1"
+        },
+        "openedAt": "2026-12-01T10:00:00Z",
+        "closedAt": null
+      },
+      "kind": "draft",
+      "column": "ready",
+      "status": "planned",
+      "statusWhy": "The project item is a draft.",
+      "projectItem": {
+        "id": "item_shortcut",
+        "draftId": "draft_shortcut",
+        "status": "ready",
+        "assignee": { "id": "p_member_a", "login": "member-a" },
+        "dueDate": "2026-12-10"
+      },
+      "assignees": [],
+      "prs": [],
+      "restsOn": []
+    }
+  ]
+}
