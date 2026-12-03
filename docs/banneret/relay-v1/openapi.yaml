@@ -6307,7 +6307,7 @@ components:
               description: |
                 Open set. Known values: `malformed`, `search_query_too_long`, `too_large`, `unauthenticated`, `token_revoked`,
                 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused`, `forbidden`,
-                `network_identity_mismatch`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
+                `network_identity_mismatch`, `feature_unavailable`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
                 Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
