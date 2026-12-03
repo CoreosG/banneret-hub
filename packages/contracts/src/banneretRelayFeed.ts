@@ -35,7 +35,8 @@ export const BANNERET_RELAY_FEED_WS_METHODS = {
   feedPage: "banneretRelay.feedPage",
   graveyardPage: "banneretRelay.graveyardPage",
   task: "banneretRelay.task",
-  approvalRequests: "banneretRelay.approvalRequests",
+  // Keep the larger WebSocket handler group below TypeScript's instantiation limit.
+  approvalRequests: "server.banneretApprovalRequests",
 } as const;
 
 /** Where an item opens: a thread on a machine. `machineLabel` is the relay's label for that machine. */

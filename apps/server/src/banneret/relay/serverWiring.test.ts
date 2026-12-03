@@ -123,6 +123,12 @@ it.live(
             orElse: () => Effect.die(new Error("the machine never finished joining")),
           }),
         );
+        expect(
+          yield* client[BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]({
+            relayOrigin: fake.url,
+            action: { kind: "list", taskId: "release-task" },
+          }),
+        ).toEqual({ kind: "off" });
         return yield* client[BANNERET_RELAY_FEED_WS_METHODS.today]({
           relayOrigin: fake.url,
         });
