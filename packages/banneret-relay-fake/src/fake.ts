@@ -5113,7 +5113,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         return sendJson(
           response,
           200,
-          "PoolSandbox",
+          "PoolHostStateReceipt",
           pool.update(host, statePath[1], parseJson(body, "PoolStateUpdate") as PoolStateUpdate),
         );
     }

@@ -7,7 +7,7 @@ import re
 import subprocess
 import time
 from datetime import datetime, timezone
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -56,7 +56,14 @@ class Podman:
         if self.containers(job):
             return
         size = job["limits"]
-        self.command(job, "run", "--detach", "--pull=never", "--name", job["name"],
+        host_until = job.get("host_until")
+        timeout = []
+        if host_until is not None:
+            remaining = int(host_until - time.time())
+            if remaining <= 0:
+                raise RuntimeError("Sandbox host deadline elapsed before startup")
+            timeout = ["--timeout", str(remaining)]
+        self.command(job, "run", "--detach", *timeout, "--pull=never", "--name", job["name"],
                      "--runtime=runsc", "--image-volume=ignore", "--security-opt=no-new-privileges",
                      "--cap-drop=ALL", "--cpus", str(size["cpu"]), "--memory", size["memory"],
                      "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
@@ -199,6 +206,14 @@ class Bookings:
                 raise
             self.persist()
 
+    def expire(self, job):
+        deadline = job["until"]
+        if deadline is None or self.now() < deadline:
+            return False
+        startup_timeout = job["phase"] == "starting" and deadline != job.get("host_until")
+        job.update(phase="ending", reason="startup_timeout" if startup_timeout else "expired")
+        return True
+
     def step(self, key, directives):
         j = self.jobs[key]
         now = self.now()
@@ -215,28 +230,35 @@ class Bookings:
             elif reply:
                 j["phase"]="starting"
                 self.persist()
-        if j["phase"] in ("starting","running"):
+        if j["phase"] in ("starting", "running"):
             if j["boot"] != self.boot or directive.get("action") == "cancel":
                 j.update(phase="ending", reason="host_restarted" if j["boot"] != self.boot else "cancelled")
-            elif j["phase"] == "running" and directive.get("action") == "extend":
+            elif not self.expire(j) and j["phase"] == "running" and directive.get("action") == "extend":
                 proposed = timestamp(directive["endsAt"])
                 j["until"] = lower_limit(proposed, j.get("host_until"))
                 self.persist()
-                applied = directive["endsAt"] if j["until"] == proposed else (
-                    datetime.fromtimestamp(j["until"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-                )
-                self.send(j, "running", endsAt=applied)
-            if j["until"] is not None and now >= j["until"] and j["phase"] in ("running","starting"):
-                j.update(reason="expired" if j["phase"]=="running" else "startup_timeout",phase="ending")
+                if not self.expire(j):
+                    applied = directive["endsAt"] if j["until"] == proposed else (
+                        datetime.fromtimestamp(j["until"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                    )
+                    try:
+                        self.send(j, "running", endsAt=applied)
+                    except (URLError, TimeoutError):
+                        if not self.expire(j):
+                            raise
             self.persist()
         if j["phase"] == "starting":
+            if j.get("host_time_limit") is not None and "host_until" not in j:
+                j["host_until"] = now + j["host_time_limit"]
+                j["until"] = lower_limit(j["until"], j["host_until"])
+                self.persist()
             try:
                 self.runtime.start(j)
                 machine=self.runtime.machine(j)
             except (RuntimeError, subprocess.SubprocessError, ValueError):
                 j.update(phase="ending",reason="startup_failed")
             else:
-                if machine:
+                if not self.expire(j) and machine:
                     j["machine"]=machine
                     reply=self.send(j,"running")
                     if reply:
@@ -244,14 +266,12 @@ class Bookings:
                         limit = j["time_limit"]
                         effective_until = now + limit if limit is not None else None
                         if "host_time_limit" in j:
-                            local_limit = j["host_time_limit"]
-                            j["host_until"] = now + local_limit if local_limit is not None else None
-                            until = lower_limit(relay_until, effective_until)
+                            until = lower_limit(relay_until, effective_until, j.get("host_until"))
                         else:
                             until = relay_until if relay_until is not None else effective_until
                         j.update(phase="running", idle=now, until=until)
             self.persist()
-        if j["phase"] == "running":
+        if j["phase"] == "running" and not self.expire(j):
             try:
                 if self.runtime.has_work(j):
                     j["idle"]=now

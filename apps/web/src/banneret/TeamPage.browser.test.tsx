@@ -642,6 +642,45 @@ describe("Team page", () => {
     await expect.element(page.getByText("Sandbox sb1: ended")).toBeVisible();
   });
 
+  it("shows the proposed extension separately from the confirmed end time", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({
+      ok: true,
+      value: { ...poolExample, bookings: [{ id: "sb1", hostId: "dev" }] },
+    });
+    const endsAt = "2030-01-01T22:00:00Z";
+    const proposedEndsAt = "2030-01-01T22:30:00Z";
+    let extending = false;
+    vi.spyOn(enrolmentRpc, "sandbox").mockImplementation(async (_target, action) => {
+      if (action.kind === "extend") extending = true;
+      return {
+        ok: true,
+        value: {
+          id: "sb1",
+          taskId: null,
+          state: "running",
+          place: null,
+          waitSeconds: null,
+          machineId: "sandbox-machine",
+          endsAt,
+          reason: null,
+          ...(extending && { proposedEndsAt }),
+        },
+      };
+    });
+    const { emit, screen } = await openTeam(stack, "/pool");
+    await using _screen = screen;
+    await emit(state(["pool"], null));
+    const confirmed = page.getByText("End time: " + new Date(endsAt).toLocaleString());
+    await expect.element(confirmed).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Extend sandbox" }));
+    await expect
+      .element(page.getByText("Pending extension: " + new Date(proposedEndsAt).toLocaleString()))
+      .toBeVisible();
+    await expect.element(confirmed).toBeVisible();
+  });
+
   it("shows host queue counts while names are off", async () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);

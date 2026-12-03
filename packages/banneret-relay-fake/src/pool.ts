@@ -222,6 +222,10 @@ export function createPool(
     const b = bookings.get(id);
     return b?.owner === owner ? b : fail("not_found", "Unknown sandbox.");
   };
+  const ownerReceipt = (b: Booking): PoolSandbox => ({
+    ...b.view,
+    ...(b.directive?.action === "extend" && { proposedEndsAt: b.directive.endsAt }),
+  });
   return {
     flags,
     founderHosts() {
@@ -495,7 +499,7 @@ export function createPool(
     },
     read(owner: string, id: string) {
       refresh();
-      return owned(owner, id).view;
+      return ownerReceipt(owned(owner, id));
     },
     cancel(owner: string, id: string) {
       refresh();
@@ -530,7 +534,7 @@ export function createPool(
         lifespan === null
       )
         return fail("pool_limit_reached", "Extension unavailable.");
-      if (b.directive?.action === "extend") return { ...b.view, endsAt: b.directive.endsAt };
+      if (b.directive?.action === "extend") return ownerReceipt(b);
       const target = new Date(confirmed + step * 1000);
       if (
         !Number.isFinite(target.getTime()) ||
@@ -540,7 +544,7 @@ export function createPool(
         return fail("pool_limit_reached", "Extension exceeds the running limit.");
       const endsAt = target.toISOString();
       b.directive = { sandboxId: id, offerId: b.offerId, action: "extend", endsAt };
-      return { ...b.view, endsAt };
+      return ownerReceipt(b);
     },
     expireOffer(id: string) {
       const b = bookings.get(id);
@@ -565,7 +569,8 @@ export function createPool(
         const { missingSignIns, ...view } = b.view;
         const signIns = event.missingSignIns ?? missingSignIns;
         b.view = { ...view, ...(signIns?.length && { missingSignIns: signIns }) };
-        return view;
+        const { id, state, machineId, endsAt, reason } = view;
+        return { id, state, machineId, endsAt, reason };
       };
       if (event.endsAt !== undefined) {
         if (

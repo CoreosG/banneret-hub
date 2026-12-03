@@ -165,6 +165,7 @@ export type PoolMissingSignIns = ReadonlyArray<(typeof poolSignInProviders)[numb
 
 export type PoolSandbox = {
   readonly missingSignIns?: PoolMissingSignIns;
+  readonly proposedEndsAt?: string;
   readonly taskId: string | null;
   readonly id: string;
   readonly state:

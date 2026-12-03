@@ -634,6 +634,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PoolSandbox'
+                required: [proposedEndsAt]
         default:
           $ref: '#/components/responses/Error'
   /pool/hosts/enroll/start:
@@ -762,7 +763,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PoolSandbox'
+                $ref: '#/components/schemas/PoolHostStateReceipt'
         '403':
           description: Forbidden transition includes current. Authorization failures omit current.
           content:
@@ -3206,7 +3207,7 @@ components:
             required: [sandboxId, state]
             properties:
               sandboxId: { $ref: '#/components/schemas/Id' }
-              state: { $ref: '#/components/schemas/PoolSandbox/properties/state' }
+              state: { $ref: '#/components/schemas/PoolBookingStatus/properties/state' }
               offerId: { $ref: '#/components/schemas/Id' }
     PoolNextResponse:
       type: object
@@ -3634,22 +3635,31 @@ components:
         poolMemoryLimitBytes: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
         freeSlots: { $ref: '#/components/schemas/PoolSlots', description: "Local capacity per size minus slots in starting, running, ending or cleanup_failed." }
         busy: {type: boolean}
-    PoolSandbox:
+    PoolBookingStatus:
       type: object
-      additionalProperties: false
-      required: [id, taskId, state, place, waitSeconds, machineId, endsAt, reason]
+      required: [id, state, machineId, endsAt, reason]
       properties:
-        missingSignIns: {$ref: '#/components/schemas/PoolMissingSignIns'}
-        taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         id: {$ref: '#/components/schemas/Id'}
         state:
           type: string
           enum: [waiting, offered, starting, running, ending, ended, cleanup_failed]
-        place: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
-        waitSeconds: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
         machineId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         endsAt: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
         reason: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+    PoolHostStateReceipt:
+      allOf: [{$ref: '#/components/schemas/PoolBookingStatus'}]
+      unevaluatedProperties: false
+    PoolSandbox:
+      type: object
+      allOf: [{$ref: '#/components/schemas/PoolBookingStatus'}]
+      unevaluatedProperties: false
+      required: [taskId, place, waitSeconds]
+      properties:
+        missingSignIns: {$ref: '#/components/schemas/PoolMissingSignIns'}
+        proposedEndsAt: {$ref: '#/components/schemas/Timestamp'}
+        taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        place: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
+        waitSeconds: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
     PoolWorkspace:
       type: object
       additionalProperties: false

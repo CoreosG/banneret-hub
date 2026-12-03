@@ -63,6 +63,45 @@ it("rejects zero CPU from effective sandbox sizes", () => {
   ).toBeNull();
 });
 
+it("rejects owner booking data in host acknowledgement responses", () => {
+  const api = readOpenApi() as {
+    paths: Record<
+      string,
+      {
+        post: {
+          responses: Record<
+            string,
+            {
+              content: { "application/json": { schema: { $ref: string } } };
+            }
+          >;
+        };
+      }
+    >;
+  };
+  const schema =
+    api.paths["/pool/sandboxes/{id}/state"]!.post.responses["200"]!.content[
+      "application/json"
+    ].schema.$ref.split("/").at(-1)!;
+  const receipt = {
+    id: "booking",
+    state: "running",
+    machineId: "machine",
+    endsAt: null,
+    reason: null,
+  };
+  expect(spec.check(schema, receipt)).toBeNull();
+  for (const [field, value] of Object.entries({
+    taskId: "task",
+    place: 1,
+    waitSeconds: 30,
+    missingSignIns: ["codex"],
+    proposedEndsAt: "2030-01-01T02:00:00Z",
+  })) {
+    expect(spec.check(schema, { ...receipt, [field]: value }), field).not.toBeNull();
+  }
+});
+
 it("requires enabled Pool with images for mandatory sandboxes", () => {
   const config = readExample("pool-config.json") as PoolConfig;
   const sandboxes = { ...config.sandboxes, required: "on" };

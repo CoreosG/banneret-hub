@@ -4,13 +4,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.error import HTTPError
-from unittest.mock import Mock
+from urllib.error import HTTPError, URLError
+from unittest.mock import Mock, patch
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from sandbox import Bookings
+from sandbox import Bookings, Podman
 
 
 class SandboxTest(unittest.TestCase):
@@ -69,6 +69,40 @@ class SandboxTest(unittest.TestCase):
                                   endsAt="2030-01-01T02:00:00Z")])
         self.assertEqual(self.report.call_args.args[1]["endsAt"], "1970-01-01T01:00:01.000Z")
         self.assertEqual(job["until"], 3601)
+
+    def test_failed_extension_acknowledgements_cannot_keep_expired_job_running(self):
+        self.policy["queuePolicy"] = {"time_limit": "2h"}
+        key = self.accept()
+        self.jobs.step(key, [])
+        directive = dict(sandboxId="sandbox", offerId="first", action="extend",
+                         endsAt="2030-01-01T02:00:00Z")
+        self.report.side_effect = URLError("state route unavailable")
+        poll_facts = Mock(return_value={"directives": [directive]})
+        for now in (3590, 3601, 3631):
+            self.jobs.now = lambda: now
+            try:
+                self.jobs.step(key, poll_facts()["directives"])
+            except URLError:
+                pass
+            if now < 3601:
+                self.runtime.clean.assert_not_called()
+        self.runtime.clean.assert_called_once()
+        self.assertEqual(poll_facts.call_count, 3)
+        self.assertEqual(self.jobs.jobs[key]["phase"], "report_cleanup")
+        self.assertEqual(self.jobs.jobs[key]["reason"], "expired")
+        states = [call.args[1]["state"] for call in self.report.call_args_list]
+        self.assertEqual(states, ["starting", "running", "running", "ending", "ending"])
+
+    def test_podman_enforces_the_host_deadline_without_relay_access(self):
+        podman = Podman()
+        job = dict(id="sandbox", name="booking", image="example/image",
+                   limits={"cpu": 1, "memory": "1G", "disk": "1G"}, host_until=151)
+        with (patch.object(podman, "containers", return_value=[]),
+              patch.object(podman, "command") as command,
+              patch("sandbox.time.time", return_value=100)):
+            podman.start(job)
+        args = command.call_args.args
+        self.assertEqual(args[args.index("--timeout") + 1], "51")
 
     def test_queue_policy_can_leave_run_and_idle_unbounded(self):
         self.policy["queuePolicy"] = {"time_limit": "none"}

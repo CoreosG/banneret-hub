@@ -10228,6 +10228,7 @@ describe.skipIf(external)("shared machines", () => {
           ).body,
         ).not.toHaveProperty("missingSignIns");
         const accepted = (await hostCall(path + "/state", running)).body as PoolSandbox;
+        expectSchema("PoolHostStateReceipt", accepted);
         expect(accepted).not.toHaveProperty("missingSignIns");
         expect((await hub("GET", path)).body).toMatchObject({ missingSignIns: ["codex"] });
         expectError(await call(colleague, "GET", prefix + path), 404, "not_found");
@@ -10237,15 +10238,21 @@ describe.skipIf(external)("shared machines", () => {
         expect(other.state).toBe("waiting");
         expectError(await hub("POST", path + "/extend"), 409, "pool_limit_reached");
         now += 31_000;
-        const proposed = (await hub("POST", path + "/extend")).body as PoolSandbox;
-        expect(Date.parse(proposed.endsAt!) - Date.parse(accepted.endsAt!)).toBe(30_000);
+        const proposed = (await hub("POST", path + "/extend")).body as PoolSandbox & {
+          proposedEndsAt: string;
+        };
+        expect(proposed.endsAt).toBe(accepted.endsAt);
+        expect(Date.parse(proposed.proposedEndsAt) - Date.parse(accepted.endsAt!)).toBe(30_000);
         expect((await hub("POST", path + "/extend")).body).toEqual(proposed);
-        expect((await hub("GET", path)).body).toMatchObject({ endsAt: accepted.endsAt });
-        const applied = rfc3339(Date.parse(proposed.endsAt!) - 10_000);
+        expect((await hub("GET", path)).body).toMatchObject({
+          endsAt: accepted.endsAt,
+          proposedEndsAt: proposed.proposedEndsAt,
+        });
+        const applied = rfc3339(Date.parse(proposed.proposedEndsAt) - 10_000);
         expectError(
           await hostCall(path + "/state", {
             ...running,
-            endsAt: rfc3339(Date.parse(proposed.endsAt!) + 1000),
+            endsAt: rfc3339(Date.parse(proposed.proposedEndsAt) + 1000),
           }),
           403,
           "forbidden",
@@ -10262,6 +10269,7 @@ describe.skipIf(external)("shared machines", () => {
         const confirmed = (await hub("GET", path)).body;
         expect(confirmed).toMatchObject({ endsAt: applied });
         expect(confirmed).not.toHaveProperty("missingSignIns");
+        expect(confirmed).not.toHaveProperty("proposedEndsAt");
         expect((await next()).body).toMatchObject({ directives: [] });
 
         now += 10 * 60_000;
@@ -10622,10 +10630,11 @@ describe.skipIf(external)("shared machines", () => {
     });
     const running = (await report("running")).body as PoolSandbox;
     const extended = (await hub("POST", path + "/extend")).body as PoolSandbox;
-    expect(Date.parse(extended.endsAt!) - Date.parse(running.endsAt!)).toBe(3600000);
+    expect(Date.parse(extended.proposedEndsAt!) - Date.parse(running.endsAt!)).toBe(3600000);
+    expect(extended.endsAt).toBe(running.endsAt);
     const next = () => hostCall("/hosts/next", { size: "small" });
     const booking = { sandboxId: id, offerId: current.offerId };
-    const extend = { ...booking, action: "extend", endsAt: extended.endsAt };
+    const extend = { ...booking, action: "extend", endsAt: extended.proposedEndsAt };
     expect((await next()).body).toEqual({ offer: null, directives: [extend] });
     const heldFacts = {
       ...facts,
@@ -10645,7 +10654,9 @@ describe.skipIf(external)("shared machines", () => {
       });
     expectError(await acknowledge(running.endsAt), 403, "forbidden");
     expect((await next()).body).toMatchObject({ directives: [extend] });
-    expect((await acknowledge(extended.endsAt)).body).toMatchObject({ endsAt: extended.endsAt });
+    expect((await acknowledge(extended.proposedEndsAt!)).body).toMatchObject({
+      endsAt: extended.proposedEndsAt,
+    });
     expect((await next()).body).toEqual({ offer: null, directives: [] });
     if (!external) {
       await client.control("/capabilities/feature-locks", {

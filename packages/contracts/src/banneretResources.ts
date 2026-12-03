@@ -63,6 +63,7 @@ export const WorkspaceReceipt = S.Struct({
 });
 export const SandboxReceipt = S.Struct({
   missingSignIns: S.optionalKey(S.Array(S.Literals(poolSignInProviders))),
+  proposedEndsAt: S.optionalKey(S.String),
   taskId: S.NullOr(S.String),
   id: S.String,
   state: S.Literals([

@@ -62,14 +62,16 @@ It never shows human activity [relay-v1/README.md:1840-1842].
   `workflow.pool.sandboxes` and sends hosts the effective run and idle limits in `queuePolicy`.
   The host enforces the lower of each relay limit and its local ceiling. Omitted limits and `none` leave
   the corresponding limit unset. Offers hold a running slot and count toward the waiting cap until acknowledged.
-- With an extension pending, a booking read returns the confirmed deadline. The current host can acknowledge
-  an earlier applied deadline on the same offer and machine. Acknowledgement clears the pending directive.
+- While an extension is pending, the booking card shows the proposal separately from the confirmed deadline.
+  The current host checks its deadline before acknowledging an applied extension on the same offer and machine.
+  The container runtime enforces the local cap. Acknowledgement clears the pending directive.
 - When `pool.sandboxes.required` is on, the Pool must be enabled and have an approved image.
   Every signed caller receives the requirement, including people who cannot browse the Pool.
 - With `missing_sign_ins`, the host can report provider IDs for the current offer.
   Only the owner sees the nonempty list in its booking. An empty list clears it.
 - With `oom_kill`, a host that has received the flag in its facts reply can report a seat OOM-kill warning.
-  The relay sends it only to that seat's owner.
+  The relay sends it only to that seat's owner. If the relay refuses the field with 400, the host
+  clears its cached flag and retries once without the warning.
 
 See the [shared-machine contract](../../banneret/relay-v1/README.md#shared-machines).
 

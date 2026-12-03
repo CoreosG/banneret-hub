@@ -54,6 +54,9 @@ function Booking({ id, target, enabled }: { id: string; target: RelayTarget; ena
         </p>
       )}
       {data?.endsAt && <p>End time: {new Date(data.endsAt).toLocaleString()}</p>}
+      {data?.proposedEndsAt && (
+        <p>Pending extension: {new Date(data.proposedEndsAt).toLocaleString()}</p>
+      )}
       {data?.reason && <p>{data.reason.replaceAll("_", " ")}</p>}
       {data?.state === "starting" && (
         <p>

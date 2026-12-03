@@ -161,6 +161,7 @@ export type SchemaName =
   | "Resources"
   | "HostContention"
   | "PoolSandbox"
+  | "PoolHostStateReceipt"
   | "PoolWorkspace"
   | "PoolFounderView"
   | "PoolFounderAction"

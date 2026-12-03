@@ -2296,7 +2296,8 @@ any configured host threshold is exceeded. A person's Hub reads local Resources 
 directly to that person's desktop. The host heartbeat can carry only disk, inodes and warning flags
 for that person. The memory warning also covers a new OOM kill. With the `oom_kill` flag, hosts may
 report a separate boolean `warnings.oomKill` in the seat quota. Only the authenticated seat owner
-receives that flag. Never send human activity samples.
+receives that flag. If a flag-bearing report is rejected with 400, the host drops the cached flag
+and retries once without it. A successful response supplies the current flags. Never send human activity samples.
 
 A workspace Hub with `BANNERET_POOL_HOST_ID` set to its configured host ID includes `poolHostId` in machine facts. Owners always receive their own machines through `GET /machines`, including `poolHostId` when configured, regardless of sharing. The `machines` snapshot includes only live machines shared with their name and carries `poolHostId` on those machines when configured. The desktop uses this ID to match the public pressure reading to the machine. Standalone machines omit it. Access to a live reading always requires a direct connection to the workspace Hub.
 
@@ -2371,11 +2372,13 @@ With `queue_policy`, the facts response carries `queuePolicy`. It includes the e
 and its own configured limit. An omitted relay limit leaves the host's own ceiling in force.
 
 An extension adds one step to the confirmed deadline of an unexpired running booking. Requests
-while an extension is pending share the same directive. The proposed deadline must fit within
+while an extension is pending share the same directive. The extend response and owner reads expose the pending
+value as `proposedEndsAt` and keep `endsAt` at the confirmed deadline. The proposed deadline must fit within
 the running time limit measured from the request and be representable as a UTC timestamp.
 To acknowledge the pending directive, the current host sends a `running` update for the same
 offer and machine with its applied `endsAt`. The host may send an earlier deadline to enforce
-its local ceiling. The relay records that value and clears the directive.
+its local ceiling. The relay records that value and clears the directive. The host checks expiry before
+acknowledging the extension. A configured host cap is also enforced by the container runtime.
 
 `pool.sandboxes.required` accepts `off` or `on` and defaults to off. `on` requires `pool.enabled`
 and at least one approved image. Every enrolled client receives `pool.sandboxes.required: on`
@@ -2386,7 +2389,8 @@ without a sandbox ID.
 With `missing_sign_ins`, hosts may send `missingSignIns` on accepted state updates for the
 current offer. It contains unique provider IDs from `claudeAgent`, `codex` and `cursor`. Paths and
 credentials never belong in the field. Omission leaves the list as stored. An empty list clears it.
-The booking owner can read a stored nonempty list. Host state acknowledgements omit this field.
+The booking owner can read a stored nonempty list. A successful host state acknowledgement returns
+`PoolHostStateReceipt`, with the booking ID, state, machine ID, confirmed end time and reason.
 
 | State | Event and next state | Storage and restart |
 | --- | --- | --- |
