@@ -222,8 +222,12 @@ The adapters carry bounded skill text and text companions, plain prompt text whe
 mapping, a narrow portable subset of MCP definitions, and literal `SessionStart` hooks. Secret-bearing and
 unfamiliar fields are skipped. The shared secret scanner uses the active policy to check free text.
 A match is reported without its contents, and the text stays out of previews, recovery data and agent drafts.
+MCP permission selectors are checked against both server inventories. A restriction applies to every
+matching server name or server and tool split. A candidate stays unapplied if its restriction cannot be
+preserved exactly.
 Edits keep the destination’s UTF-8 BOM, line-ending style and final newline. TOML edits also preserve comments
-and unrelated bytes. Undo restores the original bytes. Unsupported layouts are skipped. A mixed
+and unrelated bytes. Undo restores the original bytes. A file with mixed line endings stays untouched
+and shows **Mixed line endings — not changed**. Unsupported layouts are skipped. A mixed
 document whose recovery would require saving unrecognized settings is ineligible for writes.
 Linked, tracked and managed paths are protected in both scopes. The journal pins its storage folder
 and rejects linked records and recovery destinations outside the provider’s declared paths.
@@ -234,9 +238,10 @@ modification time, owner and group before committing. Replacements preserve mode
 If preservation fails, the file is skipped. Deletions use the same checks.
 New files are published exclusively. **Changed since preview** leaves that destination alone and other
 files can still apply. The final check and atomic commit have the same small race window as an editor
-save. Undo checks the version written by sync and never replaces an intervening edit. Restored hook
-definitions and Markdown changes with executable or permission frontmatter require separate approval.
-The same check applies to sync, proposals and undo.
+save. Undo checks the version written by sync and never replaces an intervening edit. Each undo of
+a skill file, a companion file, a command or prompt, or a hook file requires hook approval. A local
+hook can start using a file after sync writes it. Sync and proposals also require separate approval
+for hook definitions and Markdown with executable or permission frontmatter.
 Windows displays that setup sync is unavailable.
 
 The adapters translate exact MCP tool denials for matching servers between Claude Code's

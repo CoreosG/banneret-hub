@@ -286,6 +286,12 @@ Which providers are installed and the contents of their personal and project fil
 
 ## Agent decisions
 
+- Require hook approval for every undo of a skill or its companions, a command, an agent, or a hook
+  file. A local hook can start using a file after sync writes it.
+- Resolve each MCP permission selector against the server names in both inventories. A restriction
+  covers every candidate. Activate a candidate only if its restriction can be preserved exactly.
+- Skip files with mixed line endings and report **Mixed line endings — not changed**. Leave the file
+  bytes intact because a single line-ending style cannot represent the existing file.
 - Start a fresh window for unsynced edits on restart. The app cannot
   know when an edit happened while it was off. Rebuild the preview from the current files.
 - Keep unsafe permission mappings local and give translation adapters

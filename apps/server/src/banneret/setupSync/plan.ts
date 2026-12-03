@@ -4,6 +4,7 @@ import type { SetupSyncView } from "@t3tools/contracts";
 import {
   adapters,
   documentHasSecret,
+  mcpCandidates,
   portableDocument,
   readClaudePermissions,
   hooks as readHooks,
@@ -19,7 +20,7 @@ import {
 } from "./adapters.ts";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import { classifyWrite, markdownFrontmatter } from "./markdownFrontmatter.ts";
-import { preserveTextStyle } from "./textStyle.ts";
+import { preserveTextStyle, requireUniformLineEndings } from "./textStyle.ts";
 import { compare, fingerprint, providers, version, type Portable, type Provider } from "./model.ts";
 
 type Pair<T> = Record<Provider, T>;
@@ -42,6 +43,7 @@ type ScanResult = {
   revision: string;
   skips: SetupSyncView["skips"];
   secrets: Pick<SecretScanner, "has">;
+  inventory: readonly string[];
 };
 
 function refusal(error: unknown): Refusal {
@@ -57,6 +59,7 @@ function refusal(error: unknown): Refusal {
     case "secret":
     case "ownership":
     case "format":
+    case "mixedLineEndings":
       return (error as Error).message as Refusal;
     case "unsupported":
       return "unsupported";
@@ -119,6 +122,7 @@ async function scanAdapter(
   const items = new Map<string, Entry>();
   const docs = new Map<string, string | null>();
   const blocked = new Set<string>();
+  const serverNames: string[] = [];
 
   function collect(kind: string, path: string, entries: Map<string, Item>) {
     for (const [name, item] of entries) {
@@ -137,6 +141,7 @@ async function scanAdapter(
       adapter.provider === "codex" ? ["server", "permission"] : ["server"],
       (text: string) => {
         const { servers, permissions } = adapter.readMcp(text);
+        serverNames.push(...servers.keys());
         collect("server", paths.servers, servers);
         collect("permission", paths.servers, permissions);
       },
@@ -146,8 +151,6 @@ async function scanAdapter(
       adapter.provider === "claudeCode" ? ["hook", "permission"] : ["hook"],
       (text: string) => {
         collect("hook", paths.hooks, adapter.readHooks(text));
-        if (adapter.provider === "claudeCode")
-          collect("permission", paths.hooks, readClaudePermissions(text));
       },
     ],
   ] as const) {
@@ -163,14 +166,31 @@ async function scanAdapter(
     }
   }
 
-  if (project && adapter.provider === "claudeCode") {
-    const shared = NodePath.join(project, ".claude", "settings.json");
+  const shared =
+    project && adapter.provider === "claudeCode"
+      ? NodePath.join(project, ".claude", "settings.json")
+      : null;
+  if (shared) {
     try {
-      const text = (await snapshot(shared, { allowTracked: true }))?.text ?? null;
-      docs.set(shared, text);
-      if (text !== null && secrets.has(text)) throw new Error("secret");
-      if (text !== null) {
-        for (const [name, rule] of readClaudePermissions(text)) {
+      docs.set(shared, (await snapshot(shared, { allowTracked: true }))?.text ?? null);
+    } catch (error) {
+      blocked.add("permission");
+      items.set("permission:shared-settings", { reason: refusal(error), paths: [] });
+    }
+  }
+
+  function collectClaudePermissions(inventory: readonly string[]) {
+    for (const path of shared ? [paths.hooks, shared] : [paths.hooks]) {
+      const text = docs.get(path);
+      if (text == null) continue;
+      try {
+        if (path === shared && secrets.has(text)) throw new Error("secret");
+        const rules = readClaudePermissions(text, inventory);
+        if (path !== shared) {
+          collect("permission", path, rules);
+          continue;
+        }
+        for (const [name, rule] of rules) {
           const server =
             "value" in rule && rule.value.kind === "permission"
               ? rule.value.server
@@ -183,13 +203,16 @@ async function scanAdapter(
             reason: "unsupported",
             server,
             detail: "The server is restricted in shared project settings.",
-            paths: [shared],
+            paths: [path],
           });
         }
+      } catch (error) {
+        blocked.add("permission");
+        items.set(path === shared ? "permission:shared-settings" : "permission", {
+          reason: refusal(error),
+          paths: [],
+        });
       }
-    } catch (error) {
-      blocked.add("permission");
-      items.set("permission:shared-settings", { reason: refusal(error), paths: [] });
     }
   }
 
@@ -239,7 +262,7 @@ async function scanAdapter(
       items.set(kind, { reason: refusal(error), paths: [] });
     }
   }
-  return { items, docs, stamps, blocked, paths };
+  return { items, docs, stamps, blocked, paths, serverNames, collectClaudePermissions };
 }
 
 export function declaredPath(path: string, home: string, project: string | null) {
@@ -275,6 +298,8 @@ export async function scanSetup(
     adapters.map((adapter) => scanAdapter(reader, adapter, home, project, secrets)),
   );
   const scan = { claudeCode: claudeCode!, codex: codex! };
+  const inventory = [...new Set(providers.flatMap((provider) => scan[provider].serverNames))];
+  scan.claudeCode.collectClaudePermissions(inventory);
   const ids = new Set([...scan.claudeCode.items.keys(), ...scan.codex.items.keys()]);
   const skips = providers.flatMap((provider) =>
     [...scan[provider].items].flatMap(([id, entry]) =>
@@ -314,7 +339,7 @@ export async function scanSetup(
       ),
     ]),
   );
-  return { scan, versions, revision, skips, secrets };
+  return { scan, versions, revision, skips, secrets, inventory };
 }
 
 function display(entry: Entry | undefined) {
@@ -358,9 +383,31 @@ export function serverRestricted(
     return true;
   const targetRules = serverRules(snapshot.scan[to], name);
   if (deleting) return targetRules.length > 0;
+  if (targetRules.some(([, entry]) => "reason" in entry)) return true;
   return serverRules(snapshot.scan[from], name).some(
     ([key, entry]) =>
       "reason" in entry || !targetRules.some(([other, rule]) => key === other && "value" in rule),
+  );
+}
+
+export function permissionTranslatable(
+  snapshot: ScanResult,
+  from: Provider,
+  to: Provider,
+  id: string,
+) {
+  if (snapshot.scan[from].blocked.has("permission") || snapshot.scan[to].blocked.has("permission"))
+    return false;
+  const rule = value(snapshot.scan[from].items.get(id));
+  if (rule?.kind !== "permission") return false;
+  const server = `server:${rule.server}`;
+  const left = value(snapshot.scan[from].items.get(server));
+  const right = value(snapshot.scan[to].items.get(server));
+  return (
+    !!left &&
+    version(left) === version(right) &&
+    (to !== "claudeCode" ||
+      mcpCandidates(id.slice("permission:".length), snapshot.inventory).length === 1)
   );
 }
 
@@ -421,6 +468,8 @@ export function planSetup(
     const { paths, docs, stamps } = scan[to];
     function add(path: string, after: string | null, approval?: Change["approval"]) {
       const before = docs.get(path) ?? null;
+      requireUniformLineEndings(before);
+      requireUniformLineEndings(after);
       if ((kind === "prompt" || kind === "skill") && after !== null)
         after = preserveTextStyle(before, after);
       if (
@@ -487,10 +536,7 @@ export function planSetup(
         skips.push({ id, provider: to, reason });
       }
     } else if (kind === "permission") {
-      const sourceServer = source?.kind === "permission" ? `server:${source.server}` : "";
-      const left = value(scan[from].items.get(sourceServer));
-      const right = value(scan[to].items.get(sourceServer));
-      if (source?.kind !== "permission" || !left || version(left) !== version(right)) {
+      if (source?.kind !== "permission" || !permissionTranslatable(snapshot, from, to, id)) {
         skips.push({ id, provider: to, reason: "unsupported" });
         continue;
       }
@@ -505,7 +551,11 @@ export function planSetup(
       }
     } else if (source?.kind === "hook") {
       const path = paths.hooks;
-      add(path, adapter.renderHook(docs.get(path) ?? null, source));
+      try {
+        add(path, adapter.renderHook(docs.get(path) ?? null, source));
+      } catch (error) {
+        skips.push({ id, provider: to, reason: refusal(error) });
+      }
     } else if (kind === "prompt" && paths.prompts) {
       const path = NodePath.join(paths.prompts, name + ".md");
       const text = source?.kind === "prompt" ? source.text : null;
@@ -521,6 +571,10 @@ export function planSetup(
         const changed = [...new Set([...Object.keys(files), ...Object.keys(previous)])].filter(
           (file) => previous[file] !== files[file],
         );
+        for (const file of changed) {
+          requireUniformLineEndings(previous[file] ?? null);
+          requireUniformLineEndings(files[file] ?? null);
+        }
         const definition = [...new Set([...Object.keys(files), ...Object.keys(previous)])].filter(
           (file) => NodePath.basename(file) === "SKILL.md",
         );
@@ -587,6 +641,8 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
 
   function file(path: string, after: string, kind: Portable["kind"], itemId = `${kind}:${name}`) {
     const before = target.docs.get(path) ?? null;
+    requireUniformLineEndings(before);
+    requireUniformLineEndings(after);
     if (
       snapshot.secrets.has(path) ||
       documentHasSecret(kind, provider, before, snapshot.secrets) ||
@@ -631,6 +687,7 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
   }
   if (kind === "server" && !Object.hasOwn(item, "disabled_tools")) {
     if (
+      !snapshot.inventory.includes(name) ||
       providers.some(
         (entry) =>
           snapshot.scan[entry].blocked.has("permission") ||

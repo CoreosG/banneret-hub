@@ -1,6 +1,15 @@
 export const stripBom = (text: string) => text.replace(/^\uFEFF/, "");
-export const lineEnding = (text: string) => (text.includes("\r\n") ? "\r\n" : "\n");
 const trailingNewlines = /(?:\r?\n)+$/;
+
+export function requireUniformLineEndings(text: string | null) {
+  if (text !== null && new Set(text.match(/\r\n|\r|\n/g)).size > 1)
+    throw new Error("mixedLineEndings");
+}
+
+export function lineEnding(text: string) {
+  requireUniformLineEndings(text);
+  return text.includes("\r\n") ? "\r\n" : "\n";
+}
 
 export function preserveTextEdges(original: string, edited: string) {
   const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
@@ -12,6 +21,7 @@ export function preserveTextEdges(original: string, edited: string) {
 }
 
 export function preserveTextStyle(original: string | null, edited: string) {
+  requireUniformLineEndings(edited);
   return original === null
     ? edited
     : preserveTextEdges(original, edited.replace(/\r?\n/g, lineEnding(original)));

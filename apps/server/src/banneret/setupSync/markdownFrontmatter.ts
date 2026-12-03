@@ -49,8 +49,9 @@ export function classifyWrite(
   after: string | null,
   secrets: Pick<SecretScanner, "has">,
   approval: "automatic" | "confirm" | "hook",
+  executableUndo = false,
 ) {
   const prior = markdownFrontmatter(path, before, secrets);
   const next = markdownFrontmatter(path, after, secrets);
-  return after !== null && (prior || next) ? "hook" : approval;
+  return executableUndo || (after !== null && (prior || next)) ? "hook" : approval;
 }

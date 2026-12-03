@@ -302,8 +302,18 @@ describe("agent setup sync", () => {
     await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
     const restarted = f.make();
     const undo = await restarted.run("p", f.project, { kind: "undo" });
-    expect(undo.preview?.changes).toHaveLength(2);
-    await restarted.run("p", f.project, { kind: "apply", token: undo.preview!.token });
+    expect(undo.preview?.changes).toHaveLength(0);
+    expect(undo.hooks.map(({ id }) => id)).toEqual(["skill:one", "skill:two"]);
+    const remaining = await restarted.run("p", f.project, {
+      kind: "approveHook",
+      id: "skill:one",
+      token: undo.preview!.token,
+    });
+    await restarted.run("p", f.project, {
+      kind: "approveHook",
+      id: "skill:two",
+      token: remaining.preview!.token,
+    });
     expect(await f.read(f.skill(".agents", "one"))).toBeNull();
     expect(await f.read(f.skill(".agents", "two"))).toBeNull();
     await restarted.tick("p", f.project);
@@ -318,7 +328,7 @@ describe("agent setup sync", () => {
       const f = await fixture(platform);
       const engine = f.make();
       const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
-      const apply = async (kind: "preview" | "syncNow" | "undo") => {
+      const apply = async (kind: "preview" | "syncNow") => {
         const proposed = await run({ kind });
         return run({ kind: "apply", token: proposed.preview!.token });
       };
@@ -334,7 +344,8 @@ describe("agent setup sync", () => {
       await NodeFSP.unlink(source);
       expect((await apply("syncNow")).skips).toHaveLength(0);
       expect(await f.read(target)).toBeNull();
-      await apply("undo");
+      const undo = await run({ kind: "undo" });
+      await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:review" });
       expect(await f.read(target)).toBe("New version");
       expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
     },
@@ -363,7 +374,12 @@ describe("agent setup sync", () => {
     expect(await f.read(f.skill(".agents", "other"))).toBe("Independent");
     const undo = await run({ kind: "undo" });
     f.guard(() => f.write(f.skill(".agents", "other"), "Edited by hand"));
-    expect((await apply(undo)).skips).toContainEqual({
+    const restored = await run({
+      kind: "approveHook",
+      token: undo.preview!.token,
+      id: "skill:other",
+    });
+    expect(restored.skips).toContainEqual({
       id: "skill:other",
       provider: "codex",
       reason: "changed",
@@ -629,6 +645,44 @@ describe("setup sync write safety", () => {
     expect(await f.read(target)).toBe(original);
   });
 
+  it("requires hook approval to undo a companion edit after a local hook starts using it", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const source = NodePath.join(NodePath.dirname(f.skill(".claude")), "check.txt");
+    const target = NodePath.join(NodePath.dirname(f.skill(".agents")), "check.txt");
+    const original = "echo original\n";
+    const updated = "echo updated\n";
+    await f.write(f.skill(".claude"), "Review.");
+    await f.write(f.skill(".agents"), "Review.");
+    await f.write(source, original);
+    await f.write(target, original);
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(source, updated);
+    const edit = await run({ kind: "syncNow" });
+    await run({ kind: "apply", token: edit.preview!.token });
+    expect(await f.read(target)).toBe(updated);
+
+    await f.write(
+      NodePath.join(f.project, ".codex/hooks.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command: `sh "${target}"` }] }],
+        },
+      }),
+    );
+    const undo = await run({ kind: "undo" });
+    expect(undo.preview?.changes).toHaveLength(0);
+    expect(undo.hooks).toMatchObject([
+      { id: "skill:review", approval: "hook", after: { path: target, text: original } },
+    ]);
+    await expect(run({ kind: "apply", token: undo.preview!.token })).rejects.toThrow("stale");
+    expect(await f.read(target)).toBe(updated);
+    await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:review" });
+    expect(await f.read(target)).toBe(original);
+  });
+
   it("holds proposed command frontmatter for approval", async () => {
     const f = await fixture();
     const engine = f.make();
@@ -815,6 +869,82 @@ describe("setup sync write safety", () => {
     );
   });
 
+  it.each([
+    ["both server names", ["docs", "docs__tools"]],
+    ["only the server name", ["docs__tools"]],
+    ["only the server and tool split", ["docs"]],
+  ])("resolves a Claude MCP selector with %s in the inventory", async (_label, names) => {
+    const f = await fixture();
+    const engine = f.make();
+    const config = NodePath.join(f.project, ".codex/config.toml");
+    const server = { command: "docs" };
+    await f.write(
+      NodePath.join(f.project, ".mcp.json"),
+      JSON.stringify({ mcpServers: Object.fromEntries(names.map((name) => [name, server])) }),
+    );
+    await f.write(
+      NodePath.join(f.project, ".claude/settings.local.json"),
+      '{"permissions":{"deny":["mcp__docs__tools"]}}',
+    );
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    expect(first.preview?.changes).toHaveLength(0);
+    for (const name of names) {
+      expect(first.skips).toContainEqual(
+        expect.objectContaining({ id: `server:${name}`, provider: "codex", reason: "unsupported" }),
+      );
+    }
+    await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
+    expect(await f.read(config)).toBeNull();
+  });
+
+  it("blocks candidates found only in the other inventory for a Claude MCP selector", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    await f.write(
+      NodePath.join(f.project, ".codex/config.toml"),
+      '[mcp_servers.docs__tools]\ncommand = "docs"\n',
+    );
+    await f.write(
+      NodePath.join(f.project, ".claude/settings.local.json"),
+      '{"permissions":{"deny":["mcp__docs__tools"]}}',
+    );
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    expect(first.preview?.changes).toHaveLength(0);
+    expect(first.skips).toContainEqual(
+      expect.objectContaining({
+        id: "server:docs__tools",
+        provider: "claudeCode",
+        reason: "unsupported",
+      }),
+    );
+  });
+
+  it("rechecks the MCP inventories before applying a translated denial", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const config = NodePath.join(f.project, ".codex/config.toml");
+    const settings = NodePath.join(f.project, ".claude/settings.local.json");
+    const original = '[mcp_servers.docs]\ncommand = "docs"\ndisabled_tools = ["tools"]\n';
+    await f.write(config, original);
+    await f.write(
+      NodePath.join(f.project, ".mcp.json"),
+      '{"mcpServers":{"docs":{"command":"docs"}}}',
+    );
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    expect(first.preview?.changes.map(({ id }) => id)).toEqual(["permission:mcp__docs__tools"]);
+    await f.write(config, original + '[mcp_servers.docs__tools]\ncommand = "docs"\n');
+    const applied = await engine.run("p", f.project, {
+      kind: "apply",
+      token: first.preview!.token,
+    });
+    expect(applied.skips).toContainEqual({
+      id: "permission:mcp__docs__tools",
+      provider: "claudeCode",
+      reason: "changed",
+    });
+    expect(await f.read(settings)).toBeNull();
+  });
+
   for (const platform of ["linux", "darwin"] as const) {
     it.each([
       ["BOM", "\uFEFF", "\n", "\n"],
@@ -869,7 +999,7 @@ describe("setup sync write safety", () => {
     expect(await NodeFSP.readFile(target)).toEqual(Buffer.from(updated));
     expect((await run({ kind: "syncNow" })).preview).toBeNull();
     const undo = await run({ kind: "undo" });
-    await run({ kind: "apply", token: undo.preview!.token });
+    await run({ kind: "approveHook", token: undo.preview!.token, id: "prompt:review" });
     expect(await NodeFSP.readFile(target)).toEqual(Buffer.from(original));
   });
 
@@ -897,6 +1027,27 @@ describe("setup sync write safety", () => {
     const undo = await run({ kind: "undo" });
     await run({ kind: "apply", token: undo.preview!.token });
     expect(await NodeFSP.readFile(config)).toEqual(Buffer.from(original));
+  });
+
+  it("skips a file with mixed line endings and preserves every byte", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const config = NodePath.join(f.project, ".mcp.json");
+    const original = '\uFEFF{\r\n  "mcpServers": {}\n}';
+    await f.write(config, original);
+    await f.write(
+      NodePath.join(f.project, ".codex/config.toml"),
+      '[mcp_servers.docs]\ncommand = "docs"\n',
+    );
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    expect(await NodeFSP.readFile(config)).toEqual(Buffer.from(original));
+    expect(first.skips).toContainEqual({
+      id: "server:docs",
+      provider: "claudeCode",
+      reason: "mixedLineEndings",
+    });
   });
 
   it("preserves TOML comments and shows the exact resulting whole file for every affected item", async () => {
@@ -1032,13 +1183,13 @@ describe("setup sync write safety", () => {
     await NodeFSP.rename(second, moved);
     await NodeFSP.symlink(moved, second);
     const undo = await run({ kind: "undo" });
-    expect(undo.preview?.changes.map(({ id }) => id)).toEqual(["skill:first"]);
-    const done = await run({ kind: "apply", token: undo.preview!.token });
+    expect(undo.hooks.map(({ id }) => id)).toEqual(["skill:first"]);
+    const done = await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:first" });
     expect(done.canUndo).toBe(true);
     await NodeFSP.unlink(second);
     await NodeFSP.rename(moved, second);
     const retry = await f.make().run("p", f.project, { kind: "undo" });
-    expect(retry.preview?.changes.map(({ id }) => id)).toEqual(["skill:second"]);
+    expect(retry.hooks.map(({ id }) => id)).toEqual(["skill:second"]);
   });
 
   it("cancels the open automatic preview and starts the full wait after another edit", async () => {

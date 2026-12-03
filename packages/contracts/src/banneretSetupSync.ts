@@ -15,6 +15,7 @@ const Refusal = Schema.Literals([
   "changed",
   "secret",
   "format",
+  "mixedLineEndings",
   "ownership",
 ]);
 const Version = Schema.Struct({

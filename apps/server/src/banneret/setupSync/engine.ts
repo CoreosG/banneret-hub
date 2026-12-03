@@ -24,6 +24,7 @@ import { nativeFiles, type SetupFiles } from "./files.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint, sameStamp } from "./model.ts";
 import {
   declaredPath,
+  permissionTranslatable,
   planProposal,
   planSetup,
   refusal,
@@ -32,6 +33,7 @@ import {
   type Versions,
   type Write,
 } from "./plan.ts";
+import { requireUniformLineEndings } from "./textStyle.ts";
 
 type SecretPolicy = Pick<SecretScanner, "has">;
 type Action = SetupSyncInput["action"];
@@ -528,6 +530,8 @@ export function makeSetupSync(
                   name!,
                   current!.versions[change.id]?.[source] == null,
                 )) ||
+              (kind === "permission" &&
+                !permissionTranslatable(current!, source, change.provider, change.id)) ||
               native.blocked.has(kind!) ||
               (entry && "reason" in entry) ||
               (reviewedSource[change.id]?.[source] ?? null) !==
@@ -543,6 +547,7 @@ export function makeSetupSync(
             if (kind !== "server") return false;
             const source = change.provider === "codex" ? "claudeCode" : "codex";
             return (
+              !current!.inventory.includes(name!) ||
               serverRestricted(current!, source, change.provider, name!, false) ||
               serverRestricted(current!, change.provider, source, name!, false)
             );
@@ -738,6 +743,7 @@ export function makeSetupSync(
                 id: action.id,
                 from: action.choice,
               });
+              scope.skips = plan.skips;
               setPreview(scope, "resolution", plan.writes, plan.hooks);
             }
             break;
@@ -764,10 +770,11 @@ export function makeSetupSync(
             try {
               writes = planProposal(result, action.id, action.provider, translated.proposal);
             } catch (error) {
-              if (refusal(error) !== "secret") throw error;
+              const reason = refusal(error);
+              if (reason !== "secret" && reason !== "mixedLineEndings") throw error;
               scope.skips = scope.skips.map((item) =>
                 item.id === skip.id && item.provider === skip.provider
-                  ? { id: item.id, provider: item.provider, reason: "secret" }
+                  ? { id: item.id, provider: item.provider, reason }
                   : item,
               );
               break;
@@ -784,7 +791,7 @@ export function makeSetupSync(
             if (!scope.saved.enabled) throw new Error("stale");
             const backup = undoCandidate(scope);
             if (!backup) throw new Error("stale");
-            await scan(scope, files);
+            const { scan: snapshot } = await scan(scope, files);
             const writes: Write[] = [];
             for (const entry of backup.writes) {
               if (!eligible(scope, backup, entry)) continue;
@@ -793,6 +800,8 @@ export function makeSetupSync(
               try {
                 const current = await files.read(file.path);
                 if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
+                requireUniformLineEndings(file.after);
+                requireUniformLineEndings(file.before);
                 for (const item of items) {
                   writes.push({
                     file: {
@@ -811,7 +820,9 @@ export function makeSetupSync(
                         file.after,
                         file.before,
                         secrets,
-                        item.approval === "hook" && file.before !== null ? "hook" : "confirm",
+                        "confirm",
+                        // Every writable path outside the MCP inventory can affect execution.
+                        file.path !== snapshot[item.provider].paths.servers,
                       ),
                     },
                   });

@@ -24,6 +24,7 @@ export type Refusal =
   | "changed"
   | "secret"
   | "format"
+  | "mixedLineEndings"
   | "ownership";
 export type Item =
   | { value: Portable }
@@ -177,7 +178,12 @@ const names = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((name) => typeof name === "string" && literalName(name));
 const permissionName = (server: string, tool: string) => `mcp__${server}__${tool}`;
 
-export function readClaudePermissions(text: string) {
+export function mcpCandidates(selector: string, inventory: readonly string[]) {
+  const name = selector.slice("mcp__".length);
+  return inventory.filter((server) => name === server || name.startsWith(server + "__"));
+}
+
+export function readClaudePermissions(text: string, inventory: readonly string[]) {
   const items = new Map<string, Item>();
   const config = json(text);
   const permissions = record(config.permissions);
@@ -194,36 +200,37 @@ export function readClaudePermissions(text: string) {
     }
     for (const [index, rule] of rules.entries()) {
       const selector = typeof rule === "string" ? rule.trim().split("(")[0]!.trimEnd() : "";
-      const mcp = selector.startsWith("mcp__") ? selector.slice(5) : "";
-      const [server, tool, ...extra] = mcp.split("__");
-      const ambiguous = extra.length > 0 || /___/.test(mcp);
+      const mcp = selector.startsWith("mcp__");
+      const candidates = mcp ? mcpCandidates(selector, inventory) : [];
+      const [server] = candidates;
+      const tool = server ? selector.slice(`mcp__${server}__`.length) : "";
       const restriction = mode === "deny" || mode === "ask";
       if (
         mode === "deny" &&
+        candidates.length === 1 &&
         server &&
-        tool &&
-        !ambiguous &&
         exactMcpName(server) &&
         exactMcpName(tool) &&
         rule === permissionName(server, tool)
       ) {
         items.set(rule, { value: { kind: "permission", server, tool } });
       } else {
-        const scope =
-          server && safeName(server) && !ambiguous
-            ? server
-            : !/^[a-zA-Z][\w-]*$/.test(selector) || selector.startsWith("mcp__")
-              ? "*"
-              : undefined;
-        items.set(`${mode}-rule-${index + 1}`, {
-          reason: "unsupported",
-          ...(restriction && scope
-            ? {
-                server: scope,
-                detail: "The server has a native restriction with no exact mapping.",
-              }
-            : {}),
-        });
+        const scopes = !restriction
+          ? []
+          : !(mcp ? /^mcp__[\w.-]+$/ : /^[a-zA-Z][\w-]*$/).test(selector)
+            ? ["*"]
+            : candidates;
+        for (const [offset, scope] of (scopes.length ? scopes : [undefined]).entries()) {
+          items.set(`${mode}-rule-${index + 1}${offset ? `-${offset + 1}` : ""}`, {
+            reason: "unsupported",
+            ...(scope
+              ? {
+                  server: scope,
+                  detail: "The server has a native restriction with no exact mapping.",
+                }
+              : {}),
+          });
+        }
       }
     }
   }

@@ -47,6 +47,8 @@ const reasons = {
   // oxlint-disable-next-line t3code/no-em-dash-copy -- Required secret refusal wording for setup sync.
   secret: "Contains something that looks like a secret — not synced",
   format: "The file’s formatting could not be preserved.",
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Required refusal wording for mixed line endings.
+  mixedLineEndings: "Mixed line endings — not changed",
   ownership: "The file’s owner and group could not be preserved.",
 };
 export { reasons };
