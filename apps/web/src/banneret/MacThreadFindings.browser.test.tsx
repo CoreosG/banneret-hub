@@ -341,7 +341,7 @@ forEachViewport("a saved No project draft asks what to work on", async (at) => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
   await using _app = await openNoProjectDraft(stack);
-  await expect.element(page.getByText("No project", { exact: true }).first()).toBeVisible();
+  await expect.element(question()).toBeVisible();
   await at.screenshot();
   expectUnclipped(question().element(), "Draft heading");
 });
@@ -433,13 +433,14 @@ forEachViewport(
         },
       ]),
     );
+    await page.getByRole("button", { name: "Review decisions" }).click();
     const card = page.getByRole("region", { name: "Exact call approval" });
     await expect.element(card).toBeVisible();
-    card.element().scrollIntoView({ block: "center" });
     const box = card.element().getBoundingClientRect();
     const gutterLeft = rail.element().getBoundingClientRect().left;
     const gutterAndCard = new DOMRect(gutterLeft, box.top, box.right - gutterLeft, box.height);
     expect(markersIn(gutterAndCard), "markers beside the approval card").toHaveLength(0);
+    await at.screenshot();
   },
 );
 
@@ -561,7 +562,7 @@ async function sendNewNoProjectDraft({
       answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: PROJECT_ID })),
     );
     await act(() => openCommandPalette({ open: "new-thread-in" }));
-    await page.getByRole("option", { name: /^No project(?:$| (?!Current))/ }).click();
+    await page.getByRole("option", { name: /^No project(?! [·(])(?:$| )/ }).click();
     await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/draft\//));
     await expect.element(question()).toBeVisible();
   }
@@ -1188,27 +1189,126 @@ it.each(["message", "notification"] as const)(
   },
 );
 
-it("keeps projected call approvals and proposed notes above the next prompt and reply", async () => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
-  const history = threadWithHistory("Card order", 2);
-  const proposed = DateTime.makeUnsafe("2026-03-17T19:12:30.000Z");
-  const followup = DateTime.makeUnsafe("2026-03-17T19:12:32.000Z");
-  const thread = { ...history, runs: history.runs.slice(0, 1), items: history.items.slice(0, 2) };
-  const pending = {
+function exactCall(thread: FakeThread, turn = thread.runs[0]!.id): CallApproval {
+  return {
     id: "proposal-call",
     threadId: thread.id,
     threadTitle: thread.title,
-    turn: thread.runs[0]!.id,
+    turn,
     source: "banneret",
     name: "banneret_memory_propose",
     args: JSON.stringify({ key: "small-batches" }),
     sensitive: false,
     allowAlways: false,
-    state: "pending" as const,
+    state: "pending",
     actor: "",
     reason: "",
   };
+}
+
+it("omits a resolved call approval until its originating turn loads", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const history = threadWithHistory("Missing turn", 2);
+  const thread = { ...history, runs: history.runs.slice(1), items: history.items.slice(2) };
+  stack.use(installFakeEnvironment([thread]));
+  const resolved = { ...exactCall(history), state: "ran" as const };
+  const visible = {
+    ...exactCall(thread),
+    id: "visible-call",
+    name: "visible approval",
+    state: "ran" as const,
+  };
+  stack.use(
+    answerRpc("plugins.approvals", () =>
+      Stream.succeed([resolved, visible]).pipe(Stream.concat(Stream.never)),
+    ),
+  );
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("visible approval", { exact: true })).toBeVisible();
+  expect(page.getByText(resolved.name, { exact: true }).query()).toBeNull();
+});
+
+it("keeps a pending call approval reachable after scrolling to the top", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const thread = threadWithHistory("Long chat", 24);
+  stack.use(installFakeEnvironment([thread]));
+  stack.use(
+    answerRpc("plugins.approvals", () =>
+      Stream.succeed([exactCall(thread, thread.runs.at(-1)!.id)]).pipe(Stream.concat(Stream.never)),
+    ),
+  );
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("Long chat: question 23", { exact: true })).toBeVisible();
+  const scroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(scroller.clientHeight));
+  scroller.focus();
+  await userEvent.keyboard("{PageUp}");
+  await vi.waitFor(() =>
+    expect(scroller.scrollTop).toBeLessThan(scroller.scrollHeight - scroller.clientHeight - 100),
+  );
+  await userEvent.keyboard("{Home}");
+  await expect.element(page.getByText("Long chat: question 0", { exact: true })).toBeInViewport();
+  await expect
+    .element(page.getByText("1 waiting for your decision", { exact: true }))
+    .toBeInViewport();
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  await expect.element(page.getByRole("button", { name: "Approve once" })).toBeInViewport();
+});
+
+it("references a foreign proposal in the decision banner and omits it from history", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const thread = threadWithHistory("Orchestrator", 2);
+  const source = threadWithHistory("Source thread", 1);
+  stack.use(installFakeEnvironment([thread, source]));
+  const note = {
+    key: "small-batches",
+    text: "Send changes in small batches.",
+    kind: "feedback",
+    scope: "project",
+    source: "Agent",
+    why: "",
+    flaggedBy: "",
+    reason: "",
+    version: "proposal-version",
+    origin: { threadId: source.id, title: source.title, turn: thread.runs[0]!.id },
+    trust: "proposed",
+  };
+  stack.use(
+    answerRpc("memory.summary", () => Effect.succeed({ total: 1, proposed: 1, disputed: 0 })),
+  );
+  stack.use(answerRpc("memory.list", () => Effect.succeed([note])));
+  stack.use(
+    answerRpc("memory.review", () =>
+      Effect.sync(() => {
+        note.trust = "confirmed";
+      }),
+    ),
+  );
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("Orchestrator: question 0", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("1 waiting for your decision", { exact: true }))
+    .toBeVisible();
+  expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  await expect.element(page.getByText(`From ${source.title}`, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect
+    .element(page.getByText("1 waiting for your decision", { exact: true }))
+    .not.toBeInTheDocument();
+  expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
+});
+
+it("keeps resolved call approvals and notes above the next prompt and reply", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const history = threadWithHistory("Card order", 2);
+  const followup = DateTime.makeUnsafe("2026-03-17T19:12:32.000Z");
+  const thread = { ...history, runs: history.runs.slice(0, 1), items: history.items.slice(0, 2) };
+  const pending = exactCall(thread);
   const resolved = { ...pending, state: "ran" as const, actor: "Owner" };
   const approval = Deferred.makeUnsafe<readonly CallApproval[]>();
   stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
@@ -1227,34 +1327,40 @@ it("keeps projected call approvals and proposed notes above the next prompt and 
     }),
   );
   stack.use(
-    answerRpc("memory.summary", () => Effect.succeed({ total: 1, proposed: 1, disputed: 0 })),
+    answerRpc("memory.summary", () =>
+      Effect.succeed({ total: 1, proposed: 1, disputed: 0, cardsOnly: true }),
+    ),
   );
+  const note = {
+    key: "small-batches",
+    text: "Send changes in small batches.",
+    kind: "feedback",
+    scope: "project",
+    trust: "proposed",
+    source: "Agent",
+    why: "",
+    flaggedBy: "",
+    reason: "",
+    version: "proposal-version",
+    origin: { threadId: thread.id, title: thread.title, turn: thread.runs[0]!.id },
+  };
+  stack.use(answerRpc("memory.list", () => Effect.succeed([note])));
   stack.use(
-    answerRpc("memory.list", () =>
-      Effect.succeed([
-        {
-          key: "small-batches",
-          text: "Send changes in small batches.",
-          kind: "feedback",
-          scope: "project",
-          trust: "proposed",
-          source: "Agent",
-          why: "",
-          flaggedBy: "",
-          reason: "",
-          version: "proposal-version",
-          createdAt: DateTime.toEpochMillis(proposed),
-        },
-      ]),
+    answerRpc("memory.review", () =>
+      Effect.sync(() => {
+        note.trust = "confirmed";
+      }),
     ),
   );
   await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
   const first = page.getByText("Card order: question 0", { exact: true });
-  const proposal = page.getByText("Proposed note · unconfirmed", { exact: true });
+  const proposal = page.getByText(note.text, { exact: true });
   const card = page.getByRole("region", { name: "Exact call approval" });
   await expect.element(first).toBeVisible();
+  await page.getByRole("button", { name: "Review decisions" }).click();
   await card.getByRole("button", { name: "Approve once" }).click();
   await expect.element(card.getByText(/Decision saved/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect.element(proposal).toBeVisible();
 
   const run = history.runs[1]!;
@@ -1289,6 +1395,7 @@ it.each([
   { entry: "palette search", target: "No project" },
   { entry: "palette picker", target: "No project" },
   { entry: "palette picker", target: "Other project" },
+  { entry: "palette picker", target: "No project (project)" },
   { entry: "sidebar button", target: "No project" },
   { entry: "sidebar button", target: "Other project" },
   { entry: "project menu", target: "No project" },
@@ -1302,7 +1409,8 @@ it.each([
   const legacy = ProjectId.make("legacy-scratch");
   const other = ProjectId.make("other-target");
   const prior = ProjectId.make("ordinary-no-project");
-  const projectId = target === "No project" ? scratch : other;
+  const projectId =
+    target === "No project" ? scratch : target === "No project (project)" ? prior : other;
   const fromSidebar = entry === "sidebar button" || entry === "project menu";
   const viewport = [window.innerWidth, window.innerHeight] as const;
   await using _viewport = {
@@ -1385,7 +1493,14 @@ it.each([
       break;
     case "palette picker":
       await act(() => openCommandPalette({ open: "new-thread-in" }));
-      await page.getByRole("option", { name: new RegExp(`^${target}(?! [·(])(?:$| )`) }).click();
+      await page
+        .getByRole("option", {
+          name:
+            target === "No project (project)"
+              ? /No project \(project\)/
+              : new RegExp(`^${target}(?! [·(])(?:$| )`),
+        })
+        .click();
       break;
     case "sidebar button":
       await expect.element(page.getByTestId("sidebar-project-folder").first()).toBeVisible();

@@ -102,7 +102,14 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
     yield* access.open((s) => {
       if (s.workflow(threadId).current()?.created !== created) throw new Error("Review changed.");
       if (!s.list(false).some((n) => n.key === key && n.source === "Workflow review"))
-        s.propose({ key, text, source: "Workflow review", scope: "project", kind: "feedback" });
+        s.propose({
+          key,
+          text,
+          source: "Workflow review",
+          scope: "project",
+          kind: "feedback",
+          origin: { threadId, title: access.title },
+        });
     }, "watcher");
   }
   return { ...state, report: { ...report, ...model } };

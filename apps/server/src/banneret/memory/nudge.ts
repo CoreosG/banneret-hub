@@ -19,7 +19,10 @@ export const nudge = Effect.fn("BanneretMemory.nudge")(
     const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
     if (!(yield* hubServes(event.threadId, environment, "memory"))) return;
     const access = yield* memoryAccess(event.threadId, environment);
-    if (access.orchestrator) yield* access.open((s) => s.nudge(event.threadId, message));
+    if (access.orchestrator)
+      yield* access.open((s) =>
+        s.nudge(event.threadId, message, { threadId: event.threadId, title: access.title }),
+      );
   },
   (effect) => Effect.ignoreCause(effect),
 );

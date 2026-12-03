@@ -136,6 +136,8 @@ export const setupCapture = Effect.gen(function* () {
       if (!(yield* hubServes(thread, environment, "memory"))) return;
       const current = yield* memoryAccess(thread, environment);
       if (current.storeId !== access.storeId) return;
+      const turn = event.type === "run.updated" ? event.payload.id : (user ?? human.at(-1))?.runId;
+      const origin = { threadId: thread, title: shell.title, ...(turn ? { turn } : {}) };
       yield* current.open(
         (store) =>
           store.capture(
@@ -148,6 +150,7 @@ export const setupCapture = Effect.gen(function* () {
                 source,
                 scope: kind === "user" ? "personal" : "project",
               })),
+            origin,
           ),
         "watcher",
       );

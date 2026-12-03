@@ -303,7 +303,14 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
           }),
         ).toMatchObject({ structuredContent: { data: expect.stringContaining(key) } });
         const notes = yield* list;
-        expect(notes).toMatchObject([{ key, text: noteText, trust: "proposed" }]);
+        expect(notes).toMatchObject([
+          {
+            key,
+            text: noteText,
+            trust: "proposed",
+            origin: { threadId, title: shell.title, turn: shell.activeRunId },
+          },
+        ]);
         expect(yield* summary).toMatchObject({ main: true, total: 1, proposed: 1, disputed: 0 });
         yield* rpcHandlers["memory.review"]({
           ...input,
@@ -493,7 +500,14 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       yield* capture(event);
       expect(model).toHaveBeenCalledOnce();
       const notes = yield* rpcHandlers["memory.list"](input);
-      expect(notes).toMatchObject([{ text, trust: "proposed", source: message.id }]);
+      expect(notes).toMatchObject([
+        {
+          text,
+          trust: "proposed",
+          source: message.id,
+          origin: { threadId, title: shell.title, turn: message.runId },
+        },
+      ]);
       const confirmation = yield* rpcHandlers["memory.confirmImport"]({
         threadId,
         capture: true,
@@ -502,6 +516,9 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       });
       expect(confirmation).toMatchObject({ id: expect.any(String), expiresAt: expect.any(Number) });
       expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
+      expect(
+        yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: false, forTimeline: true }),
+      ).toMatchObject([{ text, trust: "confirmed", origin: { threadId, turn: message.runId } }]);
       yield* rpcHandlers["memory.confirmImport"]({ threadId, confirmationId: confirmation!.id });
       expect(yield* rpcHandlers["memory.list"](input)).toMatchObject([{ text, trust: "proposed" }]);
     }).pipe(

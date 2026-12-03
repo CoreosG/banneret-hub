@@ -3,7 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
-import type { MemoryReviewAction } from "@t3tools/contracts";
+import { ThreadId, type MemoryReviewAction, type MemoryReviewNote } from "@t3tools/contracts";
 
 import { removeApprovalTimes, workflowStore, workflowTables } from "./WorkflowReview.ts";
 import { reminderStore, reminderTables } from "./reminders.ts";
@@ -43,6 +43,7 @@ export interface Proposal {
   pathGlobs?: readonly string[] | undefined;
   providers?: readonly string[] | undefined;
   file?: string | undefined;
+  origin?: MemoryReviewNote["origin"];
 }
 
 export type NoteStore = ReturnType<typeof notes>;
@@ -74,6 +75,7 @@ export function withNotes<T>(
       create table if not exists nudges(thread text primary key, count integer default 0, lastId text);
       create table if not exists pendingCorrections(thread text, id text, sentence text, primary key(thread,id,sentence));
       create table if not exists corrections(project text, key text, thread text, id text, sentence text, day integer, primary key(project,key,thread,id));
+      create table if not exists proposal_origins(key text primary key references notes(key) on delete cascade, threadId text, title text, turn text);
       create table if not exists imports(key text primary key, batch text not null);
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
@@ -173,7 +175,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
     nudges(thread: string) {
       return !!db.prepare("select 1 from nudges where thread=?").get(thread);
     },
-    nudge(thread: string, message?: { id: string; text: string }) {
+    nudge(thread: string, message?: { id: string; text: string }, origin?: Proposal["origin"]) {
       const state = db.prepare("select count,lastId from nudges where thread=?").get(thread);
       if (!state) return;
       if (message) {
@@ -195,11 +197,17 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
       for (const row of db
         .prepare("select id,sentence from pendingCorrections where thread=? order by rowid")
         .all(thread))
-        this.correction({ thread, id: String(row.id), sentence: String(row.sentence) });
+        this.correction({ thread, id: String(row.id), sentence: String(row.sentence), origin });
       db.prepare("delete from pendingCorrections where thread=?").run(thread);
     },
     correction(
-      input: { thread: string; id: string; sentence: string; at?: number },
+      input: {
+        thread: string;
+        id: string;
+        sentence: string;
+        at?: number;
+        origin?: Proposal["origin"];
+      },
       suggestedKey?: string,
     ) {
       const { thread, id, sentence } = input;
@@ -260,6 +268,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
           kind: "feedback",
           scope: "project",
           why: "You repeated this correction.",
+          origin: input.origin,
         });
       return { key, raised: sources.length };
     },
@@ -288,7 +297,12 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
         throw error;
       }
     },
-    proposeSkill(text: string, scope: "project" | "personal", why: string) {
+    proposeSkill(
+      text: string,
+      scope: "project" | "personal",
+      why: string,
+      origin?: Proposal["origin"],
+    ) {
       const { name } = parseSkill(text);
       const key = "skill-" + NodeCrypto.randomUUID();
       const pending = this.list(true).some(
@@ -299,7 +313,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
           parseSkill(row.text).name === name,
       );
       if (pending) throw new Error("Review the pending skill first.");
-      return this.propose({ key, text, kind: "skill", scope, source: name, why });
+      return this.propose({ key, text, kind: "skill", scope, source: name, why, origin });
     },
     propose(input: Proposal) {
       for (const value of [input.key, input.text, input.source, input.why ?? ""]) scan(value);
@@ -331,6 +345,15 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
           file ?? null,
         );
       }
+      if (input.origin) {
+        const { threadId, title, turn } = input.origin;
+        db.prepare("insert into proposal_origins values(?,?,?,?)").run(
+          input.key,
+          threadId,
+          title,
+          turn ?? null,
+        );
+      }
       return read(input.key);
     },
     flag(key: string, reason: string, actor = "Person") {
@@ -349,33 +372,49 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
       ).run(key, actor, NodeCrypto.randomUUID());
       return read(key);
     },
-    correctionKeys(thread: string) {
+    correctionKeys(thread: string, pendingOnly = true) {
       return new Set(
         db
           .prepare(
-            `select corrections.key from corrections join notes using(key) where corrections.project=? and thread=? and confirmedAt is null and disputeReason is null
-             union select captured_proposals.key from captured_proposals join notes using(key) where thread=? and confirmedAt is null and disputeReason is null`,
+            `select corrections.key from corrections join notes using(key) where corrections.project=$project and thread=$thread and ($pending=0 or (confirmedAt is null and disputeReason is null))
+             union select captured_proposals.key from captured_proposals join notes using(key) where thread=$thread and ($pending=0 or (confirmedAt is null and disputeReason is null))`,
           )
-          .all(project, thread, thread)
+          .all({ project, thread, pending: Number(pendingOnly) })
           .map((r) => String(r.key)),
       );
     },
-    list(pendingOnly: boolean, main = false) {
+    list(pendingOnly: boolean, main = false, timelineThread?: string) {
       return db
-        .prepare(`select notes.key,notes.createdAt,alternative,imports.batch,captured_proposals.batch as captureBatch,text,kind,
+        .prepare(`select notes.key,proposal_origins.threadId,proposal_origins.title,proposal_origins.turn,alternative,imports.batch,captured_proposals.batch as captureBatch,text,kind,
         case when notes.kind='skill' and notes.confirmedAt is null then
           (select old.text from notes old where old.kind='skill' and old.source=notes.source
            and old.projectId is notes.projectId and old.confirmedAt is not null limit 1)
         end as previousSkill,case when projectId is null then 'personal' else 'project' end as scope,
         ${trust} as trust,source,coalesce(why,'') as why,coalesce(flaggedBy,'') as flaggedBy,
-        coalesce(disputeReason,'') as reason,coalesce(version,'') as version from notes left join review using(key) left join imports using(key) left join repo_conflicts using(key) left join captured_proposals using(key)
-        where (($main and ${correctionProposal}) or ${visible}) and ($pending=0 or confirmedAt is null or disputeReason is not null) order by createdAt desc,notes.key`)
-        .all({ ...params, main: Number(main), pending: Number(pendingOnly) })
+        coalesce(disputeReason,'') as reason,coalesce(version,'') as version from notes left join review using(key) left join imports using(key) left join repo_conflicts using(key) left join captured_proposals using(key) left join proposal_origins using(key)
+        where (($main and ${correctionProposal}) or ${visible})
+          and (confirmedAt is null or disputeReason is not null or ($pending=0 and
+            ($thread is null or (proposal_origins.threadId=$thread and proposal_origins.turn is not null))))
+        order by createdAt desc,notes.key`)
+        .all({
+          ...params,
+          main: Number(main),
+          pending: Number(pendingOnly),
+          thread: timelineThread ?? null,
+        })
         .map((row) => {
           const { file, pathGlobs, providers } = scopeFor(String(row.key));
           return {
             key: String(row.key),
-            createdAt: Number(row.createdAt),
+            ...(row.threadId
+              ? {
+                  origin: {
+                    threadId: ThreadId.make(String(row.threadId)),
+                    title: masked(String(row.title)),
+                    ...(row.turn ? { turn: String(row.turn) } : {}),
+                  },
+                }
+              : {}),
             previousSkill: row.previousSkill ? masked(String(row.previousSkill)) : undefined,
             alternative: row.alternative ? masked(String(row.alternative)) : undefined,
             batch: row.batch ? String(row.batch) : undefined,
@@ -402,7 +441,11 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
         this.review(key, version, { kind: "confirm" });
       }
     },
-    capture(thread: string, proposals: readonly Omit<Proposal, "key">[]) {
+    capture(
+      thread: string,
+      proposals: readonly Omit<Proposal, "key" | "origin">[],
+      origin?: Proposal["origin"],
+    ) {
       const existing = this.list(false).map(({ kind, text }) => ({ kind, text }));
       const batch = NodeCrypto.randomUUID();
       for (const proposal of proposals) {
@@ -411,7 +454,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
         );
         if (visible || !safeMemoryPayload(proposal, scan)) continue;
         const key = `captured-${NodeCrypto.randomUUID()}`;
-        this.propose({ ...proposal, key });
+        this.propose({ ...proposal, key, origin });
         db.prepare("insert into captured_proposals values(?,?,?)").run(key, thread, batch);
         existing.push(proposal);
       }

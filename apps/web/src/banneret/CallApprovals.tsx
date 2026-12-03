@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
@@ -6,8 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CallApproval, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { KeyRoundIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import type { TimelineCard } from "./timelineCards";
+import { useState } from "react";
 import { toastManager } from "../components/ui/toast";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -135,18 +135,18 @@ export function CallApprovalCard({
     </section>
   );
 }
-export function CallApprovals({
-  environmentId,
-  threadId,
-  render,
-}: {
-  environmentId: EnvironmentId;
-  threadId?: ThreadId;
-  render?: (cards: readonly TimelineCard[]) => ReactNode;
-}) {
-  const result = useAtomValue(feed({ environmentId, input: threadId ? { threadId } : {} }));
-  const cards = (result._tag === "Success" ? result.value : []).map((call) => ({
-    turn: call.turn,
+const noApprovals = Atom.make(null);
+
+export function useCallApprovalCards(
+  environmentId: EnvironmentId,
+  threadId?: ThreadId,
+  enabled = true,
+) {
+  const result = useAtomValue(
+    enabled ? feed({ environmentId, input: threadId ? { threadId } : {} }) : noApprovals,
+  );
+  const cards = (result?._tag === "Success" ? result.value : []).map((call) => ({
+    call,
     content: (
       <CallApprovalCard
         key={call.id}
@@ -170,9 +170,13 @@ export function CallApprovals({
       />
     ),
   }));
-  return render ? render(cards) : cards.map((card) => card.content);
+  return cards;
 }
 export function LocalCallApprovals() {
   const environmentId = usePrimaryEnvironmentId();
-  return environmentId ? <CallApprovals environmentId={environmentId} /> : null;
+  return environmentId ? <LocalApprovalList environmentId={environmentId} /> : null;
+}
+
+function LocalApprovalList({ environmentId }: { environmentId: EnvironmentId }) {
+  return useCallApprovalCards(environmentId).map(({ content }) => content);
 }

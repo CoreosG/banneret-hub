@@ -330,8 +330,13 @@ Memory lives inside the orchestrator thread, not in a side panel
   [apps/web/src/banneret/MemoryStrip.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx].
 - **Remove** and **Dismiss** ask for confirmation before permanently deleting a note or proposal, respectively.
   Cancelling leaves the stored note and its history intact [apps/web/src/banneret/MemoryReview.tsx].
-- **Cards in the conversation**: proposals, disputes, contradictions, the workflow review and the `/memory`
-  card [apps/web/src/banneret/MemoryStrip.tsx:179-249].
+- Pending proposals and disputes appear in the composer's **Review** banner. Captured proposals
+  share a card for each batch, and the banner keeps the batch's **Undo** action available until the
+  server deadline. A proposal from another thread names its source thread. Resolved proposals appear
+  in the history of the thread and turn
+  recorded when the proposal was made, once that turn is loaded.
+- The conversation footer holds contradictions, the workflow review and the `/memory` card
+  [apps/web/src/banneret/MemoryStrip.tsx].
 - **`/memory [search]`** opens the card; `/memory skills` lists effective skills
   [apps/web/src/banneret/memoryCommand.ts:60-74], [apps/web/src/banneret/MemoryStrip.tsx:190-201].
 - Non-orchestrator threads show their own correction and capture proposal cards

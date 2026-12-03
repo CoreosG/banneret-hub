@@ -1,9 +1,10 @@
+import type { ComponentProps } from "react";
 import { MemoryContradictionCard } from "./MemoryContradictionCard";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
-import { MemoryNotes } from "./MemoryReview";
+import { MemoryNotes, useMemoryCaptureReview, type CaptureAction } from "./MemoryReview";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
@@ -26,7 +27,6 @@ const note = {
   trust: "proposed",
   flaggedBy: "",
   reason: "",
-  createdAt: 0,
   version: "1",
 };
 const captured = Array.from({ length: 8 }, (_, i) => ({
@@ -39,10 +39,18 @@ const captured = Array.from({ length: 8 }, (_, i) => ({
     : {}),
 }));
 
+function CaptureNotes({
+  confirmCapture,
+  ...props
+}: Omit<ComponentProps<typeof MemoryNotes>, "capture"> & { confirmCapture: CaptureAction }) {
+  const capture = useMemoryCaptureReview();
+  return <MemoryNotes {...props} capture={{ ...capture, apply: confirmCapture }} />;
+}
+
 it("reviews restrictions, expands in place and offers a quick dismissal", async () => {
   const apply = vi.fn().mockResolvedValue(undefined);
   await using screen = await render(
-    <MemoryNotes
+    <CaptureNotes
       expanded={false}
       notes={captured}
       apply={apply}
@@ -71,7 +79,7 @@ it("confirms hidden proposals too and undoes the entire batch", async () => {
     )
     .mockResolvedValue(null);
   await using screen = await render(
-    <MemoryNotes
+    <CaptureNotes
       expanded={false}
       notes={captured}
       apply={vi.fn()}
@@ -89,7 +97,7 @@ it("confirms hidden proposals too and undoes the entire batch", async () => {
 
 it("uses the time remaining in the server deadline", async () => {
   await using screen = await render(
-    <MemoryNotes
+    <CaptureNotes
       expanded={false}
       notes={captured}
       apply={vi.fn()}
@@ -110,7 +118,7 @@ it("uses the time remaining in the server deadline", async () => {
 
 it("does not offer Undo after an already expired receipt arrives", async () => {
   await using screen = await render(
-    <MemoryNotes
+    <CaptureNotes
       expanded={false}
       notes={captured}
       apply={vi.fn()}
@@ -130,7 +138,7 @@ it("does not offer Undo after an already expired receipt arrives", async () => {
 forEachViewport("memory proposal card and controls", async ({ screenshot }) => {
   await using screen = await render(
     <div className="chat-content-lane">
-      <MemoryNotes
+      <CaptureNotes
         expanded={false}
         notes={captured}
         apply={vi.fn()}

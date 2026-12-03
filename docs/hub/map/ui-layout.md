@@ -121,15 +121,17 @@ reconciliation loop per relay when the switch is on.
 - Return on an incomplete required question explains that an answer is needed. A send held while
   the environment, provider catalog, or access is loading shows the reason and offers **Cancel**.
   [Sending while a connection or provider loads](providers.md#sending-while-a-connection-or-provider-loads)
-- An approval with a known turn stays in that turn's timeline, above the message or notification
-  that starts the next turn, even when an approval update arrives later. Exact-call approvals use the
-  original run, and proposed notes use their creation time. [apps/web/src/banneret/timelineCards.ts]
+- The composer keeps a count of pending exact-call approvals and memory proposals as the person
+  scrolls. **Review** opens the cards with their decision controls. A proposal from another thread
+  shows **From <thread title>**.
+- A resolved exact-call approval or memory proposal appears after the last visible row from its
+  originating turn in the same thread. History must contain that turn for the card to appear.
+  [apps/web/src/banneret/ThreadCards.tsx] [apps/web/src/banneret/timelineCards.ts]
 - New-thread actions name their destination. The sidebar's **No project** folder opens a draft in its
   current scratch home, including when the viewed thread lives in an older scratch folder. An ordinary
   project named **No project** has a distinct label in new-thread actions.
 - The conversation gutter hides the minimap when all turns fit in view, when Memory covers the
-  conversation, or while the thread displays an active approval card. A resolved approval in
-  history leaves the minimap available. [apps/web/src/banneret/chat/chat.css]
+  conversation, or while an approval card is open. [apps/web/src/banneret/chat/chat.css]
 
 ### Shell
 

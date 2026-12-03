@@ -4,10 +4,7 @@ import { Switch } from "../../components/ui/switch";
 import "./chat.css";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { AskSettings } from "./AskSettings";
-import { CallApprovals } from "../CallApprovals";
 import { useRelayFeature } from "../featuresStore";
-import { ThreadSignIns } from "../SourceSignIns";
-import { MemoryStrip } from "../MemoryStrip";
 import {
   AGENT_ASK_POLICY_PATCH_FLAG,
   AGENT_ASK_POLICY_UNAVAILABLE,
@@ -19,8 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { ThreadTimeline as Timeline } from "../../components/chat/ThreadTimeline";
-import { type ComponentProps, useState } from "react";
+import { useState } from "react";
 import { useEnterpriseFeed, type EnterpriseFeed } from "../useEnterpriseFeed";
 import { feedRpc } from "../relayFeedStore";
 import { chatRpc, useChatRead } from "./client";
@@ -403,35 +399,5 @@ export function ThreadWakeSettings({
         </Button>
       </div>
     </form>
-  );
-}
-
-export function ThreadTimeline(props: ComponentProps<typeof Timeline>) {
-  const thread = props.draftEntries === null ? props.threadDetailRef : null;
-  if (!thread) return <Timeline {...props} />;
-  return (
-    <MemoryStrip
-      key={thread.environmentId + ":" + thread.threadId}
-      {...thread}
-      working={props.isWorking}
-      renderTimeline={(memoryFooter, notes) => (
-        <CallApprovals
-          {...thread}
-          render={(approvals) => (
-            <Timeline
-              {...props}
-              timelineCards={[...notes, ...approvals]}
-              footer={
-                <>
-                  {props.footer}
-                  {memoryFooter}
-                  <ThreadSignIns {...thread} />
-                </>
-              }
-            />
-          )}
-        />
-      )}
-    />
   );
 }

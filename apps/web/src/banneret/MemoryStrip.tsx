@@ -29,8 +29,15 @@ import {
   setMemoryCard,
 } from "./memoryCommand";
 import type { TimelineCard } from "./timelineCards";
-import { MemoryNotes } from "./MemoryReview";
+import { MemoryNotes, MemoryReview, useMemoryCaptureReview } from "./MemoryReview";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./chat/memoryPanel";
+type MemoryTimeline = {
+  footer: ReactNode;
+  pending: { count: number; content: ReactNode; canUndo: boolean };
+  cards: readonly TimelineCard[];
+  wrapTimeline: (timeline: ReactNode) => ReactNode;
+};
+
 const skills = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-skills",
   tag: "memory.skills",
@@ -66,15 +73,19 @@ function MemoryOwnerLine() {
   ) : null;
 }
 
-export function MemoryStrip({
-  environmentId,
-  threadId,
-  renderTimeline,
-  working,
-}: ScopedThreadRef & {
-  renderTimeline?: (footer: ReactNode, cards: readonly TimelineCard[]) => ReactNode;
-  working?: boolean;
-}) {
+export function MemoryStrip(
+  props: ScopedThreadRef & { renderTimeline?: (view: MemoryTimeline) => ReactNode },
+) {
+  const view = useMemoryStrip(props, false);
+  return props.renderTimeline ? props.renderTimeline(view) : view.wrapTimeline(view.footer);
+}
+
+export function useMemoryStrip(
+  { environmentId, threadId }: ScopedThreadRef,
+  timelineCards: boolean,
+  working = false,
+  enabled = true,
+) {
   const permitted = useAtomValue(summary.permissionAtom(environmentId));
   const expanded = useMemoryPanel((state) =>
     Boolean(state[memoryThreadKey({ environmentId, threadId })]),
@@ -98,18 +109,19 @@ export function MemoryStrip({
   const orchestrators = useFeature(environmentId, workspaceId, "orchestrators");
   const memoryOn = useFeature(environmentId, workspaceId, "memory");
   const skillsOn = useFeature(environmentId, workspaceId, "skills");
-  const allowed = permitted && memoryOn;
+  const allowed = enabled && permitted && memoryOn;
   const isDesignated = designation !== undefined;
   const [revision, refresh] = useState(0);
+  const scope = memoryThreadKey({ environmentId, threadId });
   const state = useChatRead(async () => {
     if (!allowed) return null;
     const result = await runAtomCommand(appAtomRegistry, summary, {
       environmentId,
       input: { threadId },
     });
-    return result._tag === "Success" ? result.value : null;
+    return { scope, counts: result._tag === "Success" ? result.value : null };
   }, [environmentId, threadId, allowed, isDesignated, orchestrators, revision, working].join(":"));
-  const counts = state.value;
+  const counts = state.value?.scope === scope ? state.value.counts : undefined;
   const resolved = counts !== undefined;
   const visible =
     allowed && (!isDesignated || orchestrators) && counts != null && !counts.cardsOnly;
@@ -167,21 +179,28 @@ export function MemoryStrip({
   const [reviewing, setReviewing] = useState(false);
   const loadNotes =
     (allowed && counts?.cardsOnly) ||
-    (visible && (query !== undefined || expanded || counts.proposed + counts.disputed > 0));
+    (visible &&
+      (timelineCards || query !== undefined || expanded || counts.proposed + counts.disputed > 0));
+  const forTimeline = timelineCards && !expanded && query === undefined;
   const notes = useChatRead(
     async () => {
-      if (!loadNotes) return [];
+      if (!loadNotes) return null;
       const result = await runAtomCommand(appAtomRegistry, list, {
         environmentId,
-        input: { threadId, pendingOnly: !expanded && query === undefined },
+        input: {
+          threadId,
+          pendingOnly: !timelineCards && !expanded && query === undefined,
+          forTimeline,
+        },
       });
       if (result._tag !== "Success") throw new Error("Could not load notes.");
-      return result.value;
+      return { scope, notes: result.value };
     },
     [loadNotes, query !== undefined, expanded, revision, environmentId, threadId, working].join(
       ":",
     ),
   );
+  const loadedNotes = notes.value?.scope === scope ? notes.value.notes : undefined;
   async function apply(
     note: Pick<MemoryReviewNote, "key" | "version">,
     action: MemoryReviewAction,
@@ -196,16 +215,16 @@ export function MemoryStrip({
   const confirmBatch = async (
     request:
       | { batch: string; notes: readonly MemoryReviewNote[]; capture?: true }
-      | { confirmationId: string },
+      | { confirmationId: string; sourceThread?: typeof threadId | undefined },
   ) => {
     const result = await runAtomCommand(appAtomRegistry, confirm, {
       environmentId,
       input:
         "confirmationId" in request
-          ? { threadId, confirmationId: request.confirmationId }
+          ? { threadId: request.sourceThread ?? threadId, confirmationId: request.confirmationId }
           : {
-              threadId,
               ...request,
+              threadId: (request.capture && request.notes[0]?.origin?.threadId) || threadId,
               notes: request.notes.map(({ key, version }) => ({ key, version })),
             },
     });
@@ -213,14 +232,55 @@ export function MemoryStrip({
     if (result._tag !== "Success") throw new Error("Import batch changed.");
     return result.value;
   };
-  const pendingNotes = loadNotes
-    ? (notes.value ?? []).filter((note) => note.trust === "disputed" || note.trust === "proposed")
-    : [];
-  const timedNotes =
-    renderTimeline && query === undefined
-      ? pendingNotes.filter((note) => note.trust === "proposed" && !note.captureBatch)
-      : [];
-  const footerNotes = pendingNotes.filter((note) => !timedNotes.includes(note));
+  const reviewable = loadNotes ? (loadedNotes ?? []) : [];
+  const pendingNotes = reviewable.filter(
+    (note) => note.trust === "disputed" || note.trust === "proposed",
+  );
+  const capture = useMemoryCaptureReview(scope);
+  const canUndo = allowed && capture.undo.length > 0;
+  const count = pendingNotes.filter(
+    (note) => !note.captureBatch || !capture.confirmed(note.captureBatch),
+  ).length;
+  const pending = {
+    count: forTimeline ? count : 0,
+    canUndo: forTimeline && canUndo,
+    content: (
+      <MemoryNotes
+        key={scope}
+        notes={pendingNotes}
+        threadId={threadId}
+        expanded={false}
+        writable={writable}
+        apply={apply}
+        capture={{
+          ...capture,
+          apply: (input) =>
+            confirmBatch("confirmationId" in input ? input : { ...input, capture: true }),
+        }}
+      />
+    ),
+  };
+  const cards = reviewable.flatMap((note): TimelineCard[] =>
+    note.trust !== "proposed" &&
+    note.trust !== "disputed" &&
+    note.origin?.threadId === threadId &&
+    note.origin.turn
+      ? [
+          {
+            turn: note.origin.turn,
+            content: (
+              <div className="chat-content-lane" key={note.key}>
+                <MemoryReview
+                  note={note}
+                  writable={false}
+                  apply={(action) => apply(note, action)}
+                />
+              </div>
+            ),
+          },
+        ]
+      : [],
+  );
   const reviewCards =
     visible && query !== undefined ? (
       <section aria-label="Memory command" className="chat-content-lane rounded border p-3">
@@ -250,14 +310,14 @@ export function MemoryStrip({
           <MemoryTransfer {...ref} revision={revision} refresh={() => refresh((n) => n + 1)} />
         )}
         {notes.error && <p role="alert">{notes.error}</p>}
-        {notes.value && (
+        {loadedNotes && (
           <MemoryNotes
             expanded
             confirmBatch={async (batch, pending) => {
               await confirmBatch({ batch, notes: pending });
             }}
             lockedSkills={(catalog.value ?? []).filter((s) => s.locked).map((s) => s.name)}
-            notes={notes.value.filter((n) =>
+            notes={loadedNotes.filter((n) =>
               query === "skills"
                 ? n.kind === "skill"
                 : (n.key + " " + n.text).toLowerCase().includes(query.toLowerCase()),
@@ -267,23 +327,8 @@ export function MemoryStrip({
           />
         )}
       </section>
-    ) : allowed ? (
-      <div className="chat-content-lane">
-        {counts?.cardsOnly && !!counts.omitted && (
-          <p className="text-xs text-muted-foreground">
-            {counts.omitted} {counts.omitted === 1 ? "note" : "notes"} did not fit
-          </p>
-        )}
-        <MemoryNotes
-          notes={footerNotes}
-          expanded={false}
-          writable={writable}
-          apply={apply}
-          confirmCapture={(input) =>
-            confirmBatch("confirmationId" in input ? input : { ...input, capture: true })
-          }
-        />
-      </div>
+    ) : !timelineCards && (count > 0 || canUndo) ? (
+      <div className="chat-content-lane">{pending.content}</div>
     ) : null;
   const workflow = main && writable && (
     <WorkflowReview
@@ -297,7 +342,7 @@ export function MemoryStrip({
       }}
     />
   );
-  const cards = (
+  const footer = (
     <>
       {visible &&
         counts.reminders?.contradictions?.map((c) => (
@@ -309,10 +354,15 @@ export function MemoryStrip({
           />
         ))}
       {!expanded && workflow}
+      {allowed && counts?.cardsOnly && !!counts.omitted && (
+        <p className="chat-content-lane text-xs text-muted-foreground">
+          {counts.omitted} {counts.omitted === 1 ? "note" : "notes"} did not fit
+        </p>
+      )}
       {reviewCards}
     </>
   );
-  return (
+  const wrapTimeline = (timeline: ReactNode) => (
     <>
       {visible && expanded && (
         <section
@@ -384,33 +434,17 @@ export function MemoryStrip({
               )}
               {loadNotes && notes.error && <p role="alert">{notes.error}</p>}
               {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
-              {notes.value && notes.value.length > 0 && (
-                <MemoryNotes expanded notes={notes.value} writable={writable} apply={apply} />
+              {loadedNotes && loadedNotes.length > 0 && (
+                <MemoryNotes expanded notes={loadedNotes} writable={writable} apply={apply} />
               )}
             </div>
           </div>
         </section>
       )}
       <div className="contents" inert={visible && expanded}>
-        {renderTimeline
-          ? renderTimeline(
-              cards,
-              timedNotes.map((note) => ({
-                createdAt: note.createdAt,
-                content: (
-                  <div className="chat-content-lane" key={note.key}>
-                    <MemoryNotes
-                      notes={[note]}
-                      expanded={false}
-                      writable={writable}
-                      apply={apply}
-                    />
-                  </div>
-                ),
-              })),
-            )
-          : cards}
+        {timeline}
       </div>
     </>
   );
+  return { footer, pending, cards, wrapTimeline };
 }

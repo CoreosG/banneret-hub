@@ -367,6 +367,16 @@ const make = Effect.gen(function* () {
     if (!note) throw unavailable();
     return note;
   };
+  const proposalOrigin = Effect.fn("BanneretMemory.proposalOrigin")(function* (threadId: ThreadId) {
+    const shell = yield* (yield* ThreadManagementService)
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(() => unavailable()));
+    return {
+      threadId,
+      title: shell?.title ?? "Untitled thread",
+      ...(shell?.activeRunId ? { turn: shell.activeRunId } : {}),
+    };
+  });
   const catalog = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     if (!scope.thread) return yield* unavailable();
@@ -396,9 +406,10 @@ const make = Effect.gen(function* () {
     ),
     banneret_skills_propose: McpToolAccess.actsAsCaller(({ text, scope, why }) =>
       Effect.gen(function* () {
-        const { access } = yield* accessForCaller();
+        const { access, thread } = yield* accessForCaller();
         yield* catalog;
-        const key = yield* access.open((s) => String(s.proposeSkill(text, scope, why).key));
+        const origin = yield* proposalOrigin(thread);
+        const key = yield* access.open((s) => String(s.proposeSkill(text, scope, why, origin).key));
         return { key, status: "proposed" as const };
       }),
     ),
@@ -514,8 +525,10 @@ const make = Effect.gen(function* () {
     ),
     banneret_memory_propose: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
-        if (!input.raisedAgain) return yield* memory((s) => ({ key: s.propose(input).key }));
         const { thread } = yield* accessForCaller();
+        const origin = yield* proposalOrigin(thread);
+        if (!input.raisedAgain)
+          return yield* memory((s) => ({ key: s.propose({ ...input, origin }).key }));
         const records = yield* (yield* ThreadManagementService)
           .getThreadRecords(thread, ["messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(() => unavailable()));
@@ -524,6 +537,7 @@ const make = Effect.gen(function* () {
             .filter((sentence) => sameRule(sentence, input.source))
             .map((sentence) => ({
               thread,
+              origin,
               id: message.id,
               sentence,
               at: DateTime.toEpochMillis(message.createdAt),
@@ -1186,7 +1200,11 @@ const make = Effect.gen(function* () {
                 threadIssues,
                 threads,
               ).pipe(Effect.ignoreCause);
-            yield* memory((store, scope) => store.nudge(scope.thread!)).pipe(Effect.ignoreCause);
+            yield* Effect.gen(function* () {
+              const { access, thread } = yield* accessForCaller();
+              const origin = yield* proposalOrigin(thread);
+              yield* access.open((store) => store.nudge(thread, undefined, origin));
+            }).pipe(Effect.ignoreCause);
           }
           return released;
         }),

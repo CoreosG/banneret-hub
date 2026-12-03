@@ -19,8 +19,13 @@ import { useEffect, useRef, useState } from "react";
 import { Section } from "./ui/Section";
 
 type Apply = (action: MemoryReviewAction) => Promise<void>;
-type CaptureAction = (
-  input: { batch: string; notes: readonly MemoryReviewNote[] } | { confirmationId: string },
+export type CaptureAction = (
+  input:
+    | { batch: string; notes: readonly MemoryReviewNote[] }
+    | {
+        confirmationId: string;
+        sourceThread?: NonNullable<MemoryReviewNote["origin"]>["threadId"] | undefined;
+      },
 ) => Promise<MemoryCaptureConfirmation | null>;
 
 function NoteRestrictions({ note }: { note: MemoryReviewNote }) {
@@ -48,14 +53,16 @@ function NoteRestrictions({ note }: { note: MemoryReviewNote }) {
     </dl>
   );
 }
-function MemoryReview({
+export function MemoryReview({
   note,
   locked,
+  from,
   apply,
   writable,
 }: {
   note: MemoryReviewNote;
-  locked: boolean;
+  locked?: boolean;
+  from?: string | undefined;
   apply: Apply;
   writable: boolean;
 }) {
@@ -88,6 +95,7 @@ function MemoryReview({
   return (
     <article className="grid gap-1.5 break-words border-b px-3 py-2 text-sm">
       <strong>{note.kind === "skill" ? `Skill · ${note.scope} · ${note.source}` : note.key}</strong>
+      {from && <p className="text-xs text-muted-foreground">From {from}</p>}
       {locked && <p>Not used: locked by the company.</p>}
       {note.previousSkill && (
         <details>
@@ -229,11 +237,13 @@ function MemoryReview({
 
 function CaptureCard({
   notes,
+  from,
   apply,
   onConfirm,
   writable,
 }: {
   notes: readonly MemoryReviewNote[];
+  from: (note: MemoryReviewNote) => string | undefined;
   apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
   onConfirm: () => Promise<void>;
   writable: boolean;
@@ -284,6 +294,9 @@ function CaptureCard({
                     <p className="text-xs text-muted-foreground">
                       {note.kind} · {note.source}
                     </p>
+                    {from(note) && (
+                      <p className="text-xs text-muted-foreground">From {from(note)}</p>
+                    )}
                     <NoteRestrictions note={note} />
                   </>
                 )}
@@ -318,6 +331,7 @@ function CaptureCard({
             {selected === note.key && (
               <MemoryReview
                 note={note}
+                from={from(note)}
                 locked={false}
                 writable={writable && !busy}
                 apply={(action) => apply(note, action)}
@@ -345,32 +359,16 @@ function CaptureCard({
   );
 }
 
-export function MemoryNotes({
-  notes,
-  lockedSkills,
-  confirmBatch,
-  confirmCapture,
-  expanded,
-  writable,
-  apply,
-}: {
-  notes: readonly MemoryReviewNote[];
-  lockedSkills?: readonly string[];
-  expanded: boolean;
-  confirmBatch?: (batch: string, notes: readonly MemoryReviewNote[]) => Promise<void>;
-  confirmCapture?: CaptureAction;
-  writable: boolean;
-  apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
-}) {
-  const [kind, setKind] = useState("");
-  const [scope, setScope] = useState("");
-  const [confirming, setConfirming] = useState(false);
-  const [batchError, setBatchError] = useState("");
+export function useMemoryCaptureReview(scope = "") {
   const [undo, setUndo] = useState<
-    readonly (MemoryCaptureConfirmation & { batch: string; count: number })[]
+    readonly (MemoryCaptureConfirmation & {
+      scope: string;
+      batch: string;
+      count: number;
+      sourceThread?: NonNullable<MemoryReviewNote["origin"]>["threadId"] | undefined;
+    })[]
   >([]);
-  const [undoing, setUndoing] = useState(false);
-  const [confirmed, setConfirmed] = useState<readonly string[]>([]);
+  const [confirmed, setConfirmed] = useState<ReadonlyMap<string, string>>(new Map());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expire the mounted Undo notices against the browser clock
   useEffect(() => {
     if (!undo.length) return;
@@ -381,19 +379,71 @@ export function MemoryNotes({
     );
     return () => window.clearTimeout(timer);
   }, [undo]);
+  return {
+    undo: undo.filter((item) => item.scope === scope),
+    confirmed: (batch: string) => confirmed.get(batch) === scope,
+    record(receipt: MemoryCaptureConfirmation, batch: string, notes: readonly MemoryReviewNote[]) {
+      setConfirmed((batches) => new Map(batches).set(batch, scope));
+      if (receipt.expiresAt > Date.now())
+        setUndo((items) => [
+          ...items,
+          {
+            ...receipt,
+            scope,
+            batch,
+            count: notes.length,
+            sourceThread: notes[0]?.origin?.threadId,
+          },
+        ]);
+    },
+    finish(item: (typeof undo)[number], restored: boolean) {
+      if (restored)
+        setConfirmed((batches) => new Map([...batches].filter(([batch]) => batch !== item.batch)));
+      setUndo((items) => items.filter(({ id }) => id !== item.id));
+    },
+  };
+}
+
+export function MemoryNotes({
+  notes,
+  lockedSkills,
+  confirmBatch,
+  capture,
+  threadId,
+  expanded,
+  writable,
+  apply,
+}: {
+  notes: readonly MemoryReviewNote[];
+  lockedSkills?: readonly string[];
+  expanded: boolean;
+  confirmBatch?: (batch: string, notes: readonly MemoryReviewNote[]) => Promise<void>;
+  capture?: (ReturnType<typeof useMemoryCaptureReview> & { apply: CaptureAction }) | undefined;
+  threadId?: string | undefined;
+  writable: boolean;
+  apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
+}) {
+  const [kind, setKind] = useState("");
+  const [scope, setScope] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [batchError, setBatchError] = useState("");
+  const [undoing, setUndoing] = useState(false);
   const captures = new Map<string, MemoryReviewNote[]>();
-  if (!expanded && confirmCapture)
+  if (!expanded && capture)
     for (const note of notes) {
-      if (note.trust !== "proposed" || !note.captureBatch || confirmed.includes(note.captureBatch))
+      if (note.trust !== "proposed" || !note.captureBatch || capture.confirmed(note.captureBatch))
         continue;
       const group = captures.get(note.captureBatch) ?? [];
       group.push(note);
       captures.set(note.captureBatch, group);
     }
+  const from = (note: MemoryReviewNote) =>
+    threadId && note.origin?.threadId !== threadId ? note.origin?.title : undefined;
   const row = (note: MemoryReviewNote) => (
     <MemoryReview
       key={note.key + ":" + note.version}
       note={note}
+      from={from(note)}
       locked={note.kind === "skill" && Boolean(lockedSkills?.includes(note.source))}
       writable={writable}
       apply={(action) => apply(note, action)}
@@ -477,8 +527,7 @@ export function MemoryNotes({
         notes
           .filter(
             (n) =>
-              (n.trust === "proposed" && (!n.captureBatch || !confirmCapture)) ||
-              n.trust === "disputed",
+              (n.trust === "proposed" && (!n.captureBatch || !capture)) || n.trust === "disputed",
           )
           .map((n) => (
             <Section
@@ -489,26 +538,25 @@ export function MemoryNotes({
               {row(n)}
             </Section>
           ))}
-      {confirmCapture &&
+      {capture &&
         Array.from(captures, ([batch, pending]) => (
           <CaptureCard
             key={batch}
             notes={pending}
+            from={from}
             apply={apply}
             writable={writable}
             onConfirm={async () => {
-              const receipt = await confirmCapture({ batch, notes: pending });
+              const receipt = await capture.apply({ batch, notes: pending });
               if (!receipt) throw new Error("Missing confirmation receipt.");
-              setConfirmed((batches) => [...batches, batch]);
               setBatchError("");
-              if (receipt.expiresAt > Date.now())
-                setUndo((items) => [...items, { ...receipt, batch, count: pending.length }]);
+              capture.record(receipt, batch, pending);
             }}
           />
         ))}
       {!expanded &&
-        confirmCapture &&
-        undo.map((item) => (
+        capture &&
+        capture.undo.map((item) => (
           <div
             key={item.id}
             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm text-card-foreground"
@@ -521,12 +569,15 @@ export function MemoryNotes({
               onClick={async () => {
                 setUndoing(true);
                 try {
-                  await confirmCapture({ confirmationId: item.id });
-                  setConfirmed((batches) => batches.filter((batch) => batch !== item.batch));
+                  await capture.apply({
+                    confirmationId: item.id,
+                    ...(item.sourceThread && { sourceThread: item.sourceThread }),
+                  });
+                  capture.finish(item, true);
                 } catch {
                   setBatchError("Could not undo this confirmation.");
+                  capture.finish(item, false);
                 } finally {
-                  setUndo((items) => items.filter(({ id }) => id !== item.id));
                   setUndoing(false);
                 }
               }}
