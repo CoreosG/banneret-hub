@@ -7,15 +7,19 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
-/**
- * Built before Electron is ready, so the switch is in place before the first encryption. `main.ts` must keep it the
- * outermost layer, so that it is built before any other.
- */
+// These switches must be set before Electron is ready.
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     if (platform === "darwin") {
-      Electron.app.commandLine.appendSwitch("use-mock-keychain");
+      const { commandLine } = Electron.app;
+      commandLine.appendSwitch("use-mock-keychain");
+      // Chromium 152 can trap on an invalid soft navigation timestamp (crbug.com/585428860).
+      // Drop this switch once the bundled Chromium skips that timestamp instead.
+      const current = commandLine.getSwitchValue("disable-features");
+      const disabled = new Set(current.split(",").filter(Boolean));
+      disabled.add("SoftNavigationDetection");
+      commandLine.appendSwitch("disable-features", [...disabled].join(","));
     }
   }),
 );
