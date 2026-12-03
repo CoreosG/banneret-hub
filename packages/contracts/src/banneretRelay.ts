@@ -57,6 +57,7 @@ export * from "./banneretApprovalRequests.ts";
 // Take and release are not relay calls, but they share the relay's one hook into the RPC group.
 export * from "./taskLeases.ts";
 export * from "./leaseProtocol.ts";
+export * from "./leaseClocks.ts";
 
 export const BANNERET_RELAY_WS_METHODS = {
   tailscaleLogin: "banneret.tailscaleLogin",

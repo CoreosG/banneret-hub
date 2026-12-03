@@ -2856,6 +2856,21 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /leases/takeover:
+    post:
+      summary: Read a task's attested takeover history or accept a posted notice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LeaseTakeoverRequest" }
+      responses:
+        "200":
+          description: The task's immutable accepted takeover records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LeaseTakeoverHistory" }
+        default: { $ref: "#/components/responses/Error" }
   /tasks/{taskId}:
     get:
       tags: [board]
@@ -3886,6 +3901,8 @@ components:
           const: true
         leases.releaseOthers:
           const: true
+        leases.takeover:
+          const: true
         requests.approve:
           const: true
         board.signOff:
@@ -3988,6 +4005,8 @@ components:
                 - alarms.critical
               - required:
                 - leases.releaseOthers
+              - required:
+                - leases.takeover
               - required:
                 - requests.approve
               - required:
@@ -5146,7 +5165,8 @@ components:
         systemEvent:
           description: |
             What a system line reports. An open string: show an unknown one by its text. The relay writes
-            task_linked, lease_taken, lease_released, lease_handed_over, member_joined,
+            task_linked, lease_taken, lease_released, lease_handed_over, takeover_notice, takeover_objection,
+            takeover_completed, member_joined,
             outside_access_closed, outside_access_ended, ask_updated, ask_auto_accepted, not_delivered,
             handoff_offered, handoff_accepted, handoff_declined, handoff_closed and handoff_stalled.
             The README, "System lines", lists each one's detail. Relay CR7 confirms the list.
@@ -6483,6 +6503,70 @@ components:
       properties:
         staleSeconds: { type: integer, minimum: 1, maximum: 31536000, default: 21600 }
         expirySeconds: { type: integer, minimum: 2, maximum: 31536000, default: 86400 }
+        leaseTakeover: { $ref: "#/components/schemas/LeaseTakeoverPolicy" }
+    LeaseTakeoverPolicy:
+      description: Effective clocks. A missing clock pair disables ageing for that kind of claim.
+      type: object
+      additionalProperties: false
+      required: [objectionSeconds]
+      properties:
+        objectionSeconds: { type: integer, minimum: 1, maximum: 31536000 }
+        agent:
+          type: object
+          additionalProperties: false
+          required: [heartbeatSeconds, staleSeconds, expirySeconds]
+          properties:
+            heartbeatSeconds: { type: integer, minimum: 1, maximum: 31536000 }
+            staleSeconds: { type: integer, minimum: 1, maximum: 31536000 }
+            expirySeconds: { type: integer, minimum: 2, maximum: 31536000 }
+        person:
+          type: object
+          additionalProperties: false
+          required: [staleDays, expiryDays, weekdays, timeZone]
+          properties:
+            staleDays: { type: integer, minimum: 1, maximum: 365 }
+            expiryDays: { type: integer, minimum: 2, maximum: 365 }
+            weekdays:
+              type: array
+              minItems: 1
+              maxItems: 7
+              uniqueItems: true
+              items: { type: integer, minimum: 1, maximum: 7 }
+            timeZone: { type: string, maxLength: 100, pattern: "^[A-Za-z][A-Za-z0-9_+/-]*$" }
+    LeaseTakeoverRequest:
+      type: object
+      additionalProperties: false
+      required: [ref]
+      properties:
+        ref:
+          type: object
+          additionalProperties: false
+          required: [tracker, host, scope, key]
+          properties:
+            tracker: { type: string, minLength: 1 }
+            host: { type: string, minLength: 1 }
+            scope: { type: string, minLength: 1 }
+            key: { type: string, minLength: 1 }
+        requestId: { type: string, format: uuid }
+    LeaseTakeoverAttestation:
+      type: object
+      additionalProperties: false
+      required: [commentId, acceptedAt, deadline, policy]
+      properties:
+        commentId: { type: string, minLength: 1 }
+        acceptedAt: { $ref: "#/components/schemas/Timestamp" }
+        deadline: { $ref: "#/components/schemas/Timestamp" }
+        policy: { $ref: "#/components/schemas/LeaseTakeoverPolicy" }
+    LeaseTakeoverHistory:
+      type: array
+      items: { $ref: "#/components/schemas/LeaseTakeoverAttestation" }
+    LeaseTakeoverNotice:
+      type: object
+      additionalProperties: false
+      required: [by, deadline]
+      properties:
+        by: { type: string, minLength: 1, maxLength: 100 }
+        deadline: { $ref: "#/components/schemas/Timestamp" }
     Alarm:
       type: object
       additionalProperties: false
@@ -7606,8 +7690,9 @@ components:
         state: { $ref: "#/components/schemas/OpenToken" }
         since: { description: "When the lease began: the holder's claim comment time. For an `incomplete` lease with no standing claim, the fold gives the released holder's claim time, or null when no claim comment backs it (README, \"Lease protocol\"); the fold does not choose a fallback.", allOf: [{ $ref: "#/components/schemas/Timestamp" }] }
         lastSignalAt: { description: "The last heartbeat, push or comment.", allOf: [{ $ref: "#/components/schemas/Timestamp" }] }
-        staleAt: { description: "`lastSignalAt` plus 6 hours.", allOf: [{ $ref: "#/components/schemas/Timestamp" }] }
-        expiresAt: { description: "`lastSignalAt` plus 24 hours.", allOf: [{ $ref: "#/components/schemas/Timestamp" }] }
+        staleAt: { description: "When the claim goes stale. Null on a takeover-enabled board with no effective clock for the claim.", anyOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        expiresAt: { description: "When the claim expires. Null on a takeover-enabled board with no effective clock for the claim.", anyOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        takeover: { $ref: "#/components/schemas/LeaseTakeoverNotice" }
     LeaseReason:
       description: |
         Why a lease was released: the token written on line 1 of the release comment, or `other` when line 1 holds
@@ -7847,7 +7932,7 @@ components:
         id: { $ref: "#/components/schemas/Id" }
         type:
           description: |
-            Open string. Known values: `taken`, `released`, `lease_expired`, `pr_opened`, `pr_merged`, `built`,
+            Open string. Known values: `taken`, `released`, `lease_expired`, `takeover_notice`, `takeover_objection`, `takeover_completed`, `pr_opened`, `pr_merged`, `built`,
             `checked`, `sent_back`, `ruled_dead`, `comment`.
           allOf: [{ $ref: "#/components/schemas/OpenToken" }]
         at: { $ref: "#/components/schemas/Timestamp" }

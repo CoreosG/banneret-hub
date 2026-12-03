@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   allBoardCards,
   checkReleaseComment,
+  LEASE_TAKEOVER_TOOL,
   offeredReleaseReasons,
   TaskLeaseError,
   type TaskLeaseRef,
@@ -90,6 +91,11 @@ const boardTask = Effect.fn("BanneretProviderLeases.boardTask")(function* (
   return yield* unavailable(`This task from ${source.title} is not on your board here.`);
 });
 
+const canTakeover = ({ lease }: ProviderCard) =>
+  lease?.takeoverAllowed === true &&
+  !lease.takeover &&
+  (lease.state === "stale" || lease.state === "expired");
+
 const personFor = Effect.fn("BanneretProviderLeases.personFor")(function* (relayOrigin: string) {
   const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
   if (view.state !== "configured" || !view.me)
@@ -128,7 +134,12 @@ const requireWrite = Effect.fn("BanneretProviderLeases.requireWrite")(function* 
     return yield* refused(`Write access to ${source.title} is required for this thread.`);
 });
 
-const statusOf = (card: ProviderCard, person: Person, busy: boolean): TaskLeaseStatus => {
+const statusOf = (
+  card: ProviderCard,
+  person: Person,
+  busy: boolean,
+  offersTakeover = false,
+): TaskLeaseStatus => {
   const { lease, lastRelease } = card;
   return {
     availability: "available",
@@ -143,11 +154,13 @@ const statusOf = (card: ProviderCard, person: Person, busy: boolean): TaskLeaseS
         }
       : null,
     lastRelease: lastRelease ? { ...lastRelease, by: lastRelease.by.login } : null,
+    ...(offersTakeover && lease?.takeover && { takeover: lease.takeover }),
     actions: {
       take: !lease,
       release: lease !== undefined && mayRelease(person, lease.holder.login),
       finish: false,
       withdraw: false,
+      ...(offersTakeover && canTakeover(card) && { takeover: true }),
     },
     busy,
   };
@@ -197,8 +210,14 @@ export const check = Effect.fn("BanneretProviderLeases.check")(function* (
   return yield* Effect.gen(function* () {
     const session = yield* openSource(input.relayOrigin, source);
     const card = yield* findTask(session, task.id, task.ref);
+    const allowed = (yield* WorkflowDocuments).get(input.relayOrigin)?.leaseTakeover !== undefined;
     return card
-      ? statusOf(card, person, running.has(writeKey(input.relayOrigin, person, source, task.id)))
+      ? statusOf(
+          card,
+          person,
+          running.has(writeKey(input.relayOrigin, person, source, task.id)),
+          allowed && session.offers(LEASE_TAKEOVER_TOOL),
+        )
       : off("no-permission", notShown(source));
   }).pipe(
     Effect.catch((error) => {
@@ -219,7 +238,8 @@ export const check = Effect.fn("BanneretProviderLeases.check")(function* (
 
 type Change =
   | { readonly tool: "tasks_claim"; readonly args: object }
-  | { readonly tool: "tasks_release"; readonly args: object };
+  | { readonly tool: "tasks_release"; readonly args: object }
+  | { readonly tool: typeof LEASE_TAKEOVER_TOOL; readonly args: object };
 
 const activeHandoffs = new Set<string>();
 
@@ -248,7 +268,12 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
   ).pipe(Effect.mapError(asLeaseError));
   if (!card) return yield* refused(notShown(source));
   const id = writeKey(relayOrigin, person, source, card.task.id);
-  const verb = change.tool === "tasks_claim" ? "claim" : "release";
+  const verb =
+    change.tool === "tasks_claim"
+      ? "claim"
+      : change.tool === LEASE_TAKEOVER_TOOL
+        ? "takeover request"
+        : "release";
   if (running.has(id))
     return yield* new TaskLeaseError({
       reason: "busy",
@@ -265,6 +290,11 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       !options?.key && earlier && earlier.change === fingerprint && now - earlier.at < PENDING_MS
         ? earlier
         : { key: options?.key ?? NodeCrypto.randomUUID(), change: fingerprint, at: now };
+    if (
+      change.tool === LEASE_TAKEOVER_TOOL &&
+      (!session.offers(LEASE_TAKEOVER_TOOL) || (!canTakeover(card) && entry !== earlier))
+    )
+      return yield* refused("You cannot request a takeover on this claim.");
     if (!options?.key) pending.set(id, entry);
     const handoff = options?.handoff;
     if (handoff && !card.lease) {
@@ -341,7 +371,11 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
     }
     const status = (outcome.success as { readonly status?: unknown }).status;
     const known =
-      change.tool === "tasks_claim" ? ["claimed", "conflict"] : ["released", "not_holder"];
+      change.tool === "tasks_claim"
+        ? ["claimed", "conflict"]
+        : change.tool === LEASE_TAKEOVER_TOOL
+          ? ["pending", "refused"]
+          : ["released", "not_holder"];
     if (typeof status !== "string" || !known.includes(status))
       return yield* failed(
         `${source.title} answered in a way the Hub does not understand. Your ${verb} may have gone through.`,
@@ -495,6 +529,29 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   });
 }, Effect.scoped);
 
+export const takeover = Effect.fn("BanneretProviderLeases.takeover")(function* (
+  input: TaskLeaseRef,
+  owner: ExternalTasks,
+) {
+  if (!(yield* WorkflowDocuments).get(input.relayOrigin)?.leaseTakeover)
+    return yield* unavailable("Task takeovers are unavailable here.");
+  if ("off" in owner) return yield* unavailable(owner.off);
+  const { source } = owner;
+  const { status, person, after } = yield* write(
+    input.relayOrigin,
+    source,
+    { board: input },
+    { tool: LEASE_TAKEOVER_TOOL, args: {} },
+  );
+  if (status === "refused") return yield* refused("The source refused the takeover request.");
+  return {
+    outcome: "takeover_pending",
+    status: after
+      ? statusOf(after, person, false, true)
+      : unread(source, "Your takeover notice was accepted."),
+  } satisfies TaskLeaseResult;
+});
+
 export const release = Effect.fn("BanneretProviderLeases.release")(function* (
   input: TaskLeaseReleaseInput,
   owner: ExternalTasks,
@@ -554,7 +611,7 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
   relayOrigin: string,
   source: CompanySource,
   threadId: ThreadId,
-  tool: Change["tool"],
+  tool: Exclude<Change["tool"], typeof LEASE_TAKEOVER_TOOL>,
   args: Readonly<Record<string, unknown>>,
 ) {
   const owner = yield* externalTasks(relayOrigin);

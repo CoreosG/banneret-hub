@@ -32,6 +32,7 @@ const groups = [
   ],
   ["tasksAndLeases", "Tasks and leases", "Link, claim, and release work from your work tracker."],
   ["asks", "Asks", "Let agents send questions through workspace chat."],
+  ["leaseTakeover", "Task takeovers", "Request to take over quiet task claims."],
   ["pause", "Pause", "Show controls to pause automatic work or stop running turns."],
   ["teamOffice", "Team office", "Open the team view and office."],
   ["today", "Today", "See what is happening in the workspace today."],
@@ -47,6 +48,7 @@ const groups = [
 const isEditable = (key: (typeof groups)[number][0]): key is BanneretFeature =>
   key === "orchestrators" ||
   key === "pause" ||
+  key === "leaseTakeover" ||
   key === "today" ||
   key === "pinnedChats" ||
   key === "teamOffice";
@@ -96,6 +98,10 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         return enrolment?.me?.admission === "outside" ? "Requires company membership." : null;
       case "pause":
         return null;
+      case "leaseTakeover":
+        return origin && feed.sectionsKnown && feed.leaseTakeover
+          ? null
+          : "Requires a workspace that allows task takeovers.";
       case "today":
         return !origin || (feed.sectionsKnown && !feed.sections.includes("today"))
           ? "Today needs a relay with a Today view."

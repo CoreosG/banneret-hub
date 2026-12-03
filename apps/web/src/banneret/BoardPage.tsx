@@ -204,7 +204,12 @@ function BoardCard(props: {
               </span>
             )
           ) : (
-            <LeaseChip holder={lease.holder.login} state={lease.state} staleAt={lease.staleAt} />
+            <span className="flex flex-wrap items-center gap-1">
+              <LeaseChip holder={lease.holder.login} state={lease.state} staleAt={lease.staleAt} />
+              {lease.takeover && (
+                <span className="text-xs text-muted-foreground">Takeover pending</span>
+              )}
+            </span>
           ))
         }
         footer={

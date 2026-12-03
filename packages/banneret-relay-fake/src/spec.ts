@@ -140,6 +140,8 @@ export type SchemaName =
   | "TeamAgentsPage"
   | "SnapshotTeam"
   | "TaskRead"
+  | "LeaseTakeoverRequest"
+  | "LeaseTakeoverHistory"
   | "PoolPolicy"
   | "PoolNextResponse"
   | "PoolDirectives"

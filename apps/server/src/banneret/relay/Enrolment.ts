@@ -1,3 +1,4 @@
+import { LEASE_TAKEOVER_PATH, type TaskLeaseRef } from "@t3tools/contracts";
 import { featureEnabled } from "../Features.ts";
 import { RelayMe, RelayPauseCapability } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
@@ -389,6 +390,10 @@ export interface RelayEnrolment {
   readonly requestWorkspace: (
     hostId: string,
   ) => Effect.Effect<typeof WorkspaceReceipt.Type, BanneretRelayError>;
+  readonly signedTakeover: (
+    ref: Pick<TaskLeaseRef, "tracker" | "host" | "scope" | "key">,
+    requestId?: string,
+  ) => Effect.Effect<RelayReply, RelayCallError>;
   readonly signedGet: (
     target: string,
     options?: { readonly ifNoneMatch?: string; readonly maxResponseBytes?: number },
@@ -1801,6 +1806,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         ),
         Effect.flatMap((reply) => decodeReply(WorkspaceReceipt, reply)),
         Effect.mapError((error) => new BanneretRelayError({ message: error.message })),
+      ),
+    signedTakeover: (ref, requestId) =>
+      Effect.flatMap(configuredNow, (from) =>
+        signedCall(from, "POST", LEASE_TAKEOVER_PATH, undefined, { ref, requestId }),
       ),
     signedGet: (target, options = {}) =>
       Effect.flatMap(configuredNow, (from) =>

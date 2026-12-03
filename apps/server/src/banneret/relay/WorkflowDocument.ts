@@ -3,6 +3,9 @@
 // `capabilitiesVersion`. The Hub reads the keys it uses; a key that is absent or malformed has no rule.
 import {
   isReleaseToken,
+  LEASE_TAKEOVER_HISTORY_FLAG,
+  leaseTakeoverPolicy,
+  type LeaseClockPolicy,
   parseBanneretRelayAddress,
   type LeaseReasonEntry,
 } from "@t3tools/contracts";
@@ -14,6 +17,8 @@ export interface WorkflowDocument {
   readonly releaseReasons: ReadonlyArray<LeaseReasonEntry> | null;
   /** `leases.labels.paused`: the label a release puts on open draft pull requests; null puts none. */
   readonly pauseLabel: string | null;
+  readonly leaseTakeover?: LeaseClockPolicy;
+  readonly leaseTakeoverHistory?: true;
 }
 
 export const NO_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: null };
@@ -61,7 +66,19 @@ export function readWorkflow(capabilities: unknown): WorkflowDocument {
   const paused = plain(record(record(document?.leases)?.labels)?.paused, MAX_LABEL_NAME)?.trim();
   const pauseLabel =
     paused && paused !== "." && paused !== ".." && !paused.includes("/") ? paused : null;
-  return { releaseReasons: releaseReasons(document), pauseLabel };
+  const leaseTakeover = leaseTakeoverPolicy(capabilities);
+  const sections = record(capabilities)?.sections;
+  const board = Array.isArray(sections)
+    ? sections.map(record).find((section) => section?.kind === "board")
+    : undefined;
+  const leaseTakeoverHistory =
+    Array.isArray(board?.flags) && board.flags.includes(LEASE_TAKEOVER_HISTORY_FLAG);
+  return {
+    releaseReasons: releaseReasons(document),
+    pauseLabel,
+    ...(leaseTakeover && { leaseTakeover }),
+    ...(leaseTakeoverHistory && { leaseTakeoverHistory: true }),
+  };
 }
 
 export interface WorkflowDocumentsShape {

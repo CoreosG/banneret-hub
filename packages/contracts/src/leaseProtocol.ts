@@ -1,3 +1,13 @@
+// @effect-diagnostics globalDate:off - the shared fold formats deadlines from its input timestamps.
+import {
+  clockState,
+  leaseClock,
+  leaseHolderKind,
+  readLeaseClockPolicy,
+  type LeaseClockPolicy,
+  type LeaseTakeoverNotice,
+} from "./leaseClocks.ts";
+
 // The lease protocol on a work tracker (docs/banneret/relay-v1/README.md, "Lease protocol"): the `claim:` and
 // `release:` comment lines, the claim label, and the fold that turns an issue's comments,
 // assignees and labels into who holds it. Pure and dependency free: the Hub server, the fake relay and the
@@ -104,6 +114,35 @@ export interface LeaseComment {
    */
   readonly updatedAt: string;
   readonly body: string;
+  /** Supplied by trusted relay history, never decoded from the tracker comment body. */
+  readonly takeoverAttestation?: LeaseTakeoverAttestation;
+}
+
+export interface LeaseTakeoverAttestation {
+  readonly commentId: string;
+  readonly acceptedAt: string;
+  readonly deadline: string;
+  readonly policy: LeaseClockPolicy;
+}
+
+export const LEASE_TAKEOVER_PATH = "/relay/v1/leases/takeover";
+export const LEASE_TAKEOVER_HISTORY_FLAG = "lease_takeover_history";
+
+export function readLeaseTakeoverAttestation(value: unknown): LeaseTakeoverAttestation | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { commentId, acceptedAt, deadline, policy: rawPolicy } = value as Record<string, unknown>;
+  const policy = readLeaseClockPolicy(rawPolicy);
+  if (
+    !policy ||
+    typeof commentId !== "string" ||
+    commentId === "" ||
+    typeof acceptedAt !== "string" ||
+    typeof deadline !== "string" ||
+    !Number.isFinite(Date.parse(acceptedAt)) ||
+    Date.parse(deadline) !== Date.parse(acceptedAt) + policy.objectionSeconds * 1000
+  )
+    return undefined;
+  return { commentId, acceptedAt, deadline, policy };
 }
 
 export interface LeaseFoldInput {
@@ -115,10 +154,11 @@ export interface LeaseFoldInput {
   /** Logins holding the founder role; their release frees someone else's lease. */
   readonly founders: ReadonlyArray<string>;
   readonly now: string;
+  readonly leaseTakeover?: LeaseClockPolicy;
 }
 
 /** `active` and `conflict` follow the comments; the relay ages `active` into `stale` and `expired`. */
-export type LeaseFoldState = "active" | "conflict" | "incomplete";
+export type LeaseFoldState = "active" | "conflict" | "incomplete" | "stale" | "expired";
 
 export interface LeaseFoldLease {
   readonly holder: string;
@@ -159,9 +199,26 @@ export interface LeaseFoldResult {
   /** The latest counted release, while no claim stands. A withdrawn claim does not hide it. */
   readonly lastRelease: LeaseLastRelease | null;
   readonly releases: ReadonlyArray<LeaseRelease>;
+  readonly takeover?: LeaseTakeoverNotice;
+  readonly takeoverEvents?: ReadonlyArray<LeaseTakeoverEvent>;
+  readonly timing?: {
+    readonly kind: ReturnType<typeof leaseHolderKind>;
+    readonly agent?: string;
+    readonly lastSignalAt: number;
+    readonly staleAt?: number;
+    readonly expiresAt?: number;
+  };
+}
+
+export interface LeaseTakeoverEvent {
+  readonly id: string;
+  readonly kind: "takeover_notice" | "takeover_objection" | "takeover_completed";
+  readonly by: string;
+  readonly at: string;
 }
 
 export type LeaseLine =
+  | { readonly kind: "takeover"; readonly login: string; readonly agent: string }
   | { readonly kind: "claim"; readonly login: string; readonly agent?: string }
   | {
       readonly kind: "release";
@@ -223,6 +280,12 @@ export const parseLeaseLine = (body: string): LeaseLine | null => {
     if (agent !== undefined && !AGENT.test(agent)) return null;
     return agent === undefined ? { kind: "claim", login } : { kind: "claim", login, agent };
   }
+  if (first.startsWith("takeover:")) {
+    const [login, agent, extra] = first.slice("takeover:".length).trim().split("/");
+    return login && agent && extra === undefined && LOGIN.test(login) && AGENT.test(agent)
+      ? { kind: "takeover", login, agent }
+      : null;
+  }
   if (!first.startsWith("release:")) return null;
   let rest = first.slice("release:".length).trim();
   let freeToContinue = false;
@@ -250,6 +313,12 @@ export const parseLeaseLine = (body: string): LeaseLine | null => {
 };
 
 export const formatClaimLine = (login: string, agent: string): string => `claim: ${login}/${agent}`;
+
+export const formatTakeoverComment = (login: string, requestId: string): string =>
+  `takeover: ${login}/person\nTakeover request: ${requestId}`;
+
+export const takeoverRequestId = (body: string): string | undefined =>
+  /^Takeover request: ([a-f0-9-]{36})$/.exec(clean(body).split("\n")[1] ?? "")?.[1];
 
 export const formatWithdrawLine = (reason: LeaseSystemReason, text?: string): string =>
   text === undefined || text === ""
@@ -326,15 +395,21 @@ const compareIds = (a: string, b: string) => {
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
-/** Comment order: `createdAt`, then the comment id. */
-const compareLeaseComments = (a: LeaseComment, b: LeaseComment): number =>
-  Date.parse(a.createdAt) - Date.parse(b.createdAt) || compareIds(a.id, b.id);
+const attestationFor = (comment: LeaseComment) => {
+  const attestation = readLeaseTakeoverAttestation(comment.takeoverAttestation);
+  return attestation?.commentId === comment.id &&
+    Date.parse(attestation.acceptedAt) >= Date.parse(comment.createdAt) &&
+    parseLeaseLine(comment.body)?.kind === "takeover"
+    ? attestation
+    : undefined;
+};
 
 interface Claim {
   readonly id: string;
   readonly agent?: string;
   readonly login: string;
   readonly at: string;
+  readonly transferred?: true;
 }
 
 /**
@@ -346,9 +421,16 @@ export const foldLeaseWithClaim = (
   onTransition?: (comment: LeaseComment, holder: string, release?: LeaseRelease) => void,
 ): LeaseFoldResult & { readonly claim?: { readonly id: string; readonly agent?: string } } => {
   const comments = input.comments
-    .map((comment, index) => ({ comment, index }))
-    .sort((a, b) => compareLeaseComments(a.comment, b.comment) || a.index - b.index)
-    .map(({ comment }) => comment);
+    .map((comment, index) => {
+      const attestation = attestationFor(comment);
+      return {
+        comment,
+        index,
+        attestation,
+        at: Date.parse(attestation?.acceptedAt ?? comment.createdAt),
+      };
+    })
+    .sort((a, b) => a.at - b.at || compareIds(a.comment.id, b.comment.id) || a.index - b.index);
   const standing: Claim[] = [];
   const releases: LeaseRelease[] = [];
   let lastEventAt: string | null = null;
@@ -356,14 +438,84 @@ export const foldLeaseWithClaim = (
   // Logins whose claim ended by a counted release or a withdrawal: evidence the protocol was used for them.
   const ended: string[] = [];
 
+  const policy = input.leaseTakeover;
+  const clock = policy && leaseClock(policy);
+  const takeoverRules =
+    policy !== undefined || comments.some(({ attestation }) => attestation !== undefined);
+  const signals = new Map<string, number>();
+  const takeoverEvents: LeaseTakeoverEvent[] = [];
+  let pending: { comment: LeaseComment; by: string; agent: string; deadline: number } | undefined;
+  const signalOf = (claim: Claim) =>
+    Math.max(Date.parse(claim.at), signals.get(claim.login.toLowerCase()) ?? 0);
+  const transfer = (at: number) => {
+    if (!pending || at < pending.deadline) return;
+    const { comment, by, agent, deadline } = pending;
+    const since = new Date(deadline).toISOString();
+    standing.shift();
+    const duplicate = indexOf(by);
+    if (duplicate >= 0) standing.splice(duplicate, 1);
+    standing.unshift({ id: comment.id, login: by, agent, at: since, transferred: true });
+    lastEventAt = since;
+    takeoverEvents.push({ id: comment.id, kind: "takeover_completed", by, at: since });
+    pending = undefined;
+  };
+  const now = Date.parse(input.now);
   const indexOf = (login: string) => standing.findIndex((claim) => same(claim.login, login));
-  for (const comment of comments) {
-    if (comment.author === null) continue;
+  for (const { comment, at, attestation } of comments) {
+    if (!Number.isFinite(at)) continue;
+    if (takeoverRules && at > now) break;
+    transfer(at);
     const author = comment.author;
+    if (author === null) continue;
     const line = parseLeaseLine(comment.body);
-    if (line === null) continue;
-    // An edited protocol comment may not say what its author wrote, so it counts for nothing.
-    if (Date.parse(comment.updatedAt) > Date.parse(comment.createdAt)) continue;
+    const edited = Date.parse(comment.updatedAt) > Date.parse(comment.createdAt);
+    const holder = standing[0];
+    if (line?.kind === "takeover") {
+      if (
+        attestation &&
+        !edited &&
+        !pending &&
+        holder &&
+        standing.length === 1 &&
+        !same(holder.login, author) &&
+        same(author, line.login) &&
+        line.agent === "person" &&
+        leaseHolderKind(holder.agent) === "person" &&
+        clockState(at, leaseClock(attestation.policy)("person", signalOf(holder))) !== "active"
+      ) {
+        pending = {
+          comment,
+          by: author,
+          agent: line.agent,
+          deadline: Date.parse(attestation.deadline),
+        };
+        takeoverEvents.push({
+          id: comment.id,
+          kind: "takeover_notice",
+          by: author,
+          at: attestation.acceptedAt,
+        });
+      }
+      continue;
+    }
+    if (!edited || line === null) {
+      signals.set(author.toLowerCase(), at);
+      if (
+        pending &&
+        holder &&
+        same(holder.login, author) &&
+        (line === null || line.kind === "release" || line.kind === "withdraw")
+      ) {
+        takeoverEvents.push({
+          id: pending.comment.id,
+          kind: "takeover_objection",
+          by: author,
+          at: comment.createdAt,
+        });
+        pending = undefined;
+      }
+    }
+    if (line === null || edited) continue;
     if (line.kind === "claim") {
       if (!same(line.login, author) || indexOf(author) >= 0) continue;
       if (!standing.length) onTransition?.(comment, author);
@@ -384,9 +536,8 @@ export const foldLeaseWithClaim = (
       lastEventAt = comment.createdAt;
       continue;
     }
-    const holder = standing[0];
     if (holder === undefined) continue;
-    const founder = input.founders.some((login) => same(login, author));
+    const founder = !takeoverRules && input.founders.some((login) => same(login, author));
     if (own !== 0 && !founder) continue;
     standing.shift();
     ended.push(holder.login);
@@ -405,20 +556,36 @@ export const foldLeaseWithClaim = (
     lastEventAt = comment.createdAt;
   }
 
-  const now = Date.parse(input.now);
+  transfer(now);
   const settled = (at: string | null) => at === null || now - Date.parse(at) >= LEASE_SETTLE_MS;
   const assigned = (login: string) => input.assignees.some((name) => same(name, login));
   const claimedLabel = input.labels.some((name) => same(name, LEASE_LABEL_CLAIMED));
 
   let lease: LeaseFoldLease | null = null;
   const first = standing[0];
+  const timing = policy &&
+    first && {
+      kind: leaseHolderKind(first.agent),
+      ...(first.agent && { agent: first.agent }),
+      lastSignalAt: signalOf(first),
+      ...clock?.(leaseHolderKind(first.agent), signalOf(first)),
+    };
   if (first !== undefined) {
     const claimants = standing.map((claim) => claim.login);
-    const agrees = assigned(first.login) && claimedLabel;
+    const agrees = first.transferred || (assigned(first.login) && claimedLabel);
     lease = {
       holder: first.login,
       state:
-        standing.length > 1 ? "conflict" : agrees || !settled(first.at) ? "active" : "incomplete",
+        standing.length > 1
+          ? "conflict"
+          : agrees || !settled(first.at)
+            ? clockState(
+                now,
+                timing?.staleAt !== undefined && timing.expiresAt !== undefined
+                  ? { staleAt: timing.staleAt, expiresAt: timing.expiresAt }
+                  : undefined,
+              )
+            : "incomplete",
       since: first.at,
       claimants,
     };
@@ -461,6 +628,11 @@ export const foldLeaseWithClaim = (
             ...(lastRelease.release.note === undefined ? {} : { note: lastRelease.release.note }),
           },
     releases,
+    ...(timing && { timing }),
+    ...(pending && {
+      takeover: { by: pending.by, deadline: new Date(pending.deadline).toISOString() },
+    }),
+    ...(takeoverEvents.length > 0 && { takeoverEvents }),
   };
 };
 

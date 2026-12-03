@@ -11,6 +11,7 @@ import {
   addComment,
   addCommentAt,
   enrolledAs,
+  takeoverRelay,
   EPOCH,
   leases,
   ME,
@@ -43,6 +44,20 @@ describe("LeaseService take", () => {
         `comment claim: ${ME}/hub`,
         `update assignees=${ME} labels=claimed`,
       ]);
+    }),
+  );
+
+  it.effect("counts a claim one second ahead of the Hub clock without a takeover policy", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ assignees: [OTHER], labels: ["claimed"] });
+      addCommentAt(tracker, OTHER, `claim: ${OTHER}/hub`, EPOCH + 1000);
+      const service = yield* leases(tracker);
+      expect((yield* service.check(ref)).lease).toMatchObject({
+        holder: OTHER,
+        state: "active",
+        claimants: [OTHER],
+      });
     }),
   );
 
@@ -368,6 +383,158 @@ describe("LeaseService take", () => {
       yield* TestClock.adjust("10 seconds");
       expect((yield* Fiber.join(first)).outcome).toBe("taken");
       expect((yield* service.check(ref)).busy).toBe(false);
+    }),
+  );
+});
+
+describe("LeaseService takeover", () => {
+  const workflow = {
+    ...SHIPPED_WORKFLOW,
+    leaseTakeoverHistory: true as const,
+    leaseTakeover: {
+      person: { staleDays: 3, expiryDays: 7, weekdays: [1, 2, 3, 4, 5], timeZone: "UTC" },
+      objectionSeconds: 86400,
+    },
+  };
+  const quietTracker = () => {
+    const tracker = newTracker({ assignees: [OTHER], labels: ["claimed"] });
+    addCommentAt(tracker, OTHER, `claim: ${OTHER}/person`, EPOCH - 10 * 86_400_000);
+    return tracker;
+  };
+
+  it.effect(
+    "posts a notice, leaves tracker assignment alone and transfers once on both readers",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(EPOCH);
+        const tracker = quietTracker();
+        const { signedTakeover } = takeoverRelay(tracker, workflow.leaseTakeover);
+        const taker = yield* leases(
+          tracker,
+          enrolledAs(ME, ["leases.takeover"], undefined, signedTakeover),
+          undefined,
+          workflow,
+        );
+        const second = yield* leases(
+          tracker,
+          enrolledAs(OTHER, [], undefined, signedTakeover),
+          undefined,
+          workflow,
+        );
+        expect((yield* taker.check(ref)).actions.takeover).toBe(true);
+        const answer = yield* taker.take({ ...ref, takeover: true });
+        expect(answer).toMatchObject({
+          outcome: "takeover_pending",
+          status: { lease: { holder: OTHER }, takeover: { by: ME } },
+        });
+        expect(tracker.writes).toEqual([`comment takeover: ${ME}/person`]);
+        expect((yield* second.check(ref)).takeover).toEqual(answer.status.takeover);
+        yield* TestClock.adjust("24 hours");
+        for (const reader of [taker, second, taker]) {
+          const status = yield* reader.check(ref);
+          expect(status.lease).toMatchObject({ holder: ME, state: "active", claimants: [ME] });
+          expect(status.takeover).toBeUndefined();
+        }
+        expect(tracker.writes).toHaveLength(1);
+      }),
+  );
+
+  it.effect("leaves tracker fields alone when a release arrives after transfer", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = quietTracker();
+      tracker.viewer = OTHER;
+      const relay = takeoverRelay(tracker, workflow.leaseTakeover);
+      const holder = yield* leases(
+        tracker,
+        enrolledAs(OTHER, [], undefined, relay.signedTakeover),
+        undefined,
+        workflow,
+      );
+      tracker.beforeComment = () => {
+        addCommentAt(tracker, ME, `takeover: ${ME}/person`, EPOCH - 86_400_000);
+        relay.attest(tracker.comments.at(-1)!);
+      };
+      const answer = yield* holder.release({ ...ref, reason: "done", freeToContinue: false });
+      expect(answer).toMatchObject({ outcome: "lost", status: { lease: { holder: ME } } });
+      expect(tracker.writes).toEqual(["comment release: done"]);
+    }),
+  );
+
+  it.effect(
+    "defers holder-dependent writes until takeover history is available after restart",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(EPOCH);
+        const tracker = quietTracker();
+        tracker.viewer = OTHER;
+        const relay = takeoverRelay(tracker, workflow.leaseTakeover);
+        addCommentAt(tracker, ME, `takeover: ${ME}/person`, EPOCH - 86_400_000);
+        relay.attest(tracker.comments.at(-1)!);
+        const enrolled = enrolledAs(OTHER, [], undefined, relay.signedTakeover);
+        const restarting = yield* leases(tracker, enrolled, undefined, null);
+        const release = { ...ref, reason: "done", freeToContinue: false };
+        expect((yield* failureOf(restarting.release(release))).reason).toBe("unavailable");
+        expect((yield* failureOf(restarting.take(ref))).reason).toBe("unavailable");
+        expect(tracker.writes).toEqual([]);
+
+        const loaded = yield* leases(tracker, enrolled, undefined, {
+          ...SHIPPED_WORKFLOW,
+          leaseTakeoverHistory: true,
+        });
+        expect((yield* loaded.check(ref)).lease?.holder).toBe(ME);
+        expect((yield* failureOf(loaded.release(release))).reason).toBe("refused");
+        expect(tracker.writes).toEqual([]);
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "reconciles an accepted notice missing from the first tracker read (appears: %s)",
+    (appears) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(EPOCH);
+        const tracker = quietTracker();
+        tracker.viewer = OTHER;
+        const relay = takeoverRelay(tracker, workflow.leaseTakeover);
+        addCommentAt(tracker, ME, `takeover: ${ME}/person`, EPOCH - 86_400_000);
+        const notice = tracker.comments.pop()!;
+        relay.attest(notice);
+        const signedTakeover: typeof relay.signedTakeover = (...args) =>
+          Effect.sync(() => {
+            if (appears && !tracker.comments.includes(notice)) tracker.comments.push(notice);
+          }).pipe(Effect.andThen(relay.signedTakeover(...args)));
+        const service = yield* leases(
+          tracker,
+          enrolledAs(OTHER, [], undefined, signedTakeover),
+          undefined,
+          workflow,
+        );
+        const release = { ...ref, reason: "done", freeToContinue: false };
+        expect((yield* failureOf(service.release(release))).reason).toBe(
+          appears ? "refused" : "unavailable",
+        );
+        expect(tracker.writes).toEqual([]);
+        if (appears) expect((yield* service.check(ref)).lease?.holder).toBe(ME);
+      }),
+  );
+
+  it.effect("refuses a notice with the capability off or an advertised grant missing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = quietTracker();
+      const dormant = yield* leases(tracker);
+      const relay = takeoverRelay(tracker, workflow.leaseTakeover);
+      const ungranted = yield* leases(
+        tracker,
+        enrolledAs(ME, ["relay.admin"], ["leases.takeover"], relay.signedTakeover),
+        undefined,
+        workflow,
+      );
+      for (const reader of [dormant, ungranted]) {
+        expect((yield* reader.check(ref)).actions.takeover).toBeUndefined();
+        expect((yield* failureOf(reader.take({ ...ref, takeover: true }))).reason).toBe("refused");
+      }
+      expect(tracker.writes).toEqual([]);
     }),
   );
 });

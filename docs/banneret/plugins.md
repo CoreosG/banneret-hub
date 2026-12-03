@@ -275,3 +275,11 @@ A failing check prints a hint and exits with status 1. Use `--json` for a report
 When Banneret opens to other companies, the external plugin manifest will gain a `contractVersion`.
 Banneret will publish a deprecation policy. Authors will receive notice, then the relay and conformance
 runner will warn with the removal date. Removal follows the notice window.
+
+With the board's `lease_takeover` capability, a task source that owns claims can opt in by
+returning `lease.takeoverAllowed: true` to an eligible caller. The person must be able to take
+the task. The source handles `tasks_takeover` with `taskId` and `idempotencyKey` and returns
+`{ "status": "pending" }` or `{ "status": "refused" }`. Read back a pending notice as
+`lease.takeover: { "by": "<login>", "deadline": "<timestamp>" }`. The source owns the deadline,
+objections and transfer for its tasks and must apply the relay's effective rules. The Hub uses
+the person's source sign-in for this call.

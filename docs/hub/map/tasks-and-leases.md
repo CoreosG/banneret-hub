@@ -429,10 +429,34 @@ Take flow (built-in):
 | Heartbeat cache cap             | safety               | 10,000 entries                                                  | code                                                             | [relay internal/hub/enrolment/board.go:40]               |
 | Who may take                    | mechanism            | tracker rights (comment, label, assign)                         | tracker                                                          | [apps/server/src/banneret/lease/LeaseService.ts:250-256] |
 
+## Lease takeover
+
+A board with `lease_takeover` supplies person and agent clocks and an objection window.
+On a tracker-backed board, the Hub offers Request takeover for a stale or expired person claim
+when the tracker account can take the task, has `leases.takeover`, and the relay advertises
+`lease_takeover_history`. The workspace's Task takeovers switch hides the action and stops
+takeover-driven tracker reads. Pause stops new notices.
+
+The requester posts the notice under their own tracker login. The relay attests to the comment
+after checking the requester's tracker rights and relay grant. The relay history binds that
+comment to its acceptance time, effective policy and deadline. Readers use the bound deadline
+even after a restart or policy change. The relay advertises and serves history independently of
+whether the policy accepts requests. When history is advertised, the Hub reads it on each
+tracker-backed lease read. If a history record names a comment missing from the tracker
+snapshot, the Hub reads the tracker once more. Unavailable history or a record still missing
+its comment blocks writes that depend on the holder.
+
+Before the deadline, a comment or release by the incumbent ends the request. At the deadline
+without an objection, the requester holds one claim, including if they claimed separately
+during the window. The transfer leaves tracker labels and assignees alone. A later policy
+change or the workspace switch leaves accepted notices in force. The relay records the notice,
+objection and transfer in the feed and linked task thread. A plugin that owns claims supplies
+takeover eligibility, writes the notice on the person's behalf and returns the pending state
+through its task interface.
+
 ## Known gaps
 
-- Separate agent and person lease clocks and the takeover protocol are not built; the override release
-  still stands in code → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
+- Agent-claim takeover awaits a replayable heartbeat rule. Relay activation requires agreement across readers → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
 - The `claimed` label is fixed because the relay's fold reads the same constant. The external relay
   still uses the Founder template for override releases. →
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).

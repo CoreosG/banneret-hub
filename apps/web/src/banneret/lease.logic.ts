@@ -156,6 +156,8 @@ export function outcomeMessage(result: TaskLeaseResult): string | null {
   switch (result.outcome) {
     case "taken":
       return "Taken by you.";
+    case "takeover_pending":
+      return "Takeover notice posted.";
     case "released":
       return "Released.";
     case "withdrawn":
@@ -171,7 +173,10 @@ export function outcomeMessage(result: TaskLeaseResult): string | null {
 
 /** The tone of a finished operation's message. */
 export const outcomeTone = (result: TaskLeaseResult): "ok" | "warn" | "error" =>
-  result.outcome === "taken" || result.outcome === "released" || result.outcome === "withdrawn"
+  result.outcome === "taken" ||
+  result.outcome === "takeover_pending" ||
+  result.outcome === "released" ||
+  result.outcome === "withdrawn"
     ? result.detail === undefined
       ? "ok"
       : "warn"

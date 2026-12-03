@@ -1,3 +1,4 @@
+import { TaskLeaseTakeoverNotice } from "./taskLeases.ts";
 import { RoleRef, Admission } from "./banneretChat.ts";
 // Banneret Hub: Today, Needs you, the board, the map, the feed and one task from the company relay
 // (docs/banneret/relay-v1). The server makes every relay call and reshapes the answers into the
@@ -229,8 +230,9 @@ export const BanneretBoardLease = Schema.Struct({
   state: Schema.String,
   since: Schema.String,
   lastSignalAt: Schema.String,
-  staleAt: Schema.String,
-  expiresAt: Schema.String,
+  staleAt: Schema.NullOr(Schema.String),
+  expiresAt: Schema.NullOr(Schema.String),
+  takeover: Schema.optional(TaskLeaseTakeoverNotice),
 });
 export type BanneretBoardLease = typeof BanneretBoardLease.Type;
 
@@ -698,6 +700,7 @@ export const BanneretFeedState = Schema.Struct({
       }),
     ),
   ),
+  leaseTakeover: Schema.optional(Schema.Boolean),
   leaseClocks: Schema.optional(
     Schema.Struct({ staleSeconds: Schema.Number, expirySeconds: Schema.Number }),
   ),

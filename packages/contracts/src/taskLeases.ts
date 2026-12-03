@@ -56,6 +56,10 @@ export const TaskLeaseLastRelease = Schema.Struct({
 });
 export type TaskLeaseLastRelease = typeof TaskLeaseLastRelease.Type;
 
+export const TaskLeaseTakeoverNotice = Schema.Struct({
+  by: Schema.String,
+  deadline: Schema.String,
+});
 export const TaskLeaseStatus = Schema.Struct({
   availability: TaskLeaseAvailability,
   /** One plain sentence when take and release are unavailable. */
@@ -64,9 +68,11 @@ export const TaskLeaseStatus = Schema.Struct({
   viewer: Schema.NullOr(Schema.String),
   lease: Schema.NullOr(TaskLease),
   lastRelease: Schema.NullOr(TaskLeaseLastRelease),
+  takeover: Schema.optional(TaskLeaseTakeoverNotice),
   /** What the viewer can do now. */
   actions: Schema.Struct({
     take: Schema.Boolean,
+    takeover: Schema.optional(Schema.Boolean),
     release: Schema.Boolean,
     finish: Schema.Boolean,
     withdraw: Schema.Boolean,
@@ -83,6 +89,7 @@ export type TaskLeaseStatus = typeof TaskLeaseStatus.Type;
  */
 export const TaskLeaseOutcome = Schema.Literals([
   "taken",
+  "takeover_pending",
   "lost",
   "released",
   "withdrawn",
@@ -152,6 +159,7 @@ export const TaskLeaseTakeInput = Schema.Struct({
   /** A board task ID requests one hand-off after the claim succeeds. */
   handoffTaskId: Schema.optional(Schema.NonEmptyString),
   agent: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/))),
+  takeover: Schema.optional(Schema.Boolean),
 });
 export type TaskLeaseTakeInput = typeof TaskLeaseTakeInput.Type;
 

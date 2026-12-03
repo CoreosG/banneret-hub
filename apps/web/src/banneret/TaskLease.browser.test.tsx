@@ -21,6 +21,7 @@ import { useProjects, useServerConfigs } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import * as orchestrators from "./orchestratorStore";
 import { enrolmentRpc, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
+import { useFeatureChoices } from "./featuresStore";
 import { LeaseConfirmHost, ReleaseDialogHost } from "./LeaseControls";
 import { useLeaseMachineStore } from "./leaseMachineStore";
 import {
@@ -280,8 +281,8 @@ function setup(options: { issues?: boolean; localRepo?: boolean; server?: Linked
   return { emit, rpc };
 }
 
-async function openTask(shown: BanneretBoardCard) {
-  await page.viewport(1280, 900);
+async function openTask(shown: BanneretBoardCard, options: { keepViewport?: true } = {}) {
+  if (!options.keepViewport) await page.viewport(1280, 900);
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
@@ -768,6 +769,108 @@ describe("Release", () => {
 });
 
 describe("Incomplete", () => {
+  it("posts a takeover notice after confirmation and shows the pending deadline", async () => {
+    const { emit, rpc } = setup();
+    const held = { holder: "holder", state: "stale", since: ago(MINUTE), claimants: ["holder"] };
+    rpc.check.mockResolvedValue(
+      ok(
+        leaseStatus({
+          lease: held,
+          actions: { ...NO_ACTIONS, takeover: true },
+        }),
+      ),
+    );
+    rpc.take.mockResolvedValue(
+      result(
+        "takeover_pending",
+        leaseStatus({
+          lease: held,
+          actions: NO_ACTIONS,
+          takeover: { by: ME, deadline: ago(-60 * MINUTE) },
+        }),
+      ),
+    );
+    await using _task = await openTask(card());
+    await emit({ ...feed([card()]), leaseTakeover: true });
+
+    await userEvent.click(button("Request takeover…"));
+    await expect
+      .element(page.getByText("The current holder can end the request", { exact: false }))
+      .toBeVisible();
+    expect(rpc.take).not.toHaveBeenCalled();
+    await userEvent.click(button("Post notice"));
+    expect(rpc.take).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ key: "2" }),
+      "desk",
+      undefined,
+      true,
+    );
+    await expect.element(page.getByText("Takeover notice posted.")).toBeVisible();
+    await expect.element(page.getByText(/requested a takeover. It transfers after/)).toBeVisible();
+    await expect.element(button("Request takeover…")).not.toBeInTheDocument();
+  });
+
+  it("removes the cached takeover action and cancels deadline reads when switched off", async () => {
+    const now = Date.UTC(2026, 2, 20);
+    vi.setSystemTime(now);
+    const { emit, rpc } = setup();
+    const timeout = vi.spyOn(window, "setTimeout");
+    const clear = vi.spyOn(window, "clearTimeout");
+    const deadline = ago(-60 * MINUTE);
+    const view = card({
+      lease: {
+        holder: { login: "holder" },
+        claim: "holder/private",
+        state: "stale",
+        since: ago(MINUTE),
+        lastSignalAt: ago(MINUTE),
+        staleAt: ago(MINUTE),
+        expiresAt: deadline,
+      },
+    });
+    rpc.check.mockResolvedValue(
+      ok(
+        leaseStatus({
+          lease: { holder: "holder", state: "stale", since: ago(MINUTE), claimants: ["holder"] },
+          actions: { ...NO_ACTIONS, takeover: true },
+          takeover: { by: "requester", deadline },
+        }),
+      ),
+    );
+    try {
+      await using _task = await openTask(view);
+      await emit({ ...feed([view]), leaseTakeover: true });
+      await expect.element(button("Request takeover…")).toBeVisible();
+      const scheduled = timeout.mock.calls.findIndex(
+        ([, delay]) =>
+          typeof delay === "number" && Math.abs(delay - (Date.parse(deadline) - now)) < 5000,
+      );
+      expect(scheduled).toBeGreaterThanOrEqual(0);
+      const timer = timeout.mock.results[scheduled]?.value;
+      const reads = rpc.check.mock.calls.length;
+      await act(async () => {
+        useFeatureChoices.setState({
+          [LOCAL]: [
+            { workspaceId: "ent-0123456789abcdef", feature: "leaseTakeover", enabled: false },
+          ],
+        });
+      });
+      await expect.element(button("Request takeover…")).not.toBeInTheDocument();
+      expect(clear).toHaveBeenCalledWith(timer);
+      await emit({
+        ...feed([{ ...view, lease: { ...view.lease!, state: "expired" } }]),
+        leaseTakeover: true,
+      });
+      expect(rpc.check).toHaveBeenCalledTimes(reads);
+    } finally {
+      useFeatureChoices.setState({ [LOCAL]: undefined });
+      timeout.mockRestore();
+      clear.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("offers Finish and Withdraw for a take or release that stopped half way", async () => {
     const { emit, rpc } = setup();
     rpc.check.mockResolvedValue(
@@ -1235,4 +1338,26 @@ describe("A company's own tracker", () => {
       style.remove();
     }
   });
+});
+
+forEachViewport("takeover notice", async (at) => {
+  using _storage = keepBrowserStorage();
+  const { emit, rpc } = setup();
+  rpc.check.mockResolvedValue(
+    ok(
+      leaseStatus({
+        lease: { holder: "holder", state: "stale", since: ago(MINUTE), claimants: ["holder"] },
+        actions: { ...NO_ACTIONS, takeover: true },
+      }),
+    ),
+  );
+  await using _task = await openTask(card(), { keepViewport: true });
+  await emit({ ...feed([card()]), leaseTakeover: true });
+  await userEvent.click(button("Request takeover…"));
+  const dialog = page.getByTestId("lease-confirm-dialog");
+  await expect.element(dialog).toBeVisible();
+  expectUnclipped(dialog.element(), "takeover dialog", "x");
+  expectClickable(button("Post notice").element(), "Post notice");
+  expectNoPageScroll();
+  await at.screenshot();
 });

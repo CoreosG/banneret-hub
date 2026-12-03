@@ -108,6 +108,9 @@ const events: Readonly<Record<string, (facts: Facts) => SystemSentence | undefin
   lease_taken: ({ who }) => (who ? said(`${who} took the task.`) : undefined),
   lease_released: (facts) => released(facts, "released the task."),
   lease_handed_over: (facts) => released(facts, "released the task for someone else to continue."),
+  takeover_notice: ({ who }) => (who ? said(`${who} requested a takeover.`) : undefined),
+  takeover_objection: ({ who }) => (who ? said(`${who} ended the takeover request.`) : undefined),
+  takeover_completed: ({ who }) => (who ? said(`${who} took over the task.`) : undefined),
   member_joined: ({ who }) => (who ? said(`${who} joined the channel.`) : undefined),
   outside_access_closed: ({ who, detail: { count } }) => {
     if (!count) return undefined;

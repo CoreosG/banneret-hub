@@ -17,7 +17,7 @@ const CHIP =
 export function LeaseChip(props: {
   readonly holder?: string | undefined;
   readonly state: string;
-  readonly staleAt: string;
+  readonly staleAt: string | null;
   readonly nowMs?: number;
   readonly className?: string;
 }) {

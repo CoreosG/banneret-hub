@@ -98,11 +98,18 @@ export const leaseRpc = {
     ref: LeaseMachine["ref"],
     agent: string,
     handoffTaskId?: string,
+    takeover?: true,
   ): Promise<LeaseCall<TaskLeaseResult>> =>
     call(
       runAtomCommand(appAtomRegistry, takeCommand, {
         environmentId,
-        input: { ...ref, relayOrigin, agent, ...(handoffTaskId ? { handoffTaskId } : {}) },
+        input: {
+          ...ref,
+          relayOrigin,
+          agent,
+          ...(handoffTaskId ? { handoffTaskId } : {}),
+          ...(takeover && { takeover }),
+        },
       }),
     ),
   release: (
@@ -137,7 +144,7 @@ export const leaseRpc = {
     ),
 };
 
-export type LeaseOperation = "take" | "release" | "finish" | "withdraw";
+export type LeaseOperation = "take" | "takeover" | "release" | "finish" | "withdraw";
 
 export interface LeaseNotice {
   readonly destination?: ScopedThreadRef;
@@ -253,6 +260,8 @@ export async function runLease(
     switch (kind) {
       case "take":
         return leaseRpc.take(where, ref, machineAgent(machine.label), handoffTaskId);
+      case "takeover":
+        return leaseRpc.take(where, ref, machineAgent(machine.label), undefined, true);
       case "release":
         return release === undefined
           ? Promise.resolve({ ok: false, message: "Pick a reason to release the task." })
@@ -351,7 +360,7 @@ export interface LeaseConfirmTarget {
   readonly relay: RelayTarget;
   readonly taskId: string;
   readonly title: string;
-  readonly operation: "take" | "finish" | "withdraw";
+  readonly operation: "take" | "takeover" | "finish" | "withdraw";
   readonly machines: ReadonlyArray<LeaseMachine>;
   readonly chosen: LeaseMachine;
 }

@@ -937,6 +937,7 @@ export const NamedRolePermissions = Schema.Struct({
   "pool.manage": RoleFlag,
   "alarms.critical": RoleFlag,
   "leases.releaseOthers": RoleFlag,
+  "leases.takeover": RoleFlag,
   "requests.approve": RoleFlag,
   "board.signOff": RoleFlag,
 });
