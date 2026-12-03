@@ -5,6 +5,8 @@ import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import { afterEach, expect, it } from "vite-plus/test";
 import { allowsPersonalRepo, syncCopy, verifyRepo } from "./gitCopy.ts";
+import { makeMemoryScan } from "./files.ts";
+import { compileSecretPatterns } from "../safety/secretScan.ts";
 import { withNotes, type NoteStore } from "./store.ts";
 const dirs: string[] = [];
 afterEach(() => {
@@ -127,8 +129,9 @@ it("refuses a public repo and company opt-out before git access", async () => {
 
 it("leaves a flagged secret local while copying other allowed notes", async () => {
   const { a, url } = setup();
+  const fixture = ["fixture", "0000"].join("-");
   a.open((s) => {
-    s.flag("style", "password=example-only-credential");
+    s.flag("style", fixture);
     s.propose({
       scope: "project",
       key: "safe",
@@ -138,13 +141,31 @@ it("leaves a flagged secret local while copying other allowed notes", async () =
     });
     s.repo.configure(url, true);
   });
-  expect(await a.sync()).toContain("token, password or private key");
+  const scan = makeMemoryScan(
+    compileSecretPatterns([{ id: "fixture", pattern: fixture, ignoreCase: false }]),
+  );
+  const status = await syncCopy({ ...a.ctx, scan: async () => scan }, async () => {});
+  expect(status).toContain("token, password or private key");
   const files = NodeChildProcess.execFileSync(
     "git",
     ["--git-dir", url, "ls-tree", "-r", "--name-only", "HEAD"],
     { encoding: "utf8" },
   );
   expect(files).toContain("common/project/repo/note-safe.md");
-  expect(files).not.toContain("style");
+  expect(files).not.toContain("common/personal/note-style.md");
   expect(a.open((s) => s.read("style").trust)).toBe("disputed");
+});
+
+it("keeps a newly matched key out of the git copy status", async () => {
+  const { a } = setup();
+  const key = ["fixture", "0000"].join("-");
+  a.open((s) =>
+    s.propose({ scope: "personal", key, text: "A note", kind: "user", source: "person" }),
+  );
+  const scan = makeMemoryScan(
+    compileSecretPatterns([{ id: "fixture", pattern: key, ignoreCase: false }]),
+  );
+  const status = await syncCopy({ ...a.ctx, scan: async () => scan }, async () => {});
+  expect(status).toContain("token, password or private key");
+  expect(status).not.toContain(key);
 });

@@ -435,7 +435,8 @@ for the task. The details include the asker, repository, task, full commit, orde
 The next step appears when the request names a persona and supplies that step.
 
 Approve and Decline both confirm the exact commit and place initial focus on Cancel. Decline uses the neutral
-action style. Each confirmation sends the displayed fingerprint. While a decision is pending, all cards
+action style. Each confirmation sends only the outcome and displayed fingerprint. The Hub exempts this fixed payload from
+its outbound secret scan and scans any request body carrying additional fields. While a decision is pending, all cards
 for that fingerprint on the same relay target show that it is saving. Submission returns focus to the card.
 Readers who lack the named deciding permission see the details and a read-only reason. A late deciding
 permission refusal also makes the card read-only. The first-decision receipt names the decider and outcome.

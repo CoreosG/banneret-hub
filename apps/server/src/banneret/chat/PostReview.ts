@@ -1,3 +1,4 @@
+import { RelayCallError, secretRefusal } from "../relay/RelayClient.ts";
 import type { ChatAsks, ChannelResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -12,6 +13,7 @@ import {
 import { readAsks } from "./lenient.ts";
 
 const isSignInError = Schema.is(TrackerSignInError);
+const isRelayCallError = Schema.is(RelayCallError);
 const decodeAsks = (body: unknown) => readAsks(body).pipe(Effect.map((r) => r.page));
 
 // Channel RPC only. Resolve text, repository and head from the signed owner's relay. The pull request's
@@ -19,7 +21,7 @@ const decodeAsks = (body: unknown) => readAsks(body).pipe(Effect.map((r) => r.pa
 // only after the person's own login on that host proves to be the person responsible for the reviewing agent: no credential is used
 // on a host where the person has no login of their own.
 export const postReview = Effect.fn("Chat.postReview")(function (
-  relay: Pick<RelayEnrolment, "status" | "signedChat">,
+  relay: Pick<RelayEnrolment, "status" | "signedChat" | "secretScanner">,
   find: FindTracker | undefined,
   id: string,
 ): Effect.Effect<ChannelResult> {
@@ -50,6 +52,8 @@ export const postReview = Effect.fn("Chat.postReview")(function (
         ask.answer.headSha === ask.pr.headSha
       ) {
         const { pr, answer, answerMessageId } = ask;
+        const body = answer.verdict + "\n\nReviewed commit: " + pr.headSha + "\n\n" + answer.text;
+        if ((yield* relay.secretScanner).has(body)) return yield* secretRefusal();
         const driver = find?.(pr.tracker);
         const api = driver?.pullRequests;
         if (driver === undefined || !api)
@@ -75,7 +79,7 @@ export const postReview = Effect.fn("Chat.postReview")(function (
             yield* api.submitReview({
               ...ref,
               verdict: "comment",
-              body: answer.verdict + "\n\nReviewed commit: " + pr.headSha + "\n\n" + answer.text,
+              body,
               comments: [],
               expectedHeadSha: pr.headSha,
             });
@@ -91,10 +95,15 @@ export const postReview = Effect.fn("Chat.postReview")(function (
   }).pipe(
     Effect.match({
       onSuccess: (value) => ({ ok: true as const, value }),
-      onFailure: (e) => ({
-        ok: false as const,
-        message: typeof e === "string" ? e : "Could not post the review. Check the pull request.",
-      }),
+      onFailure: (e): ChannelResult =>
+        isRelayCallError(e) &&
+        (e.code === "secret_detected" || e.code === "secret_patterns_unavailable")
+          ? { ok: false as const, code: e.code, message: e.message }
+          : {
+              ok: false as const,
+              message:
+                typeof e === "string" ? e : "Could not post the review. Check the pull request.",
+            },
     }),
   );
 });

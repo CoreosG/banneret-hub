@@ -1,11 +1,21 @@
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - one bounded fetch per relay call; redirects, size and time are capped here.
+import {
+  ApprovalDecisionInput,
+  CHAT_SECRET_NOTICE,
+  CHAT_SECRET_PATTERNS_NOTICE,
+  LEASE_TAKEOVER_PATH,
+  SECRET_DETECTED,
+  SECRET_PATTERNS_UNAVAILABLE,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import { type MachineKey, rfc3339, sign } from "./RelaySigning.ts";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
+const MAX_SECRET_PATTERN_BYTES = 128 * 1024;
 
 /**
  * Any relay call that did not answer 2xx (or 304). `status` 0 means no HTTP answer at all; `code`
@@ -19,6 +29,51 @@ export class RelayCallError extends Schema.TaggedError<RelayCallError>()("RelayC
   retryAfterMs: Schema.optional(Schema.Number),
   details: Schema.optional(Schema.Unknown),
 }) {}
+
+export const secretRefusal = () =>
+  new RelayCallError({
+    status: 400,
+    code: SECRET_DETECTED,
+    message: CHAT_SECRET_NOTICE,
+    retryable: false,
+  });
+
+export const secretPatternsUnavailable = () =>
+  new RelayCallError({
+    status: 0,
+    code: SECRET_PATTERNS_UNAVAILABLE,
+    message: CHAT_SECRET_PATTERNS_NOTICE,
+    retryable: false,
+  });
+
+export const RELAY_BODY_SCAN_EXEMPTIONS: ReadonlySet<string> = new Set([
+  "POST /relay/v1/enroll/poll", // The relay issued the pairing ID.
+  "POST /relay/v1/pool/workspaces", // The only field is the selected host's ID.
+  `POST ${LEASE_TAKEOVER_PATH}`, // Tracker coordinates and a request ID identify the lease.
+]);
+
+const approvalDecisionRoute = /^POST \/relay\/v1\/approval-requests\/[a-f0-9]{64}\/decide$/;
+const isApprovalDecision = Schema.is(ApprovalDecisionInput);
+
+export function relayBodyNeedsScan(
+  method: string,
+  target: string,
+  body: unknown,
+  wireBytes?: Uint8Array,
+): boolean {
+  const route = `${method} ${target}`;
+  if (body === undefined || RELAY_BODY_SCAN_EXEMPTIONS.has(route)) return false;
+  if (!approvalDecisionRoute.test(route)) return true;
+  const decision = wireBytes === undefined ? body : parseJson(wireBytes);
+  // Approval decisions are exempt only when they contain the fixed outcome and fingerprint.
+  return !isApprovalDecision(decision) || Object.keys(decision).length !== 2;
+}
+
+export function scanRelayBody(scanner: SecretScanner, bytes: Uint8Array) {
+  const json = new TextDecoder().decode(bytes);
+  // Match wire JSON and decoded values for patterns that depend on whitespace or anchors.
+  if (scanner.has(json) || scanner.has(JSON.parse(json))) return secretRefusal();
+}
 
 export interface RelayReply {
   readonly status: number;
@@ -39,12 +94,15 @@ export type RelaySigner =
       readonly counter: bigint;
     };
 
+const isRelayCallError = Schema.is(RelayCallError);
+
 export interface RelayRequest {
   readonly origin: string;
   readonly method: "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
   /** Path and query exactly as sent and signed. */
   readonly target: string;
   readonly body?: unknown;
+  readonly checkBody?: (body: Uint8Array) => RelayCallError | undefined;
   readonly signer?: RelaySigner;
   readonly relayLogin?: string;
   readonly ifNoneMatch?: string;
@@ -136,6 +194,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return yield* notRelayApiError();
   }
   const bodyBytes = request.body === undefined ? new Uint8Array() : jsonBytes(request.body);
+  const scanBody = relayBodyNeedsScan(request.method, request.target, request.body, bodyBytes);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (request.body !== undefined) headers["Content-Type"] = "application/json";
   if (request.ifNoneMatch !== undefined) headers["If-None-Match"] = request.ifNoneMatch;
@@ -159,8 +218,21 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     }
   }
 
+  const maxBytes =
+    request.target === "/relay/v1/chat/secret-patterns"
+      ? MAX_SECRET_PATTERN_BYTES
+      : (request.maxResponseBytes ?? MAX_RESPONSE_BYTES);
   const { response, bytes } = yield* Effect.tryPromise({
     try: async (signal) => {
+      if (scanBody) {
+        const check = request.checkBody;
+        const refusal = check
+          ? check(bodyBytes)
+          : request.signer?.kind === "device"
+            ? secretPatternsUnavailable()
+            : scanRelayBody(builtInSecrets, bodyBytes);
+        if (refusal) throw refusal;
+      }
       const response = await fetch(`${request.origin}${request.target}`, {
         method: request.method,
         headers,
@@ -172,10 +244,11 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
       });
       return {
         response,
-        bytes: await readCapped(response, request.maxResponseBytes ?? MAX_RESPONSE_BYTES),
+        bytes: await readCapped(response, maxBytes),
       };
     },
-    catch: () => network("The relay could not be reached."),
+    catch: (error) =>
+      isRelayCallError(error) ? error : network("The relay could not be reached."),
   });
 
   if (response.status >= 300 && response.status < 400 && response.status !== 304) {
@@ -221,6 +294,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
   }
   const fields = errorFields(body);
   const status = response.status;
+  if (status === 400 && fields.code === SECRET_DETECTED) return yield* secretRefusal();
   // Unknown codes are handled by their HTTP status alone.
   const retryable = status === 429 || status >= 500;
   const retryAfter = retryAfterMs(response.headers.get("retry-after"));

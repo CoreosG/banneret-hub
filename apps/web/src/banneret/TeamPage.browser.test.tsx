@@ -5,6 +5,7 @@ import { restoredSearch } from "./filterMemory";
 import appCss from "../index.css?inline";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
+  CHAT_SECRET_NOTICE,
   EnvironmentId,
   PoolResources,
   PoolFounderView,
@@ -1164,6 +1165,24 @@ describe("Team page", () => {
     await userEvent.fill(page.getByLabelText("Status line"), "");
     await page.getByRole("button", { name: "Save presence" }).click();
     expect(edit.mock.lastCall?.[1]).toMatchObject({ status: null });
+  });
+
+  it("keeps the office status editable after a secret refusal", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openTeam(stack);
+    await using _screen = screen;
+    using _edit = vi
+      .spyOn(enrolmentRpc, "officeEdit")
+      .mockResolvedValue({ ok: false, message: CHAT_SECRET_NOTICE });
+    await emit(state(ALL, teamRead(TEAM())));
+    await page.getByRole("button", { name: "Switch workspace" }).click();
+    await page.getByRole("menuitem", { name: "My presence…" }).click();
+    const status = page.getByLabelText("Status line");
+    await userEvent.fill(status, "fixture-0000");
+    await page.getByRole("button", { name: "Save presence" }).click();
+    await expect.element(page.getByText(CHAT_SECRET_NOTICE)).toBeVisible();
+    await expect.element(status).toHaveValue("fixture-0000");
+    await expect.element(status).toBeEnabled();
   });
 
   it("previews all machine sharing choices in My presence before saving and omits person ages", async () => {

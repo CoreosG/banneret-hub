@@ -41,6 +41,7 @@ import {
   allBoardCards,
   BANNERET_AGENT_TOOLS,
   BANNERET_CHAT_TOOLS,
+  BANNERET_CHAT_WRITE_TOOLS,
   elsewhereOwners,
   toolCapability,
   type ElsewhereOwners,
@@ -68,6 +69,7 @@ import {
 import type * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -3133,7 +3135,7 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_agent_ask",
       "banneret_agent_answer",
       "banneret_handoff_offer",
-    ];
+    ] as const;
     const noChat = [
       "banneret_board",
       "banneret_needs",
@@ -3154,6 +3156,12 @@ describe("agent lease tools against the fake relay", () => {
       ...memoryNames,
     ];
     expect(Object.keys(AgentToolkit.tools).toSorted()).toEqual([...chat, ...noChat].toSorted());
+    expect(BANNERET_CHAT_TOOLS.toSorted()).toEqual(chat.toSorted());
+    expect(BANNERET_CHAT_WRITE_TOOLS.toSorted()).toEqual(
+      chat
+        .filter((name) => !Context.get(AgentToolkit.tools[name].annotations, Tool.Readonly))
+        .toSorted(),
+    );
   });
 
   it.live("banneret_chat_read reads a conversation and a thread as the agent", () =>
@@ -3202,6 +3210,34 @@ describe("agent lease tools against the fake relay", () => {
           call("banneret_chat_post", { conversation: "c_general", key: "next", text: "Ready." }),
         );
         expect(posted.calls).toEqual([REGISTERS, "POST messages as agent"]);
+      }),
+    ),
+  );
+
+  it.live("refuses secrets in agent write routing before looking up the destination", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        const fixture = ["xox", "b-", "FAKE".repeat(4)].join("");
+        for (const [tool, input] of [
+          ["banneret_chat_reply", { thread: fixture, key: "reply", text: "Done." }],
+          ["banneret_chat_ask", { thread: root, to: fixture, question: "Ready?", key: "person" }],
+          [
+            "banneret_agent_ask",
+            {
+              thread: root,
+              to: fixture + "/reviewer",
+              question: "Ready?",
+              context: "A review",
+              doneWhen: "Answer",
+              key: "agent",
+            },
+          ],
+        ] as const) {
+          const refused = yield* recordChat(device, call(tool, input));
+          expect(refused.result).toMatchObject({ code: "secret_detected" });
+          expect(JSON.stringify(refused.result)).not.toContain(fixture);
+          expect(refused.calls).toEqual([]);
+        }
       }),
     ),
   );
@@ -3338,7 +3374,7 @@ describe("agent lease tools against the fake relay", () => {
               });
               expect(yield* ask("member-d/ghost", early, "ghost")).toMatchObject({
                 message: expect.stringMatching(
-                  /^Unknown agent\. Name it by its handle, <owner login>\/<agent name>, as banneret_chat_handles lists it\. If the handle is right, member-d must add member-d\/ghost to #dev, /,
+                  /^Unknown agent\. Name it by its handle, <owner login>\/<agent name>, as banneret_chat_handles lists it\. Ask its owner to add it to the channel\.$/,
                 ),
               });
 

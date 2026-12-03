@@ -37,6 +37,8 @@ import {
   channelMembers,
   history,
   replyAuthors,
+  chatErrorMessage,
+  isDefinitiveChatRefusal,
   chatRpc,
   useChatRead,
 } from "./client";
@@ -259,7 +261,7 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                           chatsChanged();
                           setError("");
                         } catch (e) {
-                          setError(String(e));
+                          setError(chatErrorMessage(e));
                         }
                       }}
                     >
@@ -460,7 +462,7 @@ function ThreadFollow({ enterprise, root }: { enterprise: EnterpriseFeed; root: 
             setFollowing(follow);
             setError("");
           } catch (e) {
-            setError(String(e));
+            setError(chatErrorMessage(e));
           }
           setPending(false);
         }}
@@ -573,9 +575,13 @@ function Timeline({
       )
       .catch((e) => {
         if (sentRead.current === seen) sentRead.current = 0;
-        setError(String(e));
+        setError(chatErrorMessage(e));
       });
   }, [seen, query, root, environmentId, relayOrigin, channel.id, channel.me.member]);
+  function changeDraft(next: string) {
+    if (pendingKey.current?.text !== next.trim()) pendingKey.current = null;
+    setDraft(next);
+  }
   async function write(action: ChannelAction) {
     if (busy) return false;
     setBusy(true);
@@ -588,16 +594,17 @@ function Timeline({
       return true;
     } catch (e) {
       if (action.kind === "cancelRequest" || action.kind === "request") membershipChanged();
-      setError(String(e));
+      if (action.kind === "post" && isDefinitiveChatRefusal(e)) pendingKey.current = null;
+      setError(chatErrorMessage(e));
       setBusy(false);
       return false;
     }
   }
   async function send() {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || busy) return;
     const key = pendingKey.current?.text === text ? pendingKey.current.key : randomUUID();
-    pendingKey.current = { text, key };
+    if (!editing) pendingKey.current = { text, key };
     if (
       await write(
         editing
@@ -607,13 +614,13 @@ function Timeline({
     ) {
       if (tabId) keep(tabId);
       edit(null);
-      setDraft("");
-      pendingKey.current = null;
+      changeDraft("");
     }
   }
   function startEdit(m: ChatMessage) {
     edit(m.id);
-    setDraft(m.text);
+    pendingKey.current = null;
+    changeDraft(m.text);
     input.current?.focus();
   }
   const mention = /(?:^|\s)@([\w/-]*)$/.exec(draft);
@@ -880,7 +887,7 @@ function Timeline({
                               .writeText(
                                 new URL(chatHref(channel.id, root, m.id), location.origin).href,
                               )
-                              .catch((e) => setError(String(e)))
+                              .catch((e) => setError(chatErrorMessage(e)))
                           }
                         >
                           Copy link
@@ -921,7 +928,7 @@ function Timeline({
               type="button"
               onClick={() => {
                 edit(null);
-                setDraft("");
+                changeDraft("");
               }}
             >
               Cancel edit
@@ -937,7 +944,7 @@ function Timeline({
                     type="button"
                     key={p.id}
                     onClick={() => {
-                      setDraft(draft.slice(0, draft.lastIndexOf("@")) + "@" + p.login + " ");
+                      changeDraft(draft.slice(0, draft.lastIndexOf("@")) + "@" + p.login + " ");
                       input.current?.focus();
                     }}
                   >
@@ -958,7 +965,7 @@ function Timeline({
                 ? "Reply in thread"
                 : "Message " + conversationTitle(channel, enterprise.enrolment.me?.login)
             }
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => changeDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter" && !e.shiftKey) {

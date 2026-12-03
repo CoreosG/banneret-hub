@@ -11,7 +11,7 @@ export function UpdateHubVersion(props: {
   readonly row: UpdateEverythingRow;
   readonly version: string | null;
   /** Upstream's kind label ("Server"). */
-  readonly children: ReactNode;
+  readonly app: ReactNode;
 }) {
   const configs = useServerConfigs();
   const { row } = props;
@@ -20,14 +20,14 @@ export function UpdateHubVersion(props: {
       ? APP_VERSION
       : configs.get(row.environmentId)?.environment.serverVersion;
   const label = hubVersionLabel(row, current, props.version);
-  if (label === null) return props.children;
+  if (label === null) return props.app;
   return (
     <>
       <span className="block whitespace-nowrap tabular-nums" data-hub-version>
         {label}
       </span>
-      {props.children === null ? null : (
-        <span className="block text-muted-foreground text-xs">{props.children}</span>
+      {props.app === null ? null : (
+        <span className="block text-muted-foreground text-xs">{props.app}</span>
       )}
     </>
   );

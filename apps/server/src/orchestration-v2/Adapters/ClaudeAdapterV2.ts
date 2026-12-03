@@ -1,3 +1,4 @@
+import { chatToolHistoryInput } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -7996,7 +7997,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         : { toolSource: input.presentation.toolSource }),
                       toolName: input.toolName,
                       ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
-                      input: claudeNativeToolInputValue(input.toolInput),
+                      input: chatToolHistoryInput(input.toolName, nativeToolInput),
                       ...(outputValue === undefined ? {} : { output: outputValue }),
                     };
           return { node, turnItem };

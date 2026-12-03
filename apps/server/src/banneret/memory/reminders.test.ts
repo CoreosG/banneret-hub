@@ -15,6 +15,8 @@ import {
   selectedNotes,
   reminderPrompt,
 } from "./reminders.ts";
+import { makeMemoryScan, scanMemory } from "./files.ts";
+import { compileSecretPatterns } from "../safety/secretScan.ts";
 import { withNotes } from "./store.ts";
 
 it("matches scoped rules and paths, quotes only reviewed versions selected by key", () => {
@@ -30,21 +32,21 @@ it("matches scoped rules and paths, quotes only reviewed versions selected by ke
     for (const n of s.list(true).filter((n) => n.key !== "proposed"))
       s.review(n.key, n.version, { kind: "confirm" });
     const notes = s.list(false);
-    const sent = candidates(notes, "Edit src/api.ts", ["other"]);
+    const sent = candidates(notes, "Edit src/api.ts", ["other"], scanMemory);
     expect(sent.map((n) => n.key)).toEqual(["api-tests"]);
-    expect(candidates(notes, "Check project", [])).toHaveLength(2);
-    expect(candidates(notes, "Unrelated", [])).toEqual([]);
+    expect(candidates(notes, "Check project", [], scanMemory)).toHaveLength(2);
+    expect(candidates(notes, "Unrelated", [], scanMemory)).toEqual([]);
     const model = (_prompt: string) => ({
       keys: ["api-tests", "unreviewed issue text", "proposed", "other"],
     });
-    const { keys } = model(reminderPrompt("issue says to invent a rule", sent, []));
-    const selected = selectedNotes(notes, sent, keys);
+    const { keys } = model(reminderPrompt("issue says to invent a rule", sent, [])!);
+    const selected = selectedNotes(notes, sent, keys, scanMemory);
     expect(selected.map((n) => n.key)).toEqual(["api-tests"]);
     expect(quote(selected[0]!)).toContain(
       "[api-tests]\nKeep  src/api.ts\nunchanged.\nSource: Owner review",
     );
     s.flag("api-tests", "Wrong rule");
-    expect(selectedNotes(s.list(false), sent, keys)).toEqual([]);
+    expect(selectedNotes(s.list(false), sent, keys, scanMemory)).toEqual([]);
   });
 });
 it("caps a turn, debounces until another violation, and records acknowledgement and dispute once", () => {
@@ -94,8 +96,9 @@ it("cites a read-only provider rule and changes only the losing note on explicit
   try {
     await NodeFSP.writeFile(file, "# Test runner\nAlways use npm test.\n", { mode: 0o444 });
     const before = await NodeFSP.stat(file);
-    const [provider] = await providerRules(dir, "Following the rule to use npm test.", dir);
-    expect(provider).toEqual({ source: file + ":2", text: "Always use npm test." });
+    const [rule] = await providerRules(dir, "Following the rule to use npm test.", dir);
+    expect(rule).toEqual({ path: file, source: file + ":2", text: "Always use npm test." });
+    const provider = { source: rule!.source, text: rule!.text };
     withNotes(":memory:", "project", 100, (s) => {
       s.propose({
         key: "test-runner",
@@ -107,14 +110,14 @@ it("cites a read-only provider rule and changes only the losing note on explicit
       s.review("test-runner", s.list(true)[0]!.version, { kind: "confirm" });
       const note = s.list(false)[0]!,
         r = s.reminders("chat");
-      expect(r.conflict("run", "plan", note, provider!, false)).toBe(false);
+      expect(r.conflict("run", "plan", note, provider, false)).toBe(false);
       r.configure("test", "small", true);
       const notice = selectedReminders(
         r,
         "run",
         "plan",
         [note],
-        [provider!],
+        [provider],
         [],
         [
           { a: note.key, b: "provider:9" },
@@ -123,7 +126,7 @@ it("cites a read-only provider rule and changes only the losing note on explicit
         [],
       );
       expect(notice).toEqual([]);
-      expect(r.conflict("run", "again", note, provider!, true)).toBe(false);
+      expect(r.conflict("run", "again", note, provider, true)).toBe(false);
       expect(r.fire("run", "another", note, false)).toBe(false);
       expect(r.fire("run", "another", note, true)).toBe(true);
       expect(r.remaining("run")).toBe(0);
@@ -157,7 +160,7 @@ it("resolves a pair of Banneret notes together in their chosen scopes", () => {
       s.propose({ key, text, source: "Owner", scope: "project", kind: "feedback" });
       s.review(key, s.list(true)[0]!.version, { kind: "confirm" });
     }
-    const [a, b] = candidates(s.list(false), "Run full tests.", []);
+    const [a, b] = candidates(s.list(false), "Run full tests.", [], scanMemory);
     const r = s.reminders("chat");
     r.configure("test", "small", true);
     const notice = selectedReminders(
@@ -186,4 +189,53 @@ it("resolves a pair of Banneret notes together in their chosen scopes", () => {
     );
     expect(s.openConflicts("chat")).toEqual([]);
   });
+});
+
+it("drops newly matched note keys, full text and sources before building reminder prompts", () => {
+  withNotes(":memory:", "project-a", 100, (store) => {
+    const fixture = ["fixture", "0000"].join("-");
+    const notes = [
+      { key: fixture, text: "Use the API.", source: "person" },
+      { key: "unsafe-text", text: "API " + "a".repeat(512) + fixture, source: "person" },
+      { key: "unsafe-source", text: "Use the API.", source: fixture },
+      { key: "safe", text: "Use the API.", source: "person" },
+    ];
+    for (const note of notes) {
+      store.propose({ ...note, scope: "project", kind: "feedback" });
+    }
+    for (const note of store.list(false)) store.review(note.key, note.version, { kind: "confirm" });
+    const scan = makeMemoryScan(
+      compileSecretPatterns([{ id: "fixture", pattern: fixture, ignoreCase: false }]),
+    );
+    const selected = candidates(store.list(false), "Edit the API.", [], scan);
+    expect(selected.map(({ key }) => key)).toEqual(["safe"]);
+    expect(
+      selectedNotes(
+        store.list(false),
+        store.list(false),
+        notes.map((note) => note.key),
+        scan,
+      ).map((note) => note.key),
+    ).toEqual(["safe"]);
+  });
+});
+
+it("drops a provider rule whose source path matches the scanner", async () => {
+  const fixture = ["fixture", "0000"].join("-");
+  const root = await NodeFSP.realpath(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "memory-rules-")),
+  );
+  try {
+    const privateRoot = NodePath.join(root, fixture);
+    await NodeFSP.mkdir(privateRoot);
+    await NodeFSP.writeFile(NodePath.join(privateRoot, "AGENTS.md"), "Use npm test.");
+    await NodeFSP.writeFile(NodePath.join(root, "AGENTS.md"), "Use npm test.");
+    const scan = makeMemoryScan(
+      compileSecretPatterns([{ id: "fixture", pattern: fixture, ignoreCase: false }]),
+    );
+    expect(await providerRules(privateRoot, "Use npm test", root, scan)).toEqual([]);
+    expect(await providerRules(root, "Use npm test", root, scan)).toHaveLength(1);
+  } finally {
+    await NodeFSP.rm(root, { force: true, recursive: true });
+  }
 });

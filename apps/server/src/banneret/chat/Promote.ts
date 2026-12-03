@@ -1,3 +1,4 @@
+import { RelayCallError, secretRefusal } from "../relay/RelayClient.ts";
 import { ChatPromotion, type ChannelAction, type ChannelResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -11,9 +12,10 @@ import {
 } from "../trackers.ts";
 
 const isSignInError = Schema.is(TrackerSignInError);
+const isRelayCallError = Schema.is(RelayCallError);
 const decode = Schema.decodeUnknownEffect(ChatPromotion);
 export const promote = Effect.fn("Chat.promote")(function (
-  relay: Pick<RelayEnrolment, "status" | "signedChat">,
+  relay: Pick<RelayEnrolment, "status" | "signedChat" | "secretScanner">,
   find: FindTracker | undefined,
   action: Extract<ChannelAction, { kind: "promote" }>,
 ): Effect.Effect<ChannelResult> {
@@ -43,6 +45,8 @@ export const promote = Effect.fn("Chat.promote")(function (
       try: () => new URL(draft.link, action.hubOrigin).href,
       catch: () => "Cannot link to this Hub.",
     });
+    const body = draft.text + "\n\n[View message in Banneret Hub](" + link + ")";
+    if ((yield* relay.secretScanner).has(body)) return yield* secretRefusal();
     const issue = { cwd: "/", host: action.host, scope: action.scope, key: action.key };
     yield* asSignedIn(driver, { host: issue.host, repository: issue.scope }, (login) =>
       Effect.gen(function* () {
@@ -50,7 +54,7 @@ export const promote = Effect.fn("Chat.promote")(function (
           return yield* Effect.fail(`Your ${name} login must match your company login.`);
         yield* comment({
           ...issue,
-          body: draft.text + "\n\n[View message in Banneret Hub](" + link + ")",
+          body,
         });
       }),
     ).pipe(Effect.catchIf(isSignInError, (error) => Effect.fail(error.message)));
@@ -58,13 +62,17 @@ export const promote = Effect.fn("Chat.promote")(function (
   }).pipe(
     Effect.match({
       onSuccess: (value) => ({ ok: true as const, value }),
-      onFailure: (e) => ({
-        ok: false as const,
-        message:
-          typeof e === "string"
-            ? e
-            : "Could not post to the tracker. Check the issue before trying again.",
-      }),
+      onFailure: (e): ChannelResult =>
+        isRelayCallError(e) &&
+        (e.code === "secret_detected" || e.code === "secret_patterns_unavailable")
+          ? { ok: false as const, code: e.code, message: e.message }
+          : {
+              ok: false as const,
+              message:
+                typeof e === "string"
+                  ? e
+                  : "Could not post to the tracker. Check the issue before trying again.",
+            },
     }),
   );
 });

@@ -3,7 +3,7 @@ import { memoryNoteCountLabel } from "./memoryCounts";
 import { Switch } from "../components/ui/switch";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -15,7 +15,7 @@ import { resolveWorkspaces } from "./workspaces.logic";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
 import { randomUUID } from "../lib/utils";
-import { chatRpc, conversations, useChatRead } from "./chat/client";
+import { chatRpc, chatSecretNotice, conversations, useChatRead } from "./chat/client";
 
 const review = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Workflow review",
@@ -77,8 +77,11 @@ function CompanyDraft({ target, text }: { target: RelayTarget; text: string }) {
       );
       setChannel(available?.id);
       setStatus(available ? "" : "No writable #feedback channel here.");
-    } catch {
-      setStatus("Could not reach the feedback channel.");
+    } catch (error) {
+      setStatus(
+        chatSecretNotice((error as { code?: string } | null)?.code) ??
+          "Could not reach the feedback channel.",
+      );
     }
     setState("idle");
   }

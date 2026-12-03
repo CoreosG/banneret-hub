@@ -53,7 +53,7 @@ function itemPathFromEvent(event: DragEvent<HTMLElement>): string | null {
 const dropDirectoryOf = (itemPath: string | null) =>
   itemPath === null ? "" : itemPath.endsWith("/") ? stripSlash(itemPath) : parentOf(itemPath);
 
-export function useWorkspaceFileOperations({
+export function useFileOps({
   environmentId,
   cwd,
   hostFolder,
@@ -243,35 +243,43 @@ export function useWorkspaceFileOperations({
       requestAnimationFrame(() => tree().startRenaming(path));
     }),
 
-    dragAndDrop: {
-      canDrag: () => canWrite,
-      canDrop: () => canWrite,
-      onDropComplete: (event: FileTreeDropResult) => {
-        treeResetRef.current = true;
-        const target = event.target.directoryPath ? stripSlash(event.target.directoryPath) : "";
-        const sources = event.draggedPaths.map(stripSlash);
-        void (async () => {
-          for (const source of sources) {
-            if (parentOf(source) === target) continue;
-            await move(source, joinWorkspacePath(target, baseName(source)));
-          }
-          await reload([target, ...sources.map(parentOf)]);
-        })();
-      },
-      onDropError: (message: string) =>
-        toastManager.add({ type: "error", title: "Could not move", description: message }),
-    },
+    treeOptions: {
+      dragAndDrop: hostFolder
+        ? { canDrop: () => false }
+        : {
+            canDrag: () => canWrite,
+            canDrop: () => canWrite,
+            onDropComplete: (event: FileTreeDropResult) => {
+              treeResetRef.current = true;
+              const target = event.target.directoryPath
+                ? stripSlash(event.target.directoryPath)
+                : "";
+              const sources = event.draggedPaths.map(stripSlash);
+              void (async () => {
+                for (const source of sources) {
+                  if (parentOf(source) === target) continue;
+                  await move(source, joinWorkspacePath(target, baseName(source)));
+                }
+                await reload([target, ...sources.map(parentOf)]);
+              })();
+            },
+            onDropError: (message: string) =>
+              toastManager.add({ type: "error", title: "Could not move", description: message }),
+          },
 
-    renaming: {
-      canRename: () => canWrite,
-      onRename: (event: FileTreeRenameEvent) => {
-        treeResetRef.current = true;
-        const from = stripSlash(event.sourcePath);
-        const to = stripSlash(event.destinationPath);
-        void move(from, to).then(() => reload([parentOf(from), parentOf(to)]));
-      },
-      onError: (message: string) =>
-        toastManager.add({ type: "error", title: "Could not rename", description: message }),
+      renaming: hostFolder
+        ? (false as const)
+        : {
+            canRename: () => canWrite,
+            onRename: (event: FileTreeRenameEvent) => {
+              treeResetRef.current = true;
+              const from = stripSlash(event.sourcePath);
+              const to = stripSlash(event.destinationPath);
+              void move(from, to).then(() => reload([parentOf(from), parentOf(to)]));
+            },
+            onError: (message: string) =>
+              toastManager.add({ type: "error", title: "Could not rename", description: message }),
+          },
     },
 
     menuItems: (isDirectory: boolean): ContextMenuItem<WorkspaceFileMenuAction>[] => [

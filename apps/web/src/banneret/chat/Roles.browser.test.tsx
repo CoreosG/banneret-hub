@@ -1,4 +1,9 @@
-import { EnvironmentId, type ChannelAction, type PermissionKey } from "@t3tools/contracts";
+import {
+  CHAT_SECRET_NOTICE,
+  EnvironmentId,
+  type ChannelAction,
+  type PermissionKey,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 import rolesExample from "../../../../../docs/banneret/relay-v1/examples/roles.json" with { type: "json" };
@@ -157,6 +162,24 @@ async function openEditor(screen: Awaited<ReturnType<typeof render>>) {
   await screen.getByRole("button", { name: "Roles", exact: true }).click();
   await expect.element(screen.getByLabelText("Role name")).toHaveValue("Helper");
 }
+
+it("keeps the role name editable after a secret refusal", async () => {
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind === "roles" && action.action.op === "list") {
+      return { items: [role()], catalog: exampleCatalog };
+    }
+    throw new Error(CHAT_SECRET_NOTICE);
+  });
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  const name = screen.getByLabelText("Role name");
+  await name.fill("fixture-0000");
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.element(screen.getByText(CHAT_SECRET_NOTICE)).toBeVisible();
+  await expect.element(name).toHaveValue("fixture-0000");
+  await expect.element(name).toBeEnabled();
+});
 
 /** The permission controls by the words next to them, and whether each is disabled. */
 const permissionControls = (container: Element) =>

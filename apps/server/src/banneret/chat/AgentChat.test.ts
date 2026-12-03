@@ -153,7 +153,7 @@ it.effect("names the asked owner in plain words when their agents take no asks",
       "codex",
       "desk",
     );
-    const target = yield* client.resolveHandle("leo/reader", "m_root");
+    const target = yield* client.resolveHandle("leo/reader");
     expect(target.id).toBe("h_reader");
     const refusal = yield* client
       .write("POST", "asks", {}, client.asHandle, {
@@ -309,13 +309,14 @@ it.effect("refuses a hidden agent like a missing one, even one in the thread's c
     // leo/reviewer is in the channel, but the owner's handle list does not show it.
     const { client } = discoveryRelay(1);
     const refusal = (to: string) =>
-      client.resolveHandle(to, "m_root").pipe(
+      client.resolveHandle(to).pipe(
         Effect.flip,
-        Effect.map((e) => e.message.replaceAll(to, "<handle>")),
+        Effect.map((e) => e.message),
       );
     const hidden = yield* refusal("leo/reviewer");
     expect(hidden).toBe(yield* refusal("leo/ghost"));
-    expect(hidden).toContain("If the handle is right, leo must add <handle> to #room-000, with");
+    expect(hidden).toContain("Ask its owner to add it to the channel.");
+    expect(hidden).not.toContain("leo/reviewer");
     expect(hidden).not.toContain("Both agents");
   }),
 );

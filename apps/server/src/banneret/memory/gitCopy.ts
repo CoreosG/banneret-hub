@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
-import { formatNote, parseNote, scanMemory, isMemoryFileError } from "./files.ts";
+import { formatNote, parseNote, scanMemory, isMemoryFileError, type MemoryScan } from "./files.ts";
 import { withNotes, type NoteStore } from "./store.ts";
 
 const hash = (s: string | undefined) =>
@@ -113,6 +113,7 @@ export async function verifyRepo(url: string, lookup = repositoryVisibility) {
 }
 
 export interface CopyContext {
+  scan?: () => Promise<MemoryScan>;
   file: string;
   now: () => number;
   project: string;
@@ -123,7 +124,9 @@ export interface CopyContext {
 }
 
 export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
-  const open = <T>(f: (s: NoteStore) => T) => withNotes(ctx.file, ctx.project, ctx.now(), f);
+  const scan = (await ctx.scan?.()) ?? scanMemory;
+  const open = <T>(f: (s: NoteStore) => T) =>
+    withNotes(ctx.file, ctx.project, ctx.now(), f, undefined, true, scan);
   const { url, projects } = open((s) => s.repo.setting());
   if (!url) return "Choose a private repository in Memory settings.";
   const check = async () => {
@@ -191,11 +194,12 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
           const local = row ? formatNote(s.read(key)) : undefined;
           const remote = blobs.get(key);
           try {
-            if (local) scanMemory(local);
-            if (remote) scanMemory(remote);
+            scan(key);
+            if (local) scan(local);
+            if (remote) scan(remote);
           } catch (e) {
             if (!isMemoryFileError(e)) throw e;
-            issues.add(key + ": " + e.message);
+            issues.add(e.message);
             continue;
           }
           const prior = base.get(key);
@@ -213,7 +217,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
             if (l !== (prior?.local ?? "")) changes.set(key, local);
             continue;
           }
-          const parsed = remote ? parseNote("note-" + key + ".md", remote) : undefined;
+          const parsed = remote ? parseNote("note-" + key + ".md", remote, scan) : undefined;
           const incoming = parsed?.note;
           if (incoming && (incoming.key !== key || incoming.scope !== scope))
             throw new Error("A remote note has an invalid key or scope.");
@@ -221,7 +225,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
           if (row) s.review(key, row.version, { kind: "remove" });
           if (conflict || incoming) {
             const note =
-              incoming ?? (local ? parseNote("note-" + key + ".md", local).note : undefined);
+              incoming ?? (local ? parseNote("note-" + key + ".md", local, scan).note : undefined);
             if (!note) throw new Error("Missing conflict text.");
             s.propose({
               ...note,
@@ -249,7 +253,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
         return changes;
       });
       const stage = async (path: string, content: string) => {
-        scanMemory(content);
+        scan(content);
         const oid = (await git(["hash-object", "-w", "--stdin"], content)).trim();
         await git(["update-index", "--add", "--cacheinfo", "100644", oid, path]);
       };

@@ -27,7 +27,7 @@ export interface Interception {
 export interface Forwarder {
   readonly origin: string;
   readonly requests: Recorded[];
-  intercept: ((request: Recorded) => Interception | undefined) | undefined;
+  intercept: ((request: Recorded) => Interception | Promise<Interception> | undefined) | undefined;
   rewrite: ((request: Recorded, body: string) => string) | undefined;
   /** After the relay has answered: true loses the answer (the client's connection is cut). */
   drop: ((request: Recorded, body: string) => boolean) | undefined;
@@ -49,7 +49,7 @@ const startForwarder = async (target: string): Promise<Forwarder> => {
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
+    request.on("end", async () => {
       const recorded: Recorded = {
         method: request.method ?? "GET",
         url: request.url ?? "/",
@@ -57,7 +57,7 @@ const startForwarder = async (target: string): Promise<Forwarder> => {
         headers: request.headers,
       };
       forwarder.requests.push(recorded);
-      const intercepted = forwarder.intercept?.(recorded);
+      const intercepted = await forwarder.intercept?.(recorded);
       if (intercepted !== undefined) {
         recorded.status = intercepted.status;
         response.writeHead(intercepted.status, {

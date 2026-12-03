@@ -19,7 +19,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { soloSkillsEnabled } from "./settings.ts";
 import { repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
-import { isMemoryFileError } from "./files.ts";
+import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
 import { withNotes } from "./store.ts";
 
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
@@ -143,10 +143,21 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const file = path.join(dir, hash + ".sqlite");
     const enrolment = yield* BanneretEnrolment;
     const clock = yield* Clock.Clock;
+    const secretScan = origin
+      ? Effect.flatMap(
+          enrolment.relay(origin),
+          (relay) =>
+            relay?.secretScanner.pipe(
+              Effect.map(makeMemoryScan),
+              Effect.orElseSucceed(() => memoryScanUnavailable),
+            ) ?? Effect.succeed(memoryScanUnavailable),
+        )
+      : Effect.succeed(scanMemory);
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const repo = repoCommands({
       file,
       now: () => clock.currentTimeMillisUnsafe(),
+      scan: () => run(secretScan),
       delay: (signal) => run(Effect.sleep("1200 millis"), { signal }),
       project: thread.projectId,
       workspace: hash,
@@ -174,6 +185,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
         if (!(yield* available)) return yield* featureOff();
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         const now = yield* Clock.currentTimeMillis;
+        const scan = yield* secretScan;
         return yield* Effect.try({
           try: () =>
             withNotes(
@@ -183,6 +195,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
               run,
               mode === "watcher" || capability !== "memory" ? undefined : repo.schedule,
               mode !== "watcher",
+              scan,
             ),
           catch: (error) =>
             new OrchestratorMcpFailure({
@@ -197,6 +210,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     );
     return {
       open,
+      secretScan,
       storeId: hash,
       root: thread.worktreePath ?? workspace.root,
       origin: login ? origin : undefined,

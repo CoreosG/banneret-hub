@@ -1,3 +1,5 @@
+import { CHAT_SECRET_NOTICE, SECRET_DETECTED } from "@t3tools/contracts";
+import { builtInSecrets } from "../safety/secretScan.ts";
 // @effect-diagnostics nodeBuiltinImport:off - stable synchronous SHA-256 identifiers shared with delivery receipt validation.
 import * as NodeCrypto from "node:crypto";
 import {
@@ -162,12 +164,17 @@ type OwnerLookup = "me/settings" | `handles?${string}` | `asks?role=answerer&sta
  * `ensure`.
  */
 export function chatClient(
-  relay: Pick<RelayEnrolment, "signedChat">,
+  relay: Pick<RelayEnrolment, "signedChat"> & Partial<Pick<RelayEnrolment, "secretScanner">>,
   thread: string,
   provider: string,
   machineId: string,
 ) {
   const asHandle = handleId(thread);
+  const secretFailure = () =>
+    new OrchestratorMcpFailure({ code: SECRET_DETECTED, message: CHAT_SECRET_NOTICE });
+  const secrets = (relay.secretScanner ?? Effect.succeed(builtInSecrets)).pipe(
+    Effect.mapError((error) => invalid(error.message)),
+  );
   const request = (
     method: Parameters<RelayEnrolment["signedChat"]>[0],
     path: string,
@@ -178,7 +185,11 @@ export function chatClient(
     relay.signedChat(method, path, body).pipe(
       Effect.map((r) => r.body),
       Effect.catch((e) =>
-        refusal(e, path, asked).pipe(Effect.flatMap((message) => Effect.fail(invalid(message)))),
+        e.code === SECRET_DETECTED
+          ? Effect.fail(secretFailure())
+          : refusal(e, path, asked).pipe(
+              Effect.flatMap((message) => Effect.fail(invalid(message))),
+            ),
       ),
     );
   const read = (path: AgentRead, params: Record<string, string> = {}) =>
@@ -449,7 +460,6 @@ export function chatClient(
     ),
     resolveHandle: Effect.fn(function* (
       to: string,
-      threadRootId: string,
       /** How the agent can list handles, when it is offered a tool for that. */
       listedBy?: string,
     ) {
@@ -465,19 +475,22 @@ export function chatClient(
         if (handle) return handle;
         cursor = page.nextCursor;
       } while (cursor);
-      // Only what the agent typed is repeated, and the target is never read as present: a hidden handle
-      // and a missing one answer alike, also when the hidden one is in the thread's channel.
-      const owner = /^([^/\s]+)\/[^/\s]+$/.exec(to)?.[1];
-      const step = yield* missingStep(threadRootId, {
-        handle: owner ? to : "that agent",
-        ownerLogin: owner ?? "its owner",
-        unlisted: true,
-      });
       return yield* invalid(
-        `Unknown agent. Name it by its handle, <owner login>/<agent name>${listedBy ? `, as ${listedBy} lists it` : ""}. If the handle is right, ${step}`,
+        `Unknown agent. Name it by its handle, <owner login>/<agent name>${listedBy ? `, as ${listedBy} lists it` : ""}. Ask its owner to add it to the channel.`,
       );
     }),
     ensure,
+    maskAnswer: (text: string, choice?: string) =>
+      Effect.flatMap(secrets, (scanner) => {
+        const masked = scanner.redactAll(choice === undefined ? [text] : [text, choice]);
+        return masked
+          ? Effect.succeed({ text: masked[0]!, choice: masked[1] })
+          : Effect.fail(secretFailure());
+      }),
+    checkSecrets: (body: object) =>
+      Effect.flatMap(secrets, (scanner) =>
+        scanner.has(body) ? Effect.fail(secretFailure()) : Effect.void,
+      ),
     // The relay consumes on this read, so a delivery this Hub cannot read is lost to the agent.
     // The loss is logged once; the other deliveries still arrive.
     consumeInbox: send("POST", "inbox", {}).pipe(

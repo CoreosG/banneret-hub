@@ -1,3 +1,4 @@
+import { builtInSecrets } from "../safety/secretScan.ts";
 // @effect-diagnostics globalDate:off globalDateInEffect:off - the stubbed GitLab writes ISO note times.
 // Take, Release and Post review through the real GitLab driver, with `glab` stubbed at the process boundary.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -365,6 +366,7 @@ const reviewAsk = (host: string): ChatAsk => {
 };
 
 const relayWith = (ask: ChatAsk) => ({
+  secretScanner: Effect.succeed(builtInSecrets),
   status: Effect.succeed({
     state: "configured" as const,
     workspaceId: "ent",

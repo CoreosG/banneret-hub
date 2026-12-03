@@ -1,3 +1,4 @@
+import { chatToolHistoryInput } from "@t3tools/contracts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -690,7 +691,7 @@ const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicTool
     ...(toolSource ? { toolSource } : {}),
     toolName,
     ...(title ? { title } : {}),
-    input: item.arguments,
+    input: chatToolHistoryInput(toolName, item.arguments),
     status: codexItemStatus(item.status).turnItem,
   };
   return output === undefined ? projection : { ...projection, output };

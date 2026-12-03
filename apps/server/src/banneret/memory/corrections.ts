@@ -19,7 +19,7 @@ export function sentences(text: string) {
     .map((s) => s.trim())
     .filter((s) => s.length >= 6 && s.length <= 400);
 }
-export function correctives(text: string) {
+export function correctives(text: string, scan = scanMemory) {
   return sentences(text)
     .filter((s) =>
       /^(?:please\s+)?(?:always|never|stop|don['’]t|do not|instead|remember to|use|avoid|make sure)\b/i.test(
@@ -28,7 +28,7 @@ export function correctives(text: string) {
     )
     .filter((s) => {
       try {
-        scanMemory(s);
+        scan(s);
         return true;
       } catch (error) {
         if (isMemoryFileError(error)) return false;

@@ -17,7 +17,15 @@ import {
 import * as Schema from "effect/Schema";
 import type { RelayTarget } from "../enrolmentStore";
 import { useEnvironmentFeed } from "../relayFeedStore";
-import { chatRpc, conversations, handles, members, pageItems, useChatRead } from "./client";
+import {
+  chatErrorMessage,
+  chatRpc,
+  conversations,
+  handles,
+  members,
+  pageItems,
+  useChatRead,
+} from "./client";
 import { decodeAsksPage } from "./lenient";
 
 const settings = Schema.decodeUnknownSync(ChatSettings);
@@ -426,7 +434,7 @@ function WaitingAsksContent({
       await chatRpc.run(target, action);
       setError("");
     } catch (e) {
-      setError(String(e));
+      setError(chatErrorMessage(e));
     }
     setBusy(false);
     refresh((n) => n + 1);
