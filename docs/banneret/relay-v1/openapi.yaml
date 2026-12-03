@@ -7714,7 +7714,7 @@ components:
         tracker: { description: "Open string; known: `github`.", type: string, pattern: "^[a-z][a-z0-9_]{0,31}$" }
         host: { description: "The tracker's host, always present; a client never assumes one.", $ref: "#/components/schemas/TrackerHost" }
         scope: { description: "The project path in the tracker. For GitHub, `owner/name`; a nested group is allowed where the tracker has them.", type: string, maxLength: 200 }
-        key: { description: "For GitHub, the issue number as text.", type: string, maxLength: 100 }
+        key: { description: "An issue key or the tracker project item ID for a draft.", type: string, maxLength: 128 }
         url: { description: "An issue URL, a link to the project, or a project item URN for a draft.", type: string, format: uri }
     BoardLease:
       description: |

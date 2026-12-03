@@ -474,6 +474,7 @@ it.skipIf(!!external)(
           project: { ...projectBoard.project, id: "project_private" },
         },
       ];
+      const draftItem = { ...projectBoard.cards[0]!.projectItem, id: "d".repeat(128) };
       const tasks = [
         {
           id: "open",
@@ -487,7 +488,7 @@ it.skipIf(!!external)(
           repository: target.repository,
           projectItem: { id: "item_restricted", status: "working" },
         },
-        { id: "draft", board: "delivery", projectItem: projectBoard.cards[0]!.projectItem },
+        { id: "draft", board: "delivery", projectItem: draftItem },
         {
           id: "private-item",
           board: "private",
@@ -531,7 +532,7 @@ it.skipIf(!!external)(
         columns: projectBoard.columns,
         cards: [
           { task: { id: "open" } },
-          { task: { id: "draft" }, kind: "draft", projectItem: projectBoard.cards[0]!.projectItem },
+          { task: { id: "draft" }, kind: "draft", projectItem: draftItem },
         ],
       });
       const [draft] = (
@@ -541,8 +542,8 @@ it.skipIf(!!external)(
         tracker: "github",
         host: "github.com",
         scope: projectBoard.project.id,
-        key: "item_shortcut",
-        url: "urn:banneret:project:project_delivery:item_shortcut",
+        key: draftItem.id,
+        url: `urn:banneret:project:project_delivery:${draftItem.id}`,
       });
       expect((file.body as { project: object }).project).not.toHaveProperty("conversionTarget");
       expect((await read(owner, owners["board.delivery"]!)).body).toMatchObject({

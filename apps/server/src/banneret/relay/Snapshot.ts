@@ -254,7 +254,7 @@ export const boardTaskRef = (value: unknown): BanneretBoardTask["ref"] | undefin
   const ref = fields(value);
   const tracker = text(ref?.tracker, 32);
   const scope = text(ref?.scope, 200);
-  const key = text(ref?.key, 100);
+  const key = text(ref?.key, 128);
   const url = text(ref?.url, 2048);
   const host = text(ref?.host, 255);
   if (
