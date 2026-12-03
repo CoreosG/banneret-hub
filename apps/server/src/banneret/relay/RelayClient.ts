@@ -1,5 +1,6 @@
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - one bounded fetch per relay call; redirects, size and time are capped here.
 import {
+  ApprovalDecisionInput,
   CHAT_SECRET_NOTICE,
   CHAT_SECRET_PATTERNS_NOTICE,
   LEASE_TAKEOVER_PATH,
@@ -51,8 +52,21 @@ export const RELAY_BODY_SCAN_EXEMPTIONS: ReadonlySet<string> = new Set([
   `POST ${LEASE_TAKEOVER_PATH}`, // Tracker coordinates and a request ID identify the lease.
 ]);
 
-export function relayBodyNeedsScan(method: string, target: string, body: unknown): boolean {
-  return body !== undefined && !RELAY_BODY_SCAN_EXEMPTIONS.has(`${method} ${target}`);
+const approvalDecisionRoute = /^POST \/relay\/v1\/approval-requests\/[a-f0-9]{64}\/decide$/;
+const isApprovalDecision = Schema.is(ApprovalDecisionInput);
+
+export function relayBodyNeedsScan(
+  method: string,
+  target: string,
+  body: unknown,
+  wireBytes?: Uint8Array,
+): boolean {
+  const route = `${method} ${target}`;
+  if (body === undefined || RELAY_BODY_SCAN_EXEMPTIONS.has(route)) return false;
+  if (!approvalDecisionRoute.test(route)) return true;
+  const decision = wireBytes === undefined ? body : parseJson(wireBytes);
+  // Approval decisions are exempt only when they contain the fixed outcome and fingerprint.
+  return !isApprovalDecision(decision) || Object.keys(decision).length !== 2;
 }
 
 export function scanRelayBody(scanner: SecretScanner, bytes: Uint8Array) {
@@ -180,7 +194,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return yield* notRelayApiError();
   }
   const bodyBytes = request.body === undefined ? new Uint8Array() : jsonBytes(request.body);
-  const scanBody = relayBodyNeedsScan(request.method, request.target, request.body);
+  const scanBody = relayBodyNeedsScan(request.method, request.target, request.body, bodyBytes);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (request.body !== undefined) headers["Content-Type"] = "application/json";
   if (request.ifNoneMatch !== undefined) headers["If-None-Match"] = request.ifNoneMatch;
