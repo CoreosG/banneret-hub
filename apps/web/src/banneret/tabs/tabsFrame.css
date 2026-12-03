@@ -155,6 +155,21 @@ body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"]
   }
 }
 
+/* Keep notifications below Memory so the toast stack cannot cover its controls. */
+[data-banneret-memory-panel] {
+  anchor-name: --banneret-memory-panel;
+}
+
+[data-slot="toast-viewport"][data-position^="top"] {
+  top: calc(
+    max(
+        var(--toast-header-offset),
+        anchor(--banneret-memory-panel bottom, var(--toast-header-offset))
+      ) +
+      var(--toast-inset)
+  );
+}
+
 [data-banneret-memory-panel],
 [data-context-menu] {
   -webkit-app-region: no-drag;

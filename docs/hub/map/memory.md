@@ -308,6 +308,7 @@ Memory lives inside the orchestrator thread, not in a side panel
   also offers **Review my workflow**. The empty panel explains when notes will appear. While open, a **Memory**
   chip sits next to the title. **Close Memory** and the chip close the panel and return focus to the conversation
   [apps/web/src/banneret/MemoryStrip.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx].
+  Notifications from the top of the window start below the open panel, leaving its controls clear.
 - **Cards in the conversation**: proposals, disputes, contradictions, the workflow review and the `/memory`
   card [apps/web/src/banneret/MemoryStrip.tsx:179-249].
 - **`/memory [search]`** opens the card; `/memory skills` lists effective skills
