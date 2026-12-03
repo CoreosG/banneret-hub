@@ -78,7 +78,7 @@ describe("leaseRoute", () => {
       environmentId: SERVER,
       label: "dev-server",
       issues: true,
-      enrolments: [joined(RELAY, "Member A", "dev-server")],
+      enrolments: [joined(RELAY, "MEMBER-A", "dev-server")],
     };
     const environments = [desk, server];
     const chosen = (extra: Partial<LeaseRouteInput>) => {
