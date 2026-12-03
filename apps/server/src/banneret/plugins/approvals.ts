@@ -260,7 +260,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             return new McpSchema.CallToolResult({
               structuredContent: answer,
               content: [
-                { type: "text", text: missed ? `${answer.status}. ${missed}` : answer.status },
+                {
+                  type: "text",
+                  text: answer.detail ?? (missed ? `${answer.status}. ${missed}` : answer.status),
+                },
               ],
             });
           }

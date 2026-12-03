@@ -374,8 +374,10 @@ and hand-off text under `banneret/plugin-handoffs` in the Hub state directory.
 | Saved  | Recovery cannot read the source or dispatch temporarily fails              | Keep the intent for another pass                                           |
 | Saved  | The destination has no orchestrator or no usable model                     | Keep the claim and remove the intent                                       |
 
-An agent's `tasks_claim` answered `claimed` links its thread to that
-task; `tasks_release` answered `released` unlinks it [docs/banneret/agents.md:264-286].
+An agent's confirmed `tasks_claim` answers `claimed` and links its thread to the task.
+If the plugin accepts the claim but the Hub cannot read it back, the tool returns `unconfirmed`,
+`retryable: true`, and the original `idempotencyKey` to use on the retry. A confirmed loss returns
+`conflict`. A `tasks_release` answered `released` unlinks the thread [docs/banneret/agents.md:264-286].
 
 ### Task threads (link between a task and chat)
 

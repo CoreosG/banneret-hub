@@ -91,6 +91,8 @@ const tracker = Effect.gen(function* () {
     calls: [] as ToolCall[],
     claimsApplied: 0,
     silent: 0,
+    failedReads: 0,
+    silentReads: 0,
     beforeClaim: undefined as (() => Promise<void>) | undefined,
     afterClaim: undefined as (() => void) | undefined,
     readOnlyClaim: false,
@@ -168,6 +170,16 @@ const tracker = Effect.gen(function* () {
           const name = listed.replace(/^tasks_/i, "tasks_");
           state.calls.push({ name, args: rpc.params.arguments, authorization });
           try {
+            if (name === "tasks_read") {
+              if (state.failedReads > 0) {
+                state.failedReads -= 1;
+                throw new Error("Tracker temporarily unavailable");
+              }
+              if (state.silentReads > 0) {
+                state.silentReads -= 1;
+                return;
+              }
+            }
             if (name === "tasks_claim") await state.beforeClaim?.();
             const structuredContent = run(
               name,
@@ -621,7 +633,7 @@ describe("take and release against a company's tracker", () => {
     ),
   );
 
-  it.live.each(["current", "released", "reassigned"] as const)(
+  it.live.each(["current", "temporarily unreadable", "released", "reassigned"] as const)(
     "recovers a handoff after interruption and restart when the claim is %s",
     (state) =>
       run(
@@ -644,7 +656,9 @@ describe("take and release against a company's tracker", () => {
           );
           expect(yield* readIntents()).toHaveLength(1);
           const { threadId } = yield* setUp("restart", [], company);
-          if (state !== "current") yield* rpc.release("r1");
+          const current = state === "current" || state === "temporarily unreadable";
+          if (!current) yield* rpc.release("r1");
+          if (state === "temporarily unreadable") company.state.failedReads = 1;
           if (state === "reassigned") yield* rpc.take("r1");
           const sent: ThreadId[] = [];
           const threads = yield* ThreadManagementService;
@@ -664,9 +678,14 @@ describe("take and release against a company's tracker", () => {
             }),
           );
           yield* recover;
+          if (state === "temporarily unreadable") {
+            expect(yield* readIntents()).toHaveLength(1);
+            expect(sent).toEqual([]);
+            yield* recover;
+          }
           yield* recover;
           expect(yield* readIntents()).toEqual([]);
-          expect(sent).toEqual(state === "current" ? [threadId] : []);
+          expect(sent).toEqual(current ? [threadId] : []);
           expect(company.state.claimsApplied).toBe(state === "reassigned" ? 2 : 1);
         }),
       ),
@@ -893,6 +912,44 @@ describe("linking a thread to the task its agent claimed", () => {
     );
     yield* approvals.decide(row.id, "once", "Member A", "");
   });
+
+  it.live("reports an accepted raw claim as unconfirmed when the read-back times out", () =>
+    run(
+      "provider-claim-read-timeout",
+      Effect.gen(function* () {
+        const { company, threadId } = yield* setUp("provider-claim-read-timeout");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
+        const owner = yield* ProviderLeases.externalTasks(ORIGIN);
+        if (!owner || "off" in owner) return yield* Effect.die("Expected a company task source.");
+        const limit = SOURCE_TIMEOUTS.exchangeMs;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => (SOURCE_TIMEOUTS.exchangeMs = 300)),
+          () => Effect.sync(() => (SOURCE_TIMEOUTS.exchangeMs = limit)),
+        );
+        company.state.afterClaim = () => {
+          company.state.silentReads = 1;
+          company.state.afterClaim = undefined;
+        };
+        const claim = (idempotencyKey?: string) =>
+          ProviderLeases.callTaskWrite(ORIGIN, owner.source, threadId, "tasks_claim", {
+            taskId: "T1",
+            idempotencyKey,
+          });
+
+        const answer = yield* claim();
+        expect(answer).toMatchObject({
+          status: "unconfirmed",
+          retryable: true,
+          detail: expect.stringContaining("Claim sent, not yet confirmed."),
+          idempotencyKey: company.writes()[0]!.args.idempotencyKey,
+        });
+        expect(yield* claim(answer.idempotencyKey)).toEqual({
+          status: "claimed",
+        });
+        expect(company.state.claimsApplied).toBe(1);
+      }),
+    ),
+  );
 
   it.live("follows the source's own claim and release answers, and nothing else", () =>
     run(

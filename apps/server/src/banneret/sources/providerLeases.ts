@@ -394,14 +394,10 @@ const currentIntent = Effect.fn("PluginHandoff.current")(function* (intent: Hand
   )
     return false;
   const source = yield* openSource(origin, owner.source).pipe(Effect.mapError(asLeaseError));
-  const card = yield* readTask(source, intent.providerTaskId).pipe(
-    Effect.catchIf(
-      (error) => error.kind === "tool",
-      () => Effect.undefined,
-    ),
-    Effect.mapError(asLeaseError),
-  );
-  return card?.task.ref.url === intent.url && isCurrentClaim(card, intent.claim, view.me);
+  const card = yield* readTask(source, intent.providerTaskId).pipe(Effect.mapError(asLeaseError));
+  if (!card)
+    return yield* unavailable("The source did not return the task for claim confirmation.");
+  return card.task.ref.url === intent.url && isCurrentClaim(card, intent.claim, view.me);
 });
 
 export const recoverHandoffs = Effect.fn("PluginHandoff.recover")(function* () {
@@ -590,10 +586,15 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
     threadId,
     { key: idempotencyKey },
   );
+  if (answer.status !== "claimed") return { status: answer.status };
+  if (!answer.after)
+    return {
+      status: "unconfirmed",
+      retryable: true,
+      idempotencyKey: answer.key,
+      detail: `Claim sent, not yet confirmed. Retry with idempotencyKey ${JSON.stringify(answer.key)}.`,
+    };
   return {
-    status:
-      answer.status === "claimed" && !isCurrentClaim(answer.after, answer.key, answer.person)
-        ? "conflict"
-        : answer.status,
+    status: isCurrentClaim(answer.after, answer.key, answer.person) ? "claimed" : "conflict",
   };
 });
