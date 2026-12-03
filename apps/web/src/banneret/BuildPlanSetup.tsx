@@ -14,7 +14,7 @@ export function BuildPlanSetup() {
         <p className="mt-2">
           A plan file lists the stages, work items and what each item depends on. Start with the{" "}
           <a
-            className="underline"
+            className="inline-block underline"
             href={`${contract}/stage-plan.schema.json`}
             target="_blank"
             rel="noreferrer"
@@ -23,7 +23,7 @@ export function BuildPlanSetup() {
           </a>{" "}
           and the{" "}
           <a
-            className="underline"
+            className="inline-block underline"
             href={`${contract}/examples/stage-plan.json`}
             target="_blank"
             rel="noreferrer"

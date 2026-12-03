@@ -302,7 +302,10 @@ function MapFrame(props: { readonly company?: string; readonly children: ReactNo
         </span>
       </WorkspacePageHeader>
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full flex-col gap-4 px-6 pt-6 pb-8" {...LAYOUT_PAGE}>
+        <div
+          className="@container/map mx-auto flex w-full flex-col gap-4 px-6 pt-6 pb-8"
+          {...LAYOUT_PAGE}
+        >
           {props.children}
         </div>
       </ScrollArea>
@@ -368,6 +371,7 @@ export function MapPage() {
   const read = feed.map;
   const plans = read?.maps ?? [];
   const selected = chooseMap(plans, workspace.id, rawSearch.plan);
+  const showPlanPicker = selected !== undefined && plans.length > 1;
   const map = selected === undefined ? (read?.value ?? null) : selected.map;
   const crossTarget = (reference: string) => crossPlanTarget(plans, selected, reference);
   const blockerLabel: BlockerLabel = (item) => {
@@ -557,9 +561,15 @@ export function MapPage() {
     <MapFrame company={workspace.name}>
       <PageHeader
         title="Build map"
-        className={read?.maps === undefined ? undefined : "gap-3"}
+        className={
+          showPlanPicker
+            ? "gap-3 @lg/map:grid @lg/map:grid-cols-[minmax(0,1fr)_auto]"
+            : read?.maps === undefined
+              ? undefined
+              : "gap-3"
+        }
         titleAction={
-          selected && plans.length > 1 ? (
+          showPlanPicker ? (
             <BuildPlanPicker plans={plans} selected={selected} onPick={pickPlan} />
           ) : undefined
         }

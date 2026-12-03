@@ -12,6 +12,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../components/ui/combobox";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 
 function planHealth(plan: BanneretMapEntry) {
   if (plan.map === null || plan.map.state === "not_measured") return "Broken";
@@ -54,19 +55,28 @@ export function BuildPlanPicker(props: {
         if (plan && plan.id !== props.selected.id) props.onPick(plan.id);
       }}
     >
-      <ComboboxTrigger
-        aria-label={`Build plan: ${props.selected.title}`}
-        aria-describedby={descriptionId}
-        render={<Button variant="outline" size="sm" />}
-        className="min-w-0 max-w-28 lg:max-w-56"
-      >
-        <PlanHealth health={health} />
-        <span id={descriptionId} hidden>
-          {health}
-        </span>
-        <span className="min-w-0 truncate">{props.selected.title}</span>
-        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
-      </ComboboxTrigger>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ComboboxTrigger
+              aria-label={`Build plan: ${props.selected.title}`}
+              aria-describedby={descriptionId}
+              render={<Button variant="outline" size="sm" />}
+              className="min-w-14 max-w-56 shrink"
+            />
+          }
+        >
+          <PlanHealth health={health} />
+          <span id={descriptionId} hidden>
+            {health}
+          </span>
+          <span className="min-w-0 truncate">{props.selected.title}</span>
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
+        </TooltipTrigger>
+        <TooltipPopup className="max-w-80 wrap-anywhere">
+          {props.selected.title} · {health}
+        </TooltipPopup>
+      </Tooltip>
       <ComboboxPopup>
         <ComboboxSearchInput aria-label="Search plans" placeholder="Search plans" />
         <ComboboxEmpty>No plans match.</ComboboxEmpty>
