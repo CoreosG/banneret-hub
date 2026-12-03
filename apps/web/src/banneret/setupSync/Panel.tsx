@@ -32,7 +32,7 @@ type DialogMode =
   | { kind: "proposal"; skip: Skip }
   | { kind: "instructions"; notice: SetupSyncView["instructions"][number] };
 
-const providers = { claudeCode: "Claude Code", codex: "Codex" } as const;
+const providers = { claudeCode: "Claude Code", codex: "Codex", cursor: "Cursor" } as const;
 const statuses = {
   pending: { icon: ClockIcon, label: "Pending", color: "text-info" },
   syncing: { icon: RefreshCwIcon, label: "Syncing", color: "text-info" },
@@ -128,36 +128,47 @@ function ConflictChoices({
       <DialogPanel>
         <fieldset className="min-w-0 space-y-2">
           <legend className="mb-2 text-sm text-muted-foreground">Version to keep</legend>
-          {(["claudeCode", "codex", "separate"] as const).map((provider) => (
-            <label key={provider} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-              <input
-                type="radio"
-                name="setup-version"
-                value={provider}
-                checked={choice === provider}
-                onChange={() => setChoice(provider)}
-              />
-              <span className="min-w-0">
-                <strong>
-                  {provider === "separate" ? "Keep both versions separate" : providers[provider]}
-                </strong>
-                {provider !== "separate" && conflict.versions[provider].length === 0 && (
-                  <span className="block">Removed</span>
-                )}
-                {provider !== "separate" &&
-                  conflict.versions[provider].map((version) => (
-                    <span key={version.path} className="mt-1 block">
-                      <code className="block break-all text-xs text-muted-foreground">
-                        {version.path}
-                      </code>
-                      <span className="block whitespace-pre-wrap break-all text-xs">
-                        {version.text}
+          {(["claudeCode", "codex", "cursor", "separate"] as const)
+            .filter(
+              (provider) => provider === "separate" || conflict.versions[provider] !== undefined,
+            )
+            .map((provider) => (
+              <label
+                key={provider}
+                className="flex items-start gap-3 rounded-lg border p-3 text-sm"
+              >
+                <input
+                  type="radio"
+                  name="setup-version"
+                  value={provider}
+                  checked={choice === provider}
+                  onChange={() => setChoice(provider)}
+                />
+                <span className="min-w-0">
+                  <strong>
+                    {provider === "separate"
+                      ? conflict.versions.cursor === undefined
+                        ? "Keep both versions separate"
+                        : "Keep versions separate"
+                      : providers[provider]}
+                  </strong>
+                  {provider !== "separate" && conflict.versions[provider]?.length === 0 && (
+                    <span className="block">Removed</span>
+                  )}
+                  {provider !== "separate" &&
+                    conflict.versions[provider]?.map((version) => (
+                      <span key={version.path} className="mt-1 block">
+                        <code className="block break-all text-xs text-muted-foreground">
+                          {version.path}
+                        </code>
+                        <span className="block whitespace-pre-wrap break-all text-xs">
+                          {version.text}
+                        </span>
                       </span>
-                    </span>
-                  ))}
-              </span>
-            </label>
-          ))}
+                    ))}
+                </span>
+              </label>
+            ))}
         </fieldset>
       </DialogPanel>
       <DialogFooter>
@@ -183,6 +194,10 @@ const primaryText = {
   undo: "Undo sync",
   proposal: "Apply proposal",
 };
+
+function approvalItem(id: string) {
+  return id.startsWith("skill:") ? "skill" : id.startsWith("prompt:") ? "command" : "hook";
+}
 
 export function SetupSyncPanel({
   view,
@@ -216,9 +231,7 @@ export function SetupSyncPanel({
     mode?.kind === "conflict"
       ? "Choose which version to use"
       : reviewingHook
-        ? mode.hook.id.startsWith("skill:")
-          ? "Approve synced skill?"
-          : "Approve synced hook?"
+        ? `Approve synced ${approvalItem(mode.hook.id)}?`
         : mode?.kind === "preview" && preview
           ? dialogTitle[preview.kind]
           : mode?.kind === "instructions"
@@ -237,7 +250,10 @@ export function SetupSyncPanel({
     setFailed(updated === null);
     if (updated && next !== undefined) {
       setMode(
-        updated.hooks.length > 0 && !updated.preview?.changes.length && next?.kind === "preview"
+        updated.hooks.length > 0 &&
+          updated.preview?.kind !== "first" &&
+          !updated.preview?.changes.length &&
+          next?.kind === "preview"
           ? { kind: "details" }
           : next,
       );
@@ -373,16 +389,8 @@ export function SetupSyncPanel({
         />
         <SettingsRow
           title="Cursor"
-          control={
-            <a
-              className="text-sm underline"
-              href="https://github.com/CoreosG/banneret-hub/issues/320"
-              target="_blank"
-              rel="noreferrer"
-            >
-              No adapter
-            </a>
-          }
+          description="Portable text skills, plain commands, portable MCP entries, and a limited sessionStart hook"
+          control={<span className="text-sm">Supported</span>}
         />
       </SettingsSection>
       {failed && mode === null && (
@@ -490,7 +498,12 @@ export function SetupSyncPanel({
               ) : reviewingHook && preview ? (
                 <>
                   <DialogPanel>
-                    <FileDiffs changes={view.hooks.filter(({ id }) => id === mode.hook.id)} />
+                    <FileDiffs
+                      changes={view.hooks.filter(
+                        ({ id, provider }) =>
+                          id === mode.hook.id && provider === mode.hook.provider,
+                      )}
+                    />
                     <p className="text-sm">
                       This change stays inactive until you approve it. A changed definition needs
                       fresh approval.
@@ -504,12 +517,17 @@ export function SetupSyncPanel({
                       disabled={busy || disabled}
                       onClick={() =>
                         void act(
-                          { kind: "approveHook", token: preview.token, id: mode.hook.id },
+                          {
+                            kind: "approveHook",
+                            token: preview.token,
+                            id: mode.hook.id,
+                            provider: mode.hook.provider,
+                          },
                           { kind: "details" },
                         )
                       }
                     >
-                      {mode.hook.id.startsWith("skill:") ? "Approve skill" : "Approve hook"}
+                      {`Approve ${approvalItem(mode.hook.id)}`}
                     </Button>
                   </DialogFooter>
                 </>
@@ -547,8 +565,8 @@ export function SetupSyncPanel({
                     {preview.kind === "first" && (
                       <p className="text-sm">
                         Later additions and edits can apply after a 30-second preview. Deletions and
-                        new or changed server commands and addresses need confirmation. New or
-                        changed hooks need approval.
+                        new or changed server commands and addresses need confirmation. Changes to
+                        hooks, commands, and skill companion files need separate approval.
                       </p>
                     )}
                   </DialogPanel>
@@ -601,7 +619,7 @@ export function SetupSyncPanel({
                       <SettingsRow
                         key={conflict.id}
                         title={conflict.id.replace(":", " ")}
-                        description="Claude Code and Codex have different versions."
+                        description="Providers have different versions."
                         control={
                           <Button
                             variant="outline"
@@ -614,30 +632,33 @@ export function SetupSyncPanel({
                       />
                     ))}
                     {preview &&
-                      [...new Map(view.hooks.map((hook) => [hook.id, hook])).values()].map(
-                        (hook) => (
-                          <SettingsRow
-                            key={hook.id + hook.provider}
-                            title={providers[hook.provider]}
-                            description={
-                              hook.id.startsWith("skill:")
-                                ? "Skill change awaits approval."
-                                : "Hook inactive until you approve it."
-                            }
-                            control={
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() =>
-                                  setMode({ kind: "hook", hook, token: preview.token })
-                                }
-                              >
-                                {hook.id.startsWith("skill:") ? "Review skill" : "Review hook"}
-                              </Button>
-                            }
-                          />
-                        ),
-                      )}
+                      [
+                        ...new Map(
+                          view.hooks.map((hook) => [
+                            JSON.stringify([hook.id, hook.provider]),
+                            hook,
+                          ]),
+                        ).values(),
+                      ].map((hook) => (
+                        <SettingsRow
+                          key={hook.id + hook.provider}
+                          title={providers[hook.provider]}
+                          description={
+                            approvalItem(hook.id) === "hook"
+                              ? "Hook inactive until you approve it."
+                              : `This ${approvalItem(hook.id)} change awaits approval.`
+                          }
+                          control={
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setMode({ kind: "hook", hook, token: preview.token })}
+                            >
+                              {`Review ${approvalItem(hook.id)}`}
+                            </Button>
+                          }
+                        />
+                      ))}
                     {manual.length > 0 && (
                       <h3 className="text-sm font-semibold">
                         {manual.length} {manual.length === 1 ? "item needs" : "items need"} manual

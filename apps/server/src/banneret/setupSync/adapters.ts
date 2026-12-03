@@ -48,6 +48,7 @@ export interface SetupAdapter {
     prompts: string | null;
     servers: string;
     hooks: string;
+    permissions?: readonly string[];
   };
   readMcp(text: string): { servers: Map<string, Item>; permissions: Map<string, Item> };
   readHooks(text: string): Map<string, Item>;
@@ -64,6 +65,9 @@ function record(value: unknown): Fields {
 
 export const safeName = (name: string) =>
   /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(name) && safeText(name);
+
+export const unsupportedName = (label: string, index: number) =>
+  `${label} with an unsupported name (${index})`;
 
 const credential =
   /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]|\s)\s*["']?[^\s$]|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
@@ -93,11 +97,38 @@ function json(text: string) {
   return record(value);
 }
 
-export function server(value: unknown, claude: boolean): Item {
+function credentialPath(path: string) {
+  const suspicious =
+    /(?:^|[/\\])(?:key|token|secret)(?=$|[/\\.:=])|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|[a-z\d+_=-]{20,}/i;
+  if (suspicious.test(path)) return true;
+  try {
+    return suspicious.test(decodeURIComponent(path));
+  } catch {
+    return false;
+  }
+}
+
+function endpointHasSecret(value: unknown) {
+  if (typeof value !== "string") return false;
+  // Check both spellings: URL parsing can normalize separators and remove path segments.
+  const original = /^[a-z][a-z\d+.-]*:\/\/[^/\\?#]*([^?#]*)/i.exec(value.trim())?.[1];
+  if (original && credentialPath(original)) return true;
+  try {
+    return credentialPath(new URL(value).pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function server(value: unknown, provider: Provider): Item {
   const fields = record(value);
-  const known = claude
-    ? ["type", "url", "command", "args"]
-    : ["url", "command", "args", "disabled_tools"];
+  if (endpointHasSecret(fields.url)) return { reason: "secret" };
+  const known =
+    provider === "claudeCode"
+      ? ["type", "url", "command", "args"]
+      : provider === "codex"
+        ? ["url", "command", "args", "disabled_tools"]
+        : ["url", "command", "args"];
   if (
     Object.keys(fields).some((key) => !known.includes(key)) ||
     (fields.disabled_tools !== undefined && !names(fields.disabled_tools))
@@ -147,8 +178,12 @@ export function server(value: unknown, claude: boolean): Item {
 
 export function hooks(text: string) {
   const result = new Map<string, Item>();
+  let unsupported = 0;
   for (const [event, value] of Object.entries(record(json(text).hooks))) {
-    if (!safeName(event)) continue;
+    if (!safeName(event)) {
+      result.set(unsupportedName("Hook", ++unsupported), { reason: "unsupported" });
+      continue;
+    }
     const group = Array.isArray(value) && value.length === 1 ? record(value[0]) : {};
     const handler =
       Array.isArray(group.hooks) && group.hooks.length === 1 ? record(group.hooks[0]) : {};
@@ -158,9 +193,7 @@ export function hooks(text: string) {
       Object.keys(group).length === 1 &&
       Object.keys(handler).length === 2 &&
       handler.type === "command" &&
-      typeof command === "string" &&
-      /^echo '[A-Za-z0-9 .,!?_-]{1,120}'$/.test(command) &&
-      safeText(command);
+      literalHook(command);
     if (event === "SessionStart" && literal) {
       result.set(event, { value: { kind: "hook", command, event } });
     } else {
@@ -171,6 +204,67 @@ export function hooks(text: string) {
     }
   }
   return result;
+}
+
+function literalHook(command: unknown): command is string {
+  return (
+    typeof command === "string" &&
+    /^echo '[A-Za-z0-9 .,!?_-]{1,120}'$/.test(command) &&
+    safeText(command)
+  );
+}
+
+function cursorHooks(text: string) {
+  const config = json(text);
+  const events = record(config.hooks);
+  if (config.version !== 1 || events !== config.hooks) throw new Error("unsupported");
+  const result = new Map<string, Item>();
+  let unsupported = 0;
+  for (const [event, handlers] of Object.entries(events)) {
+    if (!safeName(event)) {
+      result.set(unsupportedName("Hook", ++unsupported), { reason: "unsupported" });
+      continue;
+    }
+    const handler = Array.isArray(handlers) && handlers.length === 1 ? record(handlers[0]) : {};
+    const command = handler.command;
+    if (event === "sessionStart" && Object.keys(handler).length === 1 && literalHook(command)) {
+      result.set("SessionStart", { value: { kind: "hook", event: "SessionStart", command } });
+    } else {
+      result.set(event, { reason: "unsupported" });
+    }
+  }
+  return result;
+}
+
+export function readCursorRestrictions(text: string) {
+  const config = json(text);
+  const items = new Map<string, Item>();
+  if (Object.hasOwn(config, "mcpAllowlist") || Object.hasOwn(config, "terminalAllowlist"))
+    items.set("allowlist", { reason: "unsupported" });
+  if (Object.hasOwn(config, "approvalMode")) items.set("approval-mode", { reason: "unsupported" });
+  if (!Object.hasOwn(config, "permissions")) return items;
+  items.set("cli-permissions", { reason: "unsupported" });
+  const permissions = record(config.permissions);
+  if (
+    permissions !== config.permissions ||
+    Object.keys(permissions).some((mode) => mode !== "allow" && mode !== "deny")
+  )
+    throw new Error("unsupported");
+  const denies = Object.hasOwn(permissions, "deny") ? permissions.deny : [];
+  if (!Array.isArray(denies)) throw new Error("unsupported");
+  for (const [index, rule] of denies.entries()) {
+    const selector =
+      typeof rule === "string" ? /^Mcp\(([\w.-]+|\*):(?:[\w.-]+|\*)\)$/.exec(rule) : null;
+    if (!selector && !(typeof rule === "string" && /^(?:Shell|Read|Write)\([^()]+\)$/.test(rule)))
+      throw new Error("unsupported");
+    if (selector)
+      items.set(`cli-deny-${index + 1}`, {
+        reason: "unsupported",
+        server: selector[1]!,
+        detail: "Cursor CLI restrictions cannot be preserved across agent surfaces.",
+      });
+  }
+  return items;
 }
 
 const literalName = (value: string) => safeName(value) && /^[a-zA-Z0-9_-]+$/.test(value);
@@ -241,16 +335,21 @@ export function readClaudePermissions(text: string, inventory: readonly string[]
 const exactMcpName = (name: string) =>
   literalName(name) && !name.includes("__") && !name.startsWith("_") && !name.endsWith("_");
 
-function readMcp(text: string, claude: boolean) {
-  const config = claude ? json(text) : record(parseToml(text));
+function readMcp(text: string, provider: Provider) {
+  const codex = provider === "codex";
+  const config = codex ? record(parseToml(text)) : json(text);
   const servers = new Map<string, Item>();
   const permissions = new Map<string, Item>();
-  const inventory = config[claude ? "mcpServers" : "mcp_servers"];
+  const inventory = config[codex ? "mcp_servers" : "mcpServers"];
   if (inventory !== undefined && inventory !== record(inventory)) throw new Error("unsupported");
+  let unsupported = 0;
   for (const [id, value] of Object.entries(record(inventory))) {
-    if (!safeName(id)) continue;
-    servers.set(id, server(value, claude));
-    if (claude) continue;
+    if (!safeName(id)) {
+      servers.set(unsupportedName("MCP server", ++unsupported), { reason: "unsupported" });
+      continue;
+    }
+    servers.set(id, server(value, provider));
+    if (!codex) continue;
     const fields = record(value);
     for (const [key, rules] of Object.entries(fields)) {
       if (key === "disabled_tools" && names(rules)) {
@@ -268,7 +367,7 @@ function readMcp(text: string, claude: boolean) {
         permissions.set(`${id}#${key}`, { reason: "unsupported", server: id });
     }
   }
-  if (!claude) {
+  if (codex) {
     for (const key of [
       "approval_policy",
       "sandbox_mode",
@@ -319,27 +418,28 @@ function renderServer(
   text: string | null,
   name: string,
   value: Portable | undefined,
-  claude: boolean,
+  provider: Provider,
 ) {
-  const field = claude ? "mcpServers" : "mcp_servers";
-  const config = text === null ? {} : claude ? json(text) : record(parseToml(text));
+  const codex = provider === "codex";
+  const field = codex ? "mcp_servers" : "mcpServers";
+  const config = text === null ? {} : codex ? record(parseToml(text)) : json(text);
   const servers = { ...record(config[field]) };
   if (value?.kind === "server") {
     servers[name] =
       "endpoint" in value
-        ? { ...(claude ? { type: "http" } : {}), url: value.endpoint }
+        ? { ...(provider === "claudeCode" ? { type: "http" } : {}), url: value.endpoint }
         : { command: value.command, args: value.args };
     const previous = record(record(config[field])[name]);
-    if (!claude && previous.disabled_tools !== undefined) {
+    if (codex && previous.disabled_tools !== undefined) {
       record(servers[name]).disabled_tools = previous.disabled_tools;
     }
   } else {
     delete servers[name];
   }
   const previous = record(config[field])[name];
-  if (!claude && Object.keys(servers).length === 0) delete config[field];
+  if (codex && Object.keys(servers).length === 0) delete config[field];
   else config[field] = servers;
-  return claude
+  return !codex
     ? renderJson(text, config)
     : editServerTable(
         text,
@@ -360,7 +460,14 @@ export function documentHasSecret(
   if (secrets.has(text)) return true;
   if (kind === "server" || kind === "permission" || kind === "hook") {
     const toml = provider === "codex" && kind !== "hook";
-    return secrets.has(toml ? parseToml(text) : json(text));
+    const config = toml ? record(parseToml(text)) : json(text);
+    return (
+      secrets.has(config) ||
+      ((kind === "server" || toml) &&
+        Object.values(record(config[toml ? "mcp_servers" : "mcpServers"])).some((server) =>
+          endpointHasSecret(record(server).url),
+        ))
+    );
   }
   return false;
 }
@@ -369,17 +476,25 @@ export function portableDocument(kind: Portable["kind"], provider: Provider, tex
   if (text === null) return true;
   if (!safeText(text)) return false;
   if (kind === "server" || (kind === "permission" && provider === "codex")) {
-    const claude = provider === "claudeCode";
-    const field = claude ? "mcpServers" : "mcp_servers";
-    const config = claude ? json(text) : record(parseToml(text));
+    const codex = provider === "codex";
+    const field = codex ? "mcp_servers" : "mcpServers";
+    const config = codex ? record(parseToml(text)) : json(text);
     const entries = Object.entries(record(config[field]));
     return (
       Object.keys(config).every((key) => key === field) &&
-      entries.every(([name, value]) => safeName(name) && "value" in server(value, claude))
+      (config[field] === undefined || config[field] === record(config[field])) &&
+      entries.every(([name, value]) => safeName(name) && "value" in server(value, provider))
     );
   }
   if (kind === "hook" || kind === "permission") {
     const config = json(text);
+    if (provider === "cursor") {
+      return (
+        kind === "hook" &&
+        Object.keys(config).every((key) => key === "version" || key === "hooks") &&
+        [...cursorHooks(text).values()].every((item) => "value" in item)
+      );
+    }
     return (
       Object.keys(config).every(
         (key) => key === "hooks" || (provider === "claudeCode" && key === "permissions"),
@@ -421,10 +536,10 @@ export const adapters: readonly SetupAdapter[] = [
         hooks: NodePath.join(root, project ? "settings.local.json" : "settings.json"),
       };
     },
-    readMcp: (text) => readMcp(text, true),
+    readMcp: (text) => readMcp(text, "claudeCode"),
     readHooks: hooks,
     renderPermission: (text, value) => renderPermission(text, value, true),
-    renderServer: (text, name, value) => renderServer(text, name, value, true),
+    renderServer: (text, name, value) => renderServer(text, name, value, "claudeCode"),
     renderHook,
   },
   {
@@ -438,10 +553,40 @@ export const adapters: readonly SetupAdapter[] = [
         hooks: NodePath.join(root, "hooks.json"),
       };
     },
-    readMcp: (text) => readMcp(text, false),
+    readMcp: (text) => readMcp(text, "codex"),
     readHooks: hooks,
     renderPermission: (text, value) => renderPermission(text, value, false),
-    renderServer: (text, name, value) => renderServer(text, name, value, false),
+    renderServer: (text, name, value) => renderServer(text, name, value, "codex"),
     renderHook,
+  },
+  {
+    provider: "cursor",
+    paths(home, project) {
+      const root = NodePath.join(project ?? home, ".cursor");
+      const personal = NodePath.join(home, ".cursor");
+      return {
+        skills: NodePath.join(root, "skills"),
+        prompts: NodePath.join(root, "commands"),
+        servers: NodePath.join(root, "mcp.json"),
+        hooks: NodePath.join(root, "hooks.json"),
+        permissions: [
+          NodePath.join(personal, "cli-config.json"),
+          NodePath.join(personal, "permissions.json"),
+          ...(project ? [NodePath.join(root, "cli.json")] : []),
+        ],
+      };
+    },
+    readMcp: (text) => readMcp(text, "cursor"),
+    readHooks: cursorHooks,
+    renderPermission() {
+      throw new Error("unsupported");
+    },
+    renderServer: (text, name, value) => renderServer(text, name, value, "cursor"),
+    renderHook(text, value) {
+      if (value.kind !== "hook") throw new Error("unsupported");
+      const config = text === null ? { version: 1 } : json(text);
+      config.hooks = { ...record(config.hooks), sessionStart: [{ command: value.command }] };
+      return renderJson(text, config);
+    },
   },
 ];

@@ -40,7 +40,7 @@ const layer = Layer.effect(
       runLocal(
         Effect.gen(function* () {
           const versions = new Set<string>();
-          const driver = provider === "claudeCode" ? "claudeAgent" : "codex";
+          const driver = provider === "claudeCode" ? "claudeAgent" : provider;
           for (const instance of yield* registry.listInstances) {
             const snapshot = yield* instance.snapshot.getSnapshot;
             if (snapshot.driver !== driver || !snapshot.installed) continue;
@@ -77,6 +77,16 @@ const layer = Layer.effect(
           }),
         ),
       invocation,
+      () =>
+        runLocal(
+          Effect.gen(function* () {
+            for (const instance of yield* registry.listInstances) {
+              const snapshot = yield* instance.snapshot.getSnapshot;
+              if (snapshot.driver === "cursor" && snapshot.installed) return true;
+            }
+            return false;
+          }),
+        ),
     );
     const scopeKey = (id: string) => `project:${id}`;
 

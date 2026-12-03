@@ -2,12 +2,13 @@ import type { FileStamp } from "./adapters.ts";
 import { comparableText } from "./textStyle.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Stable synchronous fingerprints let the comparison remain pure.
 import * as NodeCrypto from "node:crypto";
+import { setupSyncProviders, type SetupSyncProvider } from "@t3tools/contracts";
 
 export const DEFAULT_BATCH_MS = 5 * 60_000;
 export const PREVIEW_MS = 30_000;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
-export type Provider = "claudeCode" | "codex";
+export type Provider = SetupSyncProvider;
 export type Portable =
   | { kind: "skill"; files: Record<string, string> }
   | { kind: "prompt"; text: string }
@@ -16,7 +17,7 @@ export type Portable =
   | { kind: "permission"; server: string; tool: string }
   | { kind: "hook"; event: "SessionStart"; command: string };
 
-export const providers: readonly [Provider, Provider] = ["claudeCode", "codex"];
+export const providers = setupSyncProviders;
 
 export function fingerprint(value: string | Uint8Array) {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");
@@ -35,26 +36,53 @@ export function version(item: Portable | undefined) {
   return fingerprint(JSON.stringify(item));
 }
 
-type Pair<T> = Readonly<Record<Provider, T>>;
+export type ProviderVersions = Readonly<
+  Record<"claudeCode" | "codex", string | null> & Partial<Record<"cursor", string | null>>
+>;
 
 export type ItemComparison =
   | { kind: "unchanged" }
   | { kind: "conflict" }
-  | { kind: "copy"; from: Provider; to: Provider };
+  | { kind: "copy"; from: Provider; to: readonly Provider[] };
 
 export function compare(
-  current: Pair<string | null>,
-  previous: Pair<string | null> | undefined,
+  current: ProviderVersions,
+  previous: ProviderVersions | undefined,
+  eligible: readonly Provider[],
 ): ItemComparison {
-  const [claude, codex] = providers;
-  if (current[claude] === current[codex]) return { kind: "unchanged" };
-  const changed = providers.filter((provider) =>
-    previous ? current[provider] !== previous[provider] : current[provider] !== null,
+  if (
+    previous &&
+    previous.cursor === undefined &&
+    eligible.includes("cursor") &&
+    current.cursor != null &&
+    eligible.some(
+      (provider) =>
+        provider !== "cursor" && current[provider] !== null && current[provider] !== current.cursor,
+    )
+  )
+    return { kind: "conflict" };
+  const changed = eligible.filter(
+    (provider) => current[provider] !== (previous?.[provider] ?? null),
   );
-  if (changed.length === 0) return { kind: "unchanged" };
-  if (changed.length === 2) return { kind: "conflict" };
-  const from = changed[0]!;
-  return { kind: "copy", from, to: from === claude ? codex : claude };
+  if (new Set(changed.map((provider) => current[provider])).size > 1) return { kind: "conflict" };
+  const from = changed[0];
+  if (from)
+    return {
+      kind: "copy",
+      from,
+      to: eligible.filter((provider) => current[provider] !== current[from]),
+    };
+
+  // An agreed setup from an earlier release has no Cursor baseline yet.
+  const existing = eligible.filter((provider) => previous?.[provider] != null);
+  const agreed = existing[0];
+  return agreed && existing.every((provider) => current[provider] === current[agreed])
+    ? {
+        kind: "copy",
+        from: agreed,
+        to: eligible.filter((provider) => previous?.[provider] === undefined),
+      }
+    : { kind: "unchanged" };
 }
 
 export function sameStamp(actual: FileStamp | null, expected: FileStamp | null) {

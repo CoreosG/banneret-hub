@@ -29,7 +29,7 @@ import {
   planSetup,
   refusal,
   scanSetup,
-  serverRestricted,
+  serverRestriction,
   type Versions,
   type Write,
 } from "./plan.ts";
@@ -126,7 +126,7 @@ function storedScope(value: unknown, root: string | null): value is Saved {
     Object.values(value.agreed).every(
       (pair) =>
         record(pair) &&
-        [pair.claudeCode, pair.codex].every(
+        [pair.claudeCode, pair.codex, pair.cursor ?? null].every(
           (version) => version === null || (typeof version === "string" && hash.test(version)),
         ),
     )
@@ -138,6 +138,7 @@ function storedFile(
   home: string,
   root: string | null,
   secrets: SecretPolicy,
+  publishing = false,
 ): write is BackupFile {
   if (!record(write) || !record(write.file) || !Array.isArray(write.items) || !write.items.length)
     return false;
@@ -182,9 +183,13 @@ function storedFile(
       const prefix = NodePath.join(paths.skills, name) + NodePath.sep;
       if (!path.startsWith(prefix)) return false;
     } else if (path !== expectedPath) return false;
+    const executable =
+      kind === "prompt" ||
+      (kind === "skill" && path !== NodePath.join(paths.skills, name, "SKILL.md"));
     try {
       return (
-        classifyWrite(path, before, after, secrets, item.approval) === item.approval &&
+        classifyWrite(path, before, after, secrets, item.approval, publishing && executable) ===
+          item.approval &&
         !documentHasSecret(kind as Portable["kind"], adapter.provider, before, secrets) &&
         !documentHasSecret(kind as Portable["kind"], adapter.provider, after, secrets) &&
         portableDocument(kind as Portable["kind"], adapter.provider, before) &&
@@ -239,6 +244,7 @@ export function makeSetupSync(
   translate?: (skip: SetupSyncView["skips"][number], project: boolean) => Promise<LocalTranslation>,
   getSecrets: () => Promise<SecretPolicy> = async () => builtInSecrets,
   invocation?: SelfInvocation,
+  cursorInstalled: () => Promise<boolean> = async () => false,
 ) {
   let secrets: SecretPolicy = builtInSecrets;
   const base = NodePath.join(stateDir, "banneret", "setup-sync");
@@ -297,7 +303,6 @@ export function makeSetupSync(
       backups: [],
       lastScan: null,
     };
-    const files = filesFor(root ?? home);
     for (const path of await store.list()) {
       const backup = await store.read(path);
       if (!storedBackup(backup, home, root, secrets)) continue;
@@ -309,6 +314,7 @@ export function makeSetupSync(
         scope.backups.push({ ...backup, path });
         continue;
       }
+      const files = filesFor(root ?? home);
       const completed: BackupFile[] = [];
       for (const write of backup.writes) {
         if (!declaredPath(write.file.path, home, root)) continue;
@@ -379,7 +385,14 @@ export function makeSetupSync(
   }
 
   async function scan(scope: Scope, files: SetupFiles) {
-    const result = await scanSetup(files, home, scope.saved.root, secrets);
+    const result = await scanSetup(
+      files,
+      home,
+      scope.saved.root,
+      secrets,
+      await cursorInstalled(),
+      platform,
+    );
     scope.lastScan = result;
     return result;
   }
@@ -497,7 +510,7 @@ export function makeSetupSync(
     const store = journal(key);
     const backup: Backup = {
       path,
-      writes: after.filter((write) => storedFile(write, home, scope.saved.root, secrets)),
+      writes: after.filter((write) => storedFile(write, home, scope.saved.root, secrets, true)),
       root: scope.saved.root,
       time: now(),
       ...(undoOf ? { undoOf } : {}),
@@ -516,14 +529,23 @@ export function makeSetupSync(
         }
         if (
           reviewedSource &&
-          group.some(({ change }) => {
-            const source = change.provider === "codex" ? "claudeCode" : "codex";
+          group.some(({ change, from: source }) => {
+            if (
+              !source ||
+              !current!.active.includes(source) ||
+              !current!.active.includes(change.provider)
+            )
+              return true;
             const native = current!.scan[source];
+            const target = current!.scan[change.provider];
             const entry = native.items.get(change.id);
             const [kind, name] = change.id.split(":");
+            const destination = target.items.get(change.id) ?? target.items.get(kind!);
+            if (destination && "reason" in destination && destination.reason === "protected")
+              throw new Error("protected");
             return (
               (kind === "server" &&
-                serverRestricted(
+                serverRestriction(
                   current!,
                   source,
                   change.provider,
@@ -533,9 +555,13 @@ export function makeSetupSync(
               (kind === "permission" &&
                 !permissionTranslatable(current!, source, change.provider, change.id)) ||
               native.blocked.has(kind!) ||
+              target.blocked.has(kind!) ||
               (entry && "reason" in entry) ||
-              (reviewedSource[change.id]?.[source] ?? null) !==
-                (current!.versions[change.id]?.[source] ?? null)
+              current!.active.some(
+                (provider) =>
+                  (reviewedSource[change.id]?.[provider] ?? null) !==
+                  (current!.versions[change.id]?.[provider] ?? null),
+              )
             );
           })
         )
@@ -545,11 +571,14 @@ export function makeSetupSync(
           group.some(({ change }) => {
             const [kind, name] = change.id.split(":");
             if (kind !== "server") return false;
-            const source = change.provider === "codex" ? "claudeCode" : "codex";
             return (
               !current!.inventory.includes(name!) ||
-              serverRestricted(current!, source, change.provider, name!, false) ||
-              serverRestricted(current!, change.provider, source, name!, false)
+              !current!.active.includes(change.provider) ||
+              current!.active.some(
+                (source) =>
+                  serverRestriction(current!, source, change.provider, name!, false) ||
+                  serverRestriction(current!, change.provider, source, name!, false),
+              )
             );
           })
         )
@@ -603,8 +632,24 @@ export function makeSetupSync(
 
   function agreeEquivalent(scope: Scope, result: Awaited<ReturnType<typeof scanSetup>>) {
     for (const [id, versions] of Object.entries(result.versions)) {
-      if (versions.claudeCode !== null && versions.claudeCode === versions.codex)
-        scope.saved.agreed[id] = versions;
+      const kind = id.split(":")[0]!;
+      const eligible = result.active.filter(
+        (provider) =>
+          !(provider === "cursor" && kind === "permission") &&
+          !result.scan[provider].blocked.has(kind),
+      );
+      const first = eligible[0];
+      if (
+        first &&
+        eligible.length > 1 &&
+        versions[first] != null &&
+        eligible.every((provider) => versions[provider] === versions[first])
+      ) {
+        scope.saved.agreed[id] = {
+          ...(scope.saved.agreed[id] ?? absent),
+          ...Object.fromEntries(eligible.map((provider) => [provider, versions[provider]])),
+        };
+      }
     }
     for (const id of Object.keys(scope.saved.agreed)) {
       if (
@@ -688,9 +733,12 @@ export function makeSetupSync(
       return serial(async () => {
         secrets = await getSecrets();
         const scope = await load(key, root);
-        const files = filesFor(root ?? home);
         clearUnsafeView(scope);
-        if (!supported && action.kind !== "status") throw new Error("unavailable");
+        if (!supported) {
+          if (action.kind !== "status") throw new Error("unavailable");
+          return show(scope, false);
+        }
+        const files = filesFor(root ?? home);
         switch (action.kind) {
           case "status":
             break;
@@ -867,9 +915,17 @@ export function makeSetupSync(
             if (batch.preview.kind === "undo" && !candidate) throw new Error("stale");
             const writes =
               action.kind === "approveHook"
-                ? batch.hooks.filter(({ change }) => change.id === action.id)
+                ? batch.hooks.filter(
+                    ({ change }) =>
+                      change.id === action.id &&
+                      (action.provider === undefined || change.provider === action.provider),
+                  )
                 : batch.writes;
-            if (action.kind === "approveHook" && !writes.length) throw new Error("stale");
+            if (
+              action.kind === "approveHook" &&
+              new Set(writes.map(({ change }) => change.provider)).size !== 1
+            )
+              throw new Error("stale");
             if (
               action.kind === "apply" &&
               (batch.preview.kind === "proposal" || batch.hooks.length > 0) &&
@@ -888,10 +944,14 @@ export function makeSetupSync(
             const savedSkips = scope.skips;
             scope.phase = { kind: "watching" };
             const next = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate);
-            const failed = new Set(savedSkips.map(({ id }) => id));
             const hooks = candidate
               ? batch.hooks.filter((entry) => !writes.includes(entry))
-              : next.hooks.filter(({ change }) => !failed.has(change.id));
+              : next.hooks.filter(
+                  ({ change }) =>
+                    !savedSkips.some(
+                      ({ id, provider }) => id === change.id && provider === change.provider,
+                    ),
+                );
             const remaining =
               candidate && action.kind === "approveHook"
                 ? batch.writes

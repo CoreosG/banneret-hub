@@ -5,7 +5,9 @@ import { ProjectId } from "./baseSchemas.ts";
 
 export const setupSyncThreadPrefix = "setup-sync-";
 export const setupSyncMethod = "server.banneretSetupSync";
-const Provider = Schema.Literals(["claudeCode", "codex"]);
+export const setupSyncProviders = ["claudeCode", "codex", "cursor"] as const;
+const Provider = Schema.Literals(setupSyncProviders);
+export type SetupSyncProvider = typeof Provider.Type;
 const Refusal = Schema.Literals([
   "unsafe",
   "unsupported",
@@ -31,7 +33,11 @@ const Change = Schema.Struct({
 });
 const Conflict = Schema.Struct({
   id: Schema.String,
-  versions: Schema.Struct({ claudeCode: Schema.Array(Version), codex: Schema.Array(Version) }),
+  versions: Schema.Struct({
+    claudeCode: Schema.Array(Version),
+    codex: Schema.Array(Version),
+    cursor: Schema.optional(Schema.Array(Version)),
+  }),
 });
 const Skip = Schema.Struct({
   id: Schema.String,
@@ -94,7 +100,12 @@ const Action = Schema.Union([
     id: Schema.String,
     provider: Provider,
   }),
-  Schema.Struct({ kind: Schema.Literal("approveHook"), token: Schema.String, id: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("approveHook"),
+    token: Schema.String,
+    id: Schema.String,
+    provider: Schema.optional(Provider),
+  }),
 ]);
 
 const SetupSyncInput = Schema.Struct({ projectId: Schema.NullOr(ProjectId), action: Action });

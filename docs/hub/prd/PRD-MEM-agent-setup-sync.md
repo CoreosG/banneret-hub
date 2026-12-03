@@ -281,8 +281,8 @@ Which providers are installed and the contents of their personal and project fil
 - The batch window defaults to five minutes after the last edit. Sync now ends that wait. Status details show
   the remaining time or the outcome for each provider. Untranslated items can open a draft for manual
   adaptation on the target provider.
-- Claude Code and Codex are built-in adapters. Cursor is listed without an adapter until
-  [its follow-up](https://github.com/CoreosG/banneret-hub/issues/320).
+- Claude Code, Codex and Cursor are built-in adapters. Cursor rules stay in their provider scope and
+  eligible instruction changes appear in the canonical `AGENTS.md` review.
 
 ## Agent decisions
 
