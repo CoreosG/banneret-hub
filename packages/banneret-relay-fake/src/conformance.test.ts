@@ -9606,6 +9606,27 @@ describe("chat contract", () => {
     },
   );
 
+  it.skipIf(external).each(["reviewRequests", "providerIntegrations"] as const)(
+    "refuses message promotion when %s is locked off",
+    async (feature) =>
+      onOwnFake({ chat: true }, async () => {
+        const member = await enrol();
+        const path = "/relay/v1/chat/messages";
+        const text = "Promote this message";
+        const posted = await call(member, "POST", path, {
+          conversationId: "c_general",
+          text,
+          key: randomText(8),
+        });
+        expect(posted.status).toBe(200);
+        const promote = path + "/" + (posted.body as { id: string }).id + "/promote";
+        expect((await call(member, "POST", promote)).status).toBe(200);
+        await client.control("/capabilities/feature-locks", {
+          featureLocks: { [feature]: { enabled: false } },
+        });
+        expectError(await call(member, "POST", promote), 403, "feature_unavailable");
+      }),
+  );
   it.skipIf(external)(
     "searches messages by filter and returns a promotable text and link (pending relay slice CR6, agent reads + progress; its task filters need CR5)",
     async (context) => {
@@ -10255,6 +10276,15 @@ describe("shared machines", () => {
     expect((await next()).body).toMatchObject({ directives: [extend] });
     expect((await acknowledge(extended.endsAt)).body).toMatchObject({ endsAt: extended.endsAt });
     expect((await next()).body).toEqual({ offer: null, directives: [] });
+    if (!external) {
+      await client.control("/capabilities/feature-locks", {
+        featureLocks: { sharedMachines: { enabled: false } },
+      });
+      expect((await hub("GET", path)).body).toMatchObject({ state: "running" });
+      expectError(await hub("POST", "/sandboxes", request), 403, "feature_unavailable");
+      expectError(await hub("POST", path + "/extend"), 403, "feature_unavailable");
+      expectError(await call(colleague, "DELETE", prefix + path), 404, "not_found");
+    }
     expect((await hub("DELETE", path)).body).toMatchObject({ state: "ending" });
     const cancel = { ...booking, action: "cancel" };
     expect((await next()).body).toMatchObject({ directives: [cancel] });
@@ -10264,6 +10294,7 @@ describe("shared machines", () => {
     expect((await report("ending")).body).toMatchObject({ state: "ending" });
     expect((await next()).body).toMatchObject({ directives: [] });
     await hostCall("/hosts/facts", heldFacts);
+    if (!external) await client.control("/capabilities/feature-locks", { featureLocks: {} });
     const another = await call(colleague, "POST", prefix + "/sandboxes", request);
     expect((await next()).body).toEqual({ offer: null, directives: [] });
     expect(

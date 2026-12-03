@@ -2,7 +2,7 @@ import "../index.css";
 import { type BanneretFeature, EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { FeatureSettings } from "./FeatureSettings";
 import {
@@ -11,6 +11,7 @@ import {
   useFeatureChoices,
   useFeaturePolicies,
   useFeatureProblems,
+  WorkspaceFeaturePage,
 } from "./featuresStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
@@ -304,6 +305,34 @@ it("shows company locks, explains a locked prerequisite and restores the member 
   storeFeatureSettings(environmentId, { choices });
   await expect.element(orchestrators).toBeEnabled();
   await expect.element(orchestrators).toHaveAttribute("aria-checked", "false");
+});
+
+it("waits for the first policy snapshot on a direct company page visit", async () => {
+  using resources = fixture();
+  companyFixture(resources);
+  useFeatureChoices.setState({ [environmentId]: undefined });
+  const renderBoard = vi.fn(() => <h1>Company board</h1>);
+  function Board() {
+    return renderBoard();
+  }
+  await using screen = await render(
+    <WorkspaceFeaturePage feature="boards">
+      <Board />
+    </WorkspaceFeaturePage>,
+    { router: "/board" },
+  );
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Loading workspace settings…");
+  expect(renderBoard).not.toHaveBeenCalled();
+  await act(() =>
+    storeFeatureSettings(environmentId, {
+      choices: [],
+      policies: { [workspaceId]: { boards: { enabled: false } } },
+    }),
+  );
+  await expect.element(screen.getByText("Locked by your company")).toBeVisible();
+  expect(renderBoard).not.toHaveBeenCalled();
+  await act(() => storeFeatureSettings(environmentId, { choices: [] }));
+  await expect.element(screen.getByRole("heading", { name: "Company board" })).toBeVisible();
 });
 
 for (const theme of ["light", "dark"]) {

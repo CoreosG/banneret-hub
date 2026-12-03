@@ -4582,8 +4582,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       body,
       isPool && (route.startsWith("/pool/hosts/") || !!statePath),
     );
-    if (isPool && !route.startsWith("/pool/hosts/") && !statePath)
-      requireFeatures("sharedMachines");
     if (method === "POST" && route === "/leases/takeover") {
       requireFeatures("tasksAndLeases", "providerIntegrations", "leaseTakeover");
       const { ref, requestId } = parseJson(body, "LeaseTakeoverRequest") as {
@@ -4941,12 +4939,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (method === "GET" && route === "/pool")
         return sendJson(response, 200, "PoolView", pool.list(owner));
       if (method === "POST" && route === "/pool/workspaces") {
+        requireFeatures("sharedMachines");
         const { hostId } = parseJson(body, "PoolWorkspaceRequest") as { hostId: string };
         const workspace = pool.ask(owner, hostId);
         refreshAllHeads();
         return sendJson(response, 200, "PoolWorkspace", workspace);
       }
       if (method === "POST" && route === "/pool/sandboxes") {
+        requireFeatures("sharedMachines");
         const input = parseJson(body, "PoolSandboxRequest") as PoolSandboxRequest;
         return sendJson(
           response,
@@ -4965,8 +4965,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return sendJson(response, 200, "PoolSandbox", pool.read(owner, sandbox[1]));
         if (method === "DELETE" && !sandbox[2])
           return sendJson(response, 200, "PoolSandbox", pool.cancel(owner, sandbox[1]));
-        if (method === "POST" && sandbox[2])
+        if (method === "POST" && sandbox[2]) {
+          requireFeatures("sharedMachines");
           return sendJson(response, 200, "PoolSandbox", pool.extend(owner, sandbox[1]));
+        }
       }
       if (method === "POST" && route === "/pool/hosts/facts") {
         const facts = parseJson(body, "PoolHostFacts") as PoolHostFacts;
@@ -6186,6 +6188,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         return m.ask ? send("ChatAsk", m.ask) : send("ChatMessage", m);
       }
       if (resource === "messages" && action === "promote" && method === "POST") {
+        requireFeatures("reviewRequests", "providerIntegrations");
         if (options.promote === false || body.length)
           throw new RelayError("forbidden", "Promotion is unavailable.");
         const m = messageFor(id);

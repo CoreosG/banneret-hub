@@ -1147,16 +1147,22 @@ Until a relay serves a key, the Hub uses the defaults it ships.
 
 ### Workspace feature locks
 
-A relay that supports company locks sends `featureSwitchLocks: true` and can include `workflow.featureLocks`.
+A relay that supports company locks sends `featureSwitchLocks: true` and includes `workflow.featureLocks`.
 The object maps stable workspace feature IDs to `{ "enabled": true }` or `{ "enabled": false }`. See the
 [enrolled example](examples/capabilities-feature-locks.json). The relay reads locks from company configuration,
 validates that each lock has a boolean value, and sends them only to an authenticated enrolled machine.
 Requests made by clients cannot set these values.
 
-Clients ignore unknown feature IDs. A missing or false flag supplies no locks, and an absent or empty lock
-object with a true flag clears the locks. A malformed value for a known ID leaves the last valid policy in
-force. If the relay advertises support without supplying a readable policy and there is no saved policy for
-this enrolment, the Hub suspends workspace feature work until it can read the policy.
+Clients ignore unknown feature IDs. A relay that has never advertised support supplies no locks.
+An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
+a missing or false flag after support is known, or a malformed policy leaves the last valid policy
+in force for that enrolment and member. A capabilities response may include an RFC 3339 UTC
+`expiresAt`. An expired response cannot set or clear locks. If the relay advertises support without a
+valid policy for the current member, the Hub suspends workspace features until it reads one.
+
+The machine signs its request. For capabilities, the Hub relies on HTTPS to the enrolled origin
+and refuses redirects. The loopback fake can use HTTP for testing. The Hub makes capabilities
+requests without using the HTTP cache. A 304 retains the current policy.
 
 A lock set to on takes precedence over the member's choice. Scope, access checks, prerequisites and separate
 opt-ins still apply. A lock set to off stops new use of the feature. Safety controls and limits still apply

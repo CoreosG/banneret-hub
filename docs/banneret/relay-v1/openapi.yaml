@@ -6402,8 +6402,10 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me]}
       allOf:
+        - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
+          then: {properties: {workflow: {required: [featureLocks]}}}
         - if: {required: [owners], properties: {owners: {properties: {chat: {properties: {owner: {enum: ['off', external]}}}}}}}
           then: {not: {required: [chat]}}
         - if:
@@ -6441,7 +6443,11 @@ components:
           description: Enrolled callers can read and write the pause resource independently of chat availability.
         featureSwitchLocks:
           type: boolean
-          description: A signed enrolled response can supply workspace switch locks in workflow.featureLocks.
+          description: When true, the enrolled response supplies workspace switch locks in workflow.featureLocks.
+        expiresAt:
+          type: string
+          format: date-time
+          description: If present, the Hub refuses to apply feature locks at or after this UTC timestamp.
         workflow: {$ref: '#/components/schemas/Workflow'}
         skills:
           description: Present for enrolled callers when the company registry is enabled.

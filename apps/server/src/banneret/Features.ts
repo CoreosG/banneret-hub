@@ -58,24 +58,13 @@ export const featureEnabled = (
 
 export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
   function* (feature: "portsPanel" | "worktreeHousekeeping", workspaceId?: string | null) {
-    if (workspaceId === null) return yield* featureEnabled(feature);
-    if (workspaceId === undefined && !(yield* featureEnabled(feature))) return false;
+    if (workspaceId == null) return yield* featureEnabled(feature);
     const workspaces = yield* Workspaces.readForMemory;
-    if (workspaceId !== undefined) {
-      const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
-      return (
-        workspace !== undefined &&
-        (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
-      );
-    }
-    for (const workspace of workspaces) {
-      if (
-        !workspace.deleted &&
-        !(yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
-      )
-        return false;
-    }
-    return true;
+    const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
+    return (
+      workspace !== undefined &&
+      (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
+    );
   },
   Effect.orElseSucceed(() => false),
 );
@@ -91,7 +80,7 @@ const toolFeatureRules: ReadonlyArray<readonly [RegExp, readonly BanneretFeature
   [/^banneret_needs$/, ["needsYou"]],
   [/^banneret_task$/, ["tasksAndLeases"]],
   [/^(banneret_lease_|tasks_)/, ["tasksAndLeases", "providerIntegrations"]],
-  [/^banneret_(pool_|sandbox_)/, ["sharedMachines"]],
+  [/^banneret_sandbox_request$/, ["sharedMachines"]],
   [/^banneret_handoff_/, ["handoffs"]],
   [/^(banneret_chat_ask|banneret_agent_(ask|answer))$/, ["asks"]],
   [/^banneret_chat_search$/, ["teamChat", "companySearch"]],

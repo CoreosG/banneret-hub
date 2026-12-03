@@ -17,7 +17,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { rpcHandlers as leaseHandlers } from "./lease/LeaseService.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { makePause } from "./Pause.ts";
-import { Features, layer } from "./Features.ts";
+import { Features, layer, machineFeatureEnabled } from "./Features.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
 
@@ -171,6 +171,74 @@ it.effect(
           message: "Agent setup sync is not available yet.",
         });
       }).pipe(Effect.provide(services));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "uses Personal for unscoped Ports and disk reads on a machine with multiple workspaces",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const updatedAt = "2026-12-03T08:00:00Z";
+      const lockedOrigin = "https://locked.example.test";
+      const openOrigin = "https://open.example.test";
+      const service = Layer.succeed(BanneretEnrolment, {
+        ...BanneretEnrolment.defaultValue(),
+        status: (origin) =>
+          Effect.succeed({
+            state: "configured",
+            relayOrigin: origin,
+            workspaceId: origin === lockedOrigin ? "locked" : "open",
+            ...(origin === lockedOrigin && {
+              featurePolicy: {
+                portsPanel: { enabled: false },
+                worktreeHousekeeping: { enabled: false },
+              },
+            }),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        yield* Workspaces.put({
+          workspaces: [
+            { id: "solo", name: "Solo", kind: "solo", projectKeys: [], updatedAt },
+            {
+              id: "locked",
+              name: "Locked",
+              kind: "enterprise",
+              projectKeys: [],
+              updatedAt,
+              relay: { origin: lockedOrigin, displayName: "Locked" },
+            },
+            {
+              id: "open",
+              name: "Open",
+              kind: "enterprise",
+              projectKeys: [],
+              updatedAt,
+              relay: { origin: openOrigin, displayName: "Open" },
+            },
+          ],
+        });
+        const features = yield* Features;
+        for (const feature of ["portsPanel", "worktreeHousekeeping"] as const) {
+          expect(yield* machineFeatureEnabled(feature)).toBe(true);
+          expect(yield* machineFeatureEnabled(feature, "locked")).toBe(false);
+          expect(yield* machineFeatureEnabled(feature, "open")).toBe(true);
+          expect(yield* machineFeatureEnabled(feature, "solo")).toBe(true);
+          yield* features.set({ feature, workspaceId: null, enabled: false });
+          expect(yield* machineFeatureEnabled(feature)).toBe(false);
+          expect(yield* machineFeatureEnabled(feature, null)).toBe(false);
+          expect(yield* machineFeatureEnabled(feature, "solo")).toBe(true);
+          expect(yield* machineFeatureEnabled(feature, "open")).toBe(true);
+        }
+      }).pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provideMerge(service),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)),
+          ),
+        ),
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

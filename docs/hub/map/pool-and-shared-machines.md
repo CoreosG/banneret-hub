@@ -163,6 +163,10 @@ A person, or their agent, books a sandbox on a host with a size and an approved 
 6. The booking ends on cancel, time limit, idle limit, host reboot or failure. Cleanup removes the container
    and verifies it is gone [scripts/banneret/pool/sandbox.py:202-257].
 
+Turning Shared machines off stops new seat and sandbox requests and sandbox extensions. A booking's
+owner can still read its state and cancel it, including through MCP. The owner releases any active
+sandbox claim as usual before cancelling through MCP.
+
 **Sandbox runtime (shipped).** `podman run` through `systemd-run --user --machine <login>@.host` with
 `--runtime=runsc` (gVisor), `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pull=never`,
 `--image-volume=ignore`, `--cpus`, `--memory`, `--storage-opt size=`, and the Hub published on

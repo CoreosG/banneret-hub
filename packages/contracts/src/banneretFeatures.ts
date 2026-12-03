@@ -1,3 +1,5 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import type { ElsewhereOwner } from "./banneretCapabilityOwners.ts";
@@ -53,12 +55,10 @@ export const BanneretFeaturePolicy = Schema.NullOr(BanneretFeatureLocks);
 export type BanneretFeaturePolicy = typeof BanneretFeaturePolicy.Type;
 
 const LockAdvertisement = Schema.Struct({
-  featureSwitchLocks: Schema.optionalKey(Schema.Boolean),
-  workflow: Schema.optionalKey(
-    Schema.Struct({
-      featureLocks: Schema.optionalKey(BanneretFeatureLocks),
-    }),
+  expiresAt: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/)),
   ),
+  workflow: Schema.Struct({ featureLocks: BanneretFeatureLocks }),
 });
 const lockSupport = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -68,12 +68,25 @@ const lockSupport = Schema.decodeUnknownOption(
 const decodeLocks = Schema.decodeUnknownOption(LockAdvertisement);
 
 /** Undefined means unsupported. Null means advertised policy with no readable snapshot. */
-export function readBanneretFeaturePolicy(body: unknown): BanneretFeaturePolicy | undefined {
+export function readBanneretFeaturePolicy(
+  body: unknown,
+  nowMs: number,
+): BanneretFeaturePolicy | undefined {
   const support = lockSupport(body);
-  if (support._tag === "None") return null;
-  if (support.value.featureSwitchLocks !== true) return undefined;
+  if (support._tag === "None" || support.value.featureSwitchLocks !== true) return undefined;
   const decoded = decodeLocks(body);
-  return decoded._tag === "Some" ? (decoded.value.workflow?.featureLocks ?? {}) : null;
+  if (decoded._tag === "None") return null;
+  const { expiresAt, workflow } = decoded.value;
+  if (expiresAt !== undefined) {
+    const expiry = DateTime.make(expiresAt);
+    if (
+      Option.isNone(expiry) ||
+      DateTime.formatIso(expiry.value).slice(0, 19) !== expiresAt.slice(0, 19) ||
+      DateTime.toEpochMillis(expiry.value) <= nowMs
+    )
+      return null;
+  }
+  return workflow.featureLocks;
 }
 
 export function banneretFeatureValue(

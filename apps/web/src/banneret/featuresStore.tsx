@@ -278,13 +278,19 @@ export function WorkspaceFeaturePage({
   feature: BanneretFeature;
   children: ReactNode;
 }) {
-  const available = useActiveFeature(feature);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
+  const choices = useFeatureChoices((state) => (environmentId ? state[environmentId] : undefined));
   const policy = useFeaturePolicies((state) =>
     environmentId && workspaceId ? state[environmentId]?.[workspaceId] : undefined,
   );
-  return available ? (
+  if (choices === undefined)
+    return (
+      <p className="p-6 text-sm" role="status">
+        Loading workspace settings…
+      </p>
+    );
+  return enabled(choices, workspaceId, feature) ? (
     children
   ) : (
     <main className="p-6 text-sm">

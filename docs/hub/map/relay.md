@@ -193,6 +193,13 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 
 `GET /relay/v1/capabilities` is how a relay tells a Hub what it offers [enrolment/machines.go:181-309].
 
+**Agent decision.** Feature locks use the same trust boundary as member permissions and named
+roles. The machine signs its request and accepts capabilities over HTTPS from its enrolled origin
+with redirects refused. Capabilities have no response signature or pinned verification key in
+enrolment. The loopback fake uses HTTP for testing.
+[RelayClient.ts](../../../apps/server/src/banneret/relay/RelayClient.ts)
+[Enrolment.ts](../../../apps/server/src/banneret/relay/Enrolment.ts)
+
 - **Anonymous** (no `Authorization`): `displayName`, `iconUrl` (or null), `enrolment {start, browser}`
   [enrolment/machines.go:212-214].
 - **Joined:** also `me {id, login, role, admission, permissions, machineId}`, `sections`, `mcpTools`,

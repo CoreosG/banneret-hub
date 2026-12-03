@@ -167,6 +167,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
         ...(request.body === undefined ? {} : { body: bodyBytes }),
         // A relay that redirects is refused, never followed: the next hop would get the token.
         redirect: "manual",
+        ...(request.target === "/relay/v1/capabilities" && { cache: "no-store" }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
       });
       return {
