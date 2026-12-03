@@ -4,6 +4,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
+  ThreadId,
   type BanneretBoard,
   type BanneretBoardCard,
   type BanneretEnrolmentView,
@@ -34,7 +35,13 @@ import { BoardPage } from "./BoardPage";
 import { CompanySearchHost } from "./CompanySearch";
 import { enrolmentRpc, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
-import { leaseRpc, useLeaseStore, type LeaseCall } from "./leaseStore";
+import {
+  leaseRpc,
+  openLeaseConfirm,
+  openReleaseDialog,
+  useLeaseStore,
+  type LeaseCall,
+} from "./leaseStore";
 import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
 import { TaskDialogHost } from "./TaskDialog";
 import { openTaskDialog } from "./taskStore";
@@ -82,9 +89,9 @@ const configured: BanneretEnrolmentView = {
   relayOrigin: "https://relay.example.com",
   displayName: "Example Company",
   machineId: "m_1",
-  label: "Ada laptop",
+  label: "Machine A",
   me: {
-    login: "ada-example",
+    login: "member-a",
     id: "p_me",
     permissions: ["relay.admin", "hub.team", "hub.pool", "hub.health"],
     role: { id: "founder", name: "Founder" },
@@ -156,7 +163,7 @@ const boardOf = (
 const CARDS = (): BanneretBoardCard[] => [
   card("1", "Rate limits", "free"),
   card("2", "Guild invites", "taken", {
-    lease: lease("bo-example", "active", 12 * MINUTE),
+    lease: lease("member-b", "active", 12 * MINUTE),
     status: "needs_you",
     statusWhy: "Required checks are failing.",
     prs: [
@@ -169,7 +176,7 @@ const CARDS = (): BanneretBoardCard[] => [
       },
     ],
   }),
-  card("3", "Profile blocks", "stuck", { lease: lease("cy-example", "stale", 7 * HOUR) }),
+  card("3", "Profile blocks", "stuck", { lease: lease("member-c", "stale", 7 * HOUR) }),
   card("4", "Search", "stuck", { lease: lease("di-example", "expired", 25 * HOUR) }),
   card("5", "Paused work", "taken", { lease: lease("ed-example", "paused", HOUR) }),
   card("6", "Contested", "stuck", {
@@ -265,6 +272,11 @@ function createBoardRouter(path = "/board") {
         component: () => <p>Channel</p>,
       }),
       createRoute({ getParentRoute: () => root, path: "/board", component: BoardPage }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/$environmentId/$threadId",
+        component: () => <p>Orchestrator thread</p>,
+      }),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
     disableGlobalCatchBoundary: true,
@@ -454,8 +466,8 @@ describe("Enterprise board", () => {
 
     const tone = (taskId: string) => chipOf(taskId)?.getAttribute("data-tone");
     expect(chipOf("1")).toBeNull();
-    expect(chipOf("2")?.textContent).toBe("bo-examplelive");
-    expect(chipOf("3")?.textContent).toBe("cy-examplequiet");
+    expect(chipOf("2")?.textContent).toBe("member-blive");
+    expect(chipOf("3")?.textContent).toBe("member-cquiet");
     expect(tone("3")).toBe("warn");
     expect(chipOf("4")?.textContent).toBe("di-exampleexpired, should be released");
     expect(tone("4")).toBe("error");
@@ -536,8 +548,8 @@ describe("Enterprise board", () => {
     await using _screen = screen;
     const cards = () => [
       ...CARDS(),
-      card("8", "My work", "taken", { lease: lease("Ada-Example", "active", MINUTE) }),
-      card("9", "Assigned to me", "taken", { assignees: [{ login: "ADA-example" }] }),
+      card("8", "My work", "taken", { lease: lease("Member-A", "active", MINUTE) }),
+      card("9", "Assigned to me", "taken", { assignees: [{ login: "MEMBER-a" }] }),
     ];
     await emit(state(["board"], boardRead(boardOf(cards()))));
     await expect.element(page.getByText("My work")).toBeVisible();
@@ -572,11 +584,11 @@ describe("Enterprise board", () => {
         boardRead(
           boardOf([
             card("1", "Assigned elsewhere", "taken", {
-              assignees: [{ login: "bo-example" }, { login: "cy-example" }],
+              assignees: [{ login: "member-b" }, { login: "member-c" }],
             }),
             card("2", "Claimed", "taken", {
-              lease: lease("bo-example", "active", MINUTE),
-              assignees: [{ login: "bo-example" }],
+              lease: lease("member-b", "active", MINUTE),
+              assignees: [{ login: "member-b" }],
             }),
           ]),
         ),
@@ -584,7 +596,7 @@ describe("Enterprise board", () => {
     );
     await expect.element(column("Taken").getByText("Assigned elsewhere")).toBeVisible();
     const chip = cardOf("1").querySelector('[data-testid="assigned-not-claimed"]');
-    expect(chip?.textContent).toBe("assigned · not claimed · bo-example, cy-example");
+    expect(chip?.textContent).toBe("assigned · not claimed · member-b, member-c");
     expect(chip?.getAttribute("data-tone")).toBe("muted");
     expect(chipOf("1")).toBeNull();
     // A claimed card shows its lease chip only.
@@ -597,7 +609,7 @@ describe("Enterprise board", () => {
         ["board"],
         boardRead(
           boardOf([
-            card("1", "Assigned elsewhere", "taken", { assignees: [{ login: "bo-example" }] }),
+            card("1", "Assigned elsewhere", "taken", { assignees: [{ login: "member-b" }] }),
           ]),
           { leases: false },
         ),
@@ -636,7 +648,7 @@ describe("Enterprise board", () => {
         boardRead(
           boardOf([
             card("1", long, "free"),
-            card("2", path, "taken", { lease: lease("bo-example", "active", MINUTE) }),
+            card("2", path, "taken", { lease: lease("member-b", "active", MINUTE) }),
             card("3", "Relay: stuck rule for quiet claims", "validating"),
             card("4", "Hub: Task dialog sized to its content", "stuck"),
             card("5", "Relay: board and leases", "shipped"),
@@ -788,7 +800,7 @@ describe("Enterprise board", () => {
 
     const free = (extra: Partial<TaskLeaseStatus> = {}): TaskLeaseStatus => ({
       availability: "available",
-      viewer: "ada-example",
+      viewer: "member-a",
       lease: null,
       lastRelease: null,
       actions: { take: true, release: false, finish: false, withdraw: false },
@@ -796,7 +808,7 @@ describe("Enterprise board", () => {
       ...extra,
     });
     const handedOver = {
-      by: { login: "bo-example" },
+      by: { login: "member-b" },
       at: "2026-11-26T08:00:00.000Z",
       reason: "out_of_usage",
       freeToContinue: true,
@@ -829,7 +841,7 @@ describe("Enterprise board", () => {
       const rpc = useLeases();
       rpc.check.mockResolvedValue({
         ok: true,
-        value: free({ lastRelease: { ...handedOver, by: "bo-example" } }),
+        value: free({ lastRelease: { ...handedOver, by: "member-b" } }),
       });
       const { emit, screen } = await openBoard(stack);
       await using _screen = screen;
@@ -841,7 +853,7 @@ describe("Enterprise board", () => {
       );
       expect(order).toEqual(["8", "1", "9"]);
       expect(cardOf("8").querySelector('[data-testid="free-to-continue"]')?.textContent).toBe(
-        "Free to continue · from bo-example · Out of usage",
+        "Free to continue · from member-b · Out of usage",
       );
       expect(cardOf("9").querySelector('[data-testid="free-to-continue"]')).toBeNull();
       // The lease is read when a menu opens, never for every card.
@@ -861,27 +873,25 @@ describe("Enterprise board", () => {
           outcome: "taken",
           status: free({
             lease: {
-              holder: "ada-example",
+              holder: "member-a",
               state: "active",
               since: null,
-              claimants: ["ada-example"],
+              claimants: ["member-a"],
             },
             actions: { take: false, release: true, finish: false, withdraw: false },
           }),
         },
       });
       await userEvent.click(
-        dialog.getByRole("button", { name: "Continue on Ada laptop", exact: true }),
+        dialog.getByRole("button", { name: "Continue on Machine A", exact: true }),
       );
       await userEvent.click(
-        page
-          .getByTestId("lease-confirm-dialog")
-          .getByRole("button", { name: "Take on Ada laptop" }),
+        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on Machine A" }),
       );
       expect(rpc.take).toHaveBeenCalledWith(
         RELAY,
         expect.objectContaining({ key: "8" }),
-        "Ada-laptop",
+        "Machine-A",
         "8",
       );
     });
@@ -900,11 +910,9 @@ describe("Enterprise board", () => {
       await using _screen = screen;
       await emit(state(["board"], boardRead(boardOf(cards()))));
       await userEvent.click(page.getByRole("button", { name: "Actions for Rate limits" }));
-      await userEvent.click(page.getByRole("menuitem", { name: "Take on Ada laptop" }));
+      await userEvent.click(page.getByRole("menuitem", { name: "Take on Machine A" }));
       await userEvent.click(
-        page
-          .getByTestId("lease-confirm-dialog")
-          .getByRole("button", { name: "Take on Ada laptop" }),
+        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on Machine A" }),
       );
       await vi.waitFor(() =>
         expect(cardOf("1").querySelector("[data-local-lease]")?.textContent).toBe(
@@ -918,10 +926,10 @@ describe("Enterprise board", () => {
             outcome: "taken",
             status: free({
               lease: {
-                holder: "ada-example",
+                holder: "member-a",
                 state: "active",
                 since: null,
-                claimants: ["ada-example"],
+                claimants: ["member-a"],
               },
               actions: { take: false, release: true, finish: false, withdraw: false },
             }),
@@ -934,12 +942,12 @@ describe("Enterprise board", () => {
       // Once the relay's snapshot shows the lease, the board's own chip takes over.
       const taken = cards().map((entry) =>
         entry.task.id === "1"
-          ? { ...entry, column: "taken", lease: lease("ada-example", "active", MINUTE) }
+          ? { ...entry, column: "taken", lease: lease("member-a", "active", MINUTE) }
           : entry,
       );
       await emit(state(["board"], boardRead(boardOf(taken))));
       await vi.waitFor(() => expect(cardOf("1").querySelector("[data-local-lease]")).toBeNull());
-      expect(chipOf("1")?.textContent).toBe("ada-examplelive");
+      expect(chipOf("1")?.textContent).toBe("member-alive");
     });
 
     it("names the reason in the menu when take is off, and has no menu without the flag", async () => {
@@ -977,10 +985,10 @@ describe("Enterprise board", () => {
               ok: true,
               value: free({
                 lease: {
-                  holder: "ada-example",
+                  holder: "member-a",
                   state: "expired",
                   since: null,
-                  claimants: ["ada-example"],
+                  claimants: ["member-a"],
                 },
                 actions: { take: false, release: true, finish: false, withdraw: false },
               }),
@@ -989,7 +997,7 @@ describe("Enterprise board", () => {
               ok: true,
               value: free({
                 lease: {
-                  holder: "ada-example",
+                  holder: "member-a",
                   state: "incomplete",
                   since: null,
                   claimants: [],
@@ -1001,13 +1009,13 @@ describe("Enterprise board", () => {
       const mine = () => [
         ...CARDS(),
         card("20", "Mine and fine", "taken", {
-          lease: lease("ada-example", "active", MINUTE),
+          lease: lease("member-a", "active", MINUTE),
         }),
         card("21", "Mine and expired", "stuck", {
-          lease: lease("Ada-Example", "expired", 26 * HOUR),
+          lease: lease("Member-A", "expired", 26 * HOUR),
         }),
         card("22", "Mine half way", "stuck", {
-          lease: lease("ada-example", "incomplete", 2 * HOUR),
+          lease: lease("member-a", "incomplete", 2 * HOUR),
         }),
       ];
       const { emit, screen } = await openBoard(stack);
@@ -1055,6 +1063,94 @@ describe("Enterprise board", () => {
       await expect.element(page.getByTestId("claims-nudge")).toBeVisible();
       expect(document.querySelector('[data-testid="lease-buttons"]')).toBeNull();
     });
+  });
+});
+
+const sourceCard = card("1", "Plan the release", "free");
+const sourceBoard = () =>
+  ({
+    ...state(["board", "pool"], boardRead(boardOf([sourceCard]), { leases: false })),
+    elsewhere: {
+      tasks: { owner: "external", source: "work-tracker", title: "Work tracker", prefix: "" },
+    },
+  }) satisfies BanneretFeedState;
+const sourceActions = () => page.getByRole("button", { name: "Actions for Plan the release" });
+const sourceStatus: TaskLeaseStatus = {
+  availability: "available",
+  viewer: null,
+  lease: null,
+  lastRelease: null,
+  actions: { take: true, release: false, finish: false, withdraw: false },
+  busy: false,
+};
+function sourceChecks(stack: DisposableStack) {
+  useLeaseStore.setState({ entries: {} });
+  openLeaseConfirm(null);
+  openReleaseDialog(null);
+  stack.use(vi.spyOn(leaseRpc, "check")).mockResolvedValue({ ok: true, value: sourceStatus });
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [LOCAL, { environment: { capabilities: { issues: false } } }],
+    ]) as unknown as ReturnType<typeof useServerConfigs>,
+  );
+}
+
+describe("Plugin-owned task on the Board", () => {
+  it.each([false, true])("takes from the card with Just claim it set to %s", async (justClaim) => {
+    using stack = new DisposableStack();
+    const { emit, router, screen } = await openBoard(stack);
+    await using _screen = screen;
+    sourceChecks(stack);
+    const take = stack.use(vi.spyOn(leaseRpc, "take")).mockResolvedValue({
+      ok: true,
+      value: {
+        outcome: "taken",
+        status: sourceStatus,
+        ...(!justClaim && { orchestratorThreadId: ThreadId.make("routing") }),
+      },
+    });
+    await emit(sourceBoard());
+    await sourceActions().click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Launch a sandbox" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    if (justClaim) await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
+    await dialog.getByRole("button", { name: "Take on Machine A" }).click();
+    expect(take).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ taskId: "1" }),
+      "Machine-A",
+      justClaim ? undefined : "1",
+    );
+    if (!justClaim) await expect.element(page.getByText("Orchestrator thread")).toBeVisible();
+    expect(router.state.location.pathname).toBe(justClaim ? "/board" : "/local/routing");
+  });
+
+  it("releases from the same menu when the server allows it", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    sourceChecks(stack);
+    vi.mocked(leaseRpc.check).mockResolvedValue({
+      ok: true,
+      value: { ...sourceStatus, actions: { ...sourceStatus.actions, take: false, release: true } },
+    });
+    const release = stack.use(vi.spyOn(leaseRpc, "release")).mockResolvedValue({
+      ok: true,
+      value: { outcome: "released", status: sourceStatus },
+    });
+    await emit(sourceBoard());
+    await sourceActions().click();
+    await page.getByRole("menuitem", { name: "Release…" }).click();
+    const dialog = page.getByTestId("release-dialog");
+    await dialog.getByRole("radio", { name: "Done" }).click();
+    await dialog.getByRole("button", { name: "Release" }).click();
+    expect(release).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ taskId: "1", reason: "done" }),
+    );
   });
 });
 
@@ -1139,7 +1235,7 @@ describe("Several boards, filters and search", () => {
         closedAt: null,
       },
     }),
-    card("o2", "Backup checks", "taken", { assignees: [{ login: "ada-example" }] }),
+    card("o2", "Backup checks", "taken", { assignees: [{ login: "member-a" }] }),
   ];
   const twoBoards = (platform: BanneretBoardCard[], ops: BanneretBoardCard[]) =>
     state(["board", "today"], {
@@ -1194,9 +1290,9 @@ describe("Several boards, filters and search", () => {
 
     // A person filter joins the text filter in the URL; nothing matches both.
     await userEvent.click(page.getByLabelText("Filter by person"));
-    await userEvent.click(page.getByRole("option", { name: "Person: cy-example" }));
+    await userEvent.click(page.getByRole("option", { name: "Person: member-c" }));
     await vi.waitFor(() =>
-      expect(router.state.location.search).toMatchObject({ q: "guild", person: "cy-example" }),
+      expect(router.state.location.search).toMatchObject({ q: "guild", person: "member-c" }),
     );
     await expect.element(page.getByText("No tasks match these filters.")).toBeVisible();
 
@@ -1295,10 +1391,7 @@ describe("Several boards, filters and search", () => {
     await using _screen = screen;
     await emit(
       twoBoards(
-        [
-          ...CARDS(),
-          card("8", "My work", "taken", { lease: lease("ada-example", "active", MINUTE) }),
-        ],
+        [...CARDS(), card("8", "My work", "taken", { lease: lease("member-a", "active", MINUTE) })],
         OPS(),
       ),
     );
@@ -1314,4 +1407,21 @@ describe("Several boards, filters and search", () => {
       .element(page.getByRole("button", { name: "Mine" }))
       .toHaveAttribute("aria-pressed", "true");
   });
+});
+
+forEachViewport("Take a plugin-owned task from a board card", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openBoard(stack, "/board", null);
+  await using _screen = screen;
+  sourceChecks(stack);
+  await emit(sourceBoard());
+  await sourceActions().click();
+  await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
+  const dialog = page.getByTestId("lease-confirm-dialog");
+  expectClickable(dialog.getByRole("button", { name: "Take on Machine A" }).element(), "Take");
+  expectUnclipped(
+    dialog.getByRole("checkbox", { name: "Just claim it" }).element(),
+    "Just claim it",
+  );
+  await at.screenshot();
 });

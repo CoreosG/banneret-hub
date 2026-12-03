@@ -29,8 +29,8 @@ import * as LeaseService from "./LeaseService.ts";
 // An in-memory issue behind the issue and pull request services: the boundary LeaseService writes through.
 // Nothing here reaches a real tracker.
 
-export const ME = "ada-example";
-export const OTHER = "bo-example";
+export const ME = "member-a";
+export const OTHER = "member-b";
 const PAGE = 3;
 /** Every test starts its TestClock here. */
 export const EPOCH = Date.UTC(2026, 10, 20, 10);

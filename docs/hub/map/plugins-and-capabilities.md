@@ -282,7 +282,7 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 | `tasks_list_boards`                                | `{}`                                                       | `{boards:[{id,title}]}`                                                       |
 | `tasks_list_tasks`                                 | `{boardId}`                                                | `{tasks:[BoardCard]}`                                                         |
 | `tasks_read`                                       | `{taskId}`                                                 | `TaskRead`                                                                    |
-| `tasks_claim`                                      | `{taskId, idempotencyKey?}`                                | `{status: claimed \| conflict}`                                               |
+| `tasks_claim`                                      | `{taskId, idempotencyKey?, machineLabel?}`                 | `{status: claimed \| conflict}`                                               |
 | `tasks_release`                                    | `{taskId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: released \| not_holder}`                                            |
 | `skills_list`                                      | `{}`                                                       | `{skills:[{name,description}]}`                                               |
 | `skills_get`                                       | `{name}`                                                   | `{name,description,text}`; also resource `skill://<name>/` as `text/markdown` |
@@ -295,6 +295,9 @@ Rules:
 - **Versionless by shape.** Both sides ignore unknown fields, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md:69].
 - Outputs go in MCP `structuredContent`; failures are MCP tool errors [docs/banneret/plugins.md:67].
 - **`idempotencyKey`**: 1–128 characters, optional. A repeat with the same key, caller and tool is the same call. Servers remember each successful output for at least 10 minutes; the Hub reuses a key for up to 10 minutes [docs/banneret/plugins.md:105-127; apps/server/src/banneret/sources/providerLeases.ts:119].
+- A task plugin keeps the winning `idempotencyKey` in `lease.claim` and the supplied
+  `machineLabel` in `lease.machineLabel` on `tasks_read`. A further claim from the same holder leaves
+  both fields intact. The Hub uses the identity to route a Take once and to check any recovered hand-off.
 - A release reason is an open token in the kit, as on the wire and in the lease comment; only the Hub's own withdrawals `lost_claim` and `take_failed` are refused [packages/banneret-plugin-kit/src/index.ts:48-51]. The company's list is the workflow document's `release.reasons`, which the Hub checks before it calls `tasks_release` (see [tasks and leases](tasks-and-leases.md)). The kit publishes the document's release reasons and pause label as `workflowSchema` [packages/banneret-plugin-kit/src/index.ts:78-86].
 - The checker reads the relay's workflow document as JSON with `--workflow FILE`. Its release case uses the first listed reason. It uses `handing_over` when the list is absent and `other` with a note when the list is empty. It always expects a tool error for a reason that is not a token [packages/banneret-plugin-kit/checker/checks.mjs:108-115], [packages/banneret-plugin-kit/checker/cli.mjs].
 - A task ref a source returns always carries its `host`.

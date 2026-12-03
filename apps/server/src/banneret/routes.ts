@@ -1,3 +1,4 @@
+import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 import * as Layer from "effect/Layer";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
@@ -20,6 +21,7 @@ export const files = Layer.merge(
 // feed reference would silently answer with its never-joined default.
 export const services = Layer.mergeAll(
   Orchestrator.lifecycle,
+  handoffRecovery,
   Pause.layer,
   ProjectShellViews.layer,
 ).pipe(

@@ -2,7 +2,10 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Implementation is in review for `main`.
+
+The [task and lease map](../map/tasks-and-leases.md#take-and-release-when-a-plugin-owns-tasks) describes the
+implementation in this change.
 
 ## Current behaviour
 
@@ -14,15 +17,6 @@ Shipped (see [map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routin
   can move a task to another machine with `banneret_move_task` [docs/banneret/agents.md:294-349],
   [docs/banneret/enterprise.md:152-169].
 
-Not shipped:
-
-- When a company plugin owns tasks, Take only claims: no hand-off to an orchestrator follows
-  [apps/server/src/banneret/lease/LeaseService.ts:986-988], [docs/banneret/agents.md:240-241].
-- That Take runs on the page's own machine only and is on the Task tab only, not in the board card menu
-  [apps/web/src/banneret/leaseRoute.logic.ts:143-177], [docs/banneret/agents.md:244].
-- The machine picker lists machines only for `github` task refs [apps/web/src/banneret/leaseRoute.logic.ts:97];
-  that gap is owned by PRD-PLUG-neutral-1-provider-seams.
-
 ## Requirements
 
 - R1. Take behaves the same whoever owns tasks: after a successful claim at a company plugin, the Hub sends the
@@ -33,8 +27,9 @@ Not shipped:
 
 ## Acceptance criteria
 
-1. With a plugin owning tasks, Take on a card returns the plugin's `claimed` and opens the orchestrator thread
-   that received the task.
+1. With a plugin owning tasks, a card Take that wins the claim opens the receiving orchestrator thread.
+   A second machine signed in to the same account receives an already-taken result and sends no work.
+   If a connection or Hub stops before sending, recovery checks the winning claim before dispatching.
 2. With "Just claim it", the same Take sends nothing.
 3. The board card menu shows Take on a plugin-owned task.
 
@@ -46,10 +41,15 @@ All mechanism. Default routing table as shipped.
 
 - Moving a running provider session between machines (the move hands off by branch and note).
 
+## Settled points
+
+- **Agent decision.** Release for plugin-owned leases is available only to the holder because the plugin
+  contract covers holder release.
+
 ## Open points
 
 None.
 
 ## Folds into
 
-[map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routing" and "Take and Release at a company tracker".
+[map/tasks-and-leases.md](../map/tasks-and-leases.md), "Take routing" and "Take and Release when a plugin owns tasks".

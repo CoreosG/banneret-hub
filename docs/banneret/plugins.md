@@ -109,14 +109,25 @@ Hub never asks for the `memory.person` scope for a thread's calls.
 | `tasks_list_boards` | `{}`                                                       | `{boards: [{id, title}]}`              |
 | `tasks_list_tasks`  | `{boardId}`                                                | `{tasks: [BoardCard]}`                 |
 | `tasks_read`        | `{taskId}`                                                 | One `TaskRead` object                  |
-| `tasks_claim`       | `{taskId, idempotencyKey?}`                                | `{status: "claimed" \| "conflict"}`    |
+| `tasks_claim`       | `{taskId, idempotencyKey?, machineLabel?}`                 | `{status: "claimed" \| "conflict"}`    |
 | `tasks_release`     | `{taskId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: "released" \| "not_holder"}` |
 
 Keep task IDs stable across boards. Map tracker records to the relay's board card fields and return the card directly on read, with optional preview and sign-off. A task's `ref` always carries its `host`, even for a tracker with one fixed address. The kit validates both shapes. See the [annotated schemas](relay-v1/openapi.yaml) and [worked task read](relay-v1/examples/task.json).
 
 The Hub also calls `tasks_claim` and `tasks_release` when a person presses Take or Release. An `other` release then also carries `reasonText`, and the same words start the `note`. To match a task to the relay's board, `tasks_read` and `tasks_list_tasks` must return the same `ref` the board shows.
 
-Claim for the authenticated actor. A repeated claim by the current holder succeeds. A competing holder gets a conflict. Release only the caller's own claim. The reason is a token: a lower-case letter, then up to 31 lower-case letters, digits or `_`. Accept any token, because the company's list lives in the relay's workflow document (`release.reasons`) and can change; the Hub sends only a listed reason or `other`. Without a company list the Hub's reasons are `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. To check your server with a company's list, pass its workflow document to the checker with `--workflow FILE`. For example, release with `{"taskId":"T42","reason":"handing_over","freeToContinue":true,"note":"Tests pass. Next: review the diff."}`.
+Claim for the authenticated actor. When a call creates a lease, return its `idempotencyKey` in
+`lease.claim` on `tasks_read` for as long as that claim stands. If the call includes `machineLabel`,
+return it in `lease.machineLabel` so another machine can identify where the task was taken. A repeat by
+the holder may answer `claimed`, but keeps the original claim identity and machine label. A competing
+holder gets a conflict. The Hub dispatches only after it verifies that the current claim matches its
+winning operation. A release or reassignment ends that identity.
+
+The Hub offers Release only to the holder of a plugin-owned claim. Delegated release requires a
+documented plugin capability. Release of another person's built-in tracker lease follows the relay's
+existing permission rules.
+
+The reason is a token: a lower-case letter, then up to 31 lower-case letters, digits or `_`. Accept any token, because the company's list lives in the relay's workflow document (`release.reasons`) and can change; the Hub sends only a listed reason or `other`. Without a company list the Hub's reasons are `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. To check your server with a company's list, pass its workflow document to the checker with `--workflow FILE`. For example, release with `{"taskId":"T42","reason":"handing_over","freeToContinue":true,"note":"Tests pass. Next: review the diff."}`.
 
 ### Repeated claims and releases
 

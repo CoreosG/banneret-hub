@@ -1,13 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  leaseRoute,
-  machineAgent,
-  routeProblem,
-  sourceRoute,
-  type LeaseRouteInput,
-} from "./leaseRoute.logic";
+import { leaseRoute, machineAgent, routeProblem, type LeaseRouteInput } from "./leaseRoute.logic";
 
 const DESK = EnvironmentId.make("desk");
 const SERVER = EnvironmentId.make("server");
@@ -31,7 +25,7 @@ const joined = (origin: string, login: string, label: string) => ({
 
 describe("machineAgent", () => {
   it("fits the machine label into the claim's agent slot", () => {
-    expect(machineAgent("Ada laptop")).toBe("Ada-laptop");
+    expect(machineAgent("Machine A")).toBe("Machine-A");
     expect(machineAgent("dev.server_1")).toBe("dev.server_1");
     expect(machineAgent("  ")).toBe("hub");
     expect(machineAgent("x".repeat(80))).toHaveLength(64);
@@ -55,7 +49,10 @@ describe("leaseRoute", () => {
     environmentId: DESK,
     label: "Desktop",
     issues: true,
-    enrolments: [joined(RELAY, "ada", "desk"), joined("https://other.example", "ada", "desk")],
+    enrolments: [
+      joined(RELAY, "member-a", "desk"),
+      joined("https://other.example", "member-a", "desk"),
+    ],
   };
 
   it("leaves out a machine another relay both share knows as someone else", () => {
@@ -63,7 +60,7 @@ describe("leaseRoute", () => {
       environmentId: SERVER,
       label: "dev-server",
       issues: true,
-      enrolments: [joined("https://other.example", "bo", "dev-server")],
+      enrolments: [joined("https://other.example", "member-b", "dev-server")],
     };
     const route = leaseRoute({ ...base, environments: [desk, server] });
     expect(
@@ -81,7 +78,7 @@ describe("leaseRoute", () => {
       environmentId: SERVER,
       label: "dev-server",
       issues: true,
-      enrolments: [joined(RELAY, "Ada", "dev-server")],
+      enrolments: [joined(RELAY, "MEMBER-A", "dev-server")],
     };
     const environments = [desk, server];
     const chosen = (extra: Partial<LeaseRouteInput>) => {
@@ -96,34 +93,53 @@ describe("leaseRoute", () => {
   });
 });
 
-describe("sourceRoute", () => {
+describe("plugin claims", () => {
   const environmentId = EnvironmentId.make("desk");
   const input = {
     page: { environmentId, relayOrigin: "https://relay.example.com" },
-    taskId: "t_9",
+    heldOn: null,
+    preferred: [SERVER],
     taskRef: {
-      tracker: "acme_jira",
+      tracker: "fixture_jira",
       host: "jira.example.test",
       scope: "",
       key: "PLAT-9",
       url: "https://jira.example.test/9",
     },
-    source: "Acme Jira",
+    source: { title: "Work tracker", taskId: "t_9" },
   };
 
-  it("runs on the page's own machine and names the task by the relay's id", () => {
-    const route = sourceRoute({
+  it("uses a joined machine without an issue driver and sends the relay task ID", () => {
+    const route = leaseRoute({
       ...input,
-      environments: [{ environmentId, label: "Desktop", issues: false, enrolments: [] }],
+      environments: [
+        {
+          environmentId,
+          label: "Desktop",
+          issues: false,
+          enrolments: [joined(RELAY, "me", "desk")],
+        },
+        {
+          environmentId: SERVER,
+          label: "Server",
+          issues: false,
+          enrolments: [joined(RELAY, "me", "server")],
+        },
+        {
+          environmentId: EnvironmentId.make("other"),
+          label: "Another",
+          issues: false,
+          enrolments: [joined(RELAY, "other", "other")],
+        },
+      ],
     });
     expect(route).toMatchObject({
       kind: "ready",
-      source: "Acme Jira",
+      source: "Work tracker",
       held: false,
       chosen: {
-        environmentId,
-        label: "Desktop",
-        // Well formed for the call, though the tracker's name and the empty scope are not.
+        environmentId: SERVER,
+        label: "server",
         ref: {
           tracker: "external",
           host: "jira.example.test",
@@ -133,10 +149,12 @@ describe("sourceRoute", () => {
         },
       },
     });
-    expect(route.kind === "ready" && route.machines).toHaveLength(1);
+    expect(
+      route.kind === "ready" && route.machines.map((machine) => machine.environmentId),
+    ).toEqual([DESK, SERVER]);
   });
 
   it("waits for the page's machine to answer", () => {
-    expect(sourceRoute({ ...input, environments: [] })).toEqual({ kind: "loading" });
+    expect(leaseRoute({ ...input, environments: [] })).toEqual({ kind: "loading" });
   });
 });

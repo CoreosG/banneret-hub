@@ -10,7 +10,6 @@ import { useLeaseEntry } from "./leaseStore";
 import {
   leaseRoute,
   repoChoiceKey,
-  sourceRoute,
   type LeaseEnvironment,
   type LeaseMachine,
   type LeaseRoute,
@@ -21,12 +20,18 @@ export const useLeaseMachineStore = create<{ choices: Record<string, Environment
   choices: {},
 }));
 
-const taskKey = (ref: { tracker: string; scope: string; key: string }) =>
-  repoChoiceKey(ref) + "#" + ref.key;
+const taskKey = (
+  relayOrigin: string,
+  ref: { tracker: string; scope: string; key: string; taskId?: string | undefined },
+) => JSON.stringify([relayOrigin, ref.taskId ?? [repoChoiceKey(ref), ref.key]]);
 
-export function chooseLeaseMachine(ref: LeaseMachine["ref"], environmentId: EnvironmentId) {
+export function chooseLeaseMachine(
+  relayOrigin: string,
+  ref: LeaseMachine["ref"],
+  environmentId: EnvironmentId,
+) {
   useLeaseMachineStore.setState((state) => ({
-    choices: { ...state.choices, [taskKey(ref)]: environmentId },
+    choices: { ...state.choices, [taskKey(relayOrigin, ref)]: environmentId },
   }));
 }
 
@@ -56,21 +61,20 @@ function useLeaseEnvironments(): ReadonlyArray<LeaseEnvironment> {
 export function useLeaseRoute(target: RelayTarget, task: TaskIdentity): LeaseRoute {
   const environments = useLeaseEnvironments();
   const heldOn = useLeaseEntry(target, task.id)?.heldOn ?? null;
-  const choice = useLeaseMachineStore((state) => state.choices[taskKey(task.ref)]);
   const owner = useEnvironmentFeed(target).elsewhere?.tasks;
-  if (owner?.owner === "external")
-    return sourceRoute({
-      page: target,
-      taskId: task.id,
-      taskRef: task.ref,
-      environments,
-      source: owner.title,
-    });
+  const source = owner?.owner === "external" ? { title: owner.title, taskId: task.id } : undefined;
+  const choice = useLeaseMachineStore(
+    (state) =>
+      state.choices[
+        taskKey(target.relayOrigin, { ...task.ref, ...(source && { taskId: task.id }) })
+      ],
+  );
   return leaseRoute({
     page: target,
     taskRef: task.ref,
     environments,
     heldOn,
     preferred: choice ? [choice] : [],
+    ...(source && { source }),
   });
 }

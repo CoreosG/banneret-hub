@@ -139,6 +139,7 @@ function BoardCard(props: {
   readonly card: BanneretBoardCard;
   readonly atWork: boolean;
   readonly leases: boolean;
+  readonly claimActions: boolean;
   readonly me: string;
   /** Reviewing the person's expired or incomplete claims: the card shows its lease buttons. */
   readonly review: boolean;
@@ -181,7 +182,7 @@ function BoardCard(props: {
       className="relative"
     >
       <TaskCard
-        menu={props.leases}
+        menu={props.claimActions}
         title={card.task.title}
         status={card.status}
         why={card.statusWhy}
@@ -222,17 +223,19 @@ function BoardCard(props: {
         onOpen={() => props.onOpen(card.task)}
       />
       <BoardCardMenu
-        leases={props.leases}
+        leases={props.claimActions}
         target={props.target}
         card={card}
         onOpen={props.onOpen}
       />
-      {entry?.notice?.destination && (
-        <p role="status">
+      {entry?.notice && (entry.notice.destination || (!props.leases && props.claimActions)) && (
+        <p role="status" className="break-words">
           {entry.notice.message}{" "}
-          <Link to="/$environmentId/$threadId" params={entry.notice.destination}>
-            Open
-          </Link>
+          {entry.notice.destination && (
+            <Link to="/$environmentId/$threadId" params={entry.notice.destination}>
+              Open
+            </Link>
+          )}
         </p>
       )}
       {props.review && props.leases ? (
@@ -307,6 +310,7 @@ function BoardColumn(props: {
   readonly column: BoardColumnView;
   readonly atWork: ReadonlySet<string>;
   readonly leases: boolean;
+  readonly claimActions: boolean;
   readonly me: string;
   readonly review: boolean;
   readonly onOpen: (task: BanneretBoardTask) => void;
@@ -347,6 +351,7 @@ function BoardColumn(props: {
             card={card}
             atWork={props.atWork.has(card.task.id)}
             leases={props.leases}
+            claimActions={props.claimActions}
             me={props.me}
             review={props.review}
             onOpen={props.onOpen}
@@ -564,6 +569,10 @@ export function BoardPage() {
   const active = pickBoard(entries, search.board, rememberedBoard(workspace.id));
   const board = active?.board ?? null;
   const leases = read?.leases === true;
+  const owner = feed.elsewhere?.tasks;
+  const claimActions = owner
+    ? owner.owner === "external" && owner.leases !== "unsupported"
+    : leases;
   const me = enrolment?.me?.login.trim() ?? "";
   const canFilter = leases && me !== "";
   const view: MineView | null =
@@ -752,6 +761,7 @@ export function BoardPage() {
                       column={column}
                       atWork={atWork}
                       leases={leases}
+                      claimActions={claimActions}
                       me={me}
                       review={review}
                       onOpen={openTask}

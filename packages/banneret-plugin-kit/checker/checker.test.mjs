@@ -12,10 +12,10 @@ import { skillsServer } from "./skills-server.fixture.mjs";
 import { check } from "./checks.mjs";
 
 const manifest = {
-  source: "acme",
+  source: "fixture",
   description: "Test fixture",
   auth: "service",
-  toolPrefix: "acme_",
+  toolPrefix: "fixture_",
   capabilities: ["skills"],
 };
 test("reference skills over stdio and HTTP, including broken resource hint", async (t) => {
@@ -85,7 +85,22 @@ function fake(actor, state, broken) {
       if (name === "tasks_list_boards") return ok({ boards: [{ id: "board", title: "Board" }] });
       if (name === "tasks_list_tasks") return ok({ tasks: [card] });
       if (name.startsWith("tasks_") && args.taskId !== card.task.id) return failed;
-      if (name === "tasks_read") return ok(card);
+      if (name === "tasks_read")
+        return ok({
+          ...card,
+          ...(state.holder && {
+            lease: {
+              holder: { id: state.holder, login: state.holder },
+              state: "active",
+              since: card.task.openedAt,
+              lastSignalAt: card.task.openedAt,
+              staleAt: card.task.openedAt,
+              expiresAt: card.task.openedAt,
+              claim: state.claim,
+              machineLabel: state.machineLabel,
+            },
+          }),
+        });
       // One result for each caller, tool and key. Without a key, every call is a new one.
       const once = (run) => {
         const id =
@@ -99,7 +114,15 @@ function fake(actor, state, broken) {
       };
       if (name === "tasks_claim") {
         return once(() => {
-          if (!state.holder || broken === "race") state.holder = actor;
+          if (
+            !state.holder ||
+            broken === "race" ||
+            (broken === "replaces-claim" && state.holder === actor)
+          ) {
+            state.holder = actor;
+            state.claim = args.idempotencyKey;
+            state.machineLabel = args.machineLabel;
+          }
           return state.holder === actor ? "claimed" : "conflict";
         });
       }
@@ -135,6 +158,7 @@ test.each([
   ["tasks", "race", "Exactly one claim"],
   ["tasks", "ignores-key", "repeated tasks_release"],
   ["tasks", "shared-key", "to its caller"],
+  ["tasks", "replaces-claim", "original claim"],
   ["memory", undefined],
   ["memory", "confirm", "banneret_memory_propose"],
   ["memory", "resolve", "banneret_memory_flag"],

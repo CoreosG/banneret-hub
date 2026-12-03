@@ -15,7 +15,7 @@ export function skillsServer(broken) {
     { capabilities: { tools: {}, resources: {} } },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: ["acme_skills_list", "acme_skills_get"].map((name) => ({
+    tools: ["fixture_skills_list", "fixture_skills_get"].map((name) => ({
       name,
       inputSchema: { type: "object" },
     })),

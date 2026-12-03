@@ -225,26 +225,24 @@ A waiting `oauth` sign-in is kept in memory only.
 
 ### Take and Release against a company's tracker
 
-When a company source owns tasks (`leases: provider`), **Take** and **Release** on the Task tab call that
+When a company source owns tasks (`leases: provider`), **Take** and **Release** in a board card menu and the Task tab call that
 server's `tasks_claim` and `tasks_release`. The source's claim is the record. Banneret writes no claim comment,
 assignee or label, and its lease clocks do not apply.
 
-- **Your own sign-in, from this machine.** The call uses the sign-in of the machine you read the board on. The
-  relay is not in the middle. **Tool access** levels and call approvals are for agents. Your own button press
-  needs neither.
+- **Your own sign-in, on the chosen machine.** Choose any connected machine where the same relay knows you
+  as the same person. Sign in to the source there. Your own button press needs no agent tool approval.
 - **Only a task the source shows you.** Before every write the Hub reads the task with your sign-in and
   compares its reference with the board's. If the source does not show it to you, nothing is written. The Hub
   tries the board's task id first, then looks through your boards at the source.
-- **The source says who holds it.** The tracker contract cannot say which account is yours. So **Release**
-  shows whenever someone holds the task, and the source refuses it if the holder is not you.
-- **Take only claims.** It starts no hand-off to an orchestrator chat. Hand-offs, Finish and Withdraw are for
-  Banneret's leases only.
+- **The holder can release.** Release for plugin-owned claims is available to the holder. Delegated
+  release requires a capability in the plugin contract.
+- **Take sends work to your orchestrator.** Choose **Just claim it** to keep the claim without sending.
+  Hand-off offers, Finish and Withdraw are for built-in claims.
 - **Other relays.** If a relay names a company source for tasks without `leases: provider`, the Hub offers no
   Take or Release and says why.
-- **For now,** Take and Release are on the Task tab only, not in a Board card's menu.
 
 Each write carries an `idempotencyKey`. The [task contract](plugins.md#repeated-claims-and-releases) makes a
-repeat with the same key the same call. The Hub keeps this state for each task, in memory only.
+repeat with the same key the same call. The Hub keeps the active call and its retry key in memory.
 
 | State   | Event                                                         | Next state                                               |
 | ------- | ------------------------------------------------------------- | -------------------------------------------------------- |
@@ -257,16 +255,21 @@ repeat with the same key the same call. The Hub keeps this state for each task, 
 | Sending | Any other failure on the first try, such as a refused sign-in | Idle                                                     |
 | Unsure  | The same change again, within 10 minutes                      | Sending, with the same key                               |
 | Unsure  | A different change, or the same one after 10 minutes          | Sending, with a new key                                  |
-| Any     | The Hub restarts                                              | Idle. A repeated claim by the holder still succeeds      |
+| Any     | The Hub restarts                                              | Idle for writes. Pending hand-offs are recovered         |
 
-After a write the Hub reads the task again and shows the source's answer.
+The winning Take is the operation whose key matches the current claim on the plugin. Another machine
+signed in as the same person sees where the task was already taken when the source reports a machine
+label. The Hub saves a hand-off intent before claiming when Take asks to send work. After a restart it
+reads the source again, sends work for the same current claim, and drops the intent if the task was
+released or reassigned.
 
 #### Which chat is on which task
 
-When an agent in a thread claims a task at the company's server, the Hub links the thread to it, so the Board
-and Team show the work. Only the answer to the server's own `tasks_claim` and `tasks_release` tools counts.
-Nothing written in the chat links a task. Both tools always count as writes, whatever the server says about
-them, so they need **Read + write** and your approval.
+A confirmed claim links the calling thread, so the Board and Team show the work. Use
+`banneret_lease_check`, `banneret_lease_take` and `banneret_lease_release` with the relay's task ID
+when the relay offers them. The common and plugin tool names use the same lease operation. Writes
+need the owning plugin's **Read + write** access and the thread's write approval. The common write
+tools also need **Read + write** on the Banneret toolkit.
 
 The link is the thread's ordinary linked issue, so it survives a restart and you can remove it. The Hub reads
 the task with your sign-in before it links, and takes the title and address from that answer. Links you made

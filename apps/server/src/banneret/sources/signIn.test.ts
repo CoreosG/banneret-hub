@@ -24,7 +24,15 @@ import { approvalMachine } from "../plugins/approvals.ts";
 import { sourceUrlAllowed, mayCarrySignIn } from "./addresses.ts";
 import { sourceGate } from "./proxyGate.ts";
 import { signInHandlers, signInRows } from "./signInHandlers.ts";
-import { environmentId, inThread, makeHub, ORIGIN, startTurn, TOOLS } from "./company.testkit.ts";
+import {
+  environmentId,
+  inThread,
+  makeHub,
+  ORIGIN,
+  startTurn,
+  TOOLS,
+  taskToolFixture,
+} from "./company.testkit.ts";
 import { sourcesFor } from "./ThreadSources.ts";
 import {
   type Credential,
@@ -83,6 +91,7 @@ const company = Effect.gen(function* () {
       expires_in: state.expiresIn,
     };
   };
+  const taskToolAnswer = taskToolFixture();
   const server = yield* Effect.acquireRelease(
     Effect.promise(async () => {
       const server = NodeHttp.createServer(async (request, response) => {
@@ -196,11 +205,11 @@ const company = Effect.gen(function* () {
             rpc.method === "tools/list"
               ? { tools: TOOLS }
               : rpc.method === "tools/call"
-                ? { content: [{ type: "text", text: "company:" + rpc.params.name }] }
+                ? taskToolAnswer(rpc.params.name, rpc.params.arguments ?? {})
                 : {
                     protocolVersion: "2025-06-18",
                     capabilities: {},
-                    serverInfo: { name: "acme" },
+                    serverInfo: { name: "fixture" },
                   },
         });
       });
@@ -216,7 +225,7 @@ const company = Effect.gen(function* () {
 
 type Company = Effect.Success<typeof company>;
 
-const target = { relayOrigin: ORIGIN, sourceId: "acme-gw" };
+const target = { relayOrigin: ORIGIN, sourceId: "fixture-gw" };
 const act = (action: SignInAction) => signInHandlers["plugins.signIn"]({ action });
 const onlyRow = (threadId: ThreadId) => Effect.map(signInRows(threadId), (rows) => rows[0]!);
 
@@ -243,8 +252,8 @@ const signIn = Effect.fn("Test.signIn")(function* (threadId: ThreadId) {
   expect((yield* callback(yield* startAndConsent(threadId))).status).toBe(200);
 });
 
-const oauthHub = Effect.fn("Test.oauthHub")(function* (threadId: ThreadId, acme: Company) {
-  return yield* hub({ threadId, url: acme.url, auth: "oauth" });
+const oauthHub = Effect.fn("Test.oauthHub")(function* (threadId: ThreadId, fixture: Company) {
+  return yield* hub({ threadId, url: fixture.url, auth: "oauth" });
 });
 
 /** Every file under `directory`, as raw bytes in one string each. */
@@ -301,17 +310,17 @@ describe("signing in to a company source", () => {
         logs,
         Effect.gen(function* () {
           const wire = yield* outbound;
-          const acme = yield* company;
-          const t = yield* oauthHub(threadId, acme);
+          const fixture = yield* company;
+          const t = yield* oauthHub(threadId, fixture);
           const issued = yield* t.issue;
 
           expect((yield* t.rpc("tools/list")).text).toContain("needs your person to sign in");
-          expect(acme.state.seen).toEqual([]);
+          expect(fixture.state.seen).toEqual([]);
           expect(yield* onlyRow(threadId)).toMatchObject({
             state: "signed_out",
             auth: "oauth",
-            company: "Acme",
-            address: new URL(acme.url).host,
+            company: "Example",
+            address: new URL(fixture.url).host,
           });
 
           // An open view hears about the sign-in without asking again.
@@ -321,40 +330,44 @@ describe("signing in to a company source", () => {
             Effect.forkChild,
           );
           const returned = yield* startAndConsent(threadId);
-          const asked = acme.state.authorizations[0]!.searchParams;
+          const asked = fixture.state.authorizations[0]!.searchParams;
           expect(asked.get("code_challenge_method")).toBe("S256");
-          expect(asked.get("resource")).toBe(acme.url);
+          expect(asked.get("resource")).toBe(fixture.url);
           // The person-only scope is never part of the token a thread uses.
           expect(asked.get("scope")).toBe("tools offline_access");
           expect(returned.pathname).toBe("/banneret/sources/oauth/callback");
           expect(returned.hostname).toBe("127.0.0.1");
           const landed = yield* callback(returned);
           expect(landed).toMatchObject({ status: 200 });
-          expect(landed.text).toContain("Signed in to Acme gateway. You can close this tab.");
+          expect(landed.text).toContain("Signed in to Example gateway. You can close this tab.");
           yield* Fiber.join(watching);
 
           // The waiting turn stays closed; the next one connects.
           expect((yield* t.rpc("tools/list")).text).toContain("needs your person to sign in");
           startTurn("turn-2");
           // Both CLIs get the Hub's own address with the thread token, and nothing of the person's.
-          const hubEntry = "http://localhost/banneret/plugins/co-acme-gw";
+          const hubEntry = "http://localhost/banneret/plugins/co-fixture-gw";
           const headers = { Authorization: "Bearer session" };
-          expect(issued?.pluginClaude?.["co-acme-gw"]).toEqual({
+          expect(issued?.pluginClaude?.["co-fixture-gw"]).toEqual({
             type: "http",
             url: hubEntry,
             headers,
           });
-          expect(issued?.pluginCodex?.["mcp_servers.co-acme-gw"]).toEqual({
+          expect(issued?.pluginCodex?.["mcp_servers.co-fixture-gw"]).toEqual({
             url: hubEntry,
             http_headers: headers,
           });
           expect((yield* t.rpc("initialize")).json.result).toBeDefined();
-          expect(yield* t.names).toContain("acme_tasks_claim");
-          expect((yield* t.call("acme_skills_get")).text).toContain("company:acme_skills_get");
+          expect(yield* t.names).toContain("fixture_tasks_claim");
+          expect((yield* t.call("fixture_skills_get")).text).toContain(
+            "company:fixture_skills_get",
+          );
 
           // A held write goes out from the Hub server with the person's sign-in.
           const approvals = yield* approvalMachine(environmentId);
-          const held = yield* t.call("acme_tasks_claim", { taskId: "A-1" }).pipe(Effect.forkChild);
+          const held = yield* t
+            .call("fixture_tasks_claim", { taskId: "A-1" })
+            .pipe(Effect.forkChild);
           const card = yield* approvals.updates.pipe(
             Stream.mapEffect(() => approvals.list()),
             Stream.filter((rows) => rows.length > 0),
@@ -362,13 +375,13 @@ describe("signing in to a company source", () => {
             Effect.flatMap(Effect.fromOption),
             Effect.map((rows) => rows[0]!),
           );
-          yield* approvals.decide(card.id, "once", "Ada", "");
-          expect((yield* Fiber.join(held)).text).toContain("company:acme_tasks_claim");
+          yield* approvals.decide(card.id, "once", "Member A", "");
+          expect((yield* Fiber.join(held)).text).toContain("claimed");
           expect(
-            acme.mcp().find((request) => request.tool === "acme_tasks_claim")?.authorization,
+            fixture.mcp().find((request) => request.tool === "fixture_tasks_claim")?.authorization,
           ).toBe("Bearer access-secret-1");
           // The company never sees the Hub's thread token.
-          expect(JSON.stringify(acme.state.seen)).not.toContain("Bearer session");
+          expect(JSON.stringify(fixture.state.seen)).not.toContain("Bearer session");
 
           // Every secret is in the secret store and nowhere else.
           const config = yield* ServerConfig;
@@ -377,7 +390,7 @@ describe("signing in to a company source", () => {
           const rest = files.filter((file) => !file.path.startsWith(config.secretsDir));
           expect(rest.some((file) => file.path.endsWith("approvals.sqlite"))).toBe(true);
           expect(store.some((file) => file.bytes.includes("access-secret-1"))).toBe(true);
-          expect(acme.state.secrets).toHaveLength(4);
+          expect(fixture.state.secrets).toHaveLength(4);
           yield* Effect.logWarning("log capture works");
           expect(logs.join("\n")).toContain("log capture works");
           const shown = [
@@ -388,16 +401,16 @@ describe("signing in to a company source", () => {
             JSON.stringify(issued),
             JSON.stringify(yield* approvals.list(threadId)),
           ];
-          for (const secret of acme.state.secrets)
+          for (const secret of fixture.state.secrets)
             for (const text of shown) expect(text).not.toContain(secret);
           // On the wire, a secret goes to the company and nowhere else, the relay included.
           const carrying = wire.sent.filter((request) =>
-            acme.state.secrets.some((secret) => request.text.includes(secret)),
+            fixture.state.secrets.some((secret) => request.text.includes(secret)),
           );
           expect(carrying.length).toBeGreaterThan(0);
-          expect(carrying.every((request) => request.url.startsWith(acme.state.base + "/"))).toBe(
-            true,
-          );
+          expect(
+            carrying.every((request) => request.url.startsWith(fixture.state.base + "/")),
+          ).toBe(true);
         }),
       ),
     );
@@ -408,30 +421,30 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        const t = yield* oauthHub(threadId, acme);
+        const fixture = yield* company;
+        const t = yield* oauthHub(threadId, fixture);
         // Ends inside the minute the Hub refreshes ahead of.
-        acme.state.expiresIn = 30;
+        fixture.state.expiresIn = 30;
         yield* signIn(threadId);
-        acme.state.expiresIn = 3600;
+        fixture.state.expiresIn = 3600;
         startTurn("turn-2");
-        const before = acme.mcp().length;
+        const before = fixture.mcp().length;
         const replies = yield* Effect.all(
           Array.from({ length: 5 }, () => t.names),
           { concurrency: "unbounded" },
         );
-        for (const names of replies) expect(names).toContain("acme_tasks_claim");
+        for (const names of replies) expect(names).toContain("fixture_tasks_claim");
         // A refresh token works once: a second refresh would have lost the sign-in.
-        expect(acme.state.grants).toEqual(["authorization_code", "refresh_token"]);
+        expect(fixture.state.grants).toEqual(["authorization_code", "refresh_token"]);
         expect(
           new Set(
-            acme
+            fixture
               .mcp()
               .slice(before)
               .map((request) => request.authorization),
           ),
         ).toEqual(new Set(["Bearer access-secret-2"]));
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toMatchObject({
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toMatchObject({
           token: "access-secret-2",
           refreshToken: "refresh-secret-2",
         });
@@ -444,32 +457,32 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        const t = yield* oauthHub(threadId, acme);
-        acme.state.expiresIn = 30;
+        const fixture = yield* company;
+        const t = yield* oauthHub(threadId, fixture);
+        fixture.state.expiresIn = 30;
         yield* signIn(threadId);
-        acme.state.tokenDown = true;
+        fixture.state.tokenDown = true;
         // The old token still has time, so it is used.
         startTurn("turn-2");
-        expect(yield* t.names).toContain("acme_tasks_claim");
-        expect(acme.mcp().at(-1)?.authorization).toBe("Bearer access-secret-1");
+        expect(yield* t.names).toContain("fixture_tasks_claim");
+        expect(fixture.mcp().at(-1)?.authorization).toBe("Bearer access-secret-1");
 
         // Once it has ended, nothing is sent, and certainly nothing without a token.
-        acme.state.tokenDown = false;
-        acme.state.expiresIn = 0;
+        fixture.state.tokenDown = false;
+        fixture.state.expiresIn = 0;
         startTurn("turn-3");
         yield* t.names;
-        acme.state.tokenDown = true;
-        const contacted = acme.mcp().length;
+        fixture.state.tokenDown = true;
+        const contacted = fixture.mcp().length;
         startTurn("turn-4");
         expect((yield* t.rpc("tools/list")).text).toContain("(unreachable)");
-        expect(acme.mcp()).toHaveLength(contacted);
+        expect(fixture.mcp()).toHaveLength(contacted);
         expect((yield* onlyRow(threadId)).state).toBe("signed_in");
 
-        acme.state.tokenDown = false;
-        acme.state.expiresIn = 3600;
+        fixture.state.tokenDown = false;
+        fixture.state.expiresIn = 3600;
         startTurn("turn-5");
-        expect(yield* t.names).toContain("acme_tasks_claim");
+        expect(yield* t.names).toContain("fixture_tasks_claim");
       }),
     );
   });
@@ -479,34 +492,34 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        const t = yield* oauthHub(threadId, acme);
+        const fixture = yield* company;
+        const t = yield* oauthHub(threadId, fixture);
         yield* signIn(threadId);
         startTurn("turn-2");
-        expect(yield* t.names).toContain("acme_tasks_claim");
+        expect(yield* t.names).toContain("fixture_tasks_claim");
 
-        acme.state.access.clear();
-        const contacted = acme.mcp().length;
-        const grants = acme.state.grants.length;
+        fixture.state.access.clear();
+        const contacted = fixture.mcp().length;
+        const grants = fixture.state.grants.length;
         expect((yield* t.rpc("tools/list")).text).toContain("needs your person to sign in");
-        expect(acme.mcp()).toHaveLength(contacted + 1);
+        expect(fixture.mcp()).toHaveLength(contacted + 1);
         for (const turn of ["turn-2", "turn-3", "turn-4"]) {
           startTurn(turn);
           expect((yield* t.rpc("initialize")).text).toContain("needs your person to sign in");
-          expect((yield* t.call("acme_tasks_read")).text).toContain("needs your person");
+          expect((yield* t.call("fixture_tasks_read")).text).toContain("needs your person");
         }
-        expect(acme.mcp()).toHaveLength(contacted + 1);
-        expect(acme.state.grants).toHaveLength(grants);
+        expect(fixture.mcp()).toHaveLength(contacted + 1);
+        expect(fixture.state.grants).toHaveLength(grants);
         expect((yield* onlyRow(threadId)).state).toBe("expired");
         // The dead tokens are gone from the store.
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toEqual({
-          url: acme.url,
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toEqual({
+          url: fixture.url,
           status: "expired",
         });
 
         yield* signIn(threadId);
         startTurn("turn-5");
-        expect(yield* t.names).toContain("acme_tasks_claim");
+        expect(yield* t.names).toContain("fixture_tasks_claim");
       }),
     );
   });
@@ -516,15 +529,15 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        const t = yield* oauthHub(threadId, acme);
-        acme.state.expiresIn = 30;
+        const fixture = yield* company;
+        const t = yield* oauthHub(threadId, fixture);
+        fixture.state.expiresIn = 30;
         yield* signIn(threadId);
-        acme.state.refresh.clear();
+        fixture.state.refresh.clear();
         startTurn("turn-2");
-        const contacted = acme.mcp().length;
+        const contacted = fixture.mcp().length;
         expect((yield* t.rpc("tools/list")).text).toContain("needs your person to sign in");
-        expect(acme.mcp()).toHaveLength(contacted);
+        expect(fixture.mcp()).toHaveLength(contacted);
         expect((yield* onlyRow(threadId)).state).toBe("expired");
       }),
     );
@@ -535,20 +548,20 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        const t = yield* oauthHub(threadId, acme);
+        const fixture = yield* company;
+        const t = yield* oauthHub(threadId, fixture);
         yield* signIn(threadId);
         startTurn("turn-2");
-        expect(yield* t.names).toContain("acme_tasks_claim");
+        expect(yield* t.names).toContain("fixture_tasks_claim");
 
         // In the same turn: nothing more reaches the company.
         yield* act({ kind: "sign_out", ...target });
-        const contacted = acme.mcp().length;
+        const contacted = fixture.mcp().length;
         expect((yield* t.rpc("tools/list")).text).toContain("needs your person to sign in");
-        expect(acme.mcp()).toHaveLength(contacted);
+        expect(fixture.mcp()).toHaveLength(contacted);
         expect((yield* onlyRow(threadId)).state).toBe("signed_out");
         const secrets = yield* filesUnder((yield* ServerConfig).secretsDir);
-        expect(secrets.some((file) => file.path.includes(signInKey(ORIGIN, "acme-gw")))).toBe(
+        expect(secrets.some((file) => file.path.includes(signInKey(ORIGIN, "fixture-gw")))).toBe(
           false,
         );
 
@@ -557,7 +570,7 @@ describe("signing in to a company source", () => {
         const late = yield* callback(returned);
         expect(late.status).toBe(400);
         expect(late.text).toContain("no longer waiting");
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toBeUndefined();
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toBeUndefined();
       }),
     );
   });
@@ -567,8 +580,8 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        yield* oauthHub(threadId, acme);
+        const fixture = yield* company;
+        yield* oauthHub(threadId, fixture);
         const finish = (url: string) =>
           act({ kind: "finish", callbackUrl: Redacted.make(url) }).pipe(
             Effect.flip,
@@ -616,9 +629,9 @@ describe("signing in to a company source", () => {
       capturingLogs(
         logs,
         Effect.gen(function* () {
-          const acme = yield* company;
-          acme.state.access.add("personal-secret");
-          const t = yield* hub({ threadId, url: acme.url, auth: "bearer_per_person" });
+          const fixture = yield* company;
+          fixture.state.access.add("personal-secret");
+          const t = yield* hub({ threadId, url: fixture.url, auth: "bearer_per_person" });
           const save = (token: string) =>
             act({ kind: "token", ...target, token: Redacted.make(token) });
           const refusal = (token: string) =>
@@ -628,8 +641,8 @@ describe("signing in to a company source", () => {
             );
           expect(yield* refusal("two words")).toContain("without spaces");
           expect(yield* refusal("line\r\nX-Injected: 1")).toContain("without spaces");
-          expect(acme.state.seen).toEqual([]);
-          expect(yield* refusal("wrong-secret")).toBe("Acme gateway refused that token.");
+          expect(fixture.state.seen).toEqual([]);
+          expect(yield* refusal("wrong-secret")).toBe("Example gateway refused that token.");
           expect((yield* onlyRow(threadId)).state).toBe("refused");
 
           yield* save("  personal-secret\n");
@@ -637,8 +650,8 @@ describe("signing in to a company source", () => {
           const issued = yield* t.issue;
           expect(JSON.stringify(issued)).not.toContain("personal-secret");
           startTurn("turn-2");
-          expect(yield* t.names).toContain("acme_tasks_claim");
-          expect(acme.mcp().at(-1)?.authorization).toBe("Bearer personal-secret");
+          expect(yield* t.names).toContain("fixture_tasks_claim");
+          expect(fixture.mcp().at(-1)?.authorization).toBe("Bearer personal-secret");
           const config = yield* ServerConfig;
           for (const file of yield* filesUnder(config.baseDir)) {
             expect(file.bytes).not.toContain("wrong-secret");
@@ -656,14 +669,14 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        const t = yield* oauthHub(threadId, acme);
+        const fixture = yield* company;
+        const t = yield* oauthHub(threadId, fixture);
         yield* signIn(threadId);
         startTurn("turn-2");
-        acme.state.forbid = "call";
-        expect((yield* t.call("acme_skills_get")).text).toContain("refused this request");
+        fixture.state.forbid = "call";
+        expect((yield* t.call("fixture_skills_get")).text).toContain("refused this request");
         expect((yield* onlyRow(threadId)).state).toBe("signed_in");
-        acme.state.forbid = "handshake";
+        fixture.state.forbid = "handshake";
         expect((yield* t.rpc("initialize")).text).toContain("needs your person to sign in");
         expect((yield* onlyRow(threadId)).state).toBe("refused");
       }),
@@ -675,16 +688,16 @@ describe("signing in to a company source", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
+        const fixture = yield* company;
         const other = yield* company;
-        const t = yield* oauthHub(threadId, acme);
+        const t = yield* oauthHub(threadId, fixture);
         const owners = {
-          tasks: { owner: "external", source: "acme-gw", title: "Acme", prefix: "acme_" },
+          tasks: { owner: "external", source: "fixture-gw", title: "Example", prefix: "fixture_" },
         } as const;
         yield* signIn(threadId);
         startTurn("turn-2");
         yield* t.publish(owners, { ...t.source, url: other.url });
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toBeUndefined();
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toBeUndefined();
         expect((yield* t.rpc("tools/list")).text).toContain("needs your person to sign in");
         expect(other.state.seen).toEqual([]);
 
@@ -692,9 +705,9 @@ describe("signing in to a company source", () => {
         yield* signIn(threadId);
         // The same address again keeps the sign-in.
         yield* t.publish(owners);
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toMatchObject({ status: "signed_in" });
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toMatchObject({ status: "signed_in" });
         yield* t.publish(null);
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toBeUndefined();
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toBeUndefined();
       }),
     );
   });
@@ -726,7 +739,7 @@ describe("signing in to a company source", () => {
       Effect.gen(function* () {
         const store = yield* Secrets.make;
         const source = {
-          id: "acme-gw",
+          id: "fixture-gw",
           url: "https://mcp.example.test/gw",
           auth: "oauth" as const,
         };
@@ -810,12 +823,12 @@ describe("a sign-in service that never answers", () => {
     return inThread(
       threadId,
       Effect.gen(function* () {
-        const acme = yield* company;
-        yield* oauthHub(threadId, acme);
-        acme.state.expiresIn = expiresIn;
+        const fixture = yield* company;
+        yield* oauthHub(threadId, fixture);
+        fixture.state.expiresIn = expiresIn;
         const returned = yield* startAndConsent(threadId);
         yield* act({ kind: "finish", callbackUrl: Redacted.make(returned.href) });
-        acme.state.tokenSilent = true;
+        fixture.state.tokenSilent = true;
         const [plugin] = yield* sourcesFor(ORIGIN);
         const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
         const handshake = Effect.gen(function* () {
@@ -828,7 +841,7 @@ describe("a sign-in service that never answers", () => {
         const waiting = yield* Effect.all([handshake, handshake, handshake], {
           concurrency: "unbounded",
         }).pipe(Effect.forkChild);
-        yield* Effect.promise(() => acme.silentRefresh);
+        yield* Effect.promise(() => fixture.silentRefresh);
         yield* TestClock.adjust("4999 millis");
         expect(waiting.pollUnsafe()).toBeUndefined();
         yield* TestClock.adjust("1 millis");
@@ -837,8 +850,8 @@ describe("a sign-in service that never answers", () => {
         for (const reply of replies)
           if (expiresIn) expect(reply).toBe("connected");
           else expect(reply).toContain("(unreachable)");
-        expect(acme.state.grants.filter((grant) => grant === "refresh_token")).toHaveLength(1);
-        expect(yield* readCredential(ORIGIN, "acme-gw")).toMatchObject({ status: "signed_in" });
+        expect(fixture.state.grants.filter((grant) => grant === "refresh_token")).toHaveLength(1);
+        expect(yield* readCredential(ORIGIN, "fixture-gw")).toMatchObject({ status: "signed_in" });
       }),
     );
   });

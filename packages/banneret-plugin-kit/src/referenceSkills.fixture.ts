@@ -5,11 +5,11 @@ export function referenceSkills() {
   const text = "---\nname: deploy\ndescription: Deploy the service\n---\nRun the release checks.";
   return {
     async callTool(name: string, args: unknown) {
-      if (name === "acme_skills_list") {
+      if (name === "fixture_skills_list") {
         tools.skills_list.input.parse(args);
         return { structuredContent: { skills: [entry] } };
       }
-      if (name === "acme_skills_get" && tools.skills_get.input.parse(args).name === entry.name) {
+      if (name === "fixture_skills_get" && tools.skills_get.input.parse(args).name === entry.name) {
         return { structuredContent: { ...entry, text } };
       }
       return { isError: true };

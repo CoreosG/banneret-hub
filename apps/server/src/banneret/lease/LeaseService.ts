@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Unique tracker claim marker.
+import * as NodeCrypto from "node:crypto";
 import { featureEnabled } from "../Features.ts";
 import { workflowHandlers } from "../memory/workflowHandlers.ts";
 import { knowledgeConfigured } from "../memory/KbIndex.ts";
@@ -21,7 +23,7 @@ import { memoryAccess, unavailable } from "../memory/access.ts";
 // See docs/banneret/relay-v1/README.md, "How the Hub writes".
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import {
-  foldLease,
+  foldLeaseWithClaim,
   BANNERET_POOL_TOOLS,
   formatClaimLine,
   formatReleaseComment,
@@ -33,7 +35,7 @@ import {
   type IssueComment,
   IssueOperationError,
   IssueUnavailableError,
-  type LeaseFoldResult,
+  type LeaseComment,
   type OrchestratorSelection,
   TASK_LEASE_WS_METHODS,
   TaskLeaseError,
@@ -55,12 +57,16 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderLeases from "../sources/providerLeases.ts";
+import type { TaskHandoff } from "../Orchestrator.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 
 /** How long a take waits before reading back who claimed first. */
+const alreadyTaken = (machine?: string) =>
+  machine ? `Already taken on ${machine}.` : "Already taken.";
+
 const READ_BACK_DELAY = Duration.seconds(10);
 /** Older comment pages read before giving up; 100 comments each. */
 const MAX_COMMENT_PAGES = 50;
@@ -72,7 +78,7 @@ export interface LeaseServiceShape {
   ) => Effect.Effect<TaskLeaseStatus & { readonly sandboxAgent?: string }, TaskLeaseError>;
   readonly take: (
     input: TaskLeaseTakeInput,
-  ) => Effect.Effect<TaskLeaseResult & { handoff?: Orchestrator.TaskHandoff }, TaskLeaseError>;
+  ) => Effect.Effect<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError>;
   readonly release: (
     input: TaskLeaseReleaseInput,
     expectedAgent?: string,
@@ -117,7 +123,8 @@ const protocolCommentId = (comment: IssueComment): string =>
 
 interface Snapshot {
   readonly detail: Effect.Success<ReturnType<LeaseTracker.LeaseTracker["Service"]["detail"]>>;
-  readonly fold: LeaseFoldResult;
+  readonly fold: ReturnType<typeof foldLeaseWithClaim>;
+  readonly foldComments: readonly LeaseComment[];
   readonly viewer: string | null;
   readonly availability: TaskLeaseStatus["availability"];
   readonly unavailableDetail?: string;
@@ -226,7 +233,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     const releaseOthersGrant = me.namedPermissions?.includes("leases.releaseOthers")
       ? "leases.releaseOthers"
       : "relay.admin";
-    const fold = foldLease({
+    const fold = foldLeaseWithClaim({
       comments: foldComments,
       assignees: detail.assignees.map((actor) => actor.login),
       labels: detail.labels.map((label) => label.name),
@@ -237,7 +244,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     const viewer = detail.viewer;
     const can = detail.capabilities;
     const may = detail.viewerPermissions;
-    const base = { detail, fold, viewer };
+    const base = { detail, fold, viewer, foldComments };
     if (!can.comment || !can.labels || !can.assignees) {
       return {
         ...base,
@@ -566,6 +573,8 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 reason: "refused",
                 detail: "Release your earlier claim before moving to this sandbox.",
               });
+            if (lease.state !== "incomplete")
+              return yield* result(ref, "lost", alreadyTaken(before.fold.claim?.agent));
             return yield* settleTake(ref, viewer);
           }
           return yield* new TaskLeaseError({
@@ -577,11 +586,28 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 : `${lease.holder} holds this task.`,
           });
         }
-        yield* comment(ref, formatClaimLine(viewer, input.agent ?? "hub")).pipe(
-          Effect.mapError(failed),
-        );
+        const body = `${formatClaimLine(viewer, input.agent ?? "hub")}\n\nClaim ID: ${NodeCrypto.randomUUID()}`;
+        const matches = (snapshot: Snapshot) =>
+          snapshot.foldComments.some(
+            (comment) => comment.id === snapshot.fold.claim?.id && comment.body === body,
+          );
+        yield* comment(ref, body).pipe(Effect.mapError(failed));
         const assigned = yield* attempt(assignHolder(ref, viewer));
         if (assigned !== null) {
+          const observed = yield* Effect.result(read(ref));
+          if (observed._tag === "Failure")
+            return yield* result(
+              ref,
+              "incomplete",
+              `Assigning you failed and the current claim could not be verified: ${assigned}`,
+            );
+          const snapshot = observed.success;
+          if (
+            snapshot.fold.claim &&
+            same(snapshot.fold.lease?.holder ?? "", viewer) &&
+            !matches(snapshot)
+          )
+            return yield* result(ref, "lost", alreadyTaken(snapshot.fold.claim?.agent));
           const withdrawn = yield* attempt(comment(ref, formatWithdrawLine("take_failed")));
           return withdrawn === null
             ? yield* result(
@@ -603,18 +629,18 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         const claimants = after.fold.lease?.claimants ?? [];
         const position = claimants.findIndex((login) => same(login, viewer));
         if (position === 0) {
+          const claim = after.fold.claim;
+          if (!claim || !matches(after))
+            return yield* result(ref, "lost", alreadyTaken(claim?.agent));
           const taken = yield* settleTake(ref, viewer);
           if (!input.handoffTaskId || taken.outcome !== "taken") return taken;
-          const claim = after.detail.comments.findLast(
-            (c) => c.author?.login === viewer && parseLeaseLine(c.body)?.kind === "claim",
-          );
           return {
             ...taken,
             handoff: {
               url: before.detail.url,
               title: before.detail.title,
               note: before.fold.lastRelease?.note ?? null,
-              claim: claim?.id ?? after.fold.lease?.since ?? "",
+              claim: claim.id,
             },
           };
         }
@@ -770,6 +796,40 @@ export const layer = layerWith({}).pipe(
   Layer.provide(Layer.mergeAll(CommentEdits.layer, LeaseTracker.layer)),
 );
 
+export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: TaskLeaseRef) {
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  return owner
+    ? yield* ProviderLeases.check(input, owner)
+    : yield* (yield* LeaseService).check(input);
+});
+
+export const takeTask = Effect.fn("LeaseService.takeTask")(
+  function* (input: TaskLeaseTakeInput, threadId?: ThreadId) {
+    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) return yield* ProviderLeases.take(input, owner, threadId);
+    const { handoff, ...answer } = yield* (yield* LeaseService).take(input);
+    if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
+    return yield* Orchestrator.routeTake(input, handoff, answer);
+  },
+  Effect.map((result: TaskLeaseResult): TaskLeaseResult => result),
+);
+
+export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
+  input: TaskLeaseReleaseInput,
+  expectedAgent?: string,
+  threadId?: ThreadId,
+) {
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner && expectedAgent)
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "Sandbox claims are unavailable for this task.",
+    });
+  return owner
+    ? yield* ProviderLeases.release(input, owner, threadId)
+    : yield* (yield* LeaseService).release(input, expectedAgent);
+});
+
 /** Handlers for the lease RPCs, spread into the WebSocket handler group. */
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
@@ -826,7 +886,13 @@ export const rpcHandlers = {
     },
   ),
   ...memorySettingsHandlers,
-  ...workflowHandlers,
+  // Workflow registration imports orchestration, which also reaches the lease service.
+  // Read these handlers at call time so module initialization order cannot omit them.
+  "memory.workflow": (input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0]) =>
+    workflowHandlers["memory.workflow"](input),
+  "memory.workflowNeeds": (
+    input: Parameters<(typeof workflowHandlers)["memory.workflowNeeds"]>[0],
+  ) => workflowHandlers["memory.workflowNeeds"](input),
   "memory.repoSetting": Effect.fn("BanneretMemory.repoSetting")(
     function* ({ threadId }: { threadId: ThreadId }) {
       const access = yield* reviewAccess(threadId);
@@ -1050,52 +1116,9 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
-  [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
-    input: TaskLeaseRef,
-  ) {
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    return owner
-      ? yield* ProviderLeases.check(input, owner)
-      : yield* (yield* LeaseService).check(input);
-  }),
-  [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.rpc.take")(function* (
-    input: TaskLeaseTakeInput,
-  ) {
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    // A company's claim only claims: no hand-off to an orchestrator chat follows it.
-    if (owner) return yield* ProviderLeases.take(input, owner);
-    const { handoff, ...result } = yield* (yield* LeaseService).take(input);
-    if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return result;
-    return yield* Orchestrator.sendTask(input, handoff).pipe(
-      Effect.match({
-        onSuccess: (thread) => ({
-          ...result,
-          orchestratorThreadId: thread.id,
-          detail: [result.detail, `Taken. Sent to ${thread.title}.`].filter(Boolean).join(" "),
-        }),
-        onFailure: (error) =>
-          Orchestrator.isNoOrchestrator(error)
-            ? {
-                ...result,
-                handoffFailure: "no_orchestrator" as const,
-                detail: `Taken. ${error.message}`,
-              }
-            : {
-                ...result,
-                ...(Orchestrator.isNoModel(error) && { handoffFailure: "no_model" as const }),
-                detail: `Taken. Could not send to your orchestrator. ${error.message}`,
-              },
-      }),
-    );
-  }),
-  [TASK_LEASE_WS_METHODS.release]: Effect.fn("LeaseService.rpc.release")(function* (
-    input: TaskLeaseReleaseInput,
-  ) {
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    return owner
-      ? yield* ProviderLeases.release(input, owner)
-      : yield* (yield* LeaseService).release(input);
-  }),
+  [TASK_LEASE_WS_METHODS.check]: checkTask,
+  [TASK_LEASE_WS_METHODS.take]: (input: TaskLeaseTakeInput) => takeTask(input),
+  [TASK_LEASE_WS_METHODS.release]: (input: TaskLeaseReleaseInput) => releaseTask(input),
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,
   ) {
@@ -1140,7 +1163,7 @@ export const sessionHandlers = (
           detail: "Running a workflow review requires permission to start chat turns.",
         });
     }
-    return yield* workflowHandlers["memory.workflow"](input);
+    return yield* rpcHandlers["memory.workflow"](input);
   }),
   ...approvalHandlers(
     auth.listClientSessions(session).pipe(

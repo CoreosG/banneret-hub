@@ -12,6 +12,7 @@ import {
   type OrchestratorDesignations,
   type OrchestratorSelection,
   type TaskLeaseTakeInput,
+  type TaskLeaseResult,
   type ToolLevel,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -412,6 +413,7 @@ export const subscribeDesignations = (relayOrigin: string | undefined) =>
   );
 
 export interface TaskHandoff {
+  readonly ref?: Pick<TaskLeaseTakeInput, "host" | "scope" | "key">;
   readonly newThread?: true;
   readonly url: string;
   readonly title: string;
@@ -487,3 +489,30 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
   });
   return { id: thread.id, title: thread.title };
 });
+
+export const routeTake = (
+  input: TaskLeaseTakeInput,
+  handoff: TaskHandoff,
+  answer: TaskLeaseResult,
+) =>
+  sendTask({ ...input, ...handoff.ref }, handoff).pipe(
+    Effect.match({
+      onSuccess: (thread) => ({
+        ...answer,
+        orchestratorThreadId: thread.id,
+        detail: [answer.detail, `Taken. Sent to ${thread.title}.`].filter(Boolean).join(" "),
+      }),
+      onFailure: (error) =>
+        isNoOrchestrator(error)
+          ? {
+              ...answer,
+              handoffFailure: "no_orchestrator" as const,
+              detail: `Taken. ${error.message}`,
+            }
+          : {
+              ...answer,
+              ...(isNoModel(error) && { handoffFailure: "no_model" as const }),
+              detail: `Taken. Could not send to your orchestrator. ${error.message}`,
+            },
+    }),
+  );

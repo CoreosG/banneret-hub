@@ -296,7 +296,8 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   [apps/web/src/banneret/leaseRoute.logic.ts:62-70].
 - **Where the work goes.** A successful Take sends the task and last release note to the person's orchestrator
   on the chosen machine; **Just claim it** skips that [docs/banneret/enterprise.md:156-169],
-  [apps/server/src/banneret/lease/LeaseService.ts:983-1004]:
+  [apps/server/src/banneret/lease/LeaseService.ts:781-809]. The claim also stays in place
+  when Orchestrators is off for the workspace.
 
 | State on the chosen machine                       | Take sends to                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -323,14 +324,25 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - A thread gets the tools only in an Enterprise project (or the designated main orchestrator), on a joined machine,
   when the relay lists them in `mcpTools` [docs/banneret/agents.md:317-327].
 
-### Take and Release at a company tracker (plugin owns tasks)
+### Take and Release when a plugin owns tasks
 
 When the relay's capabilities give `owners.tasks` to an external source with `leases: provider`, Take and Release call that source's
-`tasks_claim` and `tasks_release` with the person's own sign-in. the Hub writes no comment, assignee or label, and
+`tasks_claim` and `tasks_release` with the person's own sign-in. The Hub writes no comment, assignee or label, and
 its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/src/banneret/sources/providerLeases.ts:33-52].
 
 - Before each write the Hub reads the task with the person's sign-in and matches its `ref` to the board.
-- The plugin decides who holds the task; the Hub shows Release whenever someone holds it.
+- Take and Release appear in the board card menu and on the Task tab. They use the sign-in on the chosen
+  connected machine, where the relay knows the same person. A successful claim follows the Take routing table.
+  The card menu opens the receiving orchestrator. **Just claim it** skips sending.
+- The plugin decides who holds the task. The winning operation's key matches `lease.claim` on a fresh
+  read. An operation that finds a different claim reports the holder's machine when the plugin supplies
+  `lease.machineLabel`. A shared login does not identify a winning operation.
+- **Agent decision.** The Hub offers Release only to the holder of a plugin-owned claim because the
+  plugin contract covers holder release. The built-in tracker checks its relay grant for delegated release.
+- When the relay offers the common task and lease tools, agents and orchestrators can check, take and release
+  by relay task ID. A Take from an agent or orchestrator links the calling thread. Both tool names use
+  the same lease write operation. Agent writes require the owning plugin's thread grant to be
+  `read_write` when the Hub calls the plugin, in addition to the toolkit's approval for common tools.
 - `owners.tasks` set to `off`, or an external source without `leases: provider`, turns Take and Release off
   with a reason.
 - Each write carries an `idempotencyKey` [docs/banneret/plugins.md:105-129].
@@ -348,8 +360,24 @@ its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/sr
 | Unsure  | other change, or after 10 min                                  | Sending, new key                 |
 | Any     | Hub restarts                                                   | Idle                             |
 
-Source: [docs/banneret/agents.md:247-262]. An agent's `tasks_claim` answered `claimed` links its thread to that
-task; `tasks_release` answered `released` unlinks it [docs/banneret/agents.md:264-286].
+A Take that sends work saves an intent keyed by the claim operation before the plugin write. The
+machine stores the relay, source ID and URL, person and machine IDs, plugin task ID, routing inputs
+and hand-off text under `banneret/plugin-handoffs` in the Hub state directory.
+
+| Intent | Event                                                                      | Result                                                                     |
+| ------ | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Saved  | The plugin refuses the claim or the read shows a different claim           | Remove the intent                                                          |
+| Saved  | Dispatch succeeds                                                          | Remove the intent                                                          |
+| Saved  | The connection or Hub stops                                                | Keep the intent                                                            |
+| Saved  | Startup or 30-second recovery pass confirms the same current claim         | Queue the hand-off with the claim-derived command ID and remove the intent |
+| Saved  | Recovery sees a release, reassignment, different owner or disabled routing | Remove the intent                                                          |
+| Saved  | Recovery cannot read the source or dispatch temporarily fails              | Keep the intent for another pass                                           |
+| Saved  | The destination has no orchestrator or no usable model                     | Keep the claim and remove the intent                                       |
+
+An agent's confirmed `tasks_claim` answers `claimed` and links its thread to the task.
+If the plugin accepts the claim but the Hub cannot read it back, the tool returns `unconfirmed`,
+`retryable: true`, and the original `idempotencyKey` to use on the retry. A confirmed loss returns
+`conflict`. A `tasks_release` answered `released` unlinks the thread [docs/banneret/agents.md:264-286].
 
 ### Task threads (link between a task and chat)
 
@@ -378,8 +406,8 @@ Take flow (built-in):
 1. The person picks Take on a card or the Task tab; the picker chooses a machine.
 2. That machine checks it has joined the relay and reads the issue (availability).
 3. It posts the claim, assigns and labels, waits 10 s, reads back.
-4. The earliest claim wins; the loser withdraws itself.
-5. The winner's machine sends the task to its orchestrator unless "Just claim it".
+4. The earliest standing claim wins. The Hub checks the winning tracker comment against its own operation marker. A different login withdraws its losing claim. A second machine on the same login reports where the claim was taken and leaves the winner assigned.
+5. The winner's machine sends the task to its orchestrator unless "Just claim it". If a tracker write stops partway and compensation fails, the result is `incomplete` and Finish or Withdraw repairs it.
 6. The relay reads the tracker on its next poll and shows the lease on every board.
 
 ## Mechanism and shipped defaults
@@ -410,8 +438,6 @@ Take flow (built-in):
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).
 - The relay's shipped workflow document sets no `leases` key, so a release on a company that uses the shipped
   relay labels no pull request until the relay serves `leases.labels.paused` → PRD-PLUG-neutral-1-provider-seams R7.
-- Take at a company tracker claims only (no orchestrator hand-off) and is on the Task tab only →
-  [PRD-TASK-take-from-any-machine](../prd/PRD-TASK-take-from-any-machine.md).
 - The relay's own lease fold reads only GitHub comments, so a claim on a GitLab issue shows on the Hub but not on
   the relay's board until a tasks adapter for GitLab exists → PRD-PLUG-neutral-1-provider-seams R3, R4.
 - The shipped relay sends no `host` on a task ref, so a board, map or task read from it holds no card this Hub can

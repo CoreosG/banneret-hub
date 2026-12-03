@@ -97,7 +97,7 @@ export const tools = {
   },
   tasks_read: { input: byTask, output: TaskRead },
   tasks_claim: {
-    input: taskWrite,
+    input: taskWrite.extend({ machineLabel: text.max(80).optional() }),
     output: z.object({ status: z.enum(["claimed", "conflict"]) }),
   },
   tasks_release: {

@@ -2226,8 +2226,12 @@ The other capabilities keep the tool sets the Hub's plugin kit documents.
 A Hub connects directly with its user's OAuth or bearer credential, or uses the company's network
 identity (`none`). A source advertises no command, credentials or relay reader configuration.
 
-Which source a tool comes from follows its capability's owner: `mcpTools` leaves out a tool the relay is not the source of, and this never depends on the caller's role. Board, task and lease tools follow tasks. Skills, memory,
-chat (including agent asks, answers and handoffs) and KB search follow their respective owners.
+The capability owner decides which tools can appear in `mcpTools`. Each tool can still require a permission.
+When `owners.tasks` names an external source with `leases: provider`, the relay may advertise `banneret_task`,
+`banneret_lease_check`, `banneret_lease_take` and `banneret_lease_release`. The Hub uses the relay's task ID to
+find the task and calls the source for the claim. Advertise all four for orchestrator routing. The board and
+withdraw tools remain available only when the relay owns tasks. Skills, memory, chat (including agent asks,
+answers and handoffs) and KB search follow their respective owners.
 Needs and Team remain relay views. When chat is external or off, omit the chat section and its limits
 and return HTTP 404 with code `not_found` on chat delivery routes. The advertised pause resource remains available.
 

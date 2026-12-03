@@ -13,6 +13,8 @@ const ProviderCard = Schema.Struct({
   lease: Schema.optional(
     Schema.Struct({
       holder: Person,
+      claim: Schema.optional(Schema.String),
+      machineLabel: Schema.optional(Schema.String),
       state: Schema.String,
       since: Schema.optional(Schema.String),
     }),
@@ -79,7 +81,14 @@ export const findTask = Effect.fn("BanneretSources.findTask")(function* (
     const answer = yield* session.call("tasks_list_tasks", { boardId });
     for (const row of list(field(answer, "tasks"))) {
       const card = Option.getOrUndefined(decodeCard(row));
-      if (card && sameTask(card.task.ref, ref)) return card;
+      if (!card || !sameTask(card.task.ref, ref)) continue;
+      const current = yield* readTask(session, card.task.id).pipe(
+        Effect.catchIf(
+          (error) => error.kind === "tool",
+          () => Effect.undefined,
+        ),
+      );
+      if (current && sameTask(current.task.ref, ref)) return current;
     }
   }
   return undefined;
