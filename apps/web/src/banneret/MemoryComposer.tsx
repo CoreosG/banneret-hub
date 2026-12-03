@@ -32,12 +32,15 @@ export const ChatComposer = memo(function ChatComposer({
     providerNotice.selectedProviderEntry,
     providerNotice.providerInstanceEntries,
   );
-  const bannerItems = [
-    ...props.bannerItems,
-    ...(switching ? [switching] : []),
-    ...notices,
-    ...(decision ? [decision] : []),
-  ];
+  const bannerItems =
+    switching || notices.length > 0 || decision
+      ? [
+          ...props.bannerItems,
+          ...(switching ? [switching] : []),
+          ...notices,
+          ...(decision ? [decision] : []),
+        ]
+      : props.bannerItems;
   const ref = props.routeThreadRef;
   const memoryOn = useFeature(ref.environmentId, useThreadWorkspaceId(ref), "memory");
   const enabled = useMemoryAvailability((s) => s.threads[memoryThreadKey(ref)]);
