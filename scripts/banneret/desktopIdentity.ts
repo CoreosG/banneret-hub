@@ -92,7 +92,7 @@ export function brandStagePackage(stagePackage: object): void {
     // Only the file names: the checkout path in front of the source may contain anything.
     const [metainfo = "", copyright = ""] = build.deb.fpm;
     const metainfoPair = (id: string) =>
-      `apps/desktop/resources/linux/${id}.metainfo.xml=/usr/share/metainfo/${id}.metainfo.xml`;
+      `${id}.metainfo.xml=/usr/share/metainfo/${id}.metainfo.xml`;
     build.deb.fpm = [
       replace(
         metainfo,

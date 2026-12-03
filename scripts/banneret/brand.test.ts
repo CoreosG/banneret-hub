@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - reads the shipped sources and runs the installer generator.
 // Banneret Hub: the build-time identity rewrite in brand.mjs, checked on the real sources the server,
 // desktop and installer builds ship.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -267,17 +268,24 @@ describe("installers", () => {
     );
   });
 
-  it("install.sh ignores an inherited T3CODE_HOME and honours BANNERET_HOME", () => {
-    const homeLine = sh.split("\n").find((line) => line.startsWith("t3_home="));
+  const homeLine = sh.split("\n").find((line) => line.startsWith("t3_home="));
+  it("install.sh defaults BANNERET_HOME to the Banneret directory", () => {
     expect(homeLine).toBe('t3_home="${BANNERET_HOME:-$HOME/.banneret}"');
-    const resolve = (env: Record<string, string>) =>
-      NodeChildProcess.execFileSync("sh", ["-c", `${homeLine}; printf %s "$t3_home"`], {
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/me", ...env },
-        encoding: "utf8",
-      });
-    expect(resolve({ T3CODE_HOME: "/home/me/.t3" })).toBe("/home/me/.banneret");
-    expect(resolve({ T3CODE_HOME: "/home/me/.t3", BANNERET_HOME: "/srv/hub" })).toBe("/srv/hub");
   });
+
+  // Only the POSIX installer executes this shell expansion.
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "install.sh ignores an inherited T3CODE_HOME and honours BANNERET_HOME",
+    () => {
+      const resolve = (env: Record<string, string>) =>
+        NodeChildProcess.execFileSync("sh", ["-c", `${homeLine}; printf %s "$t3_home"`], {
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/me", ...env },
+          encoding: "utf8",
+        });
+      expect(resolve({ T3CODE_HOME: "/home/me/.t3" })).toBe("/home/me/.banneret");
+      expect(resolve({ T3CODE_HOME: "/home/me/.t3", BANNERET_HOME: "/srv/hub" })).toBe("/srv/hub");
+    },
+  );
 
   it("print Banneret Hub and the banneret command", () => {
     expect(sh).toContain("printf '  %sInstalled Banneret Hub %s%s\\n\\n'");

@@ -11,7 +11,6 @@ import {
   type BanneretGraveyardRead,
   type BanneretWorkspace,
 } from "@t3tools/contracts";
-import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -86,9 +85,8 @@ const task = (id: string, title: string) => ({
   closedAt: null,
 });
 
-// The page tells time from the start of the current minute; entries count back from there.
-const at = (minutesAgo: number) =>
-  new Date(Date.parse(`${minuteTick.getSnapshot()}:00.000Z`) - minutesAgo * 60_000).toISOString();
+const FIXTURE_TIME = Date.parse("2026-11-26T10:00:00.000Z");
+const at = (minutesAgo: number) => new Date(FIXTURE_TIME - minutesAgo * 60_000).toISOString();
 
 const entry = (
   id: string,

@@ -86,7 +86,7 @@ jobs:
         working-directory: apps/desktop
         run: >-
           vp test run src/banneret/ src/app/DesktopApp.test.ts src/backend/DesktopHomeOwner.test.ts
-          src/backend/DesktopBackendPool.test.ts
+          src/backend/DesktopBackendPool.test.ts src/app/DesktopAppIdentity.test.ts
 
       - name: Contracts relay tests
         working-directory: packages/contracts
