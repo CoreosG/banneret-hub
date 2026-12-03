@@ -21,6 +21,8 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
+      - name: Check that fork plugins leave upstream source alone
+        run: node scripts/banneret/check-no-source-patching.mjs
       - run: vp run build:desktop:bundle
       - run: node scripts/banneret/egress/bundles.mjs
       - run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
