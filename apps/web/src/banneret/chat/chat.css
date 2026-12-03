@@ -321,6 +321,14 @@
   background: color-mix(in srgb, var(--outside) 16%, var(--card));
 }
 
+/* Keep the conversation rail out of overlays and approval requests. */
+[data-workspace-area="conversation"]:has(> [data-banneret-memory-panel])
+  [data-testid="timeline-minimap"],
+[data-chat-canvas]:has(
+    [data-banneret-call-approval],
+    :is(section, [role="group"])[data-v2-item-type="approval_request"]
+  )
+  [data-testid="timeline-minimap"],
 /* The minimap has nowhere to jump when the whole conversation fits. */
 [data-testid="timeline-minimap"]:has([data-minimap-strip][data-in-view="true"]):not(
     :has([data-minimap-strip][data-in-view="false"])

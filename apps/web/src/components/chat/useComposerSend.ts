@@ -1,3 +1,4 @@
+import * as sendNotices from "../../banneret/composerSendNotices";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -430,11 +431,13 @@ export function useComposerSend(input: ComposerSendInput) {
       image: ComposerImageAttachment | null;
     },
     detachedOverride?: {
+      readonly held?: sendNotices.HeldSendTarget;
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
   ) => {
     e?.preventDefault();
+    if (sendNotices.heldSendStale(input, detachedOverride?.held)) return;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -475,7 +478,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (answeringQuestion && !startsSideChat && !directAnnotation) {
       if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
         onAdvanceActivePendingUserInput();
-      }
+      } else sendNotices.cannotOperate();
       return;
     }
 
@@ -500,7 +503,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
-      notifyDirectAnnotationAttached();
+      sendNotices.preflight(input, clientSettingsHydrated, Boolean(directAnnotation));
       return;
     }
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
@@ -756,7 +759,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (!sendCtx?.providerAvailable) {
-      notifyDirectAnnotationAttached();
+      sendNotices.noProvider(Boolean(directAnnotation));
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
@@ -823,8 +826,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptAtSend;
-    const replyTo =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+    const replyTo = sendNotices.readSendReplyTo(composerDraftTarget, detachedOverride?.held);
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
@@ -1314,6 +1316,7 @@ export function useComposerSend(input: ComposerSendInput) {
           currentRouteThreadKeyRef.current !== routeThreadKey
         ) {
           sendInFlightRef.current = false;
+          sendNotices.feedback(isCurrentRouteThread(), changedBeforeDecline, approvalResponding);
           return;
         }
         const sent = await sendApprovalFeedback(

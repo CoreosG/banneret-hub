@@ -47,6 +47,7 @@ export function CallApprovalCard({
   return (
     <section
       aria-label="Exact call approval"
+      data-banneret-call-approval
       className="my-2 grid gap-2 rounded-lg border border-warning/40 bg-card p-3 text-sm"
     >
       <header className="flex items-center gap-2">

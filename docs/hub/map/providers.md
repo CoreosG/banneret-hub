@@ -69,6 +69,26 @@ use the provider integration registry for supervision:
 The message for `provider_supervision_unavailable` says the agent’s provider doesn’t support that
 question or review in the Hub. [apps/web/src/banneret/chat/askEnding.ts:35-36].
 
+#### Sending while a connection or provider loads
+
+The thread composer holds Return and Send for up to 10 seconds while the environment connects,
+the provider catalog loads, or the host checks permission to send. It names the wait and offers
+**Cancel**. A confirmed denial, failure, or timeout leaves the draft in place with a reason.
+
+**Agent decision.** The composer captures the message, attachments, model choices, send settings,
+and target when it holds a send. Once ready, the composer submits the message once.
+
+**Agent decision.** A held send with an explicit provider and model requires that exact provider
+instance and model in the catalog. If either is unavailable, the send fails with a notice naming
+the model and asking the person to choose one. Catalog discovery fills an unresolved choice with
+the same default the composer shows.
+
+**Agent decision.** A change to the message, model choices, or send settings cancels the hold.
+Hiding the composer or opening Settings or Usage over it also cancels it. A target change cancels
+the send even if it happens during the routing refresh after access is granted. The notice says
+“Not sent — the target machine changed”. A failed or cancelled send keeps the draft.
+[apps/web/src/banneret/useHeldProviderSend.tsx] [apps/web/src/components/chat/ChatComposer.tsx]
+
 #### Unsupported provider notice
 
 In the chat composer, the Hub shows the selected provider’s missing

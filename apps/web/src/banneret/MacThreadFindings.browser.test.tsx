@@ -2,12 +2,21 @@ import "../index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
   WS_METHODS,
+  type CallApproval,
   type ProjectReadFileInput,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadLaunchInput,
@@ -24,6 +33,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { draftFanoutSelectionsAtom } from "~/components/chat/chatViewSend";
 import {
   DraftId,
   subscribeDraftThreadPromotion,
@@ -36,15 +46,21 @@ import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import {
   answerRpc,
+  dispatchedCommands,
+  emitThreadEvent,
   ENVIRONMENT_ID,
   fakeDriver,
   installFakeEnvironment,
   PROJECT_ID,
   type FakeThread,
   threadWithHistory,
+  threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
+import { setMemoryPanel } from "./chat/memoryPanel";
+import { relayKey } from "./enrolmentStore";
+import { useOrchestrators } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
 
@@ -83,7 +99,78 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
 });
 
+const replayRouting = vi.hoisted(() => ({ refresh: null as (() => Promise<boolean>) | null }));
+
+vi.mock(import("~/components/chat/useDraftEnvironmentRouting"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useDraftEnvironmentRouting(input) {
+      const routing = actual.useDraftEnvironmentRouting(input);
+      return { ...routing, refreshBeforeSend: replayRouting.refresh ?? routing.refreshBeforeSend };
+    },
+  };
+});
+
+const sendingAccess = vi.hoisted(() => ({ pending: false, listeners: new Set<() => void>() }));
+
+vi.mock(import("~/state/session"), async (importOriginal) => {
+  const [actual, { useSyncExternalStore }] = await Promise.all([importOriginal(), import("react")]);
+  function subscribe(notify: () => void) {
+    sendingAccess.listeners.add(notify);
+    return () => sendingAccess.listeners.delete(notify);
+  }
+  return {
+    ...actual,
+    useEnvironmentScope(environmentId, scope) {
+      const granted = actual.useEnvironmentScope(environmentId, scope);
+      const pending = useSyncExternalStore(subscribe, () => sendingAccess.pending);
+      return granted && !(pending && scope === AuthOrchestrationOperateScope);
+    },
+    readEnvironmentScope(environmentId, scope) {
+      return (
+        !(sendingAccess.pending && scope === AuthOrchestrationOperateScope) &&
+        actual.readEnvironmentScope(environmentId, scope)
+      );
+    },
+  };
+});
+
+function setSendingAccessPending(pending: boolean) {
+  sendingAccess.pending = pending;
+  for (const listener of sendingAccess.listeners) listener();
+}
+
 const coldConnection = vi.hoisted(() => ({ active: false }));
+const connecting = vi.hoisted(() => ({ active: false, listeners: new Set<() => void>() }));
+
+vi.mock(import("~/state/environments"), async (importOriginal) => {
+  const [actual, { useSyncExternalStore }] = await Promise.all([importOriginal(), import("react")]);
+  function subscribe(notify: () => void) {
+    connecting.listeners.add(notify);
+    return () => connecting.listeners.delete(notify);
+  }
+  return {
+    ...actual,
+    useEnvironments() {
+      const current = actual.useEnvironments();
+      const pending = useSyncExternalStore(subscribe, () => connecting.active);
+      if (!pending) return current;
+      return {
+        ...current,
+        environments: current.environments.map((environment) => ({
+          ...environment,
+          connection: { phase: "connecting", error: null, traceId: null },
+        })),
+      } satisfies ReturnType<typeof actual.useEnvironments>;
+    },
+  };
+});
+
+function showConnecting(active: boolean) {
+  connecting.active = active;
+  for (const notify of connecting.listeners) notify();
+}
 
 vi.mock(import("~/connection/storage"), async (importOriginal) => {
   const storage = await importOriginal();
@@ -95,6 +182,8 @@ vi.mock(import("~/connection/storage"), async (importOriginal) => {
         return Context.add(context, Persistence.EnvironmentCacheStore, {
           ...cache,
           loadShell: (id) => (coldConnection.active ? Effect.succeedNone : cache.loadShell(id)),
+          loadThread: (environmentId, threadId) =>
+            coldConnection.active ? Effect.succeedNone : cache.loadThread(environmentId, threadId),
           loadServerConfig: (id) =>
             coldConnection.active ? Effect.succeedNone : cache.loadServerConfig(id),
         });
@@ -125,6 +214,8 @@ function openNoProjectDraft(
     readonly published: Deferred.Deferred<FakeThread>;
     readonly client: Deferred.Deferred<FakeClient>;
   },
+  router?: ReturnType<typeof getRouter>,
+  draft?: { readonly id: DraftId; readonly prepare?: () => void },
 ) {
   const scratchProjectId = launch ? PROJECT_ID : ProjectId.make("old-scratch");
   stack.use(installFakeEnvironment(launch?.threads ?? []));
@@ -180,11 +271,12 @@ function openNoProjectDraft(
     }),
   );
   if (launch) return openRoute("/", launch.router);
-  const draftId = DraftId.make("saved-no-project-draft");
+  const draftId = draft?.id ?? DraftId.make("saved-no-project-draft");
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, scratchProjectId), draftId);
-  return openRoute(`/draft/${draftId}`);
+  draft?.prepare?.();
+  return openRoute(`/draft/${draftId}`, router);
 }
 
 function openConversation(stack: DisposableStack, turns = 2) {
@@ -259,6 +351,92 @@ forEachViewport("a short conversation leaves the reply gutter clear", async (at)
   await at.screenshot();
   await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
 });
+
+forEachViewport(
+  "a long conversation keeps the gutter clear around Memory and approvals",
+  async (at) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    gateProviderCatalog(stack).ready();
+    const thread = threadWithHistory("Memory layout", 24);
+    const threadRef = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+    stack.defer(() => setMemoryPanel(threadRef, false));
+    const approval = Deferred.makeUnsafe<readonly CallApproval[]>();
+    stack.use(installFakeEnvironment([thread]));
+    stack.use(
+      answerRpc("memory.summary", () => Effect.succeed({ total: 0, proposed: 0, disputed: 0 })),
+    );
+    stack.use(
+      answerRpc("plugins.approvals", () =>
+        Stream.succeed<readonly CallApproval[]>([]).pipe(
+          Stream.concat(Stream.fromEffect(Deferred.await(approval))),
+          Stream.concat(Stream.never),
+        ),
+      ),
+    );
+    await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+    const rail = page.getByTestId("timeline-minimap");
+    await expect.element(rail).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(
+        rail.element().querySelector('[data-minimap-strip][data-in-view="true"]'),
+      ).not.toBeNull();
+      expect(
+        rail.element().querySelector('[data-minimap-strip][data-in-view="false"]'),
+      ).not.toBeNull();
+    });
+    if (rail.element().getAttribute("data-persistent-gutter") === "true") {
+      await expect.element(rail).toBeVisible();
+    }
+    const markersIn = (area: DOMRect) =>
+      [...rail.element().querySelectorAll("[data-minimap-strip]")].filter((marker) => {
+        const box = marker.getBoundingClientRect();
+        return (
+          marker.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+          box.left < area.right &&
+          box.right > area.left &&
+          box.top < area.bottom &&
+          box.bottom > area.top
+        );
+      });
+
+    await act(() => setMemoryPanel(threadRef, true));
+    const memory = page.getByRole("region", { name: "Memory", exact: true });
+    await expect.element(memory).toBeVisible();
+    expect
+      .soft(markersIn(memory.element().getBoundingClientRect()), "markers over Memory")
+      .toHaveLength(0);
+    await at.screenshot();
+    await memory.getByRole("button", { name: "Close Memory" }).click();
+
+    Deferred.doneUnsafe(
+      approval,
+      Effect.succeed([
+        {
+          id: "weekend-call",
+          threadId: thread.id,
+          threadTitle: thread.title,
+          source: "banneret",
+          name: "memory.propose",
+          args: JSON.stringify({ notes: Array.from({ length: 18 }, (_, i) => `Note ${i}`) }),
+          sensitive: false,
+          allowAlways: true,
+          state: "pending",
+          actor: "",
+          reason: "",
+        },
+      ]),
+    );
+    const card = page.getByRole("region", { name: "Exact call approval" });
+    await expect.element(card).toBeVisible();
+    card.element().scrollIntoView({ block: "center" });
+    const box = card.element().getBoundingClientRect();
+    const gutterLeft = rail.element().getBoundingClientRect().left;
+    const gutterAndCard = new DOMRect(gutterLeft, box.top, box.right - gutterLeft, box.height);
+    expect(markersIn(gutterAndCard), "markers beside the approval card").toHaveLength(0);
+  },
+);
 
 function gateProviderCatalog(stack: DisposableStack) {
   // This route starts cold even after the other cases have connected to the fake environment.
@@ -404,6 +582,108 @@ it("starts exactly one turn on first Return while a No project draft loads provi
   await expect.element(page.getByText("Unsent draft", { exact: true })).not.toBeInTheDocument();
 });
 
+async function openOrchestrator(
+  stack: DisposableStack,
+  providers?: readonly unknown[],
+  beforeOpen?: () => void,
+) {
+  await using view = new AsyncDisposableStack();
+  const size = [window.innerWidth, window.innerHeight] as const;
+  view.defer(() => page.viewport(...size));
+  const thread = threadWithHistory("Orchestrator", 2);
+  const previous = useOrchestrators.getState();
+  stack.defer(() => useOrchestrators.setState(previous, true));
+  useOrchestrators.setState({
+    byRelay: {
+      [relayKey({ environmentId: ENVIRONMENT_ID, relayOrigin: "" })]: {
+        main: thread.id,
+        projects: {},
+      },
+    },
+  });
+  stack.use(
+    installFakeEnvironment([thread], {
+      acceptCommands: true,
+      ...(providers ? { providers } : {}),
+    }),
+  );
+  await page.viewport(1440, 900);
+  beforeOpen?.();
+  view.use(await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`));
+  return view.move();
+}
+
+it.each([
+  { loading: "providers", notice: "Waiting for providers…", submit: "Return" },
+  { loading: "environment", notice: "Waiting for the environment to connect", submit: "Return" },
+  {
+    loading: "environment",
+    notice: "Waiting for the environment to connect",
+    submit: "Send button",
+  },
+])(
+  "sends one follow-up from $submit after the existing orchestrator loads $loading",
+  async ({ loading, notice, submit }) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    const catalog = loading === "providers" ? gateProviderCatalog(stack) : null;
+    await using _app = await openOrchestrator(stack);
+    const composer = page.getByTestId("composer-editor");
+    const prompt = "Continue the weekend plan.";
+    await composer.fill(prompt);
+    if (!catalog) {
+      await expect
+        .element(page.getByRole("button", { name: "Submit message", exact: true }))
+        .toBeEnabled();
+      await act(() => showConnecting(true));
+      stack.defer(() => showConnecting(false));
+    }
+    if (submit === "Return") await userEvent.keyboard("{Enter}");
+    else await page.getByRole("button", { name: "Submit message", exact: true }).click();
+    await expect.element(page.getByText(notice, { exact: true })).toBeVisible();
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toHaveLength(0);
+    if (catalog) catalog.ready();
+    else await act(() => showConnecting(false));
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+        [expect.objectContaining({ threadId: "Orchestrator", text: prompt })],
+      ),
+    );
+  },
+);
+
+it.each([
+  { blockedBy: "an empty catalog", reason: "No provider available" },
+  { blockedBy: "loading thread details", reason: "Messages loading" },
+])("explains why Return cannot send with $blockedBy", async ({ blockedBy, reason }) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  gateProviderCatalog(stack).ready();
+  const noProvider = blockedBy === "an empty catalog";
+  if (!noProvider)
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.never));
+  await using _app = await openOrchestrator(stack, noProvider ? [] : undefined);
+  await vi.waitFor(() =>
+    expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
+  );
+  const composer = page.getByTestId("composer-editor");
+  if (noProvider) {
+    await expect
+      .element(composer)
+      .toHaveAttribute("aria-placeholder", "Enable a provider in Settings to send a message");
+  }
+  const prompt = "Keep the unsent follow-up.";
+  await composer.fill(prompt);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("status").filter({ hasText: reason })).toBeVisible();
+  await expect.element(composer).toHaveTextContent(prompt);
+  expect(
+    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+  ).toHaveLength(0);
+});
+
 it.each([
   { exit: "fails", reason: "Couldn't load providers. Send again when providers are available." },
   { exit: "is cancelled", reason: "Send cancelled." },
@@ -433,4 +713,297 @@ it.each([
   await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
   await expect.element(composer).toHaveTextContent(prompt);
   expect(launch).not.toHaveBeenCalled();
+});
+
+it.each(["edit", "model", "Settings"] as const)(
+  "cancels a held draft after a change to %s",
+  async (change) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    const catalog = gateProviderCatalog(stack);
+    const launch = vi.fn(() => Effect.never);
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+    const path = "/draft/saved-no-project-draft";
+    const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+    await using _app = await openNoProjectDraft(stack, undefined, router);
+    const editor = page.getByTestId("composer-editor");
+    await editor.fill("Keep the original draft.");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+
+    if (change === "edit") {
+      await editor.fill("Keep the edited draft.");
+    } else if (change === "model") {
+      const draft = useComposerDraftStore
+        .getState()
+        .getDraftThread(DraftId.make("saved-no-project-draft"));
+      if (!draft) throw new Error("Missing draft");
+      const models = draftFanoutSelectionsAtom(
+        scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, draft.threadId)),
+      );
+      const selection = threadWithHistory("model", 1).modelSelection!;
+      await act(() =>
+        appAtomRegistry.set(models, [selection, { ...selection, model: "another-model" }]),
+      );
+    } else {
+      await act(() => router.navigate({ to: "/settings/general" }));
+      await expect
+        .element(page.getByRole("heading", { name: "Time format", exact: true }))
+        .toBeVisible();
+    }
+    catalog.ready();
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
+    );
+    expect(launch).not.toHaveBeenCalled();
+    if (change === "Settings") {
+      await act(() =>
+        router.navigate({ to: "/draft/$draftId", params: { draftId: "saved-no-project-draft" } }),
+      );
+    }
+    await expect.element(page.getByText(/^Not sent\./)).toBeVisible();
+    await expect
+      .element(editor)
+      .toHaveTextContent(change === "edit" ? "Keep the edited draft." : "Keep the original draft.");
+  },
+);
+
+it.each([
+  { instanceId: "provider-a", model: "model-a" },
+  { instanceId: "codex", model: "retired-model" },
+])(
+  "keeps a held draft when $instanceId/$model is absent from the catalog",
+  async ({ instanceId, model }) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    const catalog = gateProviderCatalog(stack);
+    const launch = vi.fn(() => Effect.never);
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+    const draftId = DraftId.make(`held-model-${instanceId}`);
+    await using _app = await openNoProjectDraft(stack, undefined, undefined, {
+      id: draftId,
+      prepare() {
+        useComposerDraftStore
+          .getState()
+          .setModelSelection(
+            draftId,
+            { instanceId: ProviderInstanceId.make(instanceId), model },
+            { explicit: true },
+          );
+      },
+    });
+    const editor = page.getByTestId("composer-editor");
+    const prompt = "Send with my chosen model.";
+    await editor.fill(prompt);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+
+    catalog.ready();
+
+    await expect
+      .element(
+        page.getByRole("status").filter({
+          hasText: `${model} isn't available — choose a model to send`,
+        }),
+      )
+      .toBeVisible();
+    expect(launch).not.toHaveBeenCalled();
+    await expect.element(editor).toHaveTextContent(prompt);
+  },
+);
+
+function holdSendAccess(stack: DisposableStack, denied = false) {
+  const reply = Promise.withResolvers<void>();
+  stack.defer(reply.resolve);
+  const fetch = globalThis.fetch;
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const response = await fetch(input, init);
+    if (
+      new URL(input instanceof Request ? input.url : String(input), window.location.href)
+        .pathname !== "/api/auth/session"
+    ) {
+      return response;
+    }
+    await reply.promise;
+    if (!denied) return response;
+    const session = await response.json();
+    return Response.json({
+      ...session,
+      scopes: session.scopes.filter((scope: string) => scope !== AuthOrchestrationOperateScope),
+    });
+  });
+  stack.defer(() => spy.mockRestore());
+  return reply.resolve;
+}
+
+it("cancels a held draft when routing moves it after permission is granted", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  gateProviderCatalog(stack).ready();
+  const launch = vi.fn(() => Effect.never);
+  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  const draftId = DraftId.make("held-routing-draft");
+  const refresh = vi.fn(async () => {
+    useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+      projectRef: scopeProjectRef(EnvironmentId.make("destination"), PROJECT_ID),
+    });
+    return true;
+  });
+  replayRouting.refresh = refresh;
+  stack.defer(() => {
+    replayRouting.refresh = null;
+  });
+  await using _app = await openNoProjectDraft(stack, undefined, undefined, { id: draftId });
+  const editor = page.getByTestId("composer-editor");
+  const prompt = "Keep this on the original machine.";
+  await editor.fill(prompt);
+  await expect
+    .element(page.getByRole("button", { name: "Submit message", exact: true }))
+    .toBeEnabled();
+  await act(() => setSendingAccessPending(true));
+  stack.defer(() => setSendingAccessPending(false));
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByText("Checking permission to send…", { exact: true }))
+    .toBeVisible();
+  expect(refresh).not.toHaveBeenCalled();
+
+  await act(() => setSendingAccessPending(false));
+
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(useComposerDraftStore.getState().getDraftThread(draftId)?.environmentId).toBe(
+    "destination",
+  );
+  await expect
+    .element(page.getByText("Not sent — the target machine changed", { exact: true }))
+    .toBeVisible();
+  expect(launch).not.toHaveBeenCalled();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(prompt);
+});
+
+it.each([
+  { access: "granted", submit: "Send button" },
+  { access: "denied", submit: "Return" },
+])(
+  "holds $submit while session access is pending, then handles $access access",
+  async ({ access, submit }) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    gateProviderCatalog(stack).ready();
+    let settleAccess!: () => void;
+    await using _app = await openOrchestrator(stack, undefined, () => {
+      settleAccess = holdSendAccess(stack, access === "denied");
+    });
+    const editor = page.getByTestId("composer-editor");
+    const prompt = "Keep this pending message.";
+    await editor.fill(prompt);
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
+    );
+    if (submit === "Send button") {
+      const send = page.getByRole("button", { name: "Submit message", exact: true });
+      await expect.element(send).toBeEnabled();
+      await send.click();
+    } else {
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect.element(page.getByText("Checking permission to send…")).toBeVisible();
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toHaveLength(0);
+    settleAccess();
+    if (access === "denied") {
+      await expect
+        .element(page.getByText("This connection cannot change threads.", { exact: true }))
+        .toBeVisible();
+      await expect.element(editor).toHaveTextContent(prompt);
+      expect(
+        dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+      ).toHaveLength(0);
+    } else {
+      await vi.waitFor(() =>
+        expect(
+          dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+        ).toEqual([expect.objectContaining({ threadId: "Orchestrator", text: prompt })]),
+      );
+    }
+  },
+);
+
+it("explains why Return cannot submit an incomplete required answer", async () => {
+  using _storage = keepBrowserStorage();
+  const fixture = threadWithQuestion("Choose", "What should we do?");
+  const thread = {
+    ...fixture,
+    items: fixture.items.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            questions: item.questions.map((question) => ({ ...question, allowCustomAnswer: true })),
+          }
+        : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("What should we do?", { exact: true })).toBeVisible();
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByText("Answer the required question before submitting."))
+    .toBeVisible();
+  expect(dispatchedCommands().filter(({ type }) => type !== "thread.visit")).toHaveLength(0);
+});
+
+it("shows the minimap again when the approval resolves and its history row remains", async () => {
+  using _storage = keepBrowserStorage();
+  const fixture = threadWithQuestion("Approval", "Allow pwd?");
+  const source = fixture.items.at(-1);
+  const request = fixture.runtimeRequests?.[0];
+  if (source?.type !== "user_input_request" || !request) throw new Error("Missing request fixture");
+  const history = threadWithHistory("Approval", 18);
+  const approval = {
+    ...source,
+    runId: null,
+    ordinal: history.items.length,
+    type: "approval_request" as const,
+    requestId: request.id,
+    requestKind: "command" as const,
+    status: "waiting" as const,
+    prompt: "Allow pwd?",
+  };
+  const pending = {
+    ...request,
+    kind: "command" as const,
+    responseCapability: {
+      type: "live" as const,
+      providerSessionId: ProviderSessionId.make("approval-session"),
+    },
+  };
+  const thread = {
+    ...history,
+    items: [...history.items, approval],
+    runtimeRequests: [pending],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const rail = page.getByTestId("timeline-minimap");
+  const card = page.getByRole("group", { name: "Command approval" });
+  await expect.element(card).toBeVisible();
+  await expect.element(rail).not.toBeVisible();
+  await emitThreadEvent(thread.id, {
+    type: "turn-item.updated",
+    payload: { ...approval, status: "completed" },
+  });
+  await emitThreadEvent(thread.id, {
+    type: "runtime-request.updated",
+    payload: { ...pending, status: "resolved", resolvedAt: request.createdAt, decision: "accept" },
+  });
+  await expect.element(card).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-v2-item-type="approval_request"][data-work-entry-id]'),
+    ).not.toBeNull(),
+  );
+  await vi.waitFor(() => expect(getComputedStyle(rail.element()).visibility).toBe("visible"));
 });

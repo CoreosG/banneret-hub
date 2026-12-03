@@ -118,13 +118,12 @@ reconciliation loop per relay when the switch is on.
 
 - A No project draft asks **What should we work on?** and hides **or start without a project**.
   [apps/web/src/banneret/DraftHeroHeadline.tsx] [apps/web/src/components/chat/DraftHeroHeadline.tsx]
-- If Return submits a draft while the provider catalog is loading, the composer shows **Waiting for
-  providers…** and offers **Cancel**. The first request waits up to 10 seconds. A usable catalog replays
-  it once into the same draft. A failed or empty catalog, a timeout or Cancel releases the send and
-  leaves the draft in place with a reason. Editing the prompt or leaving the draft discards the queued
-  send. [apps/web/src/banneret/useHeldProviderSend.tsx]
-- The conversation gutter hides the minimap when all turns fit in view.
-  [apps/web/src/banneret/chat/chat.css]
+- Return on an incomplete required question explains that an answer is needed. A send held while
+  the environment, provider catalog, or access is loading shows the reason and offers **Cancel**.
+  [Sending while a connection or provider loads](providers.md#sending-while-a-connection-or-provider-loads)
+- The conversation gutter hides the minimap when all turns fit in view, when Memory covers the
+  conversation, or while the thread displays an active approval card. A resolved approval in
+  history leaves the minimap available. [apps/web/src/banneret/chat/chat.css]
 
 ### Shell
 
