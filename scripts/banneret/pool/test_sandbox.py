@@ -21,11 +21,11 @@ class SandboxTest(unittest.TestCase):
         self.runtime.machine.return_value = "sandbox-machine"
         self.report = Mock(return_value={"endsAt": "2030-01-01T01:00:00Z"})
         self.digest = "sha256:" + "a"*64
-        self.policy = {"limits":{"id":"dev", "sandbox_slots":{"small":1}}, "sizes":{"small":{"cpu":1,"disk":"1G","memory":"1G"}}}
+        self.policy = {"limits":{"id":"dev", "sandbox_slots":{"gpu":1}}, "sizes":{"gpu":{"cpu":1,"disk":"1G","memory":"1G"}}}
         cfg = dict(origin="https://relay.example", **self.policy, runner=dict(time_limit="1h", idle_limit="5m",
                                                                             images={self.digest:"example/image"}))
         self.jobs = Bookings(Path(directory.name), cfg, self.runtime, self.report, "boot", now=lambda:1)
-        body = json.dumps(dict(hostId="dev", size="small", image=self.digest)).encode()
+        body = json.dumps(dict(hostId="dev", size="gpu", image=self.digest)).encode()
         key = Ed25519PrivateKey.generate()
         header = b"relay/v1\nPOST\n/relay/v1/pool/sandboxes\nm1\n1\ntime\n"
         b64 = lambda data: base64.b64encode(data).decode()
@@ -35,7 +35,7 @@ class SandboxTest(unittest.TestCase):
         self.seats = [dict(person="p1", name="alice", uid=1234)]
 
     def accept(self):
-        self.jobs.accept(self.offer, "small", self.policy, self.seats)
+        self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
         return next(iter(self.jobs.jobs))
 
     def test_verify_before_start(self):
@@ -67,8 +67,9 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.report.call_args.args[1]["reason"],"host_restarted")
         self.assertEqual(self.report.call_args.args[1]["state"],"cleanup_failed")
         facts={"contention":{"freeSlots":{}}}
-        self.jobs.facts(facts,{"small":1,"large":1})
-        self.assertEqual(facts["contention"]["freeSlots"],{"small":0,"large":1})
+        self.jobs.config["sizes"]["large"] = self.policy["sizes"]["gpu"]
+        self.jobs.facts(facts,{"gpu":1,"large":1})
+        self.assertEqual(facts["contention"]["freeSlots"],{"gpu":0,"large":1})
         self.runtime.clean.side_effect=None
         self.jobs.retry_cleanup("sandbox","first")
         self.assertFalse(self.jobs.jobs)
@@ -81,6 +82,18 @@ class SandboxTest(unittest.TestCase):
         self.runtime.start.assert_not_called()
         self.runtime.clean.assert_not_called()
         self.assertEqual(self.report.call_args.args[1]["reason"],"member_account_missing")
+
+    def test_zero_cpu_reports_no_slots_and_cannot_start(self):
+        zero = dict(self.policy["sizes"]["gpu"], cpu=0)
+        disabled_policy = dict(self.policy, sizes={"gpu": zero})
+        self.jobs.accept(self.offer, "gpu", disabled_policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+        self.jobs.config["sizes"] = {"gpu": zero}
+        self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+        facts = {"contention": {"freeSlots": {}}}
+        self.jobs.facts(facts, {"gpu": 1})
+        self.assertEqual(facts["contention"]["freeSlots"], {"gpu": 0})
 
     def test_idle_timeout_is_local(self):
         key=self.accept()

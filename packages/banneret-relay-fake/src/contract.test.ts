@@ -32,6 +32,75 @@ const readmeVectors = NodeFS.readFileSync(`${specDirectory}README.md`, "utf8")
       : [];
   });
 
+it("accepts named pool sizes and requires both host switches", () => {
+  const size = { cpu: 4, memory: "8G", disk: "20G" };
+  expect(spec.check("PoolSizes", { gpu: size })).toBeNull();
+  expect(spec.check("PoolSlots", { gpu: 2 })).toBeNull();
+  expect(spec.check("PoolSlots", { gpu: -1 })).not.toBeNull();
+  expect(spec.check("PoolNextRequest", { size: "gpu" })).toBeNull();
+
+  const { limits } = readExample("pool-facts.json") as { limits: Record<string, unknown> };
+  expect(spec.check("PoolHostLimits", { ...limits, level: "staff" })).not.toBeNull();
+  expect(spec.check("PoolHostLimits", { ...limits, showNames: true })).not.toBeNull();
+  const { workspaces: _workspaces, ...withoutSwitch } = limits;
+  expect(spec.check("PoolHostLimits", withoutSwitch)).not.toBeNull();
+});
+
+it("rejects zero CPU from effective sandbox sizes", () => {
+  const size = { cpu: 0, memory: "8G", disk: "20G" };
+  const facts = readExample("pool-facts.json") as { limits: object; sizes: object };
+  const { warnings } = readExample("pool-config.json") as { warnings: object };
+  expect(spec.check("PoolHostFacts", { ...facts, sizes: { gpu: size } })).toBeNull();
+  expect(
+    spec.check("PoolLimitsPolicy", { limits: facts.limits, warnings, sizes: { gpu: size } }),
+  ).not.toBeNull();
+  expect(
+    spec.check("PoolLimitsPolicy", {
+      limits: facts.limits,
+      warnings,
+      sizes: { gpu: { ...size, cpu: 1 } },
+    }),
+  ).toBeNull();
+});
+
+it("keeps seat-request Needs items anonymous", () => {
+  const item = {
+    id: "request",
+    kind: "workspace_request",
+    title: "Workspace requested on dev",
+    createdAt: "2026-11-27T12:00:00Z",
+  };
+  expect(spec.check("NeedsItem", item)).toBeNull();
+  expect(
+    spec.check("NeedsItem", { ...item, title: "Workspace on dev requested by p_alice" }),
+  ).not.toBeNull();
+  expect(
+    spec.check("NeedsItem", { ...item, from: { id: "p_alice", login: "alice" } }),
+  ).not.toBeNull();
+});
+
+it("documents the pool refusal code and the seat capacity key", () => {
+  const contract = readOpenApi() as {
+    components: {
+      responses: { Error: { description: string } };
+      schemas: {
+        Error: { properties: { error: { properties: { code: { description: string } } } } };
+      };
+    };
+  };
+  expect(contract.components.responses.Error.description).toMatch(/403.*not_offered/);
+  expect(contract.components.schemas.Error.properties.error.properties.code.description).toContain(
+    "`not_offered`",
+  );
+  const readme = NodeFS.readFileSync(`${specDirectory}README.md`, "utf8");
+  expect(readme.match(/The codes are fixed:[\s\S]*?\(403\)/)?.[0]).toContain("`not_offered`");
+  const seatRemoval = NodeFS.readFileSync(
+    new URL("../../../docs/hub/prd/PRD-POOL-seat-removal.md", import.meta.url),
+    "utf8",
+  );
+  expect(seatRemoval).toContain("`workspaceLimits.max`");
+});
+
 describe("default company template pack", () => {
   const readTemplate = (name: string) =>
     JSON.parse(
@@ -40,6 +109,12 @@ describe("default company template pack", () => {
         "utf8",
       ),
     );
+
+  it("ships a sandbox-only host template with both switches off", () => {
+    const host = readTemplate("pool-host-sandboxes-only.json");
+    expect(spec.check("PoolHostLimits", host)).toBeNull();
+    expect(host).toMatchObject({ workspaces: "off", showNames: "off" });
+  });
 
   it("uses the relay workflow shape and the shipped workflow defaults", () => {
     const workflow = readTemplate("workflow.json");

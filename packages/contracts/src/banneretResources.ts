@@ -1,5 +1,6 @@
 import type { Resources, PoolWarnings } from "./banneretPool.ts";
 import * as S from "effect/Schema";
+import { poolSizeName, poolSlots, poolSwitches } from "./banneretPoolFounder.ts";
 
 export * from "./banneretWorktrees.ts";
 
@@ -82,7 +83,7 @@ export const SandboxAction = S.Union([
   S.Struct({
     kind: S.Literal("launch"),
     hostId: S.String,
-    size: S.Literals(["small", "large"]),
+    size: poolSizeName,
     image: S.String,
     taskId: S.optional(S.String),
   }),
@@ -105,20 +106,22 @@ export const PoolResources = S.Struct({
     S.Struct({
       hostId: S.String,
       reporting: S.Boolean,
-      level: S.Literals(["staff", "community"]),
+      ...poolSwitches,
+      heldCount: S.Natural,
+      waitingCount: S.Natural,
       policy: S.NullOr(
         S.Struct({
           warnings: WarningPolicy,
           limits: S.Struct({
-            workspaces: S.Struct({ max: S.Number }),
-            sandbox_slots: S.Struct({ small: S.Number, large: S.Number }),
+            workspaceLimits: S.Struct({ max: S.Number }),
+            sandbox_slots: poolSlots,
           }),
         }),
       ),
       contention: S.NullOr(
         S.Struct({
           ...HostPressure.fields,
-          freeSlots: S.Struct({ small: S.Number, large: S.Number }),
+          freeSlots: poolSlots,
         }),
       ),
     }),

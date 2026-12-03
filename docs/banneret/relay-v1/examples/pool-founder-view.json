@@ -10,8 +10,9 @@
       "requested": {
         "limits": {
           "id": "dev",
-          "level": "staff",
-          "workspaces": {
+          "workspaces": "on",
+          "showNames": "on",
+          "workspaceLimits": {
             "max": 4,
             "each": {
               "cpu": 4,
@@ -22,12 +23,12 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"
@@ -42,8 +43,9 @@
       "local": {
         "limits": {
           "id": "dev",
-          "level": "staff",
-          "workspaces": {
+          "workspaces": "on",
+          "showNames": "on",
+          "workspaceLimits": {
             "max": 4,
             "each": {
               "cpu": 4,
@@ -54,12 +56,12 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"
@@ -74,8 +76,9 @@
       "effective": {
         "limits": {
           "id": "dev",
-          "level": "staff",
-          "workspaces": {
+          "workspaces": "on",
+          "showNames": "on",
+          "workspaceLimits": {
             "max": 4,
             "each": {
               "cpu": 4,
@@ -86,12 +89,12 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"

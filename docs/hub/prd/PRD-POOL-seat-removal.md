@@ -13,7 +13,7 @@ Approved PRD · 2026-12-01. Not built.
 ## Requirements
 
 - R1. A host command `banneret pool seat-remove <person> --apply` stops and disables `banneret-seat-<uid>.service`, ends the seat's running sandboxes through normal cleanup, locks the account, removes the slice drop-in and marks the seat removed in `seats.json`.
-- R2. The next host report no longer lists the seat, so the relay drops its quota row and frees its place in `workspaces.max`.
+- R2. The next host report no longer lists the seat, so the relay drops its quota row and frees its place in `workspaceLimits.max`.
 - R3. The seat's machine token is revoked through the normal machine revocation (see [workspaces and enrolment](../map/workspaces-and-enrolment.md)).
 - R4. Removal touches nothing outside that seat: other seats, their homes, their quota projects and the host's services stay as they are.
 - R5. Deleting the home and quota project is a separate, explicit step of the same command (`--purge`). Without it the home stays, unreadable to others.

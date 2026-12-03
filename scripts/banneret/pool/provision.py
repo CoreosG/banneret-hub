@@ -56,8 +56,10 @@ def filesystem(root, size, call=run):
 
 def checked_seat_policy(policy, local):
     limits = policy["limits"]
-    if limits["id"] != local["id"] or limits["level"] != local["level"]:
-        raise ValueError("Seat policy belongs to another host or level")
+    if limits["id"] != local["id"]:
+        raise ValueError("Seat policy belongs to another host")
+    if limits["workspaces"] != "on" or local["workspaces"] != "on":
+        raise ValueError("This host does not offer workspaces")
 
     def quantity(value):
         if type(value) is int and value >= 0:
@@ -66,8 +68,8 @@ def checked_seat_policy(policy, local):
             return int(value[:-1]) * 1024 ** ("KMG".index(value[-1]) + 1)
         raise ValueError("Invalid workspace ceiling")
 
-    requested = limits["workspaces"]
-    ceiling = local["workspaces"]
+    requested = limits["workspaceLimits"]
+    ceiling = local["workspaceLimits"]
     for key, maximum in {"max": ceiling["max"], **ceiling["each"]}.items():
         value = requested["max"] if key == "max" else requested["each"][key]
         if type(value) is not type(maximum) or quantity(value) > quantity(maximum):
@@ -81,14 +83,14 @@ def provision(root, directory, person, name, uid, port, policy, call=run):
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", person):
         raise ValueError("Invalid relay person ID")
     limits = policy["limits"]
-    if limits["level"] != "staff":
-        raise ValueError("Workspace seats require a staff host")
+    if limits["workspaces"] != "on":
+        raise ValueError("This host does not offer workspaces")
     if not 20000 <= port <= 29999:
         raise ValueError("Choose a dedicated seat port between 20000 and 29999")
     host_id = limits["id"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", host_id):
         raise ValueError("Invalid pool host ID")
-    each = limits["workspaces"]["each"]
+    each = limits["workspaceLimits"]["each"]
     homes = root / HOMES[1:]
     if not mounted(call, root / IMAGE[1:], homes):
         raise ValueError("Mount the quota filesystem first")
@@ -99,7 +101,7 @@ def provision(root, directory, person, name, uid, port, policy, call=run):
     existing = next((s for s in seats if s["person"] == person), None)
     account = call("getent", "passwd", name, optional=True)
     if existing is None:
-        if (len(seats) >= limits["workspaces"]["max"] or home.exists() or home.is_symlink()
+        if (len(seats) >= limits["workspaceLimits"]["max"] or home.exists() or home.is_symlink()
             or account or call("getent", "passwd", str(uid), optional=True)
             or any(s["uid"] == uid or s["name"] == name or s["port"] == port for s in seats)):
             raise ValueError("Seat capacity or identity conflict")

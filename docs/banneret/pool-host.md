@@ -8,7 +8,7 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
 1. Install the distro packages for Python 3, python3-cryptography, xfsprogs, curl and util-linux.
    From the repository root install the kit and configure its host ID, installed Hub version,
    relay origin, local capacity and initial warning thresholds. For example, using jq and
-   the example configuration for the staff host named dev:
+   the example configuration for the host named dev:
 
    ```sh
    install -d /opt/banneret-pool
@@ -20,6 +20,13 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
      docs/banneret/relay-v1/examples/pool-config.json > /etc/banneret-pool.json
    cd /opt/banneret-pool
    ```
+
+   The host file and relay configuration must both set `workspaces: "on"` to offer seats, and both must set
+   `showNames: "on"` to show sandbox holders and the queue by person ID. The
+   [sandbox-only host template](template-pack/pool-host-sandboxes-only.json) sets both switches off.
+   Seat ceilings go under `workspaceLimits`. Add sandbox names to `sizes` and give each name its own
+   `sandbox_slots` limit. A host offers a size only when it also appears in the relay's size map and both sides
+   allow slots for it.
 
 2. Mount the dedicated ext4 data volume at /srv/banneret-data and configure that volume to mount at boot.
    Choose an image size that fits its available space. For a 256 GiB image:

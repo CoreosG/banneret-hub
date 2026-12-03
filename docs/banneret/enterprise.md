@@ -39,7 +39,7 @@ In your agent's thread, choose who can wake it: **Everyone**, **Only me**, or **
 ## Shared machines
 
 1. In your company workspace, open **Pool** and select **Request a workspace on a shared machine**
-   under a staff host. The page shows your request status, host pressure, capacity and free sandbox slots.
+   on a host that offers workspaces. The page shows your request status, host pressure, capacity and free sandbox slots.
 2. A founder approves the request. The host administrator provisions your seat and gives you an SSH
    login and port. Your workspace then shows **Ready to join**.
 3. From your desktop, forward that port and log into your seat. For example, for port 24101 use

@@ -102,6 +102,14 @@ export function ResourceBar({
     </span>
   );
 }
+export function sandboxSlotsLabel(slots: Readonly<Record<string, number>>) {
+  return (
+    Object.entries(slots)
+      .map(([name, count]) => `${count} ${name}`)
+      .join(", ") || "0"
+  );
+}
+
 type PoolHost = PoolResources["hosts"][number];
 function ResourceSummary({
   report,
@@ -195,10 +203,7 @@ function ResourceSummary({
                   ? ""
                   : " / " + bytes(pressure.poolMemoryLimitBytes)),
             host?.reporting && host.contention
-              ? host.contention.freeSlots.small +
-                " small, " +
-                host.contention.freeSlots.large +
-                " large sandbox slots free"
+              ? `${sandboxSlotsLabel(host.contention.freeSlots)} sandbox slots free`
               : null,
           ]
             .filter(Boolean)

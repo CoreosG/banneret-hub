@@ -134,7 +134,7 @@ type PairingState = "pending" | "awaiting_approval" | "approved" | "refused" | "
 type ErrorCode =
   | "stale_offer"
   | "pool_limit_reached"
-  | "level_not_offered"
+  | "not_offered"
   | "feature_unavailable"
   | "capacity"
   | "malformed"
@@ -701,7 +701,7 @@ const STATUS: Record<ErrorCode, number> = {
   search_query_too_long: 400,
   stale_offer: 409,
   pool_limit_reached: 409,
-  level_not_offered: 403,
+  not_offered: 403,
   feature_unavailable: 403,
   rate_limited: 429,
   too_large: 413,
@@ -4618,7 +4618,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         });
       enrolmentSignature(request, publicKey, body);
       if (hostEnroll && !poolHosts.has(start.machine.environmentId))
-        throw new RelayError("level_not_offered", "Unknown pool host.");
+        throw new RelayError("not_offered", "Unknown pool host.");
       const pairing: Pairing = {
         poolHost: hostEnroll,
         id: randomId("pr"),

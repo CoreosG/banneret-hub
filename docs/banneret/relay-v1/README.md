@@ -264,7 +264,7 @@ Every failure has one shape:
 ```
 
 The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (400); `unauthenticated`, `token_revoked`,
-`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable` (403); `not_found` (404); `too_large` (413);
+`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable`, `not_offered` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only.
 
@@ -2255,9 +2255,17 @@ it, and one agent's writes go one at a time.
 
 The relay advertises the signed-in section `{id:"pool",kind:"pool",version:1,flags:[]}` when
 `pool.enabled` is true. Configure the block using `PoolConfig` (see `examples/pool-config.json`).
-Host capacities are ceilings. Take the lower configured and reported limit. A host must independently
-verify its level, capacity and image list before accepting a request. Size suffixes K, M and G are binary.
-A schema change wipes the pool store.
+Each host has two switches, `workspaces` and `showNames`. Each is `on` only when both the relay
+request and the host file report `on`. The workspace switch gates seat requests and approvals.
+Numeric seat ceilings are under `workspaceLimits`.
+
+`sizes` is an open map of nonempty names to CPU, memory and disk ceilings. Intersect the relay and
+host size names first, then take the lower resource and `sandbox_slots` limits per name. A missing slot
+entry is zero. Requested and reported CPU ceilings may be zero. Omit a size from the effective
+size and slot maps if either CPU ceiling is zero, refuse new bookings for it with 403 `not_offered`,
+and never offer it to a host. A host independently verifies its switches, capacity and image list
+before accepting work.
+Size suffixes K, M and G are binary. A schema change starts with an empty pool store.
 
 Host enrolment uses the existing signed start and poll bodies at `/pool/hosts/enroll/start` and
 `/pool/hosts/enroll/poll`. The machine environment ID names the configured host. A founder must
@@ -2266,11 +2274,17 @@ device tokens authorize the Hub calls. Scope sandbox reads, cancellation and ext
 
 Every 30 seconds the host replaces its previous facts with one full report. Drop superseded samples.
 The facts response returns effective ceilings and warning thresholds as `PoolPolicy`. Signed-in Hubs
-read the same policy on the host row. Before the first report its policy is null.
-After two minutes without a report set `reporting:false`. A host that has never reported has null
-contention. The running array is the complete set of running sandbox IDs. The relay filters workspace
-rows by authenticated person ID before constructing `me.workspaces`. Staff hosts show current slot
-holders and the line. Community hosts return empty lists and counts only. Ended rows belong to the owner.
+read the same policy and both effective switches on the host row. Before the first report its policy
+and contention are null and both effective switches are off. After two minutes without a report set
+`reporting:false`. The running array is the complete set of running sandbox IDs. The relay filters workspace
+rows by authenticated person ID before constructing `me.workspaces`. When `showNames` is on, the host row
+includes slot holders and the queue with person IDs. When off, `holders` and `line` are empty and both counts
+remain available. Member-facing seat receipts and owner booking responses carry no person IDs or names.
+An owner can still read their own seat status, quota and booking state. Seat-request Needs items
+are visible only to callers with `pool.manage` and identify the host without naming the requester.
+The machine-to-machine host protocol is outside `showNames`: host facts carry person IDs to bind
+seats to owners and sandbox offers carry person IDs so the runner can select the local account.
+Ended bookings belong to the owner.
 
 Disk and memory values are bytes. PID and inode values are counts. A null limit is unlimited.
 A null sample is unavailable. Use UTC measurement times for host-wide and local samples only.
@@ -2315,11 +2329,14 @@ directives until confirmed. A newer extension replaces the pending deadline and 
 
 For each size, the host reports `freeSlots` as its local slot capacity minus all locally held slots
 in `starting`, `running`, `ending` or `cleanup_failed`. The relay subtracts only unacknowledged
-`offered` rows from that number before offering work. Its configured slot limit still applies.
+`offered` rows from that number before offering work. The Pool view shows free slots limited by
+the effective capacity remaining after active offers and bookings, and includes only shared size names.
 
 Queue places start at 1. Wait estimates use seconds. An extension requires a
-running sandbox and an empty line. Use the normal error envelope with 409 pool_limit_reached or
-403 level_not_offered. The relay only records requests. All account and sandbox operations run on the host.
+running sandbox and an empty line. Use the normal error envelope with 403 `not_offered` for a host
+without workspaces, an unoffered sandbox size or image, or a host that has yet to report. Use 409
+`pool_limit_reached` for an exceeded seat or booking limit. The relay only records requests.
+All account and sandbox operations run on the host.
 
 | State | Event and next state | Storage and restart |
 | --- | --- | --- |
@@ -2351,14 +2368,16 @@ Unknown, closed and non-host pairings return 404.
 Each configured host row has requested, local and effective ceilings (limits and sizes).
 Local and effective are null before the first facts report. POST
 `{action:"limits",requested:{limits,sizes}}` to replace that host's requested ceilings.
-Require a report, keep host ID and level fixed and reject excess capacity or a memory
-floor above its maximum with 409 pool_limit_reached. Compare sizes in bytes.
-Recompute effective ceilings immediately and on every report, taking each lower bound.
+Require a report and keep the host ID fixed. Reject excess capacity for mutually offered sizes or seats,
+or a memory floor above its maximum, with 409 `pool_limit_reached`. Compare sizes in bytes.
+Recompute effective switches and ceilings immediately and on every report.
 Warnings continue to come from the pool configuration.
 
-Workspace request rows identify the request, host, person and state (asked or approved).
+Workspace request rows identify the request, host, requester and state (asked or approved).
+Only the management response exposes the seat requester's `personId`, which is required even if
+`showNames` is off so a `pool.manage` caller can approve the right request and prepare the seat.
 POST `{action:"approve",requestId}` to reserve a workspace within effective capacity.
-Repeating approval succeeds while reserved. Keep approval visible until host facts
+Repeating approval succeeds while reserved and workspaces are offered. Keep approval visible until host facts
 report the seat. The host administrator chooses an unused login, UID and port and
 runs the seat command by hand. The relay never provisions an account.
 

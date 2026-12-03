@@ -4452,6 +4452,8 @@ describe("agent lease tools against the fake relay", () => {
     "holds the claim until the matching sandbox runs and releases its claim with the saved note on expiry",
     () => {
       const tracker = newTracker();
+      const sizes = { gpu: poolFixture.sandboxes.sizes.small };
+      const sandbox_slots = { gpu: 1 };
       return withFake(
         (fake, relay) =>
           onHub(
@@ -4488,15 +4490,27 @@ describe("agent lease tools against the fake relay", () => {
                     body,
                   }),
                 );
-              expect((yield* report("hosts/facts", hostFixture)).status).toBe(200);
+              expect(
+                (yield* report("hosts/facts", {
+                  ...hostFixture,
+                  sizes,
+                  limits: { ...hostFixture.limits, sandbox_slots },
+                  contention: { ...hostFixture.contention, freeSlots: sandbox_slots },
+                })).status,
+              ).toBe(200);
+              expect(yield* call("banneret_pool_status", {})).toMatchObject({
+                hosts: [
+                  { workspaces: "on", showNames: "on", policy: { limits: { sandbox_slots } } },
+                ],
+              });
               const launch = {
                 hostId: "dev",
-                size: "small",
+                size: "gpu",
                 image: poolFixture.sandboxes.images[0]!.digest,
               };
               const cancellable = yield* call("banneret_sandbox_request", launch);
               const activeId = String(cancellable.id);
-              const activeOffer = (yield* report("hosts/next", { size: "small" })).body as {
+              const activeOffer = (yield* report("hosts/next", { size: "gpu" })).body as {
                 offer: { offerId: string };
               };
               const enrolment = yield* Enrolment.BanneretEnrolment;
@@ -4532,7 +4546,7 @@ describe("agent lease tools against the fake relay", () => {
               yield* device.signedGet("/relay/v1/capabilities");
               const booking = yield* call("banneret_sandbox_request", {
                 hostId: "dev",
-                size: "small",
+                size: "gpu",
                 image: poolFixture.sandboxes.images[0]!.digest,
                 taskId,
               });
@@ -4546,7 +4560,7 @@ describe("agent lease tools against the fake relay", () => {
               });
               expect(tracker.writes).toEqual([]);
               const view = yield* (yield* Enrolment.BanneretEnrolment).status(relay.origin);
-              const next = yield* report("hosts/next", { size: "small" });
+              const next = yield* report("hosts/next", { size: "gpu" });
               const { offer } = next.body as { offer: { offerId: string } };
               const update = (
                 state: string,
@@ -4600,7 +4614,13 @@ describe("agent lease tools against the fake relay", () => {
               });
             }),
           ),
-        { pool: poolFixture as PoolConfig },
+        {
+          pool: {
+            ...(poolFixture as PoolConfig),
+            hosts: (poolFixture as PoolConfig).hosts.map((host) => ({ ...host, sandbox_slots })),
+            sandboxes: { ...poolFixture.sandboxes, sizes },
+          },
+        },
       );
     },
   );

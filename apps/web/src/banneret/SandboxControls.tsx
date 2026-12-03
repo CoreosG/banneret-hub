@@ -99,18 +99,23 @@ export function SandboxControls({
   taskId?: string | undefined;
 }) {
   const policy = pool.sandboxes;
-  const [size, setSize] = useState<"small" | "large">("small");
+  const [selectedSize, setSize] = useState("");
   const [image, setImage] = useState("");
   const [created, setCreated] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const slots = pool.hosts.find((host) => host.hostId === hostId)?.policy?.limits.sandbox_slots;
+  const sizes = Object.entries(slots ?? {})
+    .filter(([, count]) => count > 0)
+    .map(([name]) => name);
+  const size = sizes.includes(selectedSize) ? selectedSize : sizes[0];
   const digest = image || policy?.images[0]?.digest;
   const ids = new Set([
     ...pool.bookings.filter((b) => b.hostId === hostId).map((b) => b.id),
     ...created,
   ]);
   async function launch() {
-    if (!digest) return;
+    if (!size || !digest) return;
     setPending(true);
     const action: typeof SandboxAction.Type = {
       kind: "launch",
@@ -128,7 +133,7 @@ export function SandboxControls({
   }
   return (
     <div className="space-y-3">
-      {policy && (
+      {policy && size && (
         <div className="space-y-2 border-t pt-3">
           <p>
             Time limit: {policy.time_limit} · Idle limit: {policy.idle_limit} · Extension:{" "}
@@ -144,8 +149,11 @@ export function SandboxControls({
                 Size: {size}
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value="small">Small</SelectItem>
-                <SelectItem value="large">Large</SelectItem>
+                {sizes.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
               </SelectPopup>
             </Select>
             <Select value={digest ?? null} onValueChange={(v) => v && setImage(v)}>
