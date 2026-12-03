@@ -51,6 +51,9 @@ describe("system lines", () => {
         },
       ],
       ["handoff_stalled", { text: "The hand-off is waiting on ada-example." }],
+      ["takeover_notice", { text: "requester requested a takeover." }],
+      ["takeover_objection", { text: "holder ended the takeover request." }],
+      ["takeover_completed", { text: "requester took over the task." }],
     ]);
   });
 
@@ -67,6 +70,9 @@ describe("system lines", () => {
     ["lease_taken", { reason: "done" }],
     ["lease_released", { actor: ada }],
     ["lease_handed_over", { reason: "handing_over" }],
+    ["takeover_notice", { count: 1 }],
+    ["takeover_objection", { count: 1 }],
+    ["takeover_completed", { count: 1 }],
     ["member_joined", { count: 1 }],
     ["outside_access_closed", { actor: ada }],
     ["outside_access_ended", { count: 1 }],

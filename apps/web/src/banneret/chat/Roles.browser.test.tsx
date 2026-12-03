@@ -285,7 +285,12 @@ it("offers Ask other agents under Agents, and saves it", async () => {
 
 it("disables and clears exactly the keys an outside role cannot hold", async () => {
   using relay = mockedRelay({
-    permissions: { "relay.admin": true, "channels.manageAll": true, "agents.ask": true },
+    permissions: {
+      "relay.admin": true,
+      "channels.manageAll": true,
+      "leases.takeover": true,
+      "agents.ask": true,
+    },
   });
   vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
   await using screen = await render(<WorkspaceRoles />);
@@ -307,6 +312,7 @@ it("disables and clears exactly the keys an outside role cannot hold", async () 
     "Manage the pool",
     "Receive critical alarms",
     "Release other people’s leases",
+    "Request task takeovers",
     "Approve requests",
     "Mark tasks checked",
   ]);
@@ -317,6 +323,7 @@ it("disables and clears exactly the keys an outside role cannot hold", async () 
   });
   expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "relay.admin"]);
   expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "channels.manageAll"]);
+  expect(relay.saved[0]).not.toHaveProperty(["role", "permissions", "leases.takeover"]);
 });
 
 it("keeps a number or an object under a key it does not know, and edits the rest", async () => {
