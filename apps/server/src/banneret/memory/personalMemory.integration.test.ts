@@ -1,0 +1,361 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  MessageId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import { HttpRouter } from "effect/http";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
+
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { ServerConfig } from "../../config.ts";
+import {
+  ServerEnvironment,
+  ServerEnvironmentIdentity,
+  layerIdentity,
+} from "../../environment/ServerEnvironment.ts";
+import { IssueService } from "../../issue/IssueService.ts";
+import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { McpSessionRegistry } from "../../mcp/McpSessionRegistry.ts";
+import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { resolveBaseDir } from "../../os-jank.ts";
+import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { JOIN_URI } from "../agents/join.ts";
+import * as AgentMcp from "../agents/mcp.ts";
+import * as Features from "../Features.ts";
+import { LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
+import { approvalMachine } from "../plugins/approvals.ts";
+import { PERSONAL_KEY } from "../OrchestratorScope.ts";
+import { saveDesignations } from "../OrchestratorState.ts";
+import { BanneretEnrolment, layerWith as enrolmentLayer } from "../relay/Enrolment.ts";
+import { BanneretFacts } from "../relay/Facts.ts";
+import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
+import { promptReminders } from "./promptHook.ts";
+import { setupWatcher } from "./watcher.ts";
+
+const threadId = ThreadId.make("personal-main");
+const shell = liveThreadShell(threadId);
+const key = "release-checklist";
+const noteText = "Use a numbered release checklist.";
+const message: OrchestrationV2ConversationMessage = {
+  id: MessageId.make("release-request"),
+  threadId,
+  runId: shell.activeRunId,
+  nodeId: null,
+  role: "user",
+  text: "Write the release checklist.",
+  createdBy: "user",
+  creationSource: "web",
+  attachments: [],
+  streaming: false,
+  createdAt: shell.createdAt,
+  updatedAt: shell.updatedAt,
+};
+const reads = {
+  getThreadShell: (id: ThreadId) => Effect.succeed(id === threadId ? shell : null),
+  getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+};
+
+const openProfile = (baseDir: string, relayLookup: () => never) => {
+  const enrolment = enrolmentLayer({}).pipe(
+    Layer.provide(Layer.mergeAll(ServerSecretStore.layer, Layer.mock(BanneretFacts)({}))),
+    Layer.updateService(BanneretEnrolment, (service) => ({
+      ...service,
+      status: relayLookup,
+      relay: relayLookup,
+    })),
+  );
+  return Layer.mergeAll(
+    Layer.mock(ThreadManagementService)(reads),
+    Layer.mock(OrchestratorV2)({
+      ...reads,
+      getMessagesById: () => Effect.succeed(new Map([[message.id, message]])),
+    }),
+    Layer.mock(ProjectService)({
+      getShell: () =>
+        Effect.succeedSome({
+          id: shell.projectId,
+          workspaceRoot: baseDir,
+          repositoryIdentity: null,
+        } as OrchestrationProjectShell),
+    }),
+    Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: baseDir,
+      isScratchProject: () => Effect.succeed(true),
+    }),
+    Layer.mock(ScheduledTaskService)({}),
+    Layer.mock(ThreadLaunchService)({}),
+    Layer.mock(LeaseService)({}),
+    Layer.mock(IssueService)({}),
+    Layer.mock(ThreadIssueService)({}),
+    Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.succeed(BanneretRelayFeed, {
+      ...BanneretRelayFeed.defaultValue(),
+      mcpTools: relayLookup,
+      elsewhere: relayLookup,
+    }),
+    PreviewAgentActivity.layer,
+    ServerSettings.layerTest({
+      textGenerators: {
+        [ProviderInstanceId.make("local")]: {
+          kind: "openaiCompatible",
+          baseUrl: "https://model.test/v1",
+          apiKey: "",
+          enabled: true,
+        },
+      },
+    }),
+    Features.layer.pipe(Layer.provideMerge(enrolment)),
+    Layer.effect(
+      ServerEnvironment,
+      Effect.map(ServerEnvironmentIdentity, (identity) => ({
+        getEnvironmentId: identity.getEnvironmentId,
+        getDescriptor: Effect.die("The memory flow needs only the environment ID."),
+      })),
+    ),
+  ).pipe(
+    Layer.provideMerge(layerIdentity),
+    Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+};
+
+const connectMcp = Effect.fnUntraced(function* () {
+  const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const scope: McpThreadInvocationScope = {
+    environmentId,
+    requestNamespace: "personal",
+    thread: {
+      threadId,
+      providerSessionId: "personal",
+      providerInstanceId: shell.providerInstanceId,
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+  const services = yield* Effect.context<Layer.Success<ReturnType<typeof openProfile>>>();
+  const routes = McpHttpServer.layerMcpTransport(
+    AgentMcp.layer(McpHttpServer.toolkitRegistration),
+  ).pipe(
+    Layer.provide(Layer.mock(McpSessionRegistry)({ resolve: () => Effect.succeed(scope) })),
+    Layer.provide(Layer.succeedContext(services)),
+  );
+  const app = yield* Effect.acquireRelease(
+    Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+    (app) => Effect.promise(() => app.dispose()),
+  );
+  const headers = new Headers({
+    accept: "application/json, text/event-stream",
+    authorization: "Bearer personal",
+    "content-type": "application/json",
+  });
+  let requestId = 0;
+  const post = (method: string, params: object) =>
+    Effect.promise(() =>
+      app.handler(
+        new Request("http://hub.test/mcp", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ jsonrpc: "2.0", id: ++requestId, method, params }),
+        }),
+      ),
+    );
+  const init = yield* post("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "memory-test", version: "1" },
+  });
+  expect(init.status).toBe(200);
+  yield* Effect.promise(() => init.text());
+  headers.set("mcp-session-id", init.headers.get("mcp-session-id")!);
+  headers.set("mcp-protocol-version", "2025-06-18");
+  return Effect.fnUntraced(function* (method: string, params: object = {}) {
+    const response = yield* post(method, params);
+    const body = yield* Effect.promise(() => response.text());
+    const json = body.startsWith("{")
+      ? body
+      : body
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6);
+    expect(json).toBeDefined();
+    const reply = JSON.parse(json!);
+    expect(reply.error).toBeUndefined();
+    return reply.result as unknown;
+  });
+});
+
+it.effect("uses Personal memory from an unenrolled Hub and reopens it after restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "personal-memory-" });
+    const baseDir = yield* resolveBaseDir(undefined).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+    );
+    const relayLookup = vi.fn(() => {
+      throw new Error("Personal memory requested a relay.");
+    });
+    const model = vi.fn(async (url: string | URL | Request) => {
+      expect(String(url)).toBe("https://model.test/v1/chat/completions");
+      return Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: JSON.stringify({ keys: [key], conflicts: [] }) },
+          },
+        ],
+      });
+    });
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.spyOn(globalThis, "fetch").mockImplementation(model)),
+      (fetch) => Effect.sync(() => fetch.mockRestore()),
+    );
+    const input = { threadId };
+    const list = rpcHandlers["memory.list"]({ ...input, pendingOnly: false });
+    const summary = rpcHandlers["memory.summary"](input);
+    const workflow = (action: "run" | "read") =>
+      rpcHandlers["memory.workflow"]({ ...input, action });
+    const profile = openProfile(baseDir, relayLookup);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        expect(yield* (yield* BanneretEnrolment).list).toEqual([]);
+        yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+        expect(yield* rpcHandlers["memory.getSetting"]()).toBe(false);
+        yield* rpcHandlers["memory.setSetting"]({ enabled: true });
+        const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+        const stopTurn = yield* activity.begin(threadId);
+        yield* Effect.addFinalizer(() => stopTurn);
+        const mcp = yield* connectMcp();
+        const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+        const approvals = yield* approvalMachine(environmentId);
+        const write = Effect.fnUntraced(function* (name: string, args: object) {
+          const pending = yield* mcp("tools/call", { name, arguments: args }).pipe(
+            Effect.forkScoped,
+          );
+          const approve = approvals.updates.pipe(
+            Stream.mapEffect(() => approvals.list(threadId)),
+            Stream.map((calls) =>
+              calls.find((call) => call.name === name && call.state === "pending"),
+            ),
+            Stream.filter((call) => call !== undefined),
+            Stream.runHead,
+            Effect.flatMap((call) =>
+              approvals.decide(Option.getOrThrow(call).id, "once", "Owner", ""),
+            ),
+          );
+          const result = Fiber.join(pending);
+          return yield* Effect.raceFirst(result, Effect.andThen(approve, result));
+        });
+        expect(yield* mcp("tools/list")).toMatchObject({
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: "banneret_memory_propose" }),
+          ]),
+        });
+        expect(
+          yield* write("banneret_memory_propose", {
+            key,
+            text: noteText,
+            source: "chat",
+            why: "Keep release steps readable.",
+            scope: "personal",
+            kind: "feedback",
+          }),
+        ).toMatchObject({ structuredContent: { data: expect.stringContaining(key) } });
+        const notes = yield* list;
+        expect(notes).toMatchObject([{ key, text: noteText, trust: "proposed" }]);
+        expect(yield* summary).toMatchObject({ main: true, total: 1, proposed: 1, disputed: 0 });
+        yield* rpcHandlers["memory.review"]({
+          ...input,
+          key,
+          version: notes[0]!.version,
+          action: { kind: "confirm" },
+        });
+        yield* rpcHandlers["memory.review"]({
+          ...input,
+          key,
+          version: (yield* list)[0]!.version,
+          action: { kind: "pin" },
+        });
+        yield* rpcHandlers["skills.setSetting"]({ enabled: false });
+        expect(yield* mcp("resources/list")).toMatchObject({
+          resources: expect.arrayContaining([expect.objectContaining({ uri: JOIN_URI })]),
+        });
+        expect(yield* mcp("resources/read", { uri: JOIN_URI })).toMatchObject({
+          contents: [expect.objectContaining({ text: expect.stringContaining(key) })],
+        });
+        yield* rpcHandlers["memory.configure"]({
+          ...input,
+          folders: [],
+          nudges: false,
+          watcher: { enabled: true, generator: "local", model: "test", muted: [] },
+        });
+        yield* setupWatcher;
+        expect(yield* promptReminders(threadId, shell.activeRunId!, message.id)).toMatchObject([
+          { key: "memory_" + key, text: expect.stringContaining(noteText) },
+        ]);
+        expect(yield* write("banneret_memory_use", { key })).toMatchObject({
+          structuredContent: { data: expect.stringContaining(key) },
+        });
+        expect(yield* summary).toMatchObject({
+          reminders: { fired: 1, acknowledged: 1, contested: 0 },
+        });
+        expect(yield* workflow("run")).toMatchObject({
+          report: { fired: 1, acknowledged: 1, topRule: key },
+        });
+        expect(yield* rpcHandlers["memory.targets"]()).toEqual([threadId]);
+        yield* (yield* Features.Features).set({
+          workspaceId: null,
+          feature: "orchestrators",
+          enabled: false,
+        });
+        expect(yield* rpcHandlers["memory.targets"]()).toEqual([]);
+        yield* (yield* Features.Features).set({
+          workspaceId: null,
+          feature: "orchestrators",
+          enabled: true,
+        });
+      }).pipe(Effect.provide(profile)),
+    );
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        expect(yield* (yield* BanneretEnrolment).list).toEqual([]);
+        expect(yield* rpcHandlers["memory.getSetting"]()).toBe(true);
+        expect(yield* list).toMatchObject([{ key, text: noteText, trust: "pinned" }]);
+        expect(yield* summary).toMatchObject({ main: true, total: 1, proposed: 0, disputed: 0 });
+        expect(yield* workflow("read")).toMatchObject({ report: { fired: 1, acknowledged: 1 } });
+      }).pipe(Effect.provide(openProfile(baseDir, relayLookup))),
+    );
+
+    expect(
+      yield* fs.readDirectory(path.join(home, ".banneret", "userdata", "banneret", "memory")),
+    ).toEqual([expect.stringMatching(/^[a-f0-9]{64}\.sqlite$/)]);
+    expect(yield* fs.exists(path.join(home, ".t3"))).toBe(false);
+    expect(relayLookup).not.toHaveBeenCalled();
+    expect(model).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

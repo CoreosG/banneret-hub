@@ -9,6 +9,7 @@ import { levelHandlers } from "../plugins/levelHandlers.ts";
 import { pluginHandlers } from "../plugins/registry.ts";
 import { signInHandlers } from "../sources/signInHandlers.ts";
 import { readDesignations } from "../OrchestratorState.ts";
+import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
@@ -915,10 +916,14 @@ export const rpcHandlers = {
   ),
   "memory.targets": Effect.fn("BanneretMemory.targets")(
     function* () {
-      // Memory belongs to company orchestrators; Personal has none.
       const roles = yield* readDesignations;
       const { workspaces } = yield* Workspaces.list();
       const targets = new Set<ThreadId>();
+      const personal = roles[PERSONAL_KEY];
+      if (personal && (yield* featureEnabled("orchestrators"))) {
+        if (personal.main) targets.add(personal.main);
+        for (const threadId of Object.values(personal.projects)) targets.add(threadId);
+      }
       for (const workspace of workspaces) {
         const role = roles[workspace.id];
         if (!role || workspace.deleted || workspace.kind !== "enterprise" || !workspace.relay)

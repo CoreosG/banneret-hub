@@ -6,6 +6,8 @@ Approved PRD · 2026-12-01. Not built.
 
 ## Current behaviour
 
+The [local Personal memory layer](../map/memory.md#personal) is available without a relay or login.
+
 There is no memory mode. The Hub starts no session with a provider's memory switched off; profiles only declare
 the switch's shape [docs/banneret/provider-profiles.md:115]. No code reads a mode
 (no `banneret_only` or `layered` value in `apps/` or `packages/`).

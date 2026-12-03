@@ -236,8 +236,8 @@ The proposed behaviour records stated intent pending approval. The following age
 
 ## Related memory work
 
-The local Personal path is usable independently of W3. [#202](https://github.com/CoreosG/banneret-hub/issues/202)
-adds the optional Banneret-only mode, subject to parity. [#205](https://github.com/CoreosG/banneret-hub/issues/205)
+The [local Personal memory layer](../map/memory.md#personal) is available without a relay or login.
+[#202](https://github.com/CoreosG/banneret-hub/issues/202) adds the optional Banneret-only mode, subject to parity. [#205](https://github.com/CoreosG/banneret-hub/issues/205)
 adds an opt-in relay copy and extends Git copies to other remotes with privacy checks. [#182](https://github.com/CoreosG/banneret-hub/issues/182) adds recovery-phrase
 encryption for copies. All remain subject to the Memory switch. A copy provider has no role in opening local
 Personal notes.
