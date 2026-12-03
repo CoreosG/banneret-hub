@@ -2,7 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. The Hub and fake relay changes are in review. Deployment depends on a relay that publishes the multi-map snapshot.
+
+Design approval · 2026-12-03. The build plan picker uses the Hub’s searchable keyboard menu and marks each plan as OK, broken or partial with an accessible label.
 
 ## Current behaviour
 
