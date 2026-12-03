@@ -34,6 +34,24 @@ describe("isRelayApiCall", () => {
 });
 
 describe("relayFetch", () => {
+  it.effect("caps secret pattern documents before decoding", () =>
+    Effect.gen(function* () {
+      const original = globalThis.fetch;
+      globalThis.fetch = async () => new Response(JSON.stringify("a".repeat(128 * 1024)));
+      try {
+        const result = yield* relayFetch({
+          origin: ORIGIN,
+          method: "GET",
+          target: "/relay/v1/chat/secret-patterns",
+          nowMs: 0,
+        }).pipe(Effect.result);
+        expect(result._tag === "Failure" && result.failure.code).toBe("too_large_response");
+      } finally {
+        globalThis.fetch = original;
+      }
+    }),
+  );
+
   it.effect("never sends a signed request outside /relay/v1", () =>
     Effect.gen(function* () {
       const original = globalThis.fetch;

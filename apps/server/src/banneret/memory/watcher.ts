@@ -81,17 +81,6 @@ export const setupWatcher = Effect.gen(function* () {
       const scan = yield* access.secretScan;
       yield* Effect.sync(() => scan(content));
       const value = content.slice(0, 2000);
-      const { notes, recent } = yield* access.open((s) => {
-        const watcher = s.reminders(thread);
-        const notes =
-          watcher.remaining(run) > 0
-            ? candidates(s.list(false), value, watcher.muted()).filter(
-                (n) => tool || !watcher.recent(n.key),
-              )
-            : [];
-        return { notes, recent: notes.filter((n) => watcher.recent(n.key)).map((n) => n.key) };
-      }, "watcher");
-      if (!notes.length) return [];
       const instanceId = ProviderInstanceId.make(setting.generator);
       const runner = yield* generators.runner(instanceId);
       if (!runner) return [];
@@ -99,6 +88,18 @@ export const setupWatcher = Effect.gen(function* () {
         compareRules && access.root
           ? yield* Effect.promise(() => providerRules(access.root!, value, undefined, scan))
           : [];
+      const currentScan = yield* access.secretScan;
+      const { notes, recent } = yield* access.open((s) => {
+        const watcher = s.reminders(thread);
+        const notes =
+          watcher.remaining(run) > 0
+            ? candidates(s.list(false), value, watcher.muted(), currentScan).filter(
+                (n) => tool || !watcher.recent(n.key),
+              )
+            : [];
+        return { notes, recent: notes.filter((n) => watcher.recent(n.key)).map((n) => n.key) };
+      }, "watcher");
+      if (!notes.length) return [];
       const { keys, conflicts } = yield* runner({
         operation: "generateThreadTitle",
         cwd: ".",
@@ -113,6 +114,7 @@ export const setupWatcher = Effect.gen(function* () {
       });
       const authorized = yield* memoryAccess(thread, environment);
       if (!authorized.orchestrator) return [];
+      const deliveryScan = yield* authorized.secretScan;
       return yield* authorized.open((s) => {
         const watcher = s.reminders(thread);
         const current = watcher.setting();
@@ -122,6 +124,7 @@ export const setupWatcher = Effect.gen(function* () {
           live,
           notes,
           notes.map((n) => n.key),
+          deliveryScan,
         );
         return selectedReminders(
           watcher,

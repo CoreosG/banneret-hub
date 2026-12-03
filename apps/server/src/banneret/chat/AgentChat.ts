@@ -460,7 +460,6 @@ export function chatClient(
     ),
     resolveHandle: Effect.fn(function* (
       to: string,
-      threadRootId: string,
       /** How the agent can list handles, when it is offered a tool for that. */
       listedBy?: string,
     ) {
@@ -476,20 +475,18 @@ export function chatClient(
         if (handle) return handle;
         cursor = page.nextCursor;
       } while (cursor);
-      // Only what the agent typed is repeated, and the target is never read as present: a hidden handle
-      // and a missing one answer alike, also when the hidden one is in the thread's channel.
-      const owner = /^([^/\s]+)\/[^/\s]+$/.exec(to)?.[1];
-      const step = yield* missingStep(threadRootId, {
-        handle: owner ? to : "that agent",
-        ownerLogin: owner ?? "its owner",
-        unlisted: true,
-      });
       return yield* invalid(
-        `Unknown agent. Name it by its handle, <owner login>/<agent name>${listedBy ? `, as ${listedBy} lists it` : ""}. If the handle is right, ${step}`,
+        `Unknown agent. Name it by its handle, <owner login>/<agent name>${listedBy ? `, as ${listedBy} lists it` : ""}. Ask its owner to add it to the channel.`,
       );
     }),
     ensure,
-    secrets,
+    maskAnswer: (text: string, choice?: string) =>
+      Effect.flatMap(secrets, (scanner) => {
+        const masked = scanner.redactAll(choice === undefined ? [text] : [text, choice]);
+        return masked
+          ? Effect.succeed({ text: masked[0]!, choice: masked[1] })
+          : Effect.fail(secretFailure());
+      }),
     checkSecrets: (body: object) =>
       Effect.flatMap(secrets, (scanner) =>
         scanner.has(body) ? Effect.fail(secretFailure()) : Effect.void,

@@ -172,7 +172,17 @@ it("previews the exact public draft and only opens it on a click", async () => {
       .toBeVisible();
     await screen.getByRole("button", { name: "Find company feedback channel" }).click();
     expect(feedback.send).not.toHaveBeenCalled();
+    feedback.send.mockRejectedValueOnce(
+      Object.assign(new Error("Relay refused the content."), {
+        code: "secret_patterns_unavailable",
+      }),
+    );
     await screen.getByRole("button", { name: /Send draft to #feedback/ }).click();
+    await expect
+      .element(
+        screen.getByText("Could not check for secrets. Try again when the relay is available."),
+      )
+      .toBeVisible();
     expect(feedback.send).toHaveBeenCalledWith(
       target,
       expect.objectContaining({

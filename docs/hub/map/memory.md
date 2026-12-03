@@ -217,11 +217,11 @@ How one check runs [apps/server/src/banneret/memory/watcher.ts:59-138], [apps/se
 
 1. Take up to 2,000 characters of activity and scan it for secrets.
 2. Pick up to 8 confirmed, trusted or pinned notes whose key, scope, words or paths appear in the activity.
-   Muted keys are skipped.
+   Muted keys and notes whose key or full text matches the current secret policy are skipped.
 3. Except on the person's own message, also read up to 12 matching lines from the provider's instruction and memory files
    (read-only; files below).
 4. Ask the generator for `keys` and `conflicts` (at most 8 each). The prompt forbids choosing a winner.
-5. Check again that the chat is still an orchestrator and the generator setting is unchanged.
+5. Check again that the chat is still an orchestrator, the generator setting is unchanged, and the notes pass the current secret policy.
 6. A conflict is stored as a contradiction. Other keys fire as reminders.
 
 Limits: 1,500 ms per check, failing open to "no reminder"; at most 2 reminders per run; one note repeats

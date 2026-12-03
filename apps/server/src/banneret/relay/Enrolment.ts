@@ -659,7 +659,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     yield* fs.rename(staging, stateFile).pipe(Effect.orDie);
     if (repairPending) unreadable.add(workspaceId);
     else unreadable.delete(workspaceId);
-    if (!isEnrolled(next)) secretPolicy.clear();
+    if (!isEnrolled(next)) {
+      secretPolicy.clear();
+      capabilitiesVersion = undefined;
+    }
     current = next;
     onDisk = true;
     yield* notify;
@@ -1216,6 +1219,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const applyCapabilities = Effect.fn("BanneretEnrolment.applyCapabilities")(function* (
     from: Configured,
     reply: RelayReply,
+    secretRevision: number,
   ) {
     if (reply.status === 304) return yield* touchLastOk(from);
     const decoded = decodeEnrolledCapabilities(reply.body);
@@ -1223,7 +1227,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     yield* whileStill(
       from,
       Effect.gen(function* () {
-        if (current.state !== "configured") return;
+        if (current.state !== "configured" || secretRevision !== secretPolicy.revision()) return;
         const advertised = readBanneretFeaturePolicy(reply.body, yield* nowMs());
         const { featurePolicy: previous, me: previousMe, ...state } = current;
         if (Option.isNone(decoded)) {
@@ -1257,7 +1261,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           current = { ...current, lastOkAt };
         }
         etag = usable ? reply.etag : undefined;
-        secretPolicy.advertise(from.machineId, reply.body);
+        if (!secretPolicy.pending(from.machineId) || reply.etag === `"${capabilitiesVersion}"`)
+          secretPolicy.advertise(from.machineId, reply.body);
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
       }),
     );
@@ -1266,18 +1271,18 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   // One capabilities read at a time, so a response from before a config change cannot restore old locks.
   const readCapabilities = (from: Configured, ifNoneMatch?: string, maxResponseBytes?: number) =>
     capabilityReads.withPermits(1)(
-      signedCall(
-        from,
-        "GET",
-        "/relay/v1/capabilities",
-        ifNoneMatch,
-        undefined,
-        maxResponseBytes,
-      ).pipe(Effect.tap((reply) => applyCapabilities(from, reply))),
+      Effect.suspend(() => {
+        const secretRevision = secretPolicy.revision();
+        return signedCall(
+          from,
+          "GET",
+          "/relay/v1/capabilities",
+          ifNoneMatch,
+          undefined,
+          maxResponseBytes,
+        ).pipe(Effect.tap((reply) => applyCapabilities(from, reply, secretRevision)));
+      }),
     );
-
-  const refreshCapabilities = (from: Configured) =>
-    readCapabilities(from, "role" in from.me ? etag : undefined).pipe(Effect.ignore);
 
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
@@ -1312,13 +1317,29 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       return options.healthIntervalMs;
     }
     backoffMs = 0;
-    const reply = decodeFactsReply(outcome.success.body);
-    snapshotEtag = Option.getOrUndefined(reply)?.snapshotEtag;
-    const version = Option.map(reply, (decoded) => decoded.capabilitiesVersion);
-    capabilitiesVersion = Option.getOrUndefined(version);
-    if (!("role" in from.me) || (Option.isSome(version) && `"${version.value}"` !== etag)) {
+    const reply = Option.getOrUndefined(decodeFactsReply(outcome.success.body));
+    const refresh = yield* whileStill(
+      from,
+      Effect.sync(() => {
+        snapshotEtag = reply?.snapshotEtag;
+        const version = reply?.capabilitiesVersion;
+        const versionDiffers = version !== undefined && `"${version}"` !== etag;
+        const versionChanged =
+          version !== undefined &&
+          version !== capabilitiesVersion &&
+          (capabilitiesVersion !== undefined || versionDiffers);
+        if (versionChanged) {
+          secretPolicy.invalidate(from.machineId);
+          etag = undefined;
+        }
+        if (version !== undefined) capabilitiesVersion = version;
+        return secretPolicy.pending(from.machineId) || versionDiffers || !("role" in from.me);
+      }),
+    );
+    if (Option.isNone(refresh)) return options.healthIntervalMs;
+    if (refresh.value) {
       pauseAdvertisement = undefined;
-      yield* refreshCapabilities(from).pipe(Effect.ignore);
+      yield* readCapabilities(from).pipe(Effect.ignore);
     } else {
       yield* touchLastOk(from);
     }

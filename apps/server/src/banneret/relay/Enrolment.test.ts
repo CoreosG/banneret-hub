@@ -324,6 +324,74 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live("refuses chat writes after a heartbeat while fresh capabilities cannot be read", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        expect((yield* device.secretScanner).has("An ordinary message")).toBe(false);
+        const fixture = ["fixture", "0000"].join("-");
+        const old = yield* device.signedGet("/relay/v1/capabilities");
+        const changed = "test-capabilities-v2";
+        const patternVersion = "sha256:" + "a".repeat(64);
+        const caps = old.body as { sections: unknown[] };
+        let refresh: "failed" | "stale" | "fresh" = "failed";
+        relay.intercept = (request) => {
+          if (request.url === "/relay/v1/facts")
+            return { status: 200, body: JSON.stringify({ capabilitiesVersion: changed }) };
+          if (request.url === "/relay/v1/capabilities") {
+            if (refresh === "failed") return { status: 503, body: "{}" };
+            return refresh === "fresh"
+              ? {
+                  status: 200,
+                  headers: { etag: JSON.stringify(changed) },
+                  body: JSON.stringify({
+                    ...caps,
+                    sections: [
+                      ...caps.sections.filter(
+                        (section) => (section as { kind: string }).kind !== "chat",
+                      ),
+                      { kind: "chat", flags: ["secret_scan"] },
+                    ],
+                    chat: { secretPatternVersion: patternVersion },
+                  }),
+                }
+              : {
+                  status: 200,
+                  headers: { etag: '"earlier-version"' },
+                  body: JSON.stringify(old.body),
+                };
+          }
+          if (request.url === "/relay/v1/chat/secret-patterns")
+            return {
+              status: 200,
+              body: JSON.stringify({
+                version: patternVersion,
+                patterns: [{ id: "fixture", pattern: fixture, ignoreCase: false }],
+              }),
+            };
+        };
+        // The heartbeat must publish the new version before it attempts the capabilities read.
+        yield* waitFor(device.capabilitiesVersion, (version) => version === changed);
+        const send = channelAction(device.signedChat, {
+          kind: "post",
+          id: "c_general",
+          text: fixture,
+          key: "fixture",
+        });
+        expect(yield* send).toMatchObject({ ok: false, code: "secret_patterns_unavailable" });
+        expect(relay.requests.some((r) => r.url === "/relay/v1/chat/messages")).toBe(false);
+        refresh = "stale";
+        yield* device.signedGet("/relay/v1/capabilities");
+        expect(yield* send).toMatchObject({ ok: false, code: "secret_patterns_unavailable" });
+        refresh = "fresh";
+        yield* device.signedGet("/relay/v1/capabilities");
+        expect(yield* send).toMatchObject({ ok: false, code: "secret_detected" });
+        expect(relay.requests.some((r) => r.url === "/relay/v1/chat/messages")).toBe(false);
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live("keeps the fake board and Hub on the transferred holder with takeovers off", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

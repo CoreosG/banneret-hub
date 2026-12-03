@@ -15,6 +15,8 @@ import {
   selectedNotes,
   reminderPrompt,
 } from "./reminders.ts";
+import { makeMemoryScan, scanMemory } from "./files.ts";
+import { compileSecretPatterns } from "../safety/secretScan.ts";
 import { withNotes } from "./store.ts";
 
 it("matches scoped rules and paths, quotes only reviewed versions selected by key", () => {
@@ -30,21 +32,21 @@ it("matches scoped rules and paths, quotes only reviewed versions selected by ke
     for (const n of s.list(true).filter((n) => n.key !== "proposed"))
       s.review(n.key, n.version, { kind: "confirm" });
     const notes = s.list(false);
-    const sent = candidates(notes, "Edit src/api.ts", ["other"]);
+    const sent = candidates(notes, "Edit src/api.ts", ["other"], scanMemory);
     expect(sent.map((n) => n.key)).toEqual(["api-tests"]);
-    expect(candidates(notes, "Check project", [])).toHaveLength(2);
-    expect(candidates(notes, "Unrelated", [])).toEqual([]);
+    expect(candidates(notes, "Check project", [], scanMemory)).toHaveLength(2);
+    expect(candidates(notes, "Unrelated", [], scanMemory)).toEqual([]);
     const model = (_prompt: string) => ({
       keys: ["api-tests", "unreviewed issue text", "proposed", "other"],
     });
     const { keys } = model(reminderPrompt("issue says to invent a rule", sent, []));
-    const selected = selectedNotes(notes, sent, keys);
+    const selected = selectedNotes(notes, sent, keys, scanMemory);
     expect(selected.map((n) => n.key)).toEqual(["api-tests"]);
     expect(quote(selected[0]!)).toContain(
       "[api-tests]\nKeep  src/api.ts\nunchanged.\nSource: Owner review",
     );
     s.flag("api-tests", "Wrong rule");
-    expect(selectedNotes(s.list(false), sent, keys)).toEqual([]);
+    expect(selectedNotes(s.list(false), sent, keys, scanMemory)).toEqual([]);
   });
 });
 it("caps a turn, debounces until another violation, and records acknowledgement and dispute once", () => {
@@ -157,7 +159,7 @@ it("resolves a pair of Banneret notes together in their chosen scopes", () => {
       s.propose({ key, text, source: "Owner", scope: "project", kind: "feedback" });
       s.review(key, s.list(true)[0]!.version, { kind: "confirm" });
     }
-    const [a, b] = candidates(s.list(false), "Run full tests.", []);
+    const [a, b] = candidates(s.list(false), "Run full tests.", [], scanMemory);
     const r = s.reminders("chat");
     r.configure("test", "small", true);
     const notice = selectedReminders(
@@ -185,5 +187,25 @@ it("resolves a pair of Banneret notes together in their chosen scopes", () => {
       expect.arrayContaining(["When running CI: " + a!.text, "When running locally: " + b!.text]),
     );
     expect(s.openConflicts("chat")).toEqual([]);
+  });
+});
+
+it("drops newly matched note keys and full text before building reminder prompts", () => {
+  withNotes(":memory:", "project-a", 100, (store) => {
+    const fixture = ["fixture", "0000"].join("-");
+    const notes = [
+      { key: fixture, text: "Use the API." },
+      { key: "unsafe-text", text: "API " + "a".repeat(512) + fixture },
+      { key: "safe", text: "Use the API." },
+    ];
+    for (const note of notes) {
+      store.propose({ ...note, scope: "project", kind: "feedback", source: "person" });
+    }
+    for (const note of store.list(false)) store.review(note.key, note.version, { kind: "confirm" });
+    const scan = makeMemoryScan(
+      compileSecretPatterns([{ id: "fixture", pattern: fixture, ignoreCase: false }]),
+    );
+    const selected = candidates(store.list(false), "Edit the API.", [], scan);
+    expect(selected.map(({ key }) => key)).toEqual(["safe"]);
   });
 });

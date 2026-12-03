@@ -1015,6 +1015,38 @@ it("keeps a refused draft editable and shows only the plain refusal", async () =
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
 });
 
+it("starts a fresh send after a definitive refusal or an edit away and back", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, input, rpc } = await openSecretScanComposer(resources, undefined);
+  const draft = syntheticDraft();
+  const send = screen.getByRole("button", { name: "Send message" });
+  const keys = () =>
+    rpc.mock.calls.flatMap(([, action]) => (action.kind === "post" ? [action.key] : []));
+  await input.fill(draft);
+  await send.click();
+  await expect.element(send).toBeEnabled();
+  await send.click();
+  await expect.element(send).toBeEnabled();
+  expect(keys()).toHaveLength(2);
+  expect(new Set(keys()).size).toBe(2);
+
+  const run = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (target, action) => {
+    if (action.kind === "post") throw new Error("Cannot reach this machine.");
+    return run(target, action);
+  });
+  await send.click();
+  await expect.element(send).toBeEnabled();
+  await send.click();
+  await expect.element(send).toBeEnabled();
+  expect(keys()[3]).toBe(keys()[2]);
+  await input.fill("Different draft");
+  await input.fill(draft);
+  await send.click();
+  await expect.element(send).toBeEnabled();
+  expect(keys()[4]).not.toBe(keys()[3]);
+});
+
 // The layout cases stay last: each takes the shared browser storage and gives it back.
 forEachViewport("the members panel adds your own agents", async (at) => {
   await using resources = new AsyncDisposableStack();

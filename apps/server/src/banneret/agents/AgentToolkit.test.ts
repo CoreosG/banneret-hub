@@ -3206,6 +3206,34 @@ describe("agent lease tools against the fake relay", () => {
     ),
   );
 
+  it.live("refuses secrets in agent write routing before looking up the destination", () =>
+    withThread((device, root) =>
+      Effect.gen(function* () {
+        const fixture = ["xox", "b-", "FAKE".repeat(4)].join("");
+        for (const [tool, input] of [
+          ["banneret_chat_reply", { thread: fixture, key: "reply", text: "Done." }],
+          ["banneret_chat_ask", { thread: root, to: fixture, question: "Ready?", key: "person" }],
+          [
+            "banneret_agent_ask",
+            {
+              thread: root,
+              to: fixture + "/reviewer",
+              question: "Ready?",
+              context: "A review",
+              doneWhen: "Answer",
+              key: "agent",
+            },
+          ],
+        ] as const) {
+          const refused = yield* recordChat(device, call(tool, input));
+          expect(refused.result).toMatchObject({ code: "secret_detected" });
+          expect(JSON.stringify(refused.result)).not.toContain(fixture);
+          expect(refused.calls).toEqual([]);
+        }
+      }),
+    ),
+  );
+
   it.live("banneret_chat_reply reads the thread and replies as the agent", () =>
     withThread((device, root) =>
       Effect.gen(function* () {
@@ -3338,7 +3366,7 @@ describe("agent lease tools against the fake relay", () => {
               });
               expect(yield* ask("member-d/ghost", early, "ghost")).toMatchObject({
                 message: expect.stringMatching(
-                  /^Unknown agent\. Name it by its handle, <owner login>\/<agent name>, as banneret_chat_handles lists it\. If the handle is right, member-d must add member-d\/ghost to #dev, /,
+                  /^Unknown agent\. Name it by its handle, <owner login>\/<agent name>, as banneret_chat_handles lists it\. Ask its owner to add it to the channel\.$/,
                 ),
               });
 

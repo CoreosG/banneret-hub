@@ -73,6 +73,10 @@ export function channelAction(
         ok: false as const,
         message: e.code === SECRET_DETECTED ? CHAT_SECRET_NOTICE : e.message,
         code: e.code,
+        ...(e.code !== SECRET_DETECTED &&
+          !e.retryable &&
+          e.status >= 400 &&
+          e.status < 500 && { definitive: true as const }),
       }),
     ),
   );

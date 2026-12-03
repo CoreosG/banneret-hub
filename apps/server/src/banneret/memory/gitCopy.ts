@@ -194,11 +194,12 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
           const local = row ? formatNote(s.read(key)) : undefined;
           const remote = blobs.get(key);
           try {
+            scan(key);
             if (local) scan(local);
             if (remote) scan(remote);
           } catch (e) {
             if (!isMemoryFileError(e)) throw e;
-            issues.add(key + ": " + e.message);
+            issues.add(e.message);
             continue;
           }
           const prior = base.get(key);

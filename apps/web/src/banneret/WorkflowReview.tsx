@@ -3,12 +3,7 @@ import { memoryNoteCountLabel } from "./memoryCounts";
 import { Switch } from "../components/ui/switch";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  CHAT_SECRET_NOTICE,
-  SECRET_DETECTED,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -20,7 +15,7 @@ import { resolveWorkspaces } from "./workspaces.logic";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
 import { randomUUID } from "../lib/utils";
-import { chatRpc, conversations, useChatRead } from "./chat/client";
+import { chatRpc, chatSecretNotice, conversations, useChatRead } from "./chat/client";
 
 const review = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Workflow review",
@@ -84,9 +79,8 @@ function CompanyDraft({ target, text }: { target: RelayTarget; text: string }) {
       setStatus(available ? "" : "No writable #feedback channel here.");
     } catch (error) {
       setStatus(
-        (error as { code?: string } | null)?.code === SECRET_DETECTED
-          ? CHAT_SECRET_NOTICE
-          : "Could not reach the feedback channel.",
+        chatSecretNotice((error as { code?: string } | null)?.code) ??
+          "Could not reach the feedback channel.",
       );
     }
     setState("idle");

@@ -1,3 +1,4 @@
+import { isMemoryFileError, type MemoryScan } from "./files.ts";
 // @effect-diagnostics nodeBuiltinImport:off - shares the private memory SQLite transaction.
 import type * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
@@ -152,6 +153,17 @@ export function reminderStore(
   };
 }
 
+function safeNote(note: Pick<MemoryReviewNote, "key" | "text">, scan: MemoryScan) {
+  try {
+    scan(note.key);
+    scan(note.text);
+    return true;
+  } catch (error) {
+    if (!isMemoryFileError(error)) throw error;
+    return false;
+  }
+}
+
 function eligible(note: MemoryReviewNote) {
   return ["confirmed", "trusted", "pinned"].includes(note.trust);
 }
@@ -159,6 +171,7 @@ export function candidates(
   notes: readonly MemoryReviewNote[],
   activity: string,
   muted: readonly string[],
+  scan: MemoryScan,
 ) {
   const words = new Set(
     activity
@@ -178,7 +191,8 @@ export function candidates(
             (w) => !["the", "and", "use", "for", "with", "only", "always", "never"].includes(w),
           ),
           ...(note.text.match(/[\w.-]+\/[\w./-]+/g) ?? []),
-        ].some((word) => word.length >= 2 && words.has(word.toLowerCase())),
+        ].some((word) => word.length >= 2 && words.has(word.toLowerCase())) &&
+        safeNote(note, scan),
     )
     .slice(0, 8);
 }
@@ -203,6 +217,7 @@ export function selectedNotes(
   current: readonly MemoryReviewNote[],
   sent: readonly MemoryReviewNote[],
   keys: readonly string[],
+  scan: MemoryScan,
 ) {
   return current.filter(
     (note) =>
@@ -213,7 +228,8 @@ export function selectedNotes(
           candidate.key === note.key &&
           candidate.version === note.version &&
           candidate.text === note.text,
-      ),
+      ) &&
+      safeNote(note, scan),
   );
 }
 export function quote(note: { key: string; text: string; source: string }) {

@@ -20,7 +20,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
 import * as MachineSelection from "~/banneret/MachineSelection";
-import { UpdateHubVersion } from "~/banneret/UpdateHubVersion";
+import { UpdateHubVersion as HubVersion } from "~/banneret/UpdateHubVersion";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
@@ -197,9 +197,7 @@ function UpdateEverythingDialogContent({
                   <MiddleTruncate value={row.label} aria-hidden />
                 </span>
                 <span role="cell">
-                  <UpdateHubVersion row={row} version={version}>
-                    {row.app !== null ? m(APP_LABELS[row.app]) : null}
-                  </UpdateHubVersion>
+                  <HubVersion row={row} version={version} app={row.app && m(APP_LABELS[row.app])} />
                   {row.app === null && row.skipped !== null ? (
                     <span className="text-muted-foreground">
                       <T>Skipped</T>

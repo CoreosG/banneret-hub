@@ -286,7 +286,7 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignoreCause(effect),
   );
 
-  const getChat = Effect.fn(function* (register: boolean) {
+  const getChat = Effect.fn(function* (register: boolean, content?: object) {
     const { thread, relay } = yield* requireRelay;
     const client = yield* threadChat({
       enrolment,
@@ -294,6 +294,7 @@ const make = Effect.gen(function* () {
       thread,
       relayOrigin: relay.relayOrigin,
     });
+    if (content) yield* client.checkSecrets(content);
     if (register) yield* client.ensure;
     return client;
   });
@@ -522,7 +523,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_chat_reply: McpToolAccess.actsAsCaller(({ thread, text, key, card }) =>
       Effect.gen(function* () {
-        const client = yield* chat;
+        const client = yield* getChat(true, { thread, text, key, card });
         const root = yield* client.root(thread);
         const result = yield* client.write("POST", "messages", {
           conversationId: root.conversationId,
@@ -551,6 +552,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_agent_ask: McpToolAccess.actsAsCaller(({ to, thread, ...ask }) =>
       Effect.gen(function* () {
+        const client = yield* getChat(false, { to, thread, ...ask });
         if (
           ask.pr &&
           !(yield* featureEnabled("reviewRequests", (yield* requireRelay).relay.relayOrigin))
@@ -559,7 +561,7 @@ const make = Effect.gen(function* () {
             code: "feature_unavailable",
             message: "Review requests are off in this workspace.",
           });
-        const client = yield* chat;
+        yield* client.ensure;
         const threads = yield* ThreadManagementService;
         const run = yield* activeRun(threads, (yield* requireRelay).thread.threadId).pipe(
           Effect.mapError(() => invalid("Cannot identify the asking turn.")),
@@ -581,7 +583,6 @@ const make = Effect.gen(function* () {
         const offered = yield* relays.offered((yield* requireRelay).thread.threadId);
         const target = yield* client.resolveHandle(
           to,
-          thread,
           offered.has("banneret_chat_handles") ? "banneret_chat_handles" : undefined,
         );
         const receipt =
@@ -673,12 +674,11 @@ const make = Effect.gen(function* () {
         if (review) yield* requireReviewFeatures;
         const answer = reason
           ? { none: true, reason, receipt }
-          : yield* Effect.map(client.secrets, (scanner) => ({
-              text: scanner.redact(text),
-              choice: choice && scanner.redact(choice),
+          : {
+              ...(yield* client.maskAnswer(text, choice)),
               ...(review && { verdict, headSha: review.pr?.headSha }),
               receipt,
-            }));
+            };
         const result = yield* client.write("POST", "asks/" + askId + "/answer", answer, handle);
         if (reason)
           return yield* invalid(
@@ -710,7 +710,8 @@ const make = Effect.gen(function* () {
     ),
     banneret_chat_ask: McpToolAccess.actsAsCaller(({ thread, task, ...ask }) =>
       Effect.gen(function* () {
-        const result = yield* (yield* chat).write("POST", "asks", {
+        const client = yield* getChat(true, { thread, ...ask });
+        const result = yield* client.write("POST", "asks", {
           ...ask,
           to: { kind: "person", person: ask.to },
           threadRootId: thread,

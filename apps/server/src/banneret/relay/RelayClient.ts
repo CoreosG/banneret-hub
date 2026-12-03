@@ -7,6 +7,7 @@ import { type MachineKey, rfc3339, sign } from "./RelaySigning.ts";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
+const MAX_SECRET_PATTERN_BYTES = 128 * 1024;
 
 /**
  * Any relay call that did not answer 2xx (or 304). `status` 0 means no HTTP answer at all; `code`
@@ -168,6 +169,10 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     }
   }
 
+  const maxBytes =
+    request.target === "/relay/v1/chat/secret-patterns"
+      ? MAX_SECRET_PATTERN_BYTES
+      : (request.maxResponseBytes ?? MAX_RESPONSE_BYTES);
   const { response, bytes } = yield* Effect.tryPromise({
     try: async (signal) => {
       const response = await fetch(`${request.origin}${request.target}`, {
@@ -181,7 +186,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
       });
       return {
         response,
-        bytes: await readCapped(response, request.maxResponseBytes ?? MAX_RESPONSE_BYTES),
+        bytes: await readCapped(response, maxBytes),
       };
     },
     catch: () => network("The relay could not be reached."),

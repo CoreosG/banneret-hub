@@ -80,6 +80,11 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 | Relay chat writes                                                                     | The relay refuses matching content before storage and events, with HTTP 400 `secret_detected`. The Hub uses the same notice and keeps the draft. The write is attempted once.                                          |
 | Relay task-thread text, work actions, persona memory, approval requests and decisions | The relay refuses matching content using the same effective list.                                                                                                                                                      |
 
+Agent replies and asks scan caller-supplied destinations before looking them up. An unknown agent error gives
+instructions without repeating the requested handle. Turn details omit the supplied arguments for chat posts,
+replies and asks, agent asks, and agent answers. Providers can report arguments before the write policy is known.
+A private Git copy reports a scan refusal without the note key.
+
 The Hub server and relay ship the same built-in list. The web client sends the draft to its Hub server for the
 check and receives a generic refusal code and message. Refusals include no matched text, details or pattern id.
 The private `request_secret` card keeps the entered value outside the conversation.
@@ -87,10 +92,18 @@ The private `request_secret` card keeps the entered value outside the conversati
 When signed chat capabilities advertise `secret_scan`, the Hub reads `chat.secretPatternVersion` and gets the
 effective list with a signed `GET /chat/secret-patterns`. A company can add patterns or disable built-in entries
 using `chat.secretScan.patternsFile`. The published list replaces the built-ins for that enrolment, including
-when the list is empty. The Hub caches the list in memory for the advertised version. When the version changes,
-it loads the new list before allowing the affected write. If the advertised list cannot be loaded or validated,
-the Hub keeps the draft and reports that it could not check for secrets. When discovery is off, the Hub uses the
-built-in list. Solo memory uses the built-in list. Feature switches control which actions are available.
+when the list is empty. The Hub caches the list in memory for the advertised version. When the heartbeat reports
+a different capabilities version, the Hub drops the cached policy. A fresh, decoded capability response selects
+the built-in or published list again. A failed refresh or invalid list keeps writes blocked with a plain reason.
+The Hub keeps the draft editable and starts a fresh send after a definite refusal or a change to the draft.
+When discovery is off, the Hub uses the built-in list. Solo memory uses the built-in list. Feature switches
+control which actions are available.
+
+| Hub scan limit                 |                        Value | When exceeded                                    |
+| ------------------------------ | ---------------------------: | ------------------------------------------------ |
+| Published pattern document     |                      128 KiB | The list is unavailable and content stays local. |
+| Patterns per list              |                          256 | The list is unavailable and content stays local. |
+| Match ranges per masked answer | 4,096 across text and choice | The answer is refused as a secret match.         |
 
 [Relay contract](../../banneret/relay-v1/README.md#chat-secret-scan)
 [Hub relay policy](../../../apps/server/src/banneret/relay/SecretPolicy.ts)

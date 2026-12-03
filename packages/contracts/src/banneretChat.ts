@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt } from "./baseSchemas.ts";
+import type { OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 
 export const ChatPerson = Schema.Struct({ id: Schema.String, login: Schema.String });
 export type ChatPerson = typeof ChatPerson.Type;
@@ -865,6 +866,26 @@ export type ChatPromotion = typeof ChatPromotion.Type;
 export const CHAT_SECRET_SCAN_FLAG = "secret_scan";
 export const SECRET_DETECTED = "secret_detected";
 export const CHAT_SECRET_NOTICE = "This message looks like it contains a secret. It was not sent.";
+const privateChatTool = /(?:^|[.:_ -])banneret_(?:agent_(?:answer|ask)|chat_(?:post|ask|reply))$/;
+
+// Tool items can be projected before the Hub knows the destination's policy or sees complete input.
+export function chatToolHistoryInput(toolName: string | null, input: unknown): unknown {
+  return toolName !== null && privateChatTool.test(toolName) ? "[redacted]" : input;
+}
+
+export function chatToolHistoryEvent<
+  E extends { readonly type: string; readonly turnItem?: OrchestrationV2TurnItem },
+>(event: E): E {
+  const item = event.turnItem;
+  if (event.type !== "turn_item.updated" || item?.type !== "dynamic_tool") return event;
+  const input = chatToolHistoryInput(item.toolName, item.input);
+  return input === item.input ? event : { ...event, turnItem: { ...item, input } };
+}
+
+export const SECRET_PATTERNS_UNAVAILABLE = "secret_patterns_unavailable";
+export const CHAT_SECRET_PATTERNS_NOTICE =
+  "Could not check for secrets. Try again when the relay is available.";
+export const MAX_CHAT_SECRET_PATTERNS = 256;
 export const SecretPatternVersion = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/));
 export const ChatSecretPattern = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),
@@ -875,7 +896,7 @@ export type ChatSecretPattern = typeof ChatSecretPattern.Type;
 
 export const ChatSecretPatterns = Schema.Struct({
   version: SecretPatternVersion,
-  patterns: Schema.Array(ChatSecretPattern),
+  patterns: Schema.Array(ChatSecretPattern).check(Schema.isMaxLength(MAX_CHAT_SECRET_PATTERNS)),
 }).check(
   Schema.makeFilter(
     ({ patterns }) => new Set(patterns.map(({ id }) => id)).size === patterns.length,
@@ -1096,6 +1117,7 @@ export const ChannelResult = Schema.Union([
     ok: Schema.Literal(false),
     message: Schema.String,
     code: Schema.optionalKey(Schema.String),
+    definitive: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type ChannelResult = typeof ChannelResult.Type;
