@@ -283,7 +283,7 @@ import {
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
-} from "./sidebar/SidebarProjectFolderHeader";
+} from "../banneret/setupSync/SidebarProjectSetupSync";
 import {
   SidebarDragBoundary,
   SidebarSectionHeader,
@@ -1296,7 +1296,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (!api) return;
       void (async () => {
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          Banneret.projectSetupMenu(api, group, router.navigate)(
             [
               { id: "new-thread", label: gt("New thread") },
               { id: "copy-path", label: gt("Copy path") },

@@ -7,3 +7,4 @@ export {
   useWorkspaceScopeProjectKeys as useScope,
 } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
+export { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";

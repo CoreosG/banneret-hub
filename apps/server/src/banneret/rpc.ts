@@ -1,4 +1,4 @@
-import type { AuthSessionId } from "@t3tools/contracts";
+import { setupSyncMethod, type AuthSessionId, type SetupSyncInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -15,6 +15,8 @@ import { Trackers } from "./trackers.ts";
 import * as ThreadMove from "./ThreadMove.ts";
 import { DirectoryProjects } from "./files/DirectoryProjects.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
+
+import { SetupSync } from "./setupSync/Service.ts";
 
 export const handlers = Effect.fnUntraced(function* (
   currentSessionId: AuthSessionId,
@@ -35,6 +37,8 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers,
+    [setupSyncMethod]: (input: SetupSyncInput) =>
+      Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(currentSessionId, serverAuth),
   };
 });
@@ -48,6 +52,7 @@ export const sessionServices = Effect.gen(function* () {
   const workflowDocuments = yield* WorkflowDocuments;
   const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
   const features = yield* BanneretFeatures.Features;
+  const setupSync = yield* SetupSync;
   const pauseThreadRelay = yield* PauseThreadRelay;
   const directoryProjects = yield* DirectoryProjects;
   return Layer.mergeAll(
@@ -60,5 +65,6 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(BanneretFeatures.Features, features),
     Layer.succeed(PauseThreadRelay, pauseThreadRelay),
     Layer.succeed(DirectoryProjects, directoryProjects),
+    Layer.succeed(SetupSync, setupSync),
   );
 });

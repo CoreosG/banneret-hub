@@ -1116,7 +1116,6 @@ const make = Effect.gen(function* () {
   });
 
   const cleanCheckout = cleanBeforeRemoval(git, cleanupGit);
-
   // Git deletes a checkout before its metadata under `<repository>/.git/worktrees`. When the
   // metadata then cannot be deleted, no checkout is left for a sweep to find and Git may no longer
   // list the worktree, so the leftover is written down here and retried until it is gone.

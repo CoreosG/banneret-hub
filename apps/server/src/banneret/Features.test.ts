@@ -166,10 +166,6 @@ it.effect(
         expect(yield* available("boards")).toBe(true);
         yield* set("more", true);
         expect(yield* available("asks")).toBe(true);
-        expect(yield* available("agentSetupSync")).toBe(false);
-        expect(yield* Effect.flip(set("agentSetupSync", true))).toMatchObject({
-          message: "Agent setup sync is not available yet.",
-        });
       }).pipe(Effect.provide(services));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

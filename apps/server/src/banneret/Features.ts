@@ -208,10 +208,6 @@ export const layer = Layer.effect(
               return yield* new BanneretFeatureError({
                 message: "Feature settings could not be read.",
               });
-            if (choice.feature === "agentSetupSync")
-              return yield* new BanneretFeatureError({
-                message: "Agent setup sync is not available yet.",
-              });
             let memberId: string | null = null;
             if (choice.workspaceId !== null) {
               const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));

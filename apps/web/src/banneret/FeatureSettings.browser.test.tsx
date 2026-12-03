@@ -277,7 +277,7 @@ it("retains a saved Ask choice while Team chat is off", async () => {
   await expect.element(asks).toHaveAccessibleDescription("Requires Team chat.");
   await chat.click();
   await expect.element(asks).toHaveAttribute("aria-checked", "true");
-  await expect.element(screen.getByRole("switch", { name: "Agent setup sync" })).toBeDisabled();
+  await expect.element(screen.getByRole("link", { name: "Agent setup sync" })).toBeVisible();
 });
 
 it("shows company locks, explains a locked prerequisite and restores the member choice", async () => {

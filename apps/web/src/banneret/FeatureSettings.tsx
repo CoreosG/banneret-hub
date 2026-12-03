@@ -1,6 +1,7 @@
 import { details, groups, labels, type FeatureRow } from "./featureRows";
 import { useOptionalSettingsScope } from "../components/settings/SettingsScopeContext";
 import { useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   banneretFeatureDependencies,
@@ -99,7 +100,6 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
   }
   function reason(key: BanneretFeature): string | null {
     if (policy === null) return "Company feature settings are unavailable.";
-    if (key === "agentSetupSync") return "Agent setup sync will be available in a later update.";
     if (workspace?.kind === "enterprise" && !origin)
       return "Join this workspace on this machine first.";
     if (origin && enrolment?.state !== "configured")
@@ -241,6 +241,20 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         </p>
       )}
       <SettingsSection title="Workspace features">
+        <SettingsRow
+          id="agentSetupSync"
+          title="Agent setup sync"
+          description="Share selected agent settings between providers on this machine."
+          control={
+            <Link
+              to="/settings/agent-setup-sync"
+              search={{ machine: environmentId }}
+              className="text-sm underline"
+            >
+              Agent setup sync
+            </Link>
+          }
+        />
         {groups.map(([key, title, description]) => {
           const unavailable = reason(key);
           const checked = enabled(key);

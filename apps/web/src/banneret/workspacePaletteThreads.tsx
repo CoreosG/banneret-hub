@@ -91,3 +91,5 @@ export function useWorkspacePaletteThreads<
           ],
   };
 }
+
+export { useBanneretPaletteItems } from "./workspacePaletteItems";

@@ -268,8 +268,7 @@ import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
-import { useBanneretPaletteItems } from "../banneret/workspacePaletteItems";
-import { useWorkspacePaletteThreads } from "../banneret/workspacePaletteThreads";
+import * as BanneretPalette from "../banneret/workspacePaletteThreads";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -1002,7 +1001,7 @@ function OpenCommandPaletteDialog(props: {
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
     withOtherWorkspaces,
-  } = useWorkspacePaletteThreads(
+  } = BanneretPalette.useWorkspacePaletteThreads(
     useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery }),
     threadSearchQuery,
   );
@@ -1577,7 +1576,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(...useBanneretPaletteItems(previewPanelThreadRef));
+  actionItems.push(...BanneretPalette.useBanneretPaletteItems(previewPanelThreadRef));
   if (activeThread !== null && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({

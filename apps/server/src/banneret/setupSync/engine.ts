@@ -1,0 +1,443 @@
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
+
+import { nativeFiles, type SetupFiles } from "./files.ts";
+import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint } from "./model.ts";
+import { planSetup, refusal, scanSetup, type Versions, type Write } from "./plan.ts";
+
+type Action = SetupSyncInput["action"];
+type Change = SetupSyncView["outcomes"][number];
+type Preview = NonNullable<SetupSyncView["preview"]>;
+type Batch = {
+  revision: string;
+  preview: Preview;
+  writes: readonly Write[];
+  hooks: readonly Write[];
+};
+type Backup = {
+  path: string;
+  writes: readonly Write[];
+  time: number;
+  root: string | null;
+  undoOf?: string;
+};
+type Saved = {
+  enabled: boolean;
+  batchMinutes: number;
+  agreed: Versions;
+  observed: string | null;
+  root: string | null;
+};
+type Phase =
+  | { kind: "watching" }
+  | { kind: "pending"; deadline: number }
+  | { kind: "preview"; batch: Batch };
+type Scope = {
+  saved: Saved;
+  phase: Phase;
+  conflicts: SetupSyncView["conflicts"];
+  skips: SetupSyncView["skips"];
+  outcomes: SetupSyncView["outcomes"];
+  backups: Backup[];
+  lastScan: Awaited<ReturnType<typeof scanSetup>> | null;
+};
+
+const absent = { claudeCode: null, codex: null };
+const backupPattern = /^backup-[a-f0-9-]+\.json$/;
+
+async function readJson<T>(path: string): Promise<T | null> {
+  try {
+    return JSON.parse(await NodeFSP.readFile(path, "utf8")) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function saveJson(path: string, value: unknown, platform: NodeJS.Platform) {
+  const parent = NodePath.dirname(path);
+  await NodeFSP.mkdir(parent, { recursive: true, mode: 0o700 });
+  const temp = path + "." + NodeCrypto.randomUUID();
+  const file = await NodeFSP.open(temp, "wx", 0o600);
+  try {
+    await file.writeFile(JSON.stringify(value));
+    await file.sync();
+    await file.close();
+    await NodeFSP.rename(temp, path);
+    if (platform !== "win32") {
+      const dir = await NodeFSP.open(parent, "r");
+      try {
+        await dir.sync();
+      } finally {
+        await dir.close();
+      }
+    }
+  } finally {
+    await file.close();
+    await NodeFSP.rm(temp, { force: true });
+  }
+}
+
+export function makeSetupSync(
+  stateDir: string,
+  home: string,
+  platform: NodeJS.Platform,
+  filesFor: (root: string | null) => SetupFiles = (root) => nativeFiles(root, platform),
+  now = Date.now,
+) {
+  const base = NodePath.join(stateDir, "banneret", "setup-sync");
+  const scopes = new Map<string, Scope>();
+  let queue = Promise.resolve();
+  function serial<T>(run: () => Promise<T>) {
+    const next = queue.then(run);
+    queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function folder(key: string) {
+    return NodePath.join(base, fingerprint(key));
+  }
+  async function load(key: string, root: string | null) {
+    const existing = scopes.get(key);
+    if (existing?.saved.root === root) return existing;
+    const saved = await readJson<Saved>(NodePath.join(folder(key), "scope.json"));
+    const scope: Scope = {
+      saved:
+        saved?.root === root
+          ? saved
+          : {
+              enabled: false,
+              batchMinutes: DEFAULT_BATCH_MS / 60_000,
+              agreed: {},
+              observed: null,
+              root,
+            },
+      phase: { kind: "watching" },
+      conflicts: [],
+      skips: [],
+      outcomes: [],
+      backups: [],
+      lastScan: null,
+    };
+    const dir = folder(key);
+    const names = await NodeFSP.readdir(dir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    const files = filesFor(root);
+    for (const name of names.filter((name) => backupPattern.test(name))) {
+      const path = NodePath.join(dir, name);
+      const backup = await readJson<Backup>(path);
+      if (!backup || backup.root !== root) continue;
+      if (now() - backup.time >= RETENTION_MS) {
+        await NodeFSP.rm(path, { force: true });
+        continue;
+      }
+      const completed: Write[] = [];
+      for (const write of backup.writes) {
+        const current = await files.read(write.file.path).catch(() => undefined);
+        if (current === write.file.after) completed.push(write);
+        else if (current !== write.file.before && current !== undefined) {
+          scope.skips = [
+            ...scope.skips,
+            { id: write.change.id, provider: write.change.provider, reason: "changed" },
+          ];
+        }
+      }
+      if (completed.length) scope.backups.push({ ...backup, path, writes: completed });
+    }
+    scope.backups.sort((a, b) => a.time - b.time);
+    scopes.set(key, scope);
+    return scope;
+  }
+
+  function persist(key: string, scope: Scope) {
+    return saveJson(NodePath.join(folder(key), "scope.json"), scope.saved, platform);
+  }
+
+  function undoCandidate(scope: Scope) {
+    const backups = scope.backups.filter((backup) => now() - backup.time < RETENTION_MS);
+    return backups.findLast(
+      (backup) => !backup.undoOf && !backups.some((undo) => undo.undoOf === backup.path),
+    );
+  }
+
+  async function scan(scope: Scope, files: SetupFiles) {
+    const result = await scanSetup(files, home, scope.saved.root);
+    scope.lastScan = result;
+    return result;
+  }
+
+  function show(scope: Scope): SetupSyncView {
+    const batch = scope.phase.kind === "preview" ? scope.phase.batch : null;
+    const attention =
+      scope.skips.length > 0 ||
+      scope.conflicts.length > 0 ||
+      (batch && (batch.hooks.length > 0 || batch.preview.deadline === null));
+    return {
+      enabled: scope.saved.enabled,
+      batchMinutes: scope.saved.batchMinutes,
+      status:
+        scope.phase.kind === "pending"
+          ? "pending"
+          : attention
+            ? "attention"
+            : batch
+              ? "syncing"
+              : "synced",
+      deadline:
+        scope.phase.kind === "pending" ? scope.phase.deadline : (batch?.preview.deadline ?? null),
+      preview: batch?.preview ?? null,
+      conflicts: scope.conflicts,
+      hooks: batch?.hooks.map(({ change }) => change) ?? [],
+      skips: scope.skips,
+      outcomes: scope.outcomes,
+      canUndo: scope.saved.enabled && undoCandidate(scope) !== undefined,
+    };
+  }
+
+  function setPreview(
+    scope: Scope,
+    kind: Preview["kind"],
+    writes: readonly Write[],
+    hooks: readonly Write[],
+  ) {
+    const revision = scope.lastScan!.revision;
+    const preview: Preview = {
+      token: NodeCrypto.randomUUID(),
+      kind,
+      deadline: kind === "automatic" ? now() + PREVIEW_MS : null,
+      changes: writes.map(({ change }) => change),
+    };
+    scope.phase = { kind: "preview", batch: { revision, preview, writes, hooks } };
+  }
+
+  function prepare(scope: Scope, first: boolean) {
+    const plan = planSetup(scope.lastScan!, scope.saved.agreed);
+    scope.conflicts = plan.conflicts;
+    scope.skips = plan.skips;
+    if (first || plan.writes.length || plan.hooks.length) {
+      const kind = first
+        ? "first"
+        : plan.writes.some(({ change }) => change.approval === "confirm") ||
+            plan.writes.length === 0
+          ? "confirm"
+          : "automatic";
+      setPreview(scope, kind, plan.writes, plan.hooks);
+    } else {
+      scope.phase = { kind: "watching" };
+    }
+  }
+
+  async function apply(
+    key: string,
+    scope: Scope,
+    files: SetupFiles,
+    writes: readonly Write[],
+    { suppress = false, undoOf }: { suppress?: boolean; undoOf?: string } = {},
+  ) {
+    const grouped = new Map<string, Write[]>();
+    for (const write of writes) {
+      const group = grouped.get(write.file.path);
+      if (group) group.push(write);
+      else grouped.set(write.file.path, [write]);
+    }
+    const successful: Change[] = [];
+    for (const group of grouped.values()) {
+      const write = group.at(-1)!;
+      const path = NodePath.join(folder(key), `backup-${NodeCrypto.randomUUID()}.json`);
+      const backup: Backup = {
+        path,
+        writes: [write],
+        root: scope.saved.root,
+        time: now(),
+        ...(undoOf ? { undoOf } : {}),
+      };
+      try {
+        await saveJson(path, backup, platform);
+        await files.replace(write.file);
+        scope.backups.push(backup);
+        successful.push(...group.map(({ change }) => change));
+      } catch (error) {
+        scope.skips = [
+          ...scope.skips,
+          ...group.map(({ change }) => ({
+            id: change.id,
+            provider: change.provider,
+            reason: refusal(error),
+          })),
+        ];
+      }
+    }
+    const result = await scan(scope, files);
+    scope.saved.observed = result.revision;
+    for (const { id } of successful) scope.saved.agreed[id] = result.versions[id] ?? absent;
+    if (suppress) scope.saved.agreed = result.versions;
+    if (successful.length) scope.outcomes = successful;
+    await persist(key, scope);
+  }
+
+  async function tick(key: string, scope: Scope, files: SetupFiles) {
+    const previous = scope.lastScan;
+    const result = await scan(scope, files);
+    if ((previous?.revision ?? scope.saved.observed) !== result.revision) {
+      scope.phase = { kind: "pending", deadline: now() + scope.saved.batchMinutes * 60_000 };
+      return;
+    }
+    if (!previous && scope.saved.observed === result.revision) {
+      const plan = planSetup(result, scope.saved.agreed);
+      scope.conflicts = plan.conflicts;
+      scope.skips = [...scope.skips, ...plan.skips];
+    }
+    const phase = scope.phase;
+    if (phase.kind === "pending" && phase.deadline <= now()) {
+      prepare(scope, false);
+    } else if (
+      phase.kind === "preview" &&
+      phase.batch.preview.deadline !== null &&
+      phase.batch.preview.deadline <= now()
+    ) {
+      await apply(key, scope, files, phase.batch.writes);
+      const hooks = planSetup(scope.lastScan!, scope.saved.agreed).hooks;
+      if (hooks.length) setPreview(scope, "confirm", [], hooks);
+      else scope.phase = { kind: "watching" };
+    }
+  }
+
+  function expected(scope: Scope, token: string) {
+    if (scope.phase.kind !== "preview" || scope.phase.batch.preview.token !== token) {
+      throw new Error("stale");
+    }
+    return scope.phase.batch;
+  }
+
+  return {
+    run(key: string, root: string | null, action: Action) {
+      return serial(async () => {
+        const scope = await load(key, root);
+        const files = filesFor(root);
+        switch (action.kind) {
+          case "status":
+            break;
+          case "preview":
+          case "syncNow":
+            if (action.kind === "syncNow" && !scope.saved.enabled) throw new Error("stale");
+            await scan(scope, files);
+            prepare(scope, !scope.saved.enabled);
+            break;
+          case "disable":
+            scope.saved.enabled = false;
+            scope.phase = { kind: "watching" };
+            scope.lastScan = null;
+            scope.skips = [];
+            scope.conflicts = [];
+            scope.outcomes = [];
+            scope.saved.agreed = {};
+            scope.saved.observed = null;
+            await persist(key, scope);
+            break;
+          case "batch":
+            scope.saved.batchMinutes = action.minutes;
+            if (scope.phase.kind === "pending") {
+              scope.phase = { kind: "pending", deadline: now() + action.minutes * 60_000 };
+            }
+            await persist(key, scope);
+            break;
+          case "cancel": {
+            const batch = expected(scope, action.token);
+            scope.phase = { kind: "watching" };
+            if (batch.preview.kind !== "undo" && batch.preview.kind !== "resolution") {
+              scope.saved.observed = batch.revision;
+              await persist(key, scope);
+            }
+            break;
+          }
+          case "resolve": {
+            if (!scope.saved.enabled || !scope.conflicts.some(({ id }) => id === action.id))
+              throw new Error("stale");
+            const result = await scan(scope, files);
+            if (action.choice === "separate") {
+              scope.saved.agreed[action.id] = result.versions[action.id] ?? absent;
+              scope.conflicts = scope.conflicts.filter(({ id }) => id !== action.id);
+              scope.saved.observed = result.revision;
+              await persist(key, scope);
+            } else {
+              const plan = planSetup(result, scope.saved.agreed, {
+                id: action.id,
+                from: action.choice,
+              });
+              setPreview(scope, "resolution", plan.writes, plan.hooks);
+            }
+            break;
+          }
+          case "undo": {
+            if (!scope.saved.enabled) throw new Error("stale");
+            const backup = undoCandidate(scope);
+            if (!backup) throw new Error("stale");
+            await scan(scope, files);
+            const writes = backup.writes.flatMap(({ file, change }) => {
+              if (change.approval === "hook") return [];
+              return [
+                {
+                  file: { path: file.path, before: file.after, after: file.before },
+                  change: {
+                    ...change,
+                    before: change.after,
+                    after: change.before,
+                    approval: "confirm" as const,
+                  },
+                },
+              ];
+            });
+            setPreview(scope, "undo", writes, []);
+            break;
+          }
+          case "apply":
+          case "approveHook": {
+            const batch = expected(scope, action.token);
+            if (batch.revision !== (await scan(scope, files)).revision) {
+              scope.phase = { kind: "watching" };
+              throw new Error("stale");
+            }
+            if (action.kind === "apply" && batch.preview.kind === "first")
+              scope.saved.enabled = true;
+            if (!scope.saved.enabled) throw new Error("stale");
+            const candidate = batch.preview.kind === "undo" ? undoCandidate(scope) : undefined;
+            if (batch.preview.kind === "undo" && (!candidate || !batch.writes.length))
+              throw new Error("stale");
+            const writes =
+              action.kind === "approveHook"
+                ? batch.hooks.filter(({ change }) => change.id === action.id)
+                : batch.writes;
+            if (action.kind === "approveHook" && !writes.length) throw new Error("stale");
+            await apply(key, scope, files, writes, {
+              suppress: !!candidate,
+              ...(candidate ? { undoOf: candidate.path } : {}),
+            });
+            const savedSkips = scope.skips;
+            scope.phase = { kind: "watching" };
+            const next = planSetup(scope.lastScan!, scope.saved.agreed);
+            const failed = new Set(savedSkips.map(({ id }) => id));
+            const hooks = next.hooks.filter(({ change }) => !failed.has(change.id));
+            if (hooks.length) setPreview(scope, "confirm", [], hooks);
+            scope.conflicts = next.conflicts;
+            scope.skips = savedSkips;
+            break;
+          }
+        }
+        return show(scope);
+      });
+    },
+    tick(key: string, root: string | null) {
+      return serial(async () => {
+        const scope = await load(key, root);
+        if (scope.saved.enabled) await tick(key, scope, filesFor(root));
+      });
+    },
+  };
+}

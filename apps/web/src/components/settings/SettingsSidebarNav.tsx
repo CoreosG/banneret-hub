@@ -66,6 +66,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { banneretSettingsIcons } from "../../banneret/settingsSearch";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -110,8 +111,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
-  "/settings/accounts": KeyRoundIcon,
-  "/settings/banneret": Settings2Icon,
+  ...banneretSettingsIcons,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,

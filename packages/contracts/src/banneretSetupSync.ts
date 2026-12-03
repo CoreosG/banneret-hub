@@ -1,0 +1,83 @@
+import * as Rpc from "effect/rpc/Rpc";
+import * as Schema from "effect/Schema";
+import { EnvironmentAuthorizationError } from "./auth.ts";
+import { ProjectId } from "./baseSchemas.ts";
+
+export const setupSyncMethod = "server.banneretSetupSync";
+const Provider = Schema.Literals(["claudeCode", "codex"]);
+const Refusal = Schema.Literals([
+  "unsafe",
+  "unsupported",
+  "protected",
+  "unreadable",
+  "unguarded",
+  "changed",
+]);
+const Version = Schema.Struct({
+  path: Schema.String,
+  text: Schema.NullOr(Schema.String),
+});
+const Change = Schema.Struct({
+  id: Schema.String,
+  provider: Provider,
+  before: Version,
+  after: Version,
+  approval: Schema.Literals(["automatic", "confirm", "hook"]),
+});
+const Conflict = Schema.Struct({
+  id: Schema.String,
+  versions: Schema.Struct({ claudeCode: Schema.Array(Version), codex: Schema.Array(Version) }),
+});
+const Skip = Schema.Struct({
+  id: Schema.String,
+  provider: Provider,
+  reason: Refusal,
+  source: Schema.optional(Schema.String),
+});
+const Preview = Schema.Struct({
+  token: Schema.String,
+  kind: Schema.Literals(["first", "automatic", "confirm", "resolution", "undo"]),
+  deadline: Schema.NullOr(Schema.Number),
+  changes: Schema.Array(Change),
+});
+export const SetupSyncView = Schema.Struct({
+  enabled: Schema.Boolean,
+  batchMinutes: Schema.Number,
+  status: Schema.Literals(["pending", "syncing", "synced", "attention"]),
+  deadline: Schema.NullOr(Schema.Number),
+  preview: Schema.NullOr(Preview),
+  conflicts: Schema.Array(Conflict),
+  hooks: Schema.Array(Change),
+  skips: Schema.Array(Skip),
+  outcomes: Schema.Array(Change),
+  canUndo: Schema.Boolean,
+});
+export type SetupSyncView = typeof SetupSyncView.Type;
+const Action = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["status", "preview", "disable", "syncNow", "undo"]) }),
+  Schema.Struct({ kind: Schema.Literals(["apply", "cancel"]), token: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("batch"),
+    minutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 120 })),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("resolve"),
+    id: Schema.String,
+    choice: Schema.Union([Provider, Schema.Literal("separate")]),
+  }),
+  Schema.Struct({ kind: Schema.Literal("approveHook"), token: Schema.String, id: Schema.String }),
+]);
+
+const SetupSyncInput = Schema.Struct({ projectId: Schema.NullOr(ProjectId), action: Action });
+export type SetupSyncInput = typeof SetupSyncInput.Type;
+
+class SetupSyncError extends Schema.TaggedError<SetupSyncError>()("SetupSyncError", {
+  reason: Schema.Literals(["unavailable", "stale", "failed"]),
+}) {}
+
+export { SetupSyncError };
+export const setupSyncRpc = Rpc.make(setupSyncMethod, {
+  payload: SetupSyncInput,
+  success: SetupSyncView,
+  error: Schema.Union([EnvironmentAuthorizationError, SetupSyncError]),
+});

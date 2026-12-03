@@ -3,11 +3,6 @@ import type { BanneretFeature } from "@t3tools/contracts";
 export const groups = [
   ["orchestrators", "Orchestrators", "Designate agents to coordinate work in this workspace."],
   ["memory", "Memory", "Keep notes and corrections for your agents."],
-  [
-    "agentSetupSync",
-    "Agent setup sync",
-    "Share selected agent settings between providers on this machine.",
-  ],
   ["tasksAndLeases", "Tasks and leases", "Link, claim, and release work from your work tracker."],
   ["asks", "Asks", "Let agents send questions through workspace chat."],
   ["leaseTakeover", "Task takeovers", "Request to take over quiet task claims."],

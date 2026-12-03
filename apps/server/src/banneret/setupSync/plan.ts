@@ -1,0 +1,335 @@
+import * as NodePath from "node:path";
+import type { SetupSyncView } from "@t3tools/contracts";
+import {
+  adapters,
+  safeName,
+  safeText,
+  type Item,
+  type Refusal,
+  type SetupAdapter,
+  type SetupFile,
+  type SetupReader,
+} from "./adapters.ts";
+import { compare, fingerprint, providers, version, type Provider } from "./model.ts";
+
+type Pair<T> = Record<Provider, T>;
+export type Versions = Record<string, Pair<string | null>>;
+type Change = NonNullable<SetupSyncView["preview"]>["changes"][number];
+
+type Entry = Item & { paths: readonly string[] };
+type ScopeScan = {
+  items: Map<string, Entry>;
+  blocked: Set<string>;
+  docs: Map<string, string | null>;
+  paths: ReturnType<SetupAdapter["paths"]>;
+};
+export type Scan = Pair<ScopeScan>;
+export type Write = { file: SetupFile; change: Change };
+type ScanResult = {
+  scan: Scan;
+  versions: Versions;
+  revision: string;
+  skips: SetupSyncView["skips"];
+};
+
+function refusal(error: unknown): Refusal {
+  switch ((error as Error | undefined)?.message) {
+    case "protected":
+      return "protected";
+    case "unguarded":
+      return "unguarded";
+    case "changed":
+      return "changed";
+    case "unsafe":
+      return "unsafe";
+    default:
+      return "unreadable";
+  }
+}
+export { refusal };
+
+async function readFolder(
+  reader: SetupReader,
+  root: string,
+  dir = "",
+  depth = 0,
+): Promise<Record<string, string>> {
+  if (depth > 4) throw new Error("unsafe");
+  const entries = await reader.list(NodePath.join(root, dir));
+  if (entries.length > 32) throw new Error("unsafe");
+  const files: Record<string, string> = {};
+  for (const name of entries) {
+    if (!safeName(name)) throw new Error("unsafe");
+    const path = NodePath.join(dir, name);
+    if (!/\.(?:md|txt)$/i.test(name)) {
+      Object.assign(files, await readFolder(reader, root, path, depth + 1));
+      continue;
+    }
+    const value = await reader.read(NodePath.join(root, path));
+    if (value === null || !safeText(value)) throw new Error("unsafe");
+    files[path] = value;
+  }
+  if (Object.keys(files).length > 32) throw new Error("unsafe");
+  return files;
+}
+
+async function scanAdapter(
+  reader: SetupReader,
+  adapter: SetupAdapter,
+  home: string,
+  project: string | null,
+) {
+  const paths = adapter.paths(home, project);
+  const items = new Map<string, Entry>();
+  const docs = new Map<string, string | null>();
+  const blocked = new Set<string>();
+
+  for (const [kind, path, parse] of [
+    ["server", paths.servers, adapter.readServers],
+    ["hook", paths.hooks, adapter.readHooks],
+  ] as const) {
+    try {
+      const text = await reader.read(path);
+      docs.set(path, text);
+      if (text !== null) {
+        for (const [name, item] of parse(text))
+          items.set(`${kind}:${name}`, { ...item, paths: [path] });
+      }
+    } catch (error) {
+      blocked.add(kind);
+      items.set(kind, { reason: refusal(error), paths: [] });
+    }
+  }
+
+  for (const [kind, path] of [
+    ["skill", paths.skills],
+    ["prompt", paths.prompts],
+  ] as const) {
+    if (!path) {
+      blocked.add(kind);
+      continue;
+    }
+    try {
+      const names = await reader.list(path);
+      if (names.length > 128) throw new Error("unsafe");
+      for (const name of names) {
+        if (!safeName(name)) continue;
+        const entryPath = NodePath.join(path, name);
+        const id = `${kind}:${kind === "prompt" ? name.replace(/\.md$/, "") : name}`;
+        try {
+          if (kind === "prompt" && name.endsWith(".md")) {
+            const text = await reader.read(entryPath);
+            if (text === null) continue;
+            if (!safeText(text)) throw new Error("unsafe");
+            if (/\$[1-9]|\$ARGUMENTS|!\x60|@(?:\.\/|\/)/.test(text)) {
+              items.set(id, { reason: "unsupported", paths: [entryPath] });
+              continue;
+            }
+            items.set(id, { value: { kind: "prompt", text }, paths: [entryPath] });
+            docs.set(entryPath, text);
+          } else if (kind === "skill") {
+            const files = await readFolder(reader, entryPath);
+            if (!files["SKILL.md"]) throw new Error("unsafe");
+            const filePaths = Object.keys(files).map((file) => NodePath.join(entryPath, file));
+            items.set(id, { value: { kind: "skill", files }, paths: filePaths });
+            for (const [file, text] of Object.entries(files))
+              docs.set(NodePath.join(entryPath, file), text);
+          }
+        } catch (error) {
+          items.set(id, { reason: refusal(error), paths: [] });
+        }
+      }
+    } catch (error) {
+      blocked.add(kind);
+      items.set(kind, { reason: refusal(error), paths: [] });
+    }
+  }
+  return { items, docs, blocked, paths };
+}
+
+function value(entry: Entry | undefined) {
+  return entry && "value" in entry ? entry.value : undefined;
+}
+
+export async function scanSetup(
+  reader: SetupReader,
+  home: string,
+  project: string | null,
+): Promise<ScanResult> {
+  const [claudeCode, codex] = await Promise.all(
+    adapters.map((adapter) => scanAdapter(reader, adapter, home, project)),
+  );
+  const scan = { claudeCode: claudeCode!, codex: codex! };
+  const ids = new Set([...scan.claudeCode.items.keys(), ...scan.codex.items.keys()]);
+  const skips = providers.flatMap((provider) =>
+    [...scan[provider].items].flatMap(([id, entry]) =>
+      "reason" in entry ? [{ id, provider, reason: entry.reason }] : [],
+    ),
+  );
+  const versions: Versions = Object.fromEntries(
+    [...ids].sort().map((id) => [
+      id,
+      {
+        claudeCode: version(value(scan.claudeCode.items.get(id))),
+        codex: version(value(scan.codex.items.get(id))),
+      },
+    ]),
+  );
+  const revision = fingerprint(
+    JSON.stringify([
+      versions,
+      skips,
+      providers.map((provider) =>
+        [...scan[provider].docs].map(([path, text]) => [
+          path,
+          text === null ? null : fingerprint(text),
+        ]),
+      ),
+    ]),
+  );
+  return { scan, versions, revision, skips };
+}
+
+function display(entry: Entry | undefined) {
+  if (!entry || !("value" in entry)) return [];
+  const text = entry.value;
+  return entry.paths.flatMap((path, index) =>
+    safeText(path)
+      ? [
+          {
+            path,
+            text:
+              text.kind === "skill"
+                ? (Object.values(text.files)[index] ?? null)
+                : text.kind === "prompt"
+                  ? text.text
+                  : JSON.stringify(text, null, 2),
+          },
+        ]
+      : [],
+  );
+}
+
+export function planSetup(
+  snapshot: ScanResult,
+  agreed: Versions,
+  resolution?: { id: string; from: Provider },
+) {
+  const { scan, versions } = snapshot;
+  const conflicts: SetupSyncView["conflicts"][number][] = [];
+  const skips = [...snapshot.skips];
+  const writes: Write[] = [];
+  const hooks: Write[] = [];
+  const afterByPath = new Map<string, string | null>();
+  const absent = { claudeCode: null, codex: null };
+  for (const id of new Set([...Object.keys(versions), ...Object.keys(agreed)])) {
+    if (resolution && id !== resolution.id) continue;
+    const separator = id.indexOf(":");
+    if (separator === -1) continue;
+    const kind = id.slice(0, separator);
+    const name = id.slice(separator + 1);
+    const entries = { claudeCode: scan.claudeCode.items.get(id), codex: scan.codex.items.get(id) };
+    const refusal = providers.some((provider) => {
+      const entry = entries[provider];
+      return entry && "reason" in entry;
+    });
+    if (refusal) continue;
+    const comparison = resolution
+      ? {
+          kind: "copy" as const,
+          from: resolution.from,
+          to: providers.find((provider) => provider !== resolution.from)!,
+        }
+      : compare(versions[id] ?? absent, agreed[id]);
+    if (comparison.kind === "unchanged") continue;
+    if (comparison.kind === "conflict") {
+      conflicts.push({
+        id,
+        versions: { claudeCode: display(entries.claudeCode), codex: display(entries.codex) },
+      });
+      continue;
+    }
+    const { from, to } = comparison;
+    if (scan[from].blocked.has(kind) || scan[to].blocked.has(kind)) {
+      skips.push({
+        id,
+        provider: to,
+        reason: "unsupported",
+        source: JSON.stringify(display(entries[from])),
+      });
+      continue;
+    }
+    const source = value(entries[from]);
+    const destination = value(entries[to]);
+    const adapter = adapters.find((adapter) => adapter.provider === to)!;
+    const { paths, docs } = scan[to];
+    function add(
+      path: string,
+      after: string | null,
+      beforeText: string | null,
+      afterText: string | null,
+    ) {
+      const before = docs.get(path) ?? null;
+      if (
+        !safeText(path) ||
+        (before !== null && !safeText(before)) ||
+        (after !== null && !safeText(after))
+      ) {
+        skips.push({ id, provider: to, reason: "unsafe" });
+        return;
+      }
+      const change: Change = {
+        id,
+        provider: to,
+        before: { path, text: beforeText },
+        after: { path, text: afterText },
+        approval:
+          source?.kind === "hook"
+            ? "hook"
+            : !source || after === null || source.kind === "server"
+              ? "confirm"
+              : "automatic",
+      };
+      (change.approval === "hook" ? hooks : writes).push({ change, file: { path, before, after } });
+      afterByPath.set(path, after);
+    }
+    if (kind === "server") {
+      const path = paths.servers;
+      const before = afterByPath.get(path) ?? docs.get(path) ?? null;
+      add(
+        path,
+        adapter.renderServer(before, name, source),
+        destination ? JSON.stringify(destination, null, 2) : null,
+        source ? JSON.stringify(source, null, 2) : null,
+      );
+    } else if (source?.kind === "hook") {
+      const path = paths.hooks;
+      add(
+        path,
+        adapter.renderHook(docs.get(path) ?? null, source),
+        destination ? JSON.stringify(destination, null, 2) : null,
+        JSON.stringify(source, null, 2),
+      );
+    } else if (kind === "prompt" && paths.prompts) {
+      const path = NodePath.join(paths.prompts, name + ".md");
+      const text = source?.kind === "prompt" ? source.text : null;
+      add(path, text, docs.get(path) ?? null, text);
+    } else if (kind === "skill") {
+      const files = source?.kind === "skill" ? source.files : {};
+      const previous = destination?.kind === "skill" ? destination.files : {};
+      for (const file of new Set([...Object.keys(files), ...Object.keys(previous)])) {
+        const path = NodePath.join(paths.skills, name, file);
+        if (previous[file] !== files[file])
+          add(path, files[file] ?? null, previous[file] ?? null, files[file] ?? null);
+      }
+    } else {
+      skips.push({
+        id,
+        provider: to,
+        reason: "unsupported",
+        source: JSON.stringify(display(entries[from])),
+      });
+    }
+  }
+  return { writes, hooks, conflicts, skips };
+}
