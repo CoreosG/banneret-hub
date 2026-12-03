@@ -1,6 +1,7 @@
 import "../index.css";
 import { type BanneretFeature, EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { FeatureSettings } from "./FeatureSettings";
@@ -332,7 +333,10 @@ for (const theme of ["light", "dark"]) {
     const locked = screen.getByRole("switch", { name: "Orchestrators" });
     await expect.element(locked).toBeDisabled();
     await expect.element(locked).toHaveAttribute("aria-checked", "true");
-    await expect.element(screen.getByText("Locked by your company", { exact: true })).toBeVisible();
+    const setting = page.elementLocator(screen.container.querySelector("#orchestrators")!);
+    await expect
+      .element(setting.getByText("Locked by your company", { exact: true }))
+      .toBeVisible();
     const row = locked.element().getBoundingClientRect();
     expect(row.right).toBeLessThanOrEqual(window.innerWidth);
     const more = screen.getByText("More workspace settings", { exact: true });
