@@ -7,8 +7,9 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
+import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { searchSettings } from "../components/settings/settingsSearch";
 import { useEnvironmentIdentities, useEnvironments } from "../state/environments";
 import { peerLinkEnvironment } from "../state/peerLinks";
@@ -19,17 +20,8 @@ vi.mock("../state/environments", { spy: true });
 vi.mock("../state/peerLinks", { spy: true });
 vi.mock(import("../components/settings/SettingsScopeContext"), async (original) => ({
   ...(await original()),
-  useSettingsScope: (() => ({
-    connectedEnvironments: [
-      {
-        environmentId: "local",
-        serverConfig: {
-          environment: { capabilities: { peerLinks: true } },
-          settings: { linkedEnvironmentsEnabled: true },
-        },
-      },
-      { environmentId: "build-host" },
-    ],
+  useSettingsScope: vi.fn(() => ({
+    connectedEnvironments: [{ environmentId: "local" }, { environmentId: "build-host" }],
   })) as never,
 }));
 
@@ -49,9 +41,7 @@ it("lists the disk use of every connected machine, with the way to Needs you", a
   await expect
     .element(page.getByText("Worktrees: 3.2 GiB · 41.0 GiB free on their disk"))
     .toBeVisible();
-  await expect
-    .element(page.getByText("Worktrees: measuring… · free space not measured"))
-    .toBeVisible();
+  await expect.element(page.getByText("Measuring… 0 s", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Ada laptop")).toBeVisible();
   await expect.element(page.getByText("Build host")).toBeVisible();
   await expect
@@ -60,11 +50,55 @@ it("lists the disk use of every connected machine, with the way to Needs you", a
   expect(disk).toHaveBeenCalledTimes(2);
 });
 
+it("shows elapsed time during a slow disk read and replaces it with the result", async () => {
+  using _timers = fakeTimers();
+  const slowMachine = EnvironmentId.make("build-host");
+  let finished = false;
+  using _disk = vi.spyOn(worktreeDiskRpc, "disk").mockImplementation(async (id) => ({
+    ok: true,
+    value: {
+      freeBytes: 41 * 2 ** 30,
+      worktreesBytes: id === slowMachine && !finished ? null : 3.2 * 2 ** 30,
+      measuring: id === slowMachine && !finished,
+    },
+  }));
+  using _identities = vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: "local", label: "Laptop" },
+    { environmentId: slowMachine, label: "Build host" },
+  ] as never);
+  await using screen = await render(<WorktreeDiskSection />);
+  const row = screen.getByRole("listitem").filter({ hasText: "Build host" });
+  expect(row.getByText("Measuring… 0 s", { exact: true }).query()).not.toBeNull();
+  expect(row.getByText("41.0 GiB free on their disk", { exact: false }).query()).not.toBeNull();
+
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(row.getByText("Measuring… 3 s", { exact: true }).query()).not.toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(7000));
+  expect(row.getByText("Still measuring — large worktrees take a while").query()).not.toBeNull();
+
+  finished = true;
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(row.getByText("Worktrees: 3.2 GiB · 41.0 GiB free on their disk").query()).not.toBeNull();
+  expect(row.getByText(/still measuring/i).query()).toBeNull();
+});
+
 it("lists linked machines and reads disk use only when connected", async () => {
   const local = EnvironmentId.make("local");
   const direct = EnvironmentId.make("build-host");
   const connectedPeer = EnvironmentId.make("connected-peer");
   const linkedOnly = EnvironmentId.make("linked-host");
+  using _scope = vi.mocked(useSettingsScope).mockReturnValue({
+    connectedEnvironments: [
+      {
+        environmentId: local,
+        serverConfig: {
+          environment: { capabilities: { peerLinks: true } },
+          settings: { linkedEnvironmentsEnabled: true },
+        },
+      },
+      { environmentId: direct },
+    ],
+  } as never);
   const links = Atom.make(
     AsyncResult.success({
       links: [

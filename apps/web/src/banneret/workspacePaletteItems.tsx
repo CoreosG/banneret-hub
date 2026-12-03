@@ -35,6 +35,7 @@ import {
   type CommandPaletteSubmenuItem,
 } from "../components/CommandPalette.logic";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { openCompanySearch, useCompanySearchStore } from "./companySearchStore";
 import { setTabsHidden, useTabsStore } from "./tabs/tabsStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
@@ -188,8 +189,10 @@ export function useBanneretPaletteItems(
             title: isPaused ? "Resume automatic work" : "Pause everything",
             searchTerms: ["pause", "stop", "new work", "resume"],
             icon: <PauseIcon className={ITEM_ICON_CLASS} />,
-            run: () =>
-              changePause(
+            run: async () => {
+              const opener = getCommandPaletteOpener();
+              await paletteGone();
+              await changePause(
                 machine,
                 localResume
                   ? { kind: "resumeLocal" }
@@ -197,8 +200,12 @@ export function useBanneretPaletteItems(
                       kind: isPaused ? "resume" : "pause",
                       ...(relayOrigin && { relayOrigin }),
                     },
-                { refreshOrigin: relayOrigin ?? undefined },
-              ),
+                {
+                  refreshOrigin: relayOrigin ?? undefined,
+                  ...(opener && { opener: () => opener }),
+                },
+              );
+            },
           },
         ]
       : []),

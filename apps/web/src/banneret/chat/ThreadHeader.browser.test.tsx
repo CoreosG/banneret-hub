@@ -792,6 +792,37 @@ it("pauses all my agents from the menu and resumes from the pause chip", async (
   await expect.element(title()).toHaveFocus();
 });
 
+it.each(["Escape", "outside click", "Escape after the desktop menu"])(
+  "dismisses the pause panel from the thread title with %s and keeps agents paused",
+  async (method) => {
+    using _storage = keepBrowserStorage();
+    await using screen = await open({ withPauseHost: true });
+    const panel = page
+      .getByRole("region", { name: "Your agents are paused" })
+      .filter({ hasText: "Automatic work on desk waits" });
+    if (method === "Escape after the desktop menu") {
+      const showContextMenu = async (items: ContextMenuItem[]) =>
+        items.find(({ label }) => label === "Pause all my agents")?.id;
+      using _bridge = stubGlobal("desktopBridge", { showContextMenu });
+      await title().click();
+      await expect.element(panel).toBeVisible();
+    } else {
+      await choose("Pause all my agents");
+      await expect.element(panel).toBeVisible();
+    }
+
+    if (method === "outside click") await screen.locator.click({ position: { x: 2, y: 2 } });
+    else await userEvent.keyboard("{Escape}");
+
+    expect(panel.query()).toBeNull();
+    await expect.element(title()).toHaveFocus();
+    await expect.element(pauseChip()).toBeVisible();
+    expect(mutations()).toEqual([
+      ["banneretPause.change", { environmentId, input: { kind: "pause" } }],
+    ]);
+  },
+);
+
 it("dismisses the pause popover without resuming and restores focus on Escape", async () => {
   using _storage = keepBrowserStorage();
   await using _screen = await open({ status: { ...idle, paused: true, localPaused: true } });

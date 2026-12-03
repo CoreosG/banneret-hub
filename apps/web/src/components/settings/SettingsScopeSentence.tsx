@@ -4,6 +4,7 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
+import { settingsProjectPickerId } from "../../banneret/setupSync/projectPicker";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -173,6 +174,7 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
 }
 
 function ScopeMenu({
+  triggerId,
   ariaLabel,
   icon,
   label,
@@ -182,6 +184,7 @@ function ScopeMenu({
   searchLabel,
   onChange,
 }: {
+  triggerId?: string;
   ariaLabel: string;
   icon: ReactNode;
   label: string;
@@ -195,6 +198,7 @@ function ScopeMenu({
   const Trigger = options.length > 6 ? ComboboxTrigger : MenuTrigger;
   const trigger = (
     <Trigger
+      id={triggerId}
       aria-label={`${ariaLabel}: ${label}`}
       render={<Button variant="outline" size="sm" />}
       className="min-w-0 max-w-72"
@@ -410,6 +414,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   }));
   return (
     <ScopeMenu
+      triggerId={settingsProjectPickerId}
       ariaLabel={gt("Project scope")}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
       label={

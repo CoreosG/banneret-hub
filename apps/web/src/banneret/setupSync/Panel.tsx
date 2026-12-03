@@ -18,6 +18,8 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { Switch } from "../../components/ui/switch";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 
+import { openSettingsProjectPicker } from "./projectPicker";
+
 type Action = SetupSyncInput["action"];
 type Change = SetupSyncView["outcomes"][number];
 type Conflict = SetupSyncView["conflicts"][number];
@@ -188,6 +190,7 @@ export function SetupSyncPanel({
   project,
   disabled,
   initialDetails = false,
+  showProjectPicker = false,
   send,
   fix,
 }: {
@@ -196,6 +199,7 @@ export function SetupSyncPanel({
   project: string | null;
   disabled: boolean;
   initialDetails?: boolean;
+  showProjectPicker?: boolean;
   send: (action: Action) => Promise<SetupSyncView | null>;
   fix: (skip: Skip) => Promise<boolean>;
 }) {
@@ -261,9 +265,25 @@ export function SetupSyncPanel({
         <SettingsRow
           title="Sync agent setup"
           description={
-            project
-              ? "This switch is independent of global sync."
-              : "Applies to user-level setup. Manage each project separately."
+            project ? (
+              "This switch is independent of global sync."
+            ) : (
+              <>
+                Applies to user-level setup.
+                {showProjectPicker && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="text-start underline underline-offset-2"
+                      onClick={openSettingsProjectPicker}
+                    >
+                      Choose a project to sync it separately
+                    </button>
+                  </>
+                )}
+              </>
+            )
           }
           control={
             <div className="flex items-center gap-2">

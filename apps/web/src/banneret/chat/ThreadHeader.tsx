@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import type { SideThreadKind } from "@t3tools/client-runtime/side-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -137,7 +138,9 @@ function ThreadHeader({
   const navigate = useNavigate();
   const pause = usePauseActions(id);
   const { key: scopeKey, origin, status, paused, canChange, disabled, resume, canResume } = pause;
-  const bannerStops = Boolean((paused || status?.waiting) && status?.running.length);
+  const bannerStops = Boolean(
+    (status?.waiting || (paused && !pause.noticeDismissed)) && status?.running.length,
+  );
   const showPauseChip = paused && !embedded && !hidden;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the visible Resume affordance with the machine banner
   useLayoutEffect(() => {
@@ -147,6 +150,14 @@ function ThreadHeader({
   const titleButton = () =>
     titleGroup.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ?? null;
   const finalFocus = () => (opener?.isConnected ? opener : titleButton());
+  const pauseFromTitle = useStableCallback(
+    () =>
+      void changePause(
+        id,
+        { kind: "pause", ...(origin !== undefined && { relayOrigin: origin }) },
+        { opener: titleButton },
+      ),
+  );
   const close = () => setDialog(null);
   const open = (kind: DialogKind, trigger?: HTMLElement) => {
     setOpener(trigger ?? null);
@@ -189,11 +200,7 @@ function ThreadHeader({
                 label: "Pause all my agents",
                 disabled: disabled || !canChange,
                 ...(pause.detail ? { detail: pause.detail } : {}),
-                activate: () =>
-                  void changePause(id, {
-                    kind: "pause",
-                    ...(origin !== undefined && { relayOrigin: origin }),
-                  }),
+                activate: pauseFromTitle,
               },
             ]
           : []),
