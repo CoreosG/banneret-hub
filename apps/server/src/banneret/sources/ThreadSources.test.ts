@@ -230,7 +230,15 @@ describe("tool names", () => {
       elsewhere: { tasks: owner, skills: owner, memory: owner },
     });
     const named = [...page.matchAll(/\bzz_([a-z_]+)/g)].map((match) => match[1]!);
-    expect(named.length).toBeGreaterThan(8);
+    expect(named).toEqual([
+      "tasks_list_boards",
+      "tasks_list_tasks",
+      "skills_list",
+      "skills_get",
+      "banneret_memory_search",
+      "banneret_memory_read",
+      "banneret_memory_propose",
+    ]);
     for (const name of named) expect(published).toContain(name);
   });
 });

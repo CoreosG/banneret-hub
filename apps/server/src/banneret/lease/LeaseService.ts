@@ -886,7 +886,13 @@ export const rpcHandlers = {
     },
   ),
   ...memorySettingsHandlers,
-  ...workflowHandlers,
+  // Workflow registration imports orchestration, which also reaches the lease service.
+  // Read these handlers at call time so module initialization order cannot omit them.
+  "memory.workflow": (input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0]) =>
+    workflowHandlers["memory.workflow"](input),
+  "memory.workflowNeeds": (
+    input: Parameters<(typeof workflowHandlers)["memory.workflowNeeds"]>[0],
+  ) => workflowHandlers["memory.workflowNeeds"](input),
   "memory.repoSetting": Effect.fn("BanneretMemory.repoSetting")(
     function* ({ threadId }: { threadId: ThreadId }) {
       const access = yield* reviewAccess(threadId);
@@ -1157,7 +1163,7 @@ export const sessionHandlers = (
           detail: "Running a workflow review requires permission to start chat turns.",
         });
     }
-    return yield* workflowHandlers["memory.workflow"](input);
+    return yield* rpcHandlers["memory.workflow"](input);
   }),
   ...approvalHandlers(
     auth.listClientSessions(session).pipe(
