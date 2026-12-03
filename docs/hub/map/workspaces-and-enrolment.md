@@ -116,7 +116,7 @@ Rules:
 - A client with environment maintenance authority can name a workspace when launching a new No project thread.
   An Enterprise destination also requires a configured join on that machine. The server stores ownership before
   publishing the creation. An existing thread keeps
-  its ownership. An agent's new scratch thread inherits the workspace of its creator or source thread.
+  its ownership. A local agent's new scratch thread inherits the workspace of its creator or source thread.
   Unreadable ownership files are quarantined. Threads fall back to Personal until ownership can be recorded
   again [apps/server/src/banneret/scratchCreation.ts] [apps/server/src/banneret/ScratchOwnership.ts].
 - Any project can be put in an Enterprise workspace. The join wizard pre-ticks the projects whose git remote
