@@ -622,15 +622,8 @@ it("keeps toast actions clickable and passes clicks through empty toast space", 
   );
   restore.defer(() => toastManager.close(id));
   const action = page.getByRole("button", { name: "Open changes" });
-  await expect.element(action).toBeVisible();
-  await vi.waitFor(() => {
-    const { x, y, width, height } = action.element().getBoundingClientRect();
-    expect(
-      action.element().contains(document.elementFromPoint(x + width / 2, y + height / 2)),
-    ).toBe(true);
-  });
-  const button = action.element().getBoundingClientRect();
-  await commands.clickAt(button.x + button.width / 2, button.y + button.height / 2);
+  // The entering toast moves between measuring its button and sending a coordinate click.
+  await action.click();
   expect(toastAction).toHaveBeenCalledOnce();
 
   const viewport = document.querySelector<HTMLElement>('[data-slot="toast-viewport"]')!;
