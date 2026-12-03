@@ -264,7 +264,7 @@ Every failure has one shape:
 ```
 
 The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (400); `unauthenticated`, `token_revoked`,
-`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch` (403); `not_found` (404); `too_large` (413);
+`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only.
 
