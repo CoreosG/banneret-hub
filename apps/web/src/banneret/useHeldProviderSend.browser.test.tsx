@@ -41,11 +41,20 @@ function Composer({
 it("expires a stalled send and ignores a late catalog", async () => {
   const submit = vi.fn();
   await using screen = await render(<Composer draft="first" catalogPending submit={submit} />);
-  using _timers = fakeTimers();
-  await screen.getByRole("button", { name: "Send" }).click();
-  await vi.advanceTimersByTimeAsync(10_000);
+  {
+    using _timers = fakeTimers();
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
 
-  await expect.element(screen.getByRole("status")).toHaveTextContent(/Providers took too long/);
+  await expect
+    .element(
+      screen.getByText(
+        "Providers took too long to load. Send again when providers are available.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
   await screen.rerender(<Composer draft="first" catalogPending={false} submit={submit} />);
   expect(submit).not.toHaveBeenCalled();
 });
@@ -55,7 +64,7 @@ it("drops a held send when the composer switches drafts, even with identical tex
   await using screen = await render(<Composer draft="first" catalogPending submit={submit} />);
 
   await screen.getByRole("button", { name: "Send" }).click();
-  await expect.element(screen.getByRole("status")).toHaveTextContent(/Waiting for providers/);
+  await expect.element(screen.getByText("Waiting for providers…", { exact: true })).toBeVisible();
   await screen.rerender(<Composer draft="second" catalogPending={false} submit={submit} />);
 
   await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
