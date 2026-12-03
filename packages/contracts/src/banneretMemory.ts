@@ -96,18 +96,18 @@ const reviewNote = Schema.Struct({
   version: Schema.String,
 });
 export type MemoryReviewNote = typeof reviewNote.Type;
-const memoryCaptureConfirmation = Schema.Struct({ id: bounded(64), expiresAt: NonNegativeInt });
-export type MemoryCaptureConfirmation = typeof memoryCaptureConfirmation.Type;
-const memoryConfirmImportInput = Schema.Union([
+const memoryProposalConfirmation = Schema.Struct({ id: bounded(64), expiresAt: NonNegativeInt });
+export type MemoryProposalConfirmation = typeof memoryProposalConfirmation.Type;
+const memoryConfirmProposalsInput = Schema.Union([
   Schema.Struct({
     threadId: ThreadId,
-    batch: bounded(64),
-    notes: Schema.Array(Schema.Struct({ key: bounded(96), version: bounded(64) })),
-    capture: Schema.optional(Schema.Boolean),
+    notes: Schema.Array(Schema.Struct({ key: Schema.String, version: bounded(64) })).check(
+      Schema.isMinLength(1),
+    ),
   }),
   Schema.Struct({ threadId: ThreadId, confirmationId: bounded(64) }),
 ]);
-export type MemoryConfirmImportInput = typeof memoryConfirmImportInput.Type;
+export type MemoryConfirmProposalsInput = typeof memoryConfirmProposalsInput.Type;
 export const memoryReviewInput = Schema.Struct({
   threadId: ThreadId,
   key: Schema.String,
@@ -267,9 +267,9 @@ export const MEMORY_RPCS = [
     success: Schema.Void,
     error,
   }),
-  Rpc.make("memory.confirmImport", {
-    payload: memoryConfirmImportInput,
-    success: Schema.NullOr(memoryCaptureConfirmation),
+  Rpc.make("memory.confirmProposals", {
+    payload: memoryConfirmProposalsInput,
+    success: Schema.NullOr(memoryProposalConfirmation),
     error,
   }),
   Rpc.make("memory.importFile", {
@@ -416,7 +416,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.sync": AuthSettingsWriteScope,
   "memory.configure": AuthSettingsWriteScope,
   "memory.preferences": AuthSettingsWriteScope,
-  "memory.confirmImport": AuthSettingsWriteScope,
+  "memory.confirmProposals": AuthSettingsWriteScope,
   "memory.importFile": AuthSettingsWriteScope,
   "memory.exportFiles": AuthSettingsWriteScope,
   "memory.targets": AuthSettingsWriteScope,
@@ -443,7 +443,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.sync": "leases",
   "memory.configure": "leases",
   "memory.preferences": "leases",
-  "memory.confirmImport": "leases",
+  "memory.confirmProposals": "leases",
   "memory.importFile": "leases",
   "memory.exportFiles": "leases",
   "memory.targets": "leases",

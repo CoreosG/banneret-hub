@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ComponentProps, type ReactNode } from "react";
 import { KeyRoundIcon } from "lucide-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
@@ -13,6 +13,7 @@ import { useCallApprovalCards } from "./CallApprovals";
 import { useMemoryStrip } from "./MemoryStrip";
 import { ThreadSignIns } from "./SourceSignIns";
 import { TimelineCardsContext, type TimelineCard } from "./timelineCards";
+import "./threadCards.css";
 
 const ThreadCardsContext = createContext<{
   banner: ComposerBannerStackItem | null;
@@ -45,28 +46,70 @@ function decisionBanner(
     icon: <KeyRoundIcon />,
     title: count > 0 ? `${count} waiting for your decision` : "Memory proposals confirmed",
     actions: (
-      <Popover>
-        <PopoverTrigger
-          data-banneret-decision-trigger
-          render={
-            <Button type="button" size="xs" variant="outline" aria-label="Review decisions" />
-          }
-        >
-          Review
-        </PopoverTrigger>
-        <PopoverPopup
-          aria-label="Pending decisions"
-          side="top"
-          className="w-[min(32rem,calc(100vw-2rem))]"
-        >
-          <div className="max-h-[50dvh] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
-            {approvals}
-            {(memory.count > 0 || memory.canUndo) && memory.content}
-          </div>
-        </PopoverPopup>
-      </Popover>
+      <DecisionReview>
+        <div className="max-h-[50dvh] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+          {approvals}
+          {(memory.count > 0 || memory.canUndo) && memory.content}
+        </div>
+      </DecisionReview>
     ),
   };
+}
+
+function DecisionReview({ children }: { children: ReactNode }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLElement | null>(null);
+  const outsideFocusFrame = useRef<number | null>(null);
+  function composerFocusTarget() {
+    const target = editor.current;
+    if (!target?.isConnected) return false;
+    if (target.checkVisibility()) return target;
+    target
+      .closest("[data-chat-composer-surface]")
+      ?.querySelector<HTMLButtonElement>("[data-chat-composer-transition-prompt]")
+      ?.click();
+    return false;
+  }
+  return (
+    <Popover
+      onOpenChange={(open) => {
+        if (outsideFocusFrame.current !== null) {
+          window.cancelAnimationFrame(outsideFocusFrame.current);
+          outsideFocusFrame.current = null;
+        }
+        if (open) {
+          editor.current =
+            trigger.current
+              ?.closest("[data-chat-column]")
+              ?.querySelector<HTMLElement>('[data-testid="composer-editor"]') ?? null;
+        } else {
+          // The outside pointer press can focus the timeline after Base UI restores focus.
+          outsideFocusFrame.current = window.requestAnimationFrame(() => {
+            outsideFocusFrame.current = null;
+            const target = composerFocusTarget();
+            if (target) target.focus({ preventScroll: true });
+          });
+        }
+      }}
+    >
+      <PopoverTrigger
+        ref={trigger}
+        data-banneret-decision-trigger
+        render={<Button type="button" size="xs" variant="outline" aria-label="Review decisions" />}
+      >
+        Review
+      </PopoverTrigger>
+      <PopoverPopup
+        aria-label="Pending decisions"
+        data-banneret-decision-popup
+        side="top"
+        className="w-[min(32rem,calc(100vw-2rem))]"
+        finalFocus={composerFocusTarget}
+      >
+        {children}
+      </PopoverPopup>
+    </Popover>
+  );
 }
 
 export function ThreadCards({

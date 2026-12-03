@@ -30,7 +30,7 @@ import {
   setMemoryCard,
 } from "./memoryCommand";
 import type { TimelineCard } from "./timelineCards";
-import { MemoryNotes, MemoryReview, useMemoryCaptureReview } from "./MemoryReview";
+import { MemoryNotes, MemoryReview, useMemoryProposalReview } from "./MemoryReview";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./chat/memoryPanel";
 type MemoryTimeline = {
   footer: ReactNode;
@@ -52,8 +52,8 @@ const review = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "memory.review",
 });
 const confirm = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "banneret:confirm-import",
-  tag: "memory.confirmImport",
+  label: "banneret:confirm-proposals",
+  tag: "memory.confirmProposals",
 });
 const summary = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-summary",
@@ -183,6 +183,8 @@ export function useMemoryStrip(
     (visible &&
       (timelineCards || query !== undefined || expanded || counts.proposed + counts.disputed > 0));
   const forTimeline = timelineCards && !expanded && query === undefined;
+  const [undoReload, setUndoReload] = useState<{ scope: string; id: string }>();
+  const undoId = undoReload?.scope === scope ? undoReload.id : undefined;
   const notes = useChatRead(
     async () => {
       if (!loadNotes) return null;
@@ -195,11 +197,18 @@ export function useMemoryStrip(
         },
       });
       if (result._tag !== "Success") throw new Error("Could not load notes.");
-      return { scope, notes: result.value };
+      return { scope, notes: result.value, undoId };
     },
-    [loadNotes, query !== undefined, expanded, revision, environmentId, threadId, working].join(
-      ":",
-    ),
+    [
+      loadNotes,
+      query !== undefined,
+      expanded,
+      revision,
+      environmentId,
+      threadId,
+      working,
+      undoId,
+    ].join(":"),
   );
   const loadedNotes = notes.value?.scope === scope ? notes.value.notes : undefined;
   async function apply(
@@ -213,51 +222,46 @@ export function useMemoryStrip(
     refresh((n) => n + 1);
     if (result._tag !== "Success") throw new Error("Could not save note.");
   }
-  const confirmBatch = async (
-    request:
-      | { batch: string; notes: readonly MemoryReviewNote[]; capture?: true }
-      | { confirmationId: string; sourceThread?: typeof threadId | undefined },
-  ) => {
+  const restoring = undoId !== undefined && notes.value?.undoId !== undoId && !notes.error;
+  const proposals = useMemoryProposalReview(scope, async (request) => {
     const result = await runAtomCommand(appAtomRegistry, confirm, {
       environmentId,
       input:
         "confirmationId" in request
-          ? { threadId: request.sourceThread ?? threadId, confirmationId: request.confirmationId }
-          : {
-              ...request,
-              threadId: (request.capture && request.notes[0]?.origin?.threadId) || threadId,
-              notes: request.notes.map(({ key, version }) => ({ key, version })),
-            },
+          ? { threadId, confirmationId: request.confirmationId }
+          : { threadId, notes: request.notes.map(({ key, version }) => ({ key, version })) },
     });
+    if (result._tag === "Success" && "confirmationId" in request)
+      setUndoReload({ scope, id: request.confirmationId });
     refresh((n) => n + 1);
-    if (result._tag !== "Success") throw new Error("Import batch changed.");
+    if (result._tag !== "Success") throw new Error("Proposals changed.");
     return result.value;
-  };
+  });
   const reviewable = loadNotes ? (loadedNotes ?? []) : [];
   const pendingNotes = reviewable.filter(
     (note) => note.trust === "disputed" || note.trust === "proposed",
   );
-  const capture = useMemoryCaptureReview(scope);
-  const canUndo = allowed && capture.undo.length > 0;
-  const count = pendingNotes.filter((note) => !capture.confirmed(note)).length;
+  const canUndo = allowed && (proposals.undo.length > 0 || restoring);
+  const count = pendingNotes.filter((note) => !proposals.resolved(note)).length;
   const pending = {
     count: forTimeline ? count : 0,
     canUndo: forTimeline && canUndo,
-    content: (
-      <MemoryNotes
-        key={scope}
-        notes={pendingNotes}
-        threadId={threadId}
-        expanded={false}
-        writable={writable}
-        apply={apply}
-        capture={{
-          ...capture,
-          apply: (input) =>
-            confirmBatch("confirmationId" in input ? input : { ...input, capture: true }),
-        }}
-      />
-    ),
+    content:
+      restoring && !count && !proposals.undo.length ? (
+        <p role="status" className="p-3 text-sm">
+          Restoring proposals…
+        </p>
+      ) : (
+        <MemoryNotes
+          key={scope}
+          notes={pendingNotes}
+          threadId={threadId}
+          expanded={false}
+          writable={writable}
+          apply={apply}
+          proposals={proposals}
+        />
+      ),
   };
   const cards = reviewable.flatMap((note): TimelineCard[] =>
     note.trust !== "proposed" &&
@@ -309,14 +313,13 @@ export function useMemoryStrip(
           <MemoryTransfer {...ref} revision={revision} refresh={() => refresh((n) => n + 1)} />
         )}
         {notes.error && <p role="alert">{notes.error}</p>}
-        {loadedNotes && (
+        {(loadedNotes || canUndo) && (
           <MemoryNotes
             expanded
-            confirmBatch={async (batch, pending) => {
-              await confirmBatch({ batch, notes: pending });
-            }}
+            proposals={proposals}
+            threadId={threadId}
             lockedSkills={(catalog.value ?? []).filter((s) => s.locked).map((s) => s.name)}
-            notes={loadedNotes.filter((n) =>
+            notes={(loadedNotes ?? []).filter((n) =>
               query === "skills"
                 ? n.kind === "skill"
                 : (n.key + " " + n.text).toLowerCase().includes(query.toLowerCase()),
@@ -442,8 +445,15 @@ export function useMemoryStrip(
               )}
               {loadNotes && notes.error && <p role="alert">{notes.error}</p>}
               {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
-              {loadedNotes && loadedNotes.length > 0 && (
-                <MemoryNotes expanded notes={loadedNotes} writable={writable} apply={apply} />
+              {((loadedNotes?.length ?? 0) > 0 || canUndo) && (
+                <MemoryNotes
+                  expanded
+                  notes={loadedNotes ?? []}
+                  writable={writable}
+                  apply={apply}
+                  proposals={proposals}
+                  threadId={threadId}
+                />
               )}
             </div>
           </div>

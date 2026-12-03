@@ -174,7 +174,7 @@ it("reads bounded pointer contents inside the project", async () => {
   );
 });
 
-it("keeps model output pending and confirms only the full batch from its source thread", () => {
+it("keeps model output pending and checks the reviewing thread", () => {
   withNotes(fixture(), "app", 1, (store) => {
     store.capture("source", [
       { ...proposal, text: "Prefer focused tests.", source: "message-1" },
@@ -186,9 +186,8 @@ it("keeps model output pending and confirms only the full batch from its source 
     expect(store.index().parts.join()).not.toContain("focused tests");
     const batch = notes[0]!.captureBatch!;
     expect(notes[1]!.captureBatch).toBe(batch);
-    expect(() => store.confirmCapture("other", batch, notes)).toThrow();
-    expect(() => store.confirmCapture("source", batch, notes.slice(0, 1))).toThrow();
-    store.confirmCapture("source", batch, notes);
+    expect(() => store.confirmProposals("other", false, false, notes)).toThrow();
+    store.confirmProposals("source", false, false, notes);
     expect(store.index().parts.join()).toContain("Prefer focused tests.");
   });
 });
@@ -198,35 +197,53 @@ it("issues a five-second undo receipt for each atomic confirmation", () => {
   const confirm = (now: number) =>
     withNotes(file, "app", now, (store) => {
       const notes = store.list(true);
-      const batch = notes[0]!.captureBatch!;
-      return store.confirmCapture("source", batch, notes);
+      return store.confirmProposals("source", true, false, notes);
     });
-  withNotes(file, "app", 1, (store) =>
-    store.capture("source", [
-      { ...proposal, text: "Prefer focused tests." },
-      { ...proposal, text: "Build before packaging." },
-    ]),
-  );
+  withNotes(file, "app", 1, (store) => {
+    store.capture("source", [{ ...proposal, text: "Prefer focused tests." }]);
+    store.propose({ ...proposal, text: "Build before packaging." });
+    store.repo.conflict(proposal.key, "Test before packaging.");
+  });
   const first = confirm(10);
   expect(first.expiresAt).toBe(5010);
   withNotes(file, "app", 20, (store) => {
-    store.undoCapture("source", first.id);
-    expect(store.list(true)).toHaveLength(2);
+    store.undoProposals("source", first.id);
+    expect(store.list(true)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: proposal.key, alternative: "Test before packaging." }),
+        expect.objectContaining({ text: "Prefer focused tests." }),
+      ]),
+    );
     expect(store.index().parts.join()).not.toContain("focused tests");
   });
   const second = confirm(30);
   expect(second.expiresAt).toBe(5030);
   expect(second.id).not.toBe(first.id);
   expect(() =>
-    withNotes(file, "app", 40, (store) => store.undoCapture("source", first.id)),
+    withNotes(file, "app", 40, (store) => store.undoProposals("source", first.id)),
   ).toThrow("undo window ended");
   withNotes(file, "app", 40, (store) => expect(store.list(true)).toHaveLength(0));
   expect(() =>
-    withNotes(file, "app", 41, (store) => store.undoCapture("other", second.id)),
+    withNotes(file, "app", 41, (store) => store.undoProposals("other", second.id)),
   ).toThrow("undo window ended");
   expect(() =>
-    withNotes(file, "app", second.expiresAt, (store) => store.undoCapture("source", second.id)),
+    withNotes(file, "app", second.expiresAt, (store) => store.undoProposals("source", second.id)),
   ).toThrow("undo window ended");
+});
+
+it("rejects a stale mixed proposal group without confirming any of it", () => {
+  const file = fixture();
+  withNotes(file, "app", 1, (store) => {
+    store.propose(proposal);
+    store.capture("source", [{ ...proposal, text: "Build before packaging." }]);
+  });
+  expect(() =>
+    withNotes(file, "app", 2, (store) => {
+      const [first, second] = store.list(true);
+      store.confirmProposals("source", true, false, [first!, { ...second!, version: "stale" }]);
+    }),
+  ).toThrow("The note changed.");
+  withNotes(file, "app", 3, (store) => expect(store.list(true)).toHaveLength(2));
 });
 
 it("reviews only the displayed version and updates search across edit, dispute and removal", () => {
@@ -283,7 +300,7 @@ it("round trips note files and imports Claude notes and rules as proposals", () 
       );
       const second = target.list(true).filter((n) => n.batch === "second");
       expect(second).toHaveLength(2);
-      target.confirmImport("second", second);
+      target.confirmProposals("orchestrator", true, false, second);
       expect(target.list(true).map((n) => n.batch)).not.toContain("second");
       expect(target.read(proposal.key).trust).toBe("proposed");
     });
@@ -330,6 +347,33 @@ it("keeps the confirmed skill active across restart until its owner accepts the 
     s.review(pending!.key, pending!.version, { kind: "confirm" });
     expect(s.list(false)).toMatchObject([
       { text: text + "Verify the tag and checksum.", trust: "confirmed" },
+    ]);
+  });
+});
+
+it("restores the active skill and competing proposals when undoing a group", () => {
+  const file = fixture();
+  const skill = (key: string, instruction: string) => ({
+    ...proposal,
+    key,
+    kind: "skill" as const,
+    text: "---\nname: publish\ndescription: Publish a release.\n---\n" + instruction,
+  });
+  const receipt = withNotes(file, "app", 1, (store) => {
+    store.propose(skill("original", "Check the tag."));
+    store.review("original", store.list(true)[0]!.version, { kind: "confirm" });
+    store.propose(skill("first", "Check the checksum."));
+    store.propose(skill("second", "Check the release notes."));
+    const confirmation = store.confirmProposals("main", true, true, store.list(true));
+    expect(store.list(false)).toMatchObject([{ key: "second", trust: "confirmed" }]);
+    return confirmation;
+  });
+  withNotes(file, "app", 2, (store) => {
+    store.undoProposals("main", receipt.id);
+    expect(store.list(false)).toMatchObject([
+      { key: "first", trust: "proposed" },
+      { key: "original", trust: "confirmed" },
+      { key: "second", trust: "proposed" },
     ]);
   });
 });

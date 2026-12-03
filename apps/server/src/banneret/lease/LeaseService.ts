@@ -18,7 +18,7 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memoryModeHandlers } from "../memory/mode.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
-import type { MemoryConfirmImportInput, memoryReviewInput } from "@t3tools/contracts";
+import type { MemoryConfirmProposalsInput, memoryReviewInput } from "@t3tools/contracts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { skillCatalog, describeSkill } from "../skills/catalog.ts";
 import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
@@ -1422,24 +1422,21 @@ export const rpcHandlers = {
       () => new TaskLeaseError({ reason: "unavailable", detail: "Could not load orchestrators." }),
     ),
   ),
-  "memory.confirmImport": Effect.fn("BanneretMemory.confirmImport")(function* (
-    input: MemoryConfirmImportInput,
+  "memory.confirmProposals": Effect.fn("BanneretMemory.confirmProposals")(function* (
+    input: MemoryConfirmProposalsInput,
   ) {
     const { threadId } = input;
-    if ("confirmationId" in input || input.capture) {
-      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-      const access = yield* memoryAccess(threadId, environment);
+    const access = yield* memoryAccess(
+      threadId,
+      yield* (yield* ServerEnvironment).getEnvironmentId,
+    );
+    return yield* access.open((store) => {
       if ("confirmationId" in input) {
-        yield* access.open((store) => store.undoCapture(threadId, input.confirmationId));
+        store.undoProposals(threadId, input.confirmationId);
         return null;
       }
-      return yield* access.open((store) =>
-        store.confirmCapture(threadId, input.batch, input.notes),
-      );
-    }
-    const access = yield* reviewAccess(threadId);
-    yield* access.open((s) => s.confirmImport(input.batch, input.notes));
-    return null;
+      return store.confirmProposals(threadId, access.orchestrator, access.main, input.notes);
+    });
   }, Effect.mapError(memoryRpcError)),
   "memory.importFile": Effect.fn("BanneretMemory.importFile")(function* ({
     threadId,

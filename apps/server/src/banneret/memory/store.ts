@@ -16,6 +16,8 @@ import {
   scanMemory,
 } from "./files.ts";
 
+import { proposalUndoTables, proposalUndo } from "./proposalUndo.ts";
+
 import { sameRule, correctives } from "./corrections.ts";
 
 export const indexHeader =
@@ -80,8 +82,7 @@ export function withNotes<T>(
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
       create table if not exists captured_proposals(key text primary key, thread text not null, batch text not null);
-      create table if not exists capture_confirmation_undo(thread text, confirmationId text, key text, version text,
-        lastUsedAt integer, useCount integer, expires integer, primary key(thread,confirmationId,key));
+      ${proposalUndoTables}
       create trigger if not exists delete_note_scope after delete on notes begin
         delete from note_scope where key=old.key; delete from note_path_delivery where key=old.key;
         delete from captured_proposals where key=old.key; end;
@@ -121,6 +122,25 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
     if (!row) throw new Error("Unknown note.");
     return row;
   };
+  const reviewProject = (key: string, main: boolean) => {
+    const target = main
+      ? db
+          .prepare(
+            "select projectId from notes where key=? and confirmedAt is null and key in (select key from corrections)",
+          )
+          .get(key)?.projectId
+      : project;
+    return typeof target === "string" ? target : project;
+  };
+  const replacedSkills = (row: ReturnType<typeof read>) =>
+    row.kind === "skill"
+      ? db
+          .prepare(
+            "select key from notes where kind='skill' and source=? and projectId is ? and key<>? and (confirmedAt is not null or disputeReason is not null)",
+          )
+          .all(row.source!, row.projectId!, row.key!)
+          .map(({ key }) => String(key))
+      : [];
   const scopeFor = (key: string) => {
     const { globs, providers, file } =
       db.prepare("select globs,providers,file from note_scope where key=?").get(key) ?? {};
@@ -434,13 +454,6 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
           };
         });
     },
-    confirmImport(batch: string, notes: readonly { key: string; version: string }[]) {
-      const check = db.prepare("select 1 from imports where key=? and batch=?");
-      for (const { key, version } of notes) {
-        if (!check.get(key, batch)) throw new Error("Import batch changed.");
-        this.review(key, version, { kind: "confirm" });
-      }
-    },
     capture(
       thread: string,
       proposals: readonly Omit<Proposal, "key" | "origin">[],
@@ -459,66 +472,34 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
         existing.push(proposal);
       }
     },
-    confirmCapture(
+    confirmProposals(
       thread: string,
-      batch: string,
-      notes: readonly { key: string; version: string }[],
+      orchestrator: boolean,
+      main: boolean,
+      proposals: readonly { key: string; version: string }[],
     ) {
-      const pending = db
-        .prepare(`select captured_proposals.key from captured_proposals join notes using(key)
-        where thread=? and batch=? and confirmedAt is null and disputeReason is null`)
-        .all(thread, batch);
-      const keys = new Set(notes.map(({ key }) => key));
-      if (
-        !pending.length ||
-        pending.length !== notes.length ||
-        pending.some(({ key }) => !keys.has(String(key)))
-      )
-        throw new Error("Proposal batch changed.");
+      const keys = new Set(proposals.map(({ key }) => key));
+      if (!keys.size || keys.size !== proposals.length) throw new Error("Proposal list changed.");
+      if (!orchestrator) {
+        const pending = this.correctionKeys(thread);
+        if (proposals.some(({ key }) => !pending.has(key)))
+          throw new Error("Unavailable proposal.");
+      }
+      const undo = proposalUndo(db, thread, now);
       const confirmation = { id: NodeCrypto.randomUUID(), expiresAt: now + 5000 };
-      db.prepare("delete from capture_confirmation_undo where expires<=?").run(now);
-      for (const { key, version } of notes) {
-        const previous = read(key);
-        this.review(key, version, { kind: "confirm" });
-        const updated = db.prepare("select version from review where key=?").get(key)!;
-        db.prepare("insert into capture_confirmation_undo values(?,?,?,?,?,?,?)").run(
-          thread,
-          confirmation.id,
-          key,
-          updated.version!,
-          previous.lastUsedAt ?? null,
-          previous.useCount!,
-          confirmation.expiresAt,
-        );
+      undo.expire();
+      for (const { key, version } of proposals) {
+        const target = notes(db, reviewProject(key, main), now, scan);
+        const previous = target.read(key);
+        const replaced = replacedSkills(previous);
+        const snapshot = undo.snapshot(key, replaced);
+        target.review(key, version, { kind: "confirm" });
+        undo.record(confirmation, previous, snapshot);
       }
       return confirmation;
     },
-    undoCapture(thread: string, confirmationId: string) {
-      const rows = db
-        .prepare(
-          "select * from capture_confirmation_undo where thread=? and confirmationId=? and expires>?",
-        )
-        .all(thread, confirmationId, now);
-      if (!rows.length) throw new Error("The undo window ended.");
-      for (const row of rows) {
-        const key = String(row.key);
-        const note = read(key);
-        const version = db.prepare("select version from review where key=?").get(key)?.version;
-        if (version !== row.version || note.useCount !== row.useCount)
-          throw new Error("The note changed.");
-      }
-      for (const row of rows) {
-        const key = String(row.key);
-        db.prepare("update notes set confirmedAt=null,lastUsedAt=? where key=?").run(
-          row.lastUsedAt ?? null,
-          key,
-        );
-        db.prepare("update review set version=? where key=?").run(NodeCrypto.randomUUID(), key);
-      }
-      db.prepare("delete from capture_confirmation_undo where thread=? and confirmationId=?").run(
-        thread,
-        confirmationId,
-      );
+    undoProposals(thread: string, confirmationId: string) {
+      proposalUndo(db, thread, now).restore(confirmationId);
     },
     openConflicts(thread: string) {
       const notes = this.list(false);
@@ -600,18 +581,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
         reminders.finish(conflict.id);
         return;
       }
-      const target = main
-        ? db
-            .prepare(
-              "select projectId from notes where key=? and confirmedAt is null and key in (select key from corrections)",
-            )
-            .get(key)?.projectId
-        : project;
-      notes(db, typeof target === "string" ? target : project, now, scan).review(
-        key,
-        version,
-        action,
-      );
+      notes(db, reviewProject(key, main), now, scan).review(key, version, action);
     },
     review(key: string, version: string, action: MemoryReviewAction) {
       if ("id" in action) throw new Error("Resolve through the chat card.");
@@ -631,18 +601,9 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
       if (row.kind === "skill" && ("text" in action || action.kind === "confirm")) {
         const name = parseSkill(String(row.text)).name;
         if ("text" in action && parseSkill(action.text).name !== name) return invalid();
-        if (proposed) {
-          for (const previous of this.list(false)) {
-            if (
-              previous.kind === "skill" &&
-              previous.scope === row.scope &&
-              previous.key !== key &&
-              previous.trust !== "proposed" &&
-              parseSkill(previous.text).name === name
-            )
-              db.prepare("delete from notes where key=?").run(previous.key);
-          }
-        }
+        if (proposed)
+          for (const key of replacedSkills(row))
+            db.prepare("delete from notes where key=?").run(key);
       }
       if (row.kind === "skill" && !proposed && ("text" in action || action.kind === "remove")) {
         db.prepare(`update review set version=? where key in

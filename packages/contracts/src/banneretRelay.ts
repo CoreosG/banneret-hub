@@ -444,8 +444,8 @@ export {
   type MemoryReviewAction,
   type MemoryContradiction,
   type MemoryReviewNote,
-  type MemoryCaptureConfirmation,
-  type MemoryConfirmImportInput,
+  type MemoryProposalConfirmation,
+  type MemoryConfirmProposalsInput,
   type MemoryPreferencesInput,
   type MemoryProviderImport,
 } from "./banneretMemory.ts";
