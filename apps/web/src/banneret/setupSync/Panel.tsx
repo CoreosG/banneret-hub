@@ -195,13 +195,10 @@ export function SetupSyncPanel({
   async function act(action: Action, next?: DialogMode | null) {
     setFailed(false);
     setBusy(true);
-    try {
-      const updated = await send(action);
-      setFailed(updated === null);
-      if (updated && next !== undefined) setMode(next);
-    } finally {
-      setBusy(false);
-    }
+    const updated = await send(action).catch(() => null);
+    setBusy(false);
+    setFailed(updated === null);
+    if (updated && next !== undefined) setMode(next);
   }
 
   return (
