@@ -1490,7 +1490,7 @@ function TerminalSidebarGroup({
   const terminalCount = terminalGroup.terminalIds.length;
   const isSplitGroup = terminalCount > 1;
   const groupLabel = !isSplitGroup
-    ? gt("Single", { $context: "terminal group with one terminal" })
+    ? gt("One terminal")
     : terminalGroup.splitDirection === "vertical"
       ? gt("Stacked", { $context: "terminals split vertically" })
       : gt("Side by side", { $context: "terminals split horizontally" });
@@ -2066,7 +2066,7 @@ export default function ThreadTerminalDrawer({
                     key={terminalGroup.id}
                     terminalGroup={terminalGroup}
                     activeTerminalId={resolvedActiveTerminalId}
-                    showHeader={showGroupHeaders}
+                    showHeader={resolvedTerminalGroups.length !== 1 && showGroupHeaders}
                     terminalLabelById={terminalLabelById}
                     closeShortcutLabel={closeShortcutLabel}
                     canOperateTerminal={canOperateTerminal}

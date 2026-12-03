@@ -470,8 +470,7 @@ const menu = () => page.getByRole("menu");
 const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
 const memoryChip = () => page.getByRole("button", { name: "Memory open. Close Memory" });
 const toolChip = () => page.getByRole("button", { name: "Tool access limited. Open Tool access" });
-const pauseChip = () =>
-  page.getByRole("button", { name: "Your agents are paused. Resume automatic work" });
+const pauseChip = () => page.getByRole("button", { name: "Your agents are paused" });
 const memoryPanel = () => page.getByRole("region", { name: "Memory" });
 const dialog = (name: string) => page.getByRole("dialog", { name });
 const cancel = () => page.getByRole("button", { name: "Cancel", exact: true });
@@ -784,12 +783,28 @@ it("pauses all my agents from the menu and resumes from the pause chip", async (
     ["banneretPause.change", { environmentId, input: { kind: "pause" } }],
   ]);
   await pauseChip().click();
+  await dialog("Automatic work is paused").getByRole("button", { name: "Resume" }).click();
   await expect.element(pauseChip()).not.toBeInTheDocument();
   expect(mutations().at(-1)).toEqual([
     "banneretPause.change",
     { environmentId, input: { kind: "resume" } },
   ]);
   await expect.element(title()).toHaveFocus();
+});
+
+it("dismisses the pause popover without resuming and restores focus on Escape", async () => {
+  using _storage = keepBrowserStorage();
+  await using _screen = await open({ status: { ...idle, paused: true, localPaused: true } });
+  const popup = dialog("Automatic work is paused");
+  await pauseChip().click();
+  await expect.element(popup.getByRole("button", { name: "Resume" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(popup).not.toBeInTheDocument();
+  await expect.element(pauseChip()).toHaveFocus();
+  await pauseChip().click();
+  await _screen.getByRole("textbox", { name: "Message" }).click();
+  await expect.element(popup).not.toBeInTheDocument();
+  expect(mutations()).toHaveLength(0);
 });
 
 it("hides and restores Pause in the thread title menu", async () => {
@@ -859,6 +874,7 @@ it("resumes Personal after cancelling a company selection in Stop all", async ()
   await stopDialog().getByRole("combobox", { name: "Workspace" }).selectOptions(otherRelay);
   await cancel().click();
   await pauseChip().click();
+  await dialog("Automatic work is paused").getByRole("button", { name: "Resume" }).click();
   await expect.element(pauseChip()).not.toBeInTheDocument();
   expect(mutations()).toEqual([
     ["banneretPause.change", { environmentId, input: { kind: "resume" } }],

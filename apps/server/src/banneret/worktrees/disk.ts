@@ -3,10 +3,10 @@
 // takes a while, so one walk runs at a time in the background and its total is reused.
 //
 // | state             | next call                     | walk ends                |
-// | never measured    | starts a walk, total null     | stores total (or null)   |
-// | walking           | answers the last total        | stores total (or null)   |
-// | measured, fresh   | answers it                    |                          |
-// | measured, stale   | starts a walk, answers it     | replaces it              |
+// | never measured    | starts a walk, total null     | stores total or failure   |
+// | walking           | answers the last total        | stores total or failure   |
+// | finished, fresh   | answers it                    |                          |
+// | finished, stale   | starts a walk, answers it     | replaces it              |
 // Nothing is saved: a restart is "never measured".
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -65,32 +65,32 @@ async function freeBytes(folder: string): Promise<number | null> {
 }
 
 export function createDiskReader(now: () => number, measure = folderBytes) {
-  let total: number | null = null;
-  let measuredAt: number | null = null;
+  let last: { bytes: number | null; at: number } | null = null;
   let measuredFolders = "";
   let walking: Promise<void> | null = null;
   const read = async (current: string, all: ReadonlyArray<string>): Promise<WorktreeDiskUsage> => {
     const key = all.join("\0");
     if (key !== measuredFolders) {
-      total = null;
-      measuredAt = null;
+      last = null;
       measuredFolders = key;
     }
-    if (walking === null && (measuredAt === null || now() - measuredAt >= FRESH_MS))
-      walking = measure(all)
+    if (walking === null && (last === null || now() - last.at >= FRESH_MS))
+      walking = Promise.resolve()
+        .then(() => measure(all))
         .catch(() => null)
         .then((bytes) => {
           if (key === measuredFolders) {
-            total = bytes;
-            measuredAt = now();
+            last = { bytes, at: now() };
           }
           walking = null;
         });
-    return {
-      freeBytes: await freeBytes(current),
-      worktreesBytes: total,
-      measuring: walking !== null,
-    };
+    const free = await freeBytes(current);
+    if (key !== measuredFolders) {
+      return { freeBytes: free, worktreesBytes: null, measuring: true };
+    }
+    const measuring = walking !== null || last === null;
+    if (!measuring && last?.bytes === null) throw new Error("Worktree measurement failed");
+    return { freeBytes: free, worktreesBytes: last?.bytes ?? null, measuring };
   };
   return { read, settled: () => walking ?? Promise.resolve() };
 }

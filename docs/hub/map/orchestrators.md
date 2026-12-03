@@ -379,8 +379,9 @@ confirmation offers Personal and the machine's joined company
 workspaces when there are company choices. This choice applies only to the confirmed stop. When the machine
 banner already offers Stop all for the active scope, use that action.
 
-The main title shows **Paused** while automatic work in the active scope is paused. The chip resumes that scope
-and takes the place of Resume on the matching machine banner. **Memory** appears while its panel is open and
+The main title shows **Your agents are paused** while automatic work in the active scope is paused. The chip
+opens a popover with **Resume** for that scope and takes the place of Resume on the matching machine banner.
+Escape closes the popover and returns focus to the chip. Clicking outside also closes it. **Memory** appears while its panel is open and
 closes it. **Tool access** appears when a source is below Read and write and opens its dialog.
 [apps/web/src/banneret/chat/ThreadHeader.tsx] [apps/web/src/banneret/Pause.tsx]
 See [safety](safety.md), [chat](chat.md) and [memory](memory.md).

@@ -65,18 +65,20 @@ it("answers at once while one walk runs, reuses its total, then measures again",
   expect((await reader.read(folder, [folder])).worktreesBytes).toBe(200);
 });
 
-it("says not measured when a walk fails", async () => {
+it("reports a failed walk as a disk read error and measures again after it expires", async () => {
   await using area = await temporary();
+  const gate = Promise.withResolvers<number>();
+  let now = 0;
   const reader = createDiskReader(
-    () => 0,
-    async () => {
-      throw new Error("too many files to measure");
-    },
+    () => now,
+    () => (now === 0 ? gate.promise : Promise.resolve(4096)),
   );
+  expect(await reader.read(area.root, [area.root])).toMatchObject({ measuring: true });
+  gate.reject(new Error("too many files to measure"));
+  await reader.settled();
+  await expect(reader.read(area.root, [area.root])).rejects.toThrow("Worktree measurement failed");
+  now = 10 * 60_000;
   await reader.read(area.root, [area.root]);
   await reader.settled();
-  expect(await reader.read(area.root, [area.root])).toMatchObject({
-    worktreesBytes: null,
-    measuring: false,
-  });
+  expect(await reader.read(area.root, [area.root])).toMatchObject({ worktreesBytes: 4096 });
 });

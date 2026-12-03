@@ -1,6 +1,7 @@
 // Banneret Hub: Settings → Worktrees shows each connected machine's worktree disk use, and the
 // settings search finds it by "disk" and "storage".
 import { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -9,15 +10,26 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
 import { searchSettings } from "../components/settings/settingsSearch";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentIdentities, useEnvironments } from "../state/environments";
+import { peerLinkEnvironment } from "../state/peerLinks";
 import { WorktreeDiskSection } from "./WorktreeDiskSettings";
 import { worktreeDiskRpc } from "./WorktreeDiskLine";
 
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/peerLinks", { spy: true });
 vi.mock(import("../components/settings/SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => ({
-    connectedEnvironments: [{ environmentId: "local" }, { environmentId: "build-host" }],
+    connectedEnvironments: [
+      {
+        environmentId: "local",
+        serverConfig: {
+          environment: { capabilities: { peerLinks: true } },
+          settings: { linkedEnvironmentsEnabled: true },
+        },
+      },
+      { environmentId: "build-host" },
+    ],
   })) as never,
 }));
 
@@ -46,6 +58,48 @@ it("lists the disk use of every connected machine, with the way to Needs you", a
     .element(page.getByRole("link", { name: "Needs you" }))
     .toHaveAttribute("href", "/needs");
   expect(disk).toHaveBeenCalledTimes(2);
+});
+
+it("lists linked machines and reads disk use only when connected", async () => {
+  const local = EnvironmentId.make("local");
+  const direct = EnvironmentId.make("build-host");
+  const connectedPeer = EnvironmentId.make("connected-peer");
+  const linkedOnly = EnvironmentId.make("linked-host");
+  const links = Atom.make(
+    AsyncResult.success({
+      links: [
+        { environmentId: direct, label: "Build host" },
+        { environmentId: connectedPeer, label: "Connected peer" },
+        { environmentId: linkedOnly, label: "Linked host" },
+      ],
+    }),
+  );
+  using names = vi.spyOn(peerLinkEnvironment, "names").mockReturnValue(links as never);
+  using disk = vi.spyOn(worktreeDiskRpc, "disk").mockImplementation(async (id) =>
+    id === connectedPeer
+      ? { ok: false, message: "Disk read failed" }
+      : {
+          ok: true,
+          value: { freeBytes: 41 * 2 ** 30, worktreesBytes: 2 ** 30, measuring: false },
+        },
+  );
+  using _environments = vi.mocked(useEnvironments).mockReturnValue({
+    environments: [{ environmentId: connectedPeer, connection: { phase: "connected" } }],
+  } as never);
+  using _identities = vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local, label: "Laptop" },
+    { environmentId: direct, label: "Build host" },
+  ] as never);
+  await using _screen = await render(<WorktreeDiskSection />);
+  const linked = page.getByRole("listitem").filter({ hasText: "Linked host" });
+  await expect
+    .element(linked.getByText("Connect to this machine to see disk use.", { exact: true }))
+    .toBeVisible();
+  const peer = page.getByRole("listitem").filter({ hasText: "Connected peer" });
+  await expect.element(peer.getByText("Couldn't read disk use", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Build host", { exact: true })).toBeVisible();
+  expect(names).toHaveBeenCalledWith({ environmentId: local, input: {} });
+  expect(disk.mock.calls.map(([id]) => id)).toEqual([local, direct, connectedPeer]);
 });
 
 it("is found in the settings search by disk, storage and space", () => {

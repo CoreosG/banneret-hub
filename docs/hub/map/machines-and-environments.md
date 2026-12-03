@@ -97,17 +97,18 @@ Open it from the workspace switcher in an Enterprise workspace: **Machines…** 
 
 - **Your machines** lists every connected environment with its join state for this relay. Each row offers
   **Join**, **View join…** (pending, with its confirm code) or **Leave** [MachinesDialog.tsx:80-139].
-- A row says "Update Banneret Hub on <label>." when that server is too old for the relay calls
-  [MachinesDialog.tsx:82-101].
+- A row says "Update Banneret Hub on <label>." when that server is too old for the relay calls or lacks the
+  status call. The disk line is hidden while this notice is shown [MachinesDialog.tsx:82-115].
 - A joined row states the sharing choice: name and agents visible, agents only, or hidden
   [MachinesDialog.tsx:104-113]. The office sharing default applies when the person set none.
 - **Company machines** lists the relay's machine records with owner, kind, hostname and status, plus live
   resources for the viewer's own machines [MachinesDialog.tsx:162-302].
 - **Remove** asks once more ("Remove for good") before it revokes [MachinesDialog.tsx:273-285].
-- Each **Your machines** row has one disk line: what that machine's worktrees use, and the free space on the disk
+- The disk line in **Your machines** shows what that machine's worktrees use and the free space on the disk
   that holds the current worktree folder [apps/web/src/banneret/WorktreeDiskLine.tsx:26-46] [apps/web/src/banneret/MachinesDialog.tsx:115].
 - **Settings → Worktrees → Disk use** shows the same line for every connected machine, also in a Personal
-  workspace, which has no Machines dialog. The settings search finds it as "Worktrees on each machine"
+  workspace, which has no Machines dialog. A connected machine whose disk read fails shows
+  **Couldn't read disk use**. The settings search finds this section as "Worktrees on each machine"
   [apps/web/src/banneret/WorktreeDiskSettings.tsx] [apps/web/src/banneret/settingsSearch.ts].
 
 **Leave** has two modes [MachinesDialog.tsx:305-389]:
@@ -248,6 +249,11 @@ Its name ends in `-on-<base commit>` when it has a base commit. `git apply` rest
 `--keep-cr` when a file has CRLF line endings [archive.ts:186-306] [Janitor.ts:483-491].
 
 #### Worktree disk
+
+In **Settings → Worktrees → Disk use**, the app also lists the linked machines named by the selected
+connected environments. It reads disk use directly from connected machines. For a machine known only
+through a link, it asks the person to connect to see disk use.
+[apps/web/src/banneret/WorktreeDiskSettings.tsx]
 
 Free space comes from the file system holding the current worktree folder. The total walks every managed worktree
 folder in the background, one walk at a time, reuses the result for 10 minutes, does not follow links and counts a
