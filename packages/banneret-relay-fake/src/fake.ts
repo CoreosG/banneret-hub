@@ -2586,6 +2586,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           const task = fact.taskId
             ? boardTasks.find(({ id }) => id === fact.taskId)
             : taskForBranch(fact);
+          // A named task must resolve before its visibility can be checked.
           if ((fact.taskId && !task) || (task && !taskAllowed(viewer, task))) return [];
           const board = task?.board;
           const handle = [...handles.values()].find(
@@ -2623,7 +2624,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       });
     rows.push(...fixtureSessions);
     const scoped = rows.filter(
-      (r) => peopleAllowed(viewer, r.session.personId) && boardAllowed(viewer, r.board),
+      (r) =>
+        peopleAllowed(viewer, r.session.personId) &&
+        (r.board === undefined || boardAllowed(viewer, r.board)),
     );
     const visibleIds = new Map(
       [...Map.groupBy(scoped, (r) => r.session.personId)].map(([id, owned]) => [

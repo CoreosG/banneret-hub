@@ -568,6 +568,9 @@ it.skipIf(!!external)(
             activity: [
               { ...activity, sessionId: "public_session", taskId: "open" },
               { ...activity, sessionId: "restricted_session", taskId: "restricted" },
+              { ...activity, sessionId: "private_session", taskId: "private-item" },
+              { ...activity, sessionId: "unknown_session", taskId: "missing-task" },
+              { ...activity, sessionId: "hallway_session", taskId: undefined },
             ],
           })
         ).status,
@@ -581,6 +584,17 @@ it.skipIf(!!external)(
       });
       expect(await readRoom(viewer)).toMatchObject({
         sessions: [expect.objectContaining({ id: "public_session", taskId: "open" })],
+      });
+      const hallway = await read(viewer, (await head(viewer))["team.hallway"]!);
+      expect(hallway.body).toMatchObject({ sessions: [{ id: "hallway_session" }] });
+      const heartbeats = await call(
+        viewer,
+        "GET",
+        "/relay/v1/team/heartbeats?sessions=public_session,restricted_session,private_session,unknown_session,hallway_session",
+      );
+      expectSchema("TeamHeartbeats", heartbeats.body);
+      expect(heartbeats.body).toMatchObject({
+        sessions: [{ id: "public_session" }, { id: "hallway_session" }],
       });
       const team = await read(viewer, (await head(viewer)).team!);
       expect(team.body).toMatchObject({
@@ -3651,8 +3665,10 @@ describe("team", () => {
     const sent = await call(machine, "POST", "/relay/v1/facts", body);
     expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   };
-  const exampleActivity = () =>
-    (readExample("facts-request.json") as { activity: Array<Record<string, unknown>> }).activity;
+  const unassignedActivity = () =>
+    (
+      readExample("facts-request.json") as { activity: Array<Record<string, unknown>> }
+    ).activity.map(({ taskId: _taskId, ...fact }) => fact);
 
   it("advertises the team section and names the team file in the head", async () => {
     const machine = await enrol();
@@ -3688,7 +3704,7 @@ describe("team", () => {
   it("hides sessions when the heartbeat omits sharing", async () => {
     const machine = await enrol();
     const facts = factsFor(machine);
-    await sendFacts(machine, exampleActivity());
+    await sendFacts(machine, unassignedActivity());
     expect(await sessionsOf(machine)).not.toHaveLength(0);
     const { share: _share, ...hidden } = facts.machine as typeof facts.machine & { share: string };
     expect(
@@ -3704,7 +3720,7 @@ describe("team", () => {
     await client.control("/board/seed", {
       tasks: [{ id, title: "Room task", holder: owner.login }],
     });
-    const [lead, helper, stop] = exampleActivity();
+    const [lead, helper, stop] = unassignedActivity();
     const sessions = [
       { ...lead, sessionId: "lead_" + id, taskId: id },
       { ...helper, sessionId: "helper_" + id, parentSessionId: "lead_" + id, taskId: id },
@@ -3832,7 +3848,7 @@ describe("team", () => {
     try {
       const reader = await enrol();
       const prefix = newLogin();
-      const activity = exampleActivity()[0]!;
+      const activity = unassignedActivity()[0]!;
       const taskId = "t_" + randomText(4);
       await client.control("/board/seed", { tasks: [{ id: taskId, title: "Platform task" }] });
       for (let index = 0; index < 500; index++) {
@@ -3899,7 +3915,7 @@ describe("team", () => {
       expect((await call(founder, "PUT", target, { meetingUrl: null })).status).toBe(204);
     }
     const id = "s_" + randomText(5);
-    await sendFacts(founder, [{ ...exampleActivity()[0], sessionId: id }]);
+    await sendFacts(founder, [{ ...unassignedActivity()[0], sessionId: id }]);
     const heard = await call(staff, "GET", "/relay/v1/team/heartbeats?sessions=" + id);
     expectSchema("TeamHeartbeats", heard.body);
     expect(heard.body).toMatchObject({ sessions: [{ id }] });
@@ -3945,7 +3961,7 @@ describe("team", () => {
   it("lists every live session with its parent, retains stopped sessions, and carries no titles or branches", async () => {
     const machine = await enrol();
     const other = await enrol({ role: "staff" });
-    await sendFacts(machine, exampleActivity());
+    await sendFacts(machine, unassignedActivity());
     const sessions = await sessionsOf(machine, other);
     expect(sessions?.map((session) => [session.id, session.state])).toEqual([
       ["s_q8Lm2Vx", "working"],
@@ -3984,7 +4000,7 @@ describe("team", () => {
   });
 
   it("lists only working and waiting agents in Today's working block, each with when it entered its state", async () => {
-    const template = exampleActivity()[0]!;
+    const template = unassignedActivity()[0]!;
     const byLogin = new Map<string, string>();
     const send = async (state: string, extra: Record<string, unknown> = {}) => {
       const machine = await enrol();
@@ -4024,7 +4040,7 @@ describe("team", () => {
 
   it("keeps since while the state holds, and moves it when the state changes", async () => {
     const machine = await enrol();
-    const working = exampleActivity().slice(0, 1);
+    const working = unassignedActivity().slice(0, 1);
     await sendFacts(machine, working);
     // A minute back, still heard from: the state's start moves back with it.
     await client.control("/machines/age", { machineId: machine.machineId, seconds: 60 });
@@ -4041,7 +4057,7 @@ describe("team", () => {
 
   it("marks sessions not heard from after 90 seconds, and drops them after 24 hours", async () => {
     const machine = await enrol();
-    await sendFacts(machine, exampleActivity());
+    await sendFacts(machine, unassignedActivity());
     await client.control("/machines/age", { machineId: machine.machineId, seconds: 120 });
     const unheard = await sessionsOf(machine);
     expect(unheard.map((s) => s.state).sort()).toEqual([
