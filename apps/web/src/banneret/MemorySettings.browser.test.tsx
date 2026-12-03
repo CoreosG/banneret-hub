@@ -4,6 +4,12 @@ import { MemoryImportSetting } from "./MemoryTransfer";
 import { useFeatureChoices } from "./featuresStore";
 import { act, render } from "../../test/render";
 import { MemorySettings } from "./MemorySettings";
+import {
+  expectNoOverlap,
+  expectNoPageScroll,
+  expectUnclipped,
+  forEachViewport,
+} from "./test/viewports";
 import "~/index.css";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -31,7 +37,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     createEnvironmentRpcCommand: (
       ...args: Parameters<typeof original.createEnvironmentRpcCommand>
     ) =>
-      ["memory.setSetting", "memory.targets"].includes(args[1].tag)
+      args[1].tag.startsWith("memory.")
         ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
         : original.createEnvironmentRpcCommand(...args),
     runAtomCommand: respond,
@@ -81,7 +87,7 @@ it("clears the open memory picker when Orchestrators is switched off", async () 
   const open = screen.getByRole("button", { name: "Manage memory and workflow reviews" });
   await open.click();
   const picker = screen.getByRole("combobox", { name: "Memory for chat" });
-  await expect.element(picker).toHaveValue(thread);
+  await expect.element(picker).toHaveTextContent("Untitled orchestrator");
   await act(() =>
     useFeatureChoices.setState({
       [local]: [{ workspaceId: "company", feature: "orchestrators", enabled: false }],
@@ -90,6 +96,66 @@ it("clears the open memory picker when Orchestrators is switched off", async () 
   await expect.element(picker).not.toBeInTheDocument();
   await open.click();
   await expect
-    .element(screen.getByText("designate an orchestrator chat to manage notes."))
+    .element(screen.getByText("Designate an orchestrator chat to manage notes."))
     .toBeVisible();
 });
+
+for (const theme of ["light", "dark"]) {
+  forEachViewport(`Chat memory settings in ${theme} mode`, async (at) => {
+    using resources = new DisposableStack();
+    const root = document.documentElement;
+    const before = root.className;
+    resources.defer(() => {
+      root.className = before;
+    });
+    root.classList.toggle("dark", theme === "dark");
+    root.classList.toggle("light", theme === "light");
+    respond.mockImplementation(async (_registry, { tag }) => ({
+      _tag: "Success",
+      value:
+        tag === "memory.targets"
+          ? [ThreadId.make("orchestrator")]
+          : tag === "memory.workflow"
+            ? { weekly: true }
+            : tag === "memory.repoSetting"
+              ? { url: "", enterprise: true }
+              : tag === "memory.getSetting"
+                ? false
+                : null,
+    }));
+    await using screen = await render(
+      <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+        <aside className="w-56 shrink-0 border-r p-4">Settings</aside>
+        <main className="min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+          <div className="mx-auto max-w-3xl p-4">
+            <MemorySettings />
+          </div>
+        </main>
+      </div>,
+    );
+    await screen
+      .getByRole("button", { name: "Manage memory and workflow reviews" })
+      .first()
+      .click();
+    const repository = screen.getByRole("textbox", { name: "Private GitHub repository" });
+    await expect.element(repository).toBeEnabled();
+    const controls = {
+      title: screen.getByRole("heading", { name: "Use Banneret memory on Local" }).element(),
+      memory: screen.getByRole("switch", { name: "Use Banneret memory on Local" }).element(),
+      picker: screen.getByRole("combobox", { name: "Memory for chat" }).element(),
+      weekly: screen.getByRole("switch", { name: "Weekly workflow review" }).element(),
+      repository: repository.element(),
+      folder: screen.getByRole("button", { name: "Import memory folder" }).element(),
+      files: screen.getByRole("button", { name: "Import provider notes" }).element(),
+    };
+    expect(controls.title.getBoundingClientRect().height).toBeLessThan(42);
+    expectNoOverlap(controls);
+    for (const [label, element] of Object.entries(controls)) expectUnclipped(element, label, "x");
+    expectNoPageScroll();
+    screen
+      .getByRole("heading", { name: "Memory and skills from Banneret Hub" })
+      .element()
+      .scrollIntoView();
+    await at.screenshot();
+  });
+}

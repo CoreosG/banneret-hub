@@ -9,7 +9,7 @@
 Built-in memory is a private store of notes that a person keeps across every provider the Hub runs.
 It is an added layer. It never replaces or switches off the provider's own memory and instruction files.
 Agents propose notes. Only the person confirms, edits, pins, dismisses or removes them.
-Review happens inside the person's orchestrator thread: a panel above the conversation, cards in it, and the
+Review happens inside the person's orchestrator thread: a panel in the conversation area, cards in the timeline, and the
 `/memory` command.
 Three helpers sit on top of the store:
 
@@ -303,12 +303,17 @@ Profiles themselves are described on [providers](providers.md).
 Memory lives inside the orchestrator thread, not in a side panel
 [apps/web/src/banneret/chat/ThreadHeader.tsx]:
 
-- **Memory** in the thread title menu opens a scrollable panel above the conversation. It shows note counts,
-  the storage warning, reminders, notes with filters and Memory preferences. The main thread with write access
-  also offers **Review my workflow**. The empty panel explains when notes will appear. While open, a **Memory**
-  chip sits next to the title. **Close Memory** and the chip close the panel and return focus to the conversation
+- **Memory** in the thread title menu opens a panel that fills the conversation area. The note list scrolls
+  inside the panel, and **Close Memory** stays at the start of the panel header, clear of Thread details.
+  The panel shows separate counts for confirmed, proposed and disputed notes, along with the storage warning,
+  reminders, notes with filters and Memory preferences. The main thread with write access also offers
+  **Review my workflow** and shows the report inside the open panel. The empty panel explains when notes will appear. While open, a **Memory** chip sits
+  next to the title. **Close Memory** and the chip return focus to the conversation.
+  Notifications appear over the panel. On narrow screens they start below its header. The empty space around
+  them passes clicks through.
   [apps/web/src/banneret/MemoryStrip.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx].
-  Notifications from the top of the window start below the open panel, leaving its controls clear.
+- **Remove** and **Dismiss** ask for confirmation before permanently deleting a note or proposal, respectively.
+  Cancelling leaves the stored note and its history intact [apps/web/src/banneret/MemoryReview.tsx].
 - **Cards in the conversation**: proposals, disputes, contradictions, the workflow review and the `/memory`
   card [apps/web/src/banneret/MemoryStrip.tsx:179-249].
 - **`/memory [search]`** opens the card; `/memory skills` lists effective skills

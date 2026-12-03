@@ -1,3 +1,6 @@
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import { Switch } from "../components/ui/switch";
 import { useChatRead } from "./chat/client";
 import { useState } from "react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -57,35 +60,31 @@ export function MemoryRepo({
     setBusy(false);
   }
   return (
-    <fieldset disabled={!setting.value || busy} className="grid gap-1">
+    <fieldset disabled={!setting.value || busy} className="grid min-w-0 gap-2">
       {!refresh && (
         <>
-          <label>
-            Private GitHub repository{" "}
-            <input
-              value={url}
-              placeholder="https://github.com/owner/repo"
-              onChange={(e) => setUrl(e.target.value)}
-            />
+          <label className="grid gap-1.5 text-sm font-medium">
+            Private GitHub repository
+            <Input value={url} onChange={(event) => setUrl(event.target.value)} />
           </label>
-          <p>Copies are unencrypted in v1. Use a private repo.</p>
+          <p className="text-muted-foreground">
+            Use a private repository. Copies are unencrypted. Clear the address and save to turn off
+            copying.
+          </p>
           {setting.value?.enterprise && (
-            <label>
-              <input
-                type="checkbox"
-                checked={projects}
-                onChange={(e) => setProjects(e.target.checked)}
-              />{" "}
+            <label className="flex items-center gap-2">
+              <Switch size="sm" disabled={busy} checked={projects} onCheckedChange={setProjects} />
               Include project notes
             </label>
           )}
-          <p>Clear the URL and save to disable Git copy.</p>
         </>
       )}
       {(!refresh || url) && (
-        <button type="button" onClick={() => void submit()}>
-          {refresh ? "Sync now" : "Save Git copy settings"}
-        </button>
+        <div>
+          <Button type="button" size="sm" variant="outline" onClick={() => void submit()}>
+            {refresh ? "Sync now" : "Save Git copy settings"}
+          </Button>
+        </div>
       )}
       {status && <p role="status">{status}</p>}
     </fieldset>

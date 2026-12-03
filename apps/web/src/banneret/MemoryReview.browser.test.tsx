@@ -1,5 +1,7 @@
 import { MemoryContradictionCard } from "./MemoryContradictionCard";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import "~/index.css";
 import { render } from "../../test/render";
 import { MemoryNotes } from "./MemoryReview";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -39,7 +41,10 @@ it("reviews proposals and disputes directly in a collapsed conversation", async 
   expect(apply).toHaveBeenCalledWith(note, { kind: "editConfirm", text: "Four spaces" });
   await screen.getByRole("button", { name: "Confirm", exact: true }).click();
   expect(apply).toHaveBeenCalledWith(note, { kind: "confirm" });
-  await screen.getByRole("button", { name: "Dismiss" }).click();
+  await screen.getByRole("button", { name: "Dismiss", exact: true }).click();
+  expect(apply).toHaveBeenCalledTimes(2);
+  const dialog = page.getByRole("alertdialog", { name: "Dismiss this proposal?" });
+  await dialog.getByRole("button", { name: "Dismiss proposal" }).click();
   expect(apply).toHaveBeenCalledWith(note, { kind: "dismiss" });
   const disputed = {
     ...note,

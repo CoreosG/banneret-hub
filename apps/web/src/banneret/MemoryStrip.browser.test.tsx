@@ -37,6 +37,7 @@ async function openPanel(ref: Parameters<typeof setMemoryPanel>[0]) {
 
 it("shows counts and storage disclosure only for an orchestrator", async () => {
   const environmentId = EnvironmentId.make("machine");
+  respond.mockClear();
   respond.mockResolvedValueOnce({ _tag: "Success", value: null });
   await using _ordinary = await render(
     <MemoryStrip environmentId={environmentId} threadId={ThreadId.make("ordinary")} />,
@@ -49,7 +50,7 @@ it("shows counts and storage disclosure only for an orchestrator", async () => {
   await using _orchestrator = await render(<MemoryStrip {...ref} />);
   await openPanel(ref);
   await expect.element(page.getByText("Stored unencrypted on this machine")).toBeVisible();
-  await expect.element(page.getByText(/7 notes · 2 proposed · 1 disputed/)).toBeVisible();
+  await expect.element(page.getByText(/4 confirmed notes · 2 proposed · 1 disputed/)).toBeVisible();
 });
 
 it("opens a scoped inline command card, searches notes and closes it", async () => {
@@ -173,6 +174,14 @@ it("runs Review my workflow locally from the composer and presents the report in
   await action.click();
   await vi.waitFor(() => expect(runs).toBe(1));
   await expect.element(action).toBeEnabled();
+  await expect
+    .element(
+      screen
+        .getByRole("region", { name: "Memory" })
+        .getByRole("article", { name: "Workflow review result" }),
+    )
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Close Memory" }).click();
   runs = 0;
   const { openMemoryCommand } = await import("./memoryCommand");
   const promptRef = { current: "Review my workflow" };
@@ -185,6 +194,58 @@ it("runs Review my workflow locally from the composer and presents the report in
   await expect
     .element(screen.getByRole("article", { name: "Workflow review result" }))
     .toBeVisible();
-  expect(runs).toBe(1);
+  await vi.waitFor(() => expect(runs).toBe(1));
   expect(promptRef.current).toBe("");
+});
+
+it("removes a note only after confirmation and preserves the exact note on cancel", async () => {
+  const ref = { environmentId: EnvironmentId.make("machine"), threadId: ThreadId.make("removal") };
+  const note = {
+    key: "release-format",
+    text: "Use a numbered checklist.",
+    kind: "reference",
+    scope: "personal",
+    trust: "pinned",
+    source: "Release review",
+    version: "original-version",
+  };
+  let notes = [note];
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => {
+    if (tag === "memory.review") notes = [];
+    return {
+      _tag: "Success",
+      value:
+        tag === "memory.summary"
+          ? { total: notes.length, proposed: 0, disputed: 0 }
+          : tag === "memory.list"
+            ? notes
+            : null,
+    };
+  });
+  await using screen = await render(<MemoryStrip {...ref} />);
+  await openPanel(ref);
+  const remove = screen.getByRole("button", { name: "Remove", exact: true });
+  const confirmation = page.getByRole("alertdialog", { name: "Remove this note?" });
+  const requests = () =>
+    respond.mock.calls.filter(([, command]) => command.tag === "memory.review");
+  await remove.click();
+  await expect.element(confirmation).toBeVisible();
+  expect(requests()).toHaveLength(0);
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  await expect.element(screen.getByText(note.text)).toBeVisible();
+  expect(requests()).toHaveLength(0);
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Remove note" }).click();
+  await expect.element(screen.getByText(note.text)).not.toBeInTheDocument();
+  expect(requests()).toHaveLength(1);
+  expect(requests()[0]?.[2]).toEqual({
+    environmentId: ref.environmentId,
+    input: {
+      threadId: ref.threadId,
+      key: note.key,
+      version: note.version,
+      action: { kind: "remove" },
+    },
+  });
 });

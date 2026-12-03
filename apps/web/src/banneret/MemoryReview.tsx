@@ -1,6 +1,16 @@
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
+import { Button } from "../components/ui/button";
 import { countLabel } from "./countLabel";
 import type { MemoryReviewAction, MemoryReviewNote } from "@t3tools/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Section } from "./ui/Section";
 
 type Apply = (action: MemoryReviewAction) => Promise<void>;
@@ -15,14 +25,16 @@ function MemoryReview({
   apply: Apply;
   writable: boolean;
 }) {
-  const [mode, setMode] = useState<"edit" | "flag" | null>(null);
+  const [mode, setMode] = useState<"edit" | "flag" | "delete" | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const cancel = useRef<HTMLButtonElement>(null);
   const proposed = note.trust === "proposed";
   const disputed = note.trust === "disputed";
   async function save(action: MemoryReviewAction) {
     setBusy(true);
+    setError("");
     try {
       await apply(action);
       setMode(null);
@@ -68,7 +80,7 @@ function MemoryReview({
       )}
       {writable && (
         <fieldset disabled={busy} className="flex flex-wrap items-center gap-1.5 text-xs">
-          {mode ? (
+          {mode === "edit" || mode === "flag" ? (
             <>
               <textarea
                 aria-label={mode === "flag" ? "Reason" : "Note text"}
@@ -131,15 +143,51 @@ function MemoryReview({
                     button("Keep it", () => void save({ kind: "refresh" }))}
                 </>
               )}
-              {button(
-                proposed ? "Dismiss" : "Remove",
-                () => void save({ kind: proposed ? "dismiss" : "remove" }),
-              )}
+              {button(proposed ? "Dismiss" : "Remove", () => {
+                setError("");
+                setMode("delete");
+              })}
             </>
           )}
         </fieldset>
       )}
-      {error && <p role="alert">{error}</p>}
+      <AlertDialog
+        open={mode === "delete"}
+        onOpenChange={(open) => {
+          if (!open && !busy) {
+            setMode(null);
+            setError("");
+          }
+        }}
+      >
+        <AlertDialogPopup initialFocus={cancel}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {proposed ? "Dismiss this proposal?" : "Remove this note?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {proposed
+                ? "This permanently deletes the proposal."
+                : "This permanently deletes the note and its review history."}
+            </AlertDialogDescription>
+            {error && <p role="alert">{error}</p>}
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose ref={cancel} render={<Button variant="outline" disabled={busy} />}>
+              Cancel
+            </AlertDialogClose>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void save({ kind: proposed ? "dismiss" : "remove" })}
+            >
+              {proposed ? "Dismiss proposal" : "Remove note"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+      {mode !== "delete" && error && <p role="alert">{error}</p>}
     </article>
   );
 }
@@ -173,7 +221,7 @@ export function MemoryNotes({
     />
   );
   return (
-    <div className="max-h-[35dvh] overflow-y-auto overscroll-contain">
+    <div className="max-h-[35dvh] overflow-y-auto overscroll-contain in-data-[memory-scroll]:max-h-none in-data-[memory-scroll]:overflow-visible">
       {expanded && (
         <div className="grid gap-2 p-2">
           <div className="flex gap-3 text-xs">

@@ -71,6 +71,9 @@ Banneret-only mode ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md))
 
 ## Open points
 
+- Agent decision, pending approval. Ask for confirmation before deleting a note or proposal. The existing
+  delete operation removes stored metadata and usage records that the client cannot recreate exactly.
+
 - Whether agents follow a confirmed rule delivered as a turn note as firmly as an instruction-file line. If not,
   the index moves into the session instructions. Measure this with `evals/banneret/memory-cases.ts`.
 - On Codex each note entry is cut at 4,000 bytes, so the index may need two entries.

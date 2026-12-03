@@ -155,19 +155,49 @@ body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"]
   }
 }
 
-/* Keep notifications below Memory so the toast stack cannot cover its controls. */
-[data-banneret-memory-panel] {
-  anchor-name: --banneret-memory-panel;
+[data-slot^="toast-portal"],
+[data-slot^="toast-viewport"] {
+  pointer-events: none;
 }
 
-[data-slot="toast-viewport"][data-position^="top"] {
-  top: calc(
-    max(
-        var(--toast-header-offset),
-        anchor(--banneret-memory-panel bottom, var(--toast-header-offset))
-      ) +
-      var(--toast-inset)
-  );
+[data-slot="toast-viewport"] > [data-position],
+[data-slot="toast-popup"] {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+[data-slot="toast-viewport"] > [data-position]::after,
+:is(
+  [data-slot="toast-viewport"] > [data-position]:is([data-limited], [data-ending-style]),
+  [data-slot="toast-popup"][data-ending-style]
+) {
+  pointer-events: none;
+}
+
+:is(
+    [data-slot="toast-viewport"] > [data-position]:is([data-limited], [data-ending-style]),
+    [data-slot="toast-popup"][data-ending-style]
+  )
+  * {
+  pointer-events: none;
+}
+
+/* A full-width toast needs space below the Memory toolbar on narrow screens. */
+@media (width < 40rem) {
+  body:has([data-banneret-memory-panel]) [data-slot="toast-viewport"][data-position^="top"] {
+    --toast-header-offset: calc(var(--workspace-topbar-height) + 2.75rem);
+  }
+}
+
+[data-memory-scroll] {
+  padding-inline: var(--chat-lane-inset-start, 0px) var(--chat-lane-inset-end, 0px);
+}
+
+[data-chat-canvas]:has(> [data-workspace-area="conversation"] > [data-banneret-memory-panel])
+  > [data-chat-composer-overlay],
+[data-workspace-area="conversation"]:has(> [data-banneret-memory-panel])
+  > :has(> [data-scroll-to-end]) {
+  visibility: hidden;
 }
 
 [data-banneret-memory-panel],

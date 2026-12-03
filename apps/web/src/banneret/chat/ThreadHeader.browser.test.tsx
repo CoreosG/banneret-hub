@@ -8,9 +8,13 @@ import {
   type PauseStatus,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../../test/render";
-import type { CDPSession } from "playwright";
+import { ChatCanvas } from "../../components/chat/ChatCanvas";
+import { createChatCanvasStore } from "../../components/chat/canvasStore";
+import { ThreadDetailsCard } from "../../components/chat/ThreadDetailsCard";
+import { PopoverCreateHandle } from "../../components/ui/popover";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { ToastProvider, toastManager } from "../../components/ui/toast";
 import { MemoryStrip } from "../MemoryStrip";
 import { expectNoDragControls } from "../test/dragRegions";
@@ -161,6 +165,7 @@ async function open({
   withEmbedded = false,
   withPauseHost = false,
   personalMain = false,
+  desktop,
 }: {
   memory?: "empty" | "populated" | "none";
   level?: "read" | "read_write";
@@ -171,6 +176,7 @@ async function open({
   withEmbedded?: boolean;
   withPauseHost?: boolean;
   personalMain?: boolean;
+  desktop?: { manyNotes?: boolean };
 } = {}) {
   fixture.denied.clear();
   for (const tag of denied) fixture.denied.add(tag);
@@ -193,6 +199,15 @@ async function open({
     true,
   );
   fixture.machines = withPauseHost ? [environmentId, otherMachine] : [];
+  const notes = desktop?.manyNotes
+    ? Array.from({ length: 40 }, (_, index) => ({
+        ...note,
+        key: `checklist-${index + 1}`,
+        text: `Keep the checklist for step ${index + 1}.`,
+      }))
+    : memory === "populated"
+      ? [{ ...note, trust: personalMain ? "proposed" : note.trust }]
+      : [];
   let toolLevel: string = level;
   fixture.rpc
     .mockReset()
@@ -207,7 +222,7 @@ async function open({
               memory === "none"
                 ? null
                 : {
-                    total: memory === "populated" ? 1 : 0,
+                    total: notes.length,
                     proposed: personalMain ? 1 : 0,
                     disputed: 0,
                     main: personalMain,
@@ -216,11 +231,7 @@ async function open({
           case TASK_LEASE_WS_METHODS.orchestrator:
             return success({ main: personalMain ? thread.threadId : null, projects: {} });
           case "memory.list":
-            return success(
-              memory === "populated"
-                ? [{ ...note, trust: personalMain ? "proposed" : note.trust }]
-                : [],
-            );
+            return success(notes);
           case "plugins.levels":
             return success([{ source: "banneret", level: toolLevel }]);
           case "plugins.setLevel":
@@ -235,58 +246,113 @@ async function open({
         }
       },
     );
+  const anchor = { current: null as HTMLElement | null };
+  const handle = PopoverCreateHandle();
+  const canvas = createChatCanvasStore();
+  const conversation = (
+    <section
+      aria-label="Conversation"
+      data-workspace-area="conversation"
+      tabIndex={-1}
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
+    >
+      <MemoryStrip
+        {...thread}
+        renderTimeline={(cards) => (
+          <div className="min-h-0 flex-1 overflow-auto p-4">
+            Plan the release.
+            {cards}
+            {desktop?.manyNotes && <button type="button">Approve command</button>}
+          </div>
+        )}
+      />
+      {!desktop && <textarea aria-label="Message" className="shrink-0 rounded border p-4" />}
+    </section>
+  );
   const view = (
-    <div className="flex h-dvh">
-      {withPauseHost && <PauseHost />}
-      <aside className="hidden w-64 shrink-0 border-r bg-muted p-4 md:block">Threads</aside>
-      <main data-chat-column className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="drag-region flex h-12 shrink-0 items-center px-4">
-          <ChatHeader
-            activeThreadEnvironmentId={environmentId}
-            activeThreadId={thread.threadId}
-            activeThreadTitle="Release checklist"
-            isServerThread
-            activeProject={
-              memory === "none"
-                ? {
-                    id: ProjectId.make("scratch"),
-                    title: "Scratch",
-                    workspaceRoot: "/workspace/scratch",
-                    defaultModelSelection: null,
-                    scripts: [],
-                    createdAt: "2026-01-01T00:00:00.000Z",
-                    updatedAt: "2026-01-01T00:00:00.000Z",
-                    environmentId,
-                    isScratch: true,
+    <div
+      ref={(element) => {
+        if (desktop) element?.classList.add("electron");
+      }}
+    >
+      <div className="flex h-dvh" data-slot="sidebar-wrapper">
+        {withPauseHost && <PauseHost />}
+        <aside className="hidden w-64 shrink-0 border-r bg-muted p-4 md:block">Threads</aside>
+        <div data-banneret-tabs-frame={desktop ? "on" : undefined}>
+          <div data-banneret-tabs-bar>{desktop && "Release checklist"}</div>
+          <div data-banneret-tabs-body>
+            <main data-chat-column className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              <header
+                ref={(element) => {
+                  anchor.current = element;
+                }}
+                className="drag-region flex h-(--workspace-topbar-height) shrink-0 items-center px-4"
+              >
+                <ChatHeader
+                  activeThreadEnvironmentId={environmentId}
+                  activeThreadId={thread.threadId}
+                  activeThreadTitle="Release checklist"
+                  isServerThread
+                  activeProject={
+                    memory === "none"
+                      ? {
+                          id: ProjectId.make("scratch"),
+                          title: "Scratch",
+                          workspaceRoot: "/workspace/scratch",
+                          defaultModelSelection: null,
+                          scripts: [],
+                          createdAt: "2026-01-01T00:00:00.000Z",
+                          updatedAt: "2026-01-01T00:00:00.000Z",
+                          environmentId,
+                          isScratch: true,
+                        }
+                      : null
                   }
-                : null
-            }
-            parentThreadLink={null}
-            onOpenThread={() => {}}
-            rightPanelOpen={false}
-            onNewThreadInProject={() => {}}
-            onFindInThread={() => {}}
-          />
-        </header>
-        <section
-          aria-label="Conversation"
-          data-workspace-area="conversation"
-          tabIndex={-1}
-          className="flex min-h-0 flex-1 flex-col p-4"
-        >
-          <MemoryStrip {...thread} />
-          <div className="min-h-0 flex-1 overflow-auto p-4">Plan the release.</div>
-          <textarea aria-label="Message" className="shrink-0 rounded border p-4" />
-        </section>
-      </main>
-      {withEmbedded && (
-        <aside data-side-chat-pane className="w-80">
-          <EmbeddedThreadTitle thread={embedded} title="Embedded thread" />
-        </aside>
-      )}
+                  parentThreadLink={null}
+                  onOpenThread={() => {}}
+                  rightPanelOpen={false}
+                  onNewThreadInProject={() => {}}
+                  onFindInThread={() => {}}
+                />
+              </header>
+              {desktop ? (
+                <ChatCanvas
+                  store={canvas}
+                  threadRef={thread}
+                  preview={null}
+                  composerOverlayElement={null}
+                  rightPanelOpen={false}
+                >
+                  {conversation}
+                  <div data-chat-composer-overlay className="absolute inset-x-0 bottom-0 z-20">
+                    <textarea aria-label="Message" />
+                  </div>
+                  <ThreadDetailsCard
+                    threadRef={thread}
+                    anchor={anchor}
+                    handle={handle}
+                    contentKey="release"
+                  >
+                    {() => <div className="h-48 p-4">Release thread details</div>}
+                  </ThreadDetailsCard>
+                </ChatCanvas>
+              ) : (
+                conversation
+              )}
+            </main>
+          </div>
+        </div>
+        {withEmbedded && (
+          <aside data-side-chat-pane className="w-80">
+            <EmbeddedThreadTitle thread={embedded} title="Embedded thread" />
+          </aside>
+        )}
+      </div>
     </div>
   );
-  const screen = await render(personalMain ? <ToastProvider>{view}</ToastProvider> : view);
+  const screen = await render(
+    personalMain || desktop ? <ToastProvider>{view}</ToastProvider> : view,
+  );
   try {
     await vi.waitFor(() =>
       expect(useMemoryAvailability.getState().threads[memoryThreadKey(thread)]).toBe(
@@ -381,29 +447,109 @@ it("opens and closes the Personal main orchestrator's Memory while a notificatio
   await title().click();
   await expect.element(item("Wake settings…")).not.toBeInTheDocument();
   await item("Memory…").click();
-  await expect.element(memoryPanel().getByText("1 note · 1 proposed · 0 disputed")).toBeVisible();
+  await expect.element(memoryPanel().getByText("1 proposed")).toBeVisible();
   await expect.element(memoryPanel().getByText(note.text)).toBeVisible();
   await expect
     .element(memoryPanel().getByRole("button", { name: "Review my workflow" }))
     .toBeVisible();
   const close = memoryPanel().getByRole("button", { name: "Close Memory" }).element();
+  await vi.waitFor(() => expectClickable(close, "Close Memory with a notification visible"));
   const { x, y, width, height } = close.getBoundingClientRect();
-  const position = { x: x + width / 2, y: y + height / 2 };
-  const mouse = cdp() as unknown as CDPSession;
-  await mouse.send("Input.dispatchMouseEvent", {
-    ...position,
-    type: "mousePressed",
-    button: "left",
-    clickCount: 1,
-  });
-  await mouse.send("Input.dispatchMouseEvent", {
-    ...position,
-    type: "mouseReleased",
-    button: "left",
-    clickCount: 1,
-  });
+  await commands.clickAt(x + width / 2, y + height / 2);
   await expect.element(memoryPanel()).not.toBeInTheDocument();
   await expect.element(page.getByText("Main orchestrator ready")).toBeVisible();
+});
+
+it.each([
+  [1100, false],
+  [1100, true],
+  [1300, true],
+] as const)(
+  "closes Memory by pointer at %i px with details open: %s",
+  async (width, detailsOpen) => {
+    using _storage = keepBrowserStorage();
+    const before = useRightPanelStore.getState();
+    const size = [window.innerWidth, window.innerHeight] as const;
+    using restore = new DisposableStack();
+    restore.defer(() => useRightPanelStore.setState(before, true));
+    await page.viewport(width, 780);
+    try {
+      await using _screen = await open({ desktop: {} });
+      if (!detailsOpen) {
+        const toast = await act(() => toastManager.add({ title: "Changes saved", timeout: 0 }));
+        restore.defer(() => toastManager.close(toast));
+        await expect.element(page.getByText("Changes saved")).toBeVisible();
+      }
+      for (const point of ["center", "right"] as const) {
+        await choose("Memory…");
+        if (detailsOpen) {
+          await act(() => {
+            before.setThreadPanelOpen(thread, "inline", true);
+            if (!document.querySelector('[data-thread-details-panel="inline"]')) {
+              before.setThreadPanelOpen(thread, "popover", true);
+            }
+          });
+          await expect.element(page.getByText("Release thread details")).toBeVisible();
+        }
+        const close = memoryPanel().getByRole("button", { name: "Close Memory" }).element();
+        const bounds = close.getBoundingClientRect();
+        const x = point === "center" ? bounds.x + bounds.width / 2 : bounds.right - 2;
+        const y = bounds.y + bounds.height / 2;
+        const top = document.elementFromPoint(x, y);
+        expect(close.contains(top), `${point} hits ${top?.outerHTML.slice(0, 300)}`).toBe(true);
+        await commands.clickAt(x, y);
+        await expect.element(memoryPanel()).not.toBeInTheDocument();
+      }
+    } finally {
+      await page.viewport(...size);
+    }
+  },
+);
+
+it("keeps toast actions clickable and passes clicks through empty toast space", async () => {
+  using _storage = keepBrowserStorage();
+  using restore = new DisposableStack();
+  await using _screen = await open({ desktop: {} });
+  await choose("Memory…");
+  const toastAction = vi.fn();
+  const id = await act(() =>
+    toastManager.add({
+      title: "Changes saved",
+      timeout: 0,
+      actionProps: { children: "Open changes", onClick: toastAction },
+    }),
+  );
+  restore.defer(() => toastManager.close(id));
+  const action = page.getByRole("button", { name: "Open changes" });
+  await expect.element(action).toBeVisible();
+  await vi.waitFor(() => {
+    const { x, y, width, height } = action.element().getBoundingClientRect();
+    expect(
+      action.element().contains(document.elementFromPoint(x + width / 2, y + height / 2)),
+    ).toBe(true);
+  });
+  const button = action.element().getBoundingClientRect();
+  await commands.clickAt(button.x + button.width / 2, button.y + button.height / 2);
+  expect(toastAction).toHaveBeenCalledOnce();
+
+  const viewport = document.querySelector<HTMLElement>('[data-slot="toast-viewport"]')!;
+  // The viewport can grow independently of the visible toast cards.
+  viewport.style.minHeight = "240px";
+  const bounds = viewport.getBoundingClientRect();
+  const panel = memoryPanel().element();
+  const clickThrough = vi.fn();
+  const target = document.createElement("button");
+  target.type = "button";
+  target.textContent = "Click below toast";
+  target.style.cssText = `position:fixed;left:${bounds.left + 20}px;top:${bounds.bottom - 40}px`;
+  target.onclick = clickThrough;
+  panel.append(target);
+  const targetBounds = target.getBoundingClientRect();
+  const x = targetBounds.x + targetBounds.width / 2;
+  const y = targetBounds.y + targetBounds.height / 2;
+  expect(document.elementFromPoint(x, y)).toBe(target);
+  await commands.clickAt(x, y);
+  expect(clickThrough).toHaveBeenCalledOnce();
 });
 
 it("loads and saves tool levels and restores focus to either opener", async () => {
@@ -741,17 +887,41 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
 for (const memory of ["empty", "populated"] as const) {
   forEachViewport(`thread Memory fits when ${memory}`, async (at) => {
     using _storage = keepBrowserStorage();
-    await using _screen = await open({ memory });
+    await using _screen = await open({ memory, desktop: {} });
     await choose("Memory…");
     await expect
       .element(memoryPanel().getByText(memory === "empty" ? /Notes will appear here/ : note.text))
       .toBeVisible();
-    const composer = page.getByRole("textbox", { name: "Message" }).element();
+    await expect.element(page.getByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
     expectInside(memoryPanel().element(), windowRect(), "Memory");
     expectNoDragControls(memoryPanel().element());
-    expectInside(composer, windowRect(), "composer");
-    expectNoOverlap({ memory: memoryPanel().element(), composer });
     expectNoPageScroll();
     await at.screenshot();
   });
 }
+
+forEachViewport("Memory fills the chat and scrolls a long list internally", async (at) => {
+  using _storage = keepBrowserStorage();
+  await using _screen = await open({ desktop: { manyNotes: true } });
+  await choose("Memory…");
+  const panel = memoryPanel().element();
+  const list = panel.querySelector<HTMLElement>("[data-memory-scroll]")!;
+  const close = memoryPanel().getByRole("button", { name: "Close Memory" }).element();
+  const last = memoryPanel().getByText("Keep the checklist for step 40.");
+  await expect.element(last).toBeInTheDocument();
+  expect(panel.getBoundingClientRect().bottom).toBe(window.innerHeight);
+  expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  const approval = page.getByText("Approve command").element();
+  expect(approval.closest("[inert]")).not.toBeNull();
+  const { x, y, width, height } = approval.getBoundingClientRect();
+  expect(panel.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+  expect(getComputedStyle(panel).backgroundColor).toBe(
+    getComputedStyle(panel.parentElement!).backgroundColor,
+  );
+  expectNoPageScroll();
+  await at.screenshot();
+  list.scrollTop = list.scrollHeight;
+  expectClickable(last.element(), "last note");
+  expectClickable(close, "Close Memory");
+  expectNoPageScroll();
+});

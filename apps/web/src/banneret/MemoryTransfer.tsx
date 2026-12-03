@@ -4,7 +4,16 @@ import { MemoryPreferences } from "./MemoryPreferences";
 import { MemoryRepo } from "./MemoryRepo";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { SettingsRow } from "../components/settings/settingsLayout";
+import { Button } from "../components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { randomUUID } from "../lib/utils";
@@ -41,10 +50,16 @@ function MemoryImportPicker({ environmentId }: { environmentId: EnvironmentId })
   const [targets, setTargets] = useState<readonly ThreadId[]>();
   const [selected, setSelected] = useState<ThreadId>();
   const [error, setError] = useState("");
+  const items = (targets ?? []).map((value) => ({
+    value,
+    label: readThreadShell({ threadId: value, environmentId })?.title ?? "Untitled orchestrator",
+  }));
   return (
-    <div>
+    <div className="min-w-0 space-y-3 py-3">
       {!targets ? (
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           type="button"
           onClick={async () => {
             const result = await runAtomCommand(appAtomRegistry, loadTargets, {
@@ -58,25 +73,30 @@ function MemoryImportPicker({ environmentId }: { environmentId: EnvironmentId })
           }}
         >
           Manage memory and workflow reviews
-        </button>
+        </Button>
       ) : targets.length ? (
         <>
-          <label>
-            Memory for chat{" "}
-            <select
-              value={selected ?? ""}
-              onChange={(e) => setSelected(targets.find((id) => id === e.target.value))}
-            >
-              <option value="" disabled>
-                Choose an orchestrator
-              </option>
-              {targets.map((threadId) => (
-                <option key={threadId} value={threadId}>
-                  {readThreadShell({ threadId, environmentId })?.title ?? threadId}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SettingsRow
+            title="Memory for chat"
+            control={
+              <Select
+                items={items}
+                value={selected ?? null}
+                onValueChange={(value) => setSelected(value ?? undefined)}
+              >
+                <SelectTrigger aria-label="Memory for chat">
+                  <SelectValue placeholder="Choose an orchestrator" />
+                </SelectTrigger>
+                <SelectPopup>
+                  {items.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
           {selected && (
             <WorkflowReview
               key={"workflow-" + selected}
@@ -97,7 +117,9 @@ function MemoryImportPicker({ environmentId }: { environmentId: EnvironmentId })
           )}
         </>
       ) : (
-        <p>designate an orchestrator chat to manage notes.</p>
+        <p className="text-sm text-muted-foreground">
+          Designate an orchestrator chat to manage notes.
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
     </div>
@@ -183,6 +205,36 @@ async function exportFiles({ environmentId, threadId }: ScopedThreadRef) {
     return "Export did not finish.";
   }
 }
+function ImportButton({
+  directory,
+  onFiles,
+}: {
+  directory?: boolean;
+  onFiles: (files: File[]) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Button type="button" size="sm" variant="outline" onClick={() => input.current?.click()}>
+        {directory ? "Import memory folder" : "Import provider notes"}
+      </Button>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        accept=".md"
+        hidden
+        {...(directory ? { webkitdirectory: "" } : {})}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (files.length) onFiles(files);
+        }}
+      />
+    </>
+  );
+}
+
 export function MemoryTransfer({
   environmentId,
   threadId,
@@ -198,38 +250,23 @@ export function MemoryTransfer({
     setBusy(false);
     if (files) refresh?.();
   }
-  const choose = (directory: boolean) => (
-    <label className="cursor-pointer rounded border px-2 py-1">
-      {directory ? "Import memory folder" : "Import provider notes"}
-      <input
-        type="file"
-        multiple
-        accept=".md"
-        className="sr-only"
-        {...(directory ? { webkitdirectory: "" } : {})}
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          void transfer(files);
-        }}
-      />
-    </label>
-  );
   return (
-    <fieldset disabled={busy} className="flex flex-wrap gap-2 px-2 py-1 text-xs">
+    <fieldset disabled={busy} className="grid min-w-0 gap-3 text-xs">
       <MemoryRepo
         environmentId={environmentId}
         threadId={threadId}
         refresh={refresh}
         revision={revision}
       />
-      {choose(true)}
-      {choose(false)}
-      {refresh && (
-        <button type="button" onClick={() => void transfer()}>
-          Export to folder
-        </button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        <ImportButton directory onFiles={(files) => void transfer(files)} />
+        <ImportButton onFiles={(files) => void transfer(files)} />
+        {refresh && (
+          <Button type="button" size="sm" variant="outline" onClick={() => void transfer()}>
+            Export to folder
+          </Button>
+        )}
+      </div>
       {status && <p role="status">{status}</p>}
     </fieldset>
   );
