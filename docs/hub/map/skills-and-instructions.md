@@ -219,11 +219,42 @@ previews and starts a fresh wait for unsynced edits.
 The adapters carry bounded skill text and text companions, plain prompt text where both providers have a
 mapping, a narrow portable subset of MCP definitions, and literal `SessionStart` hooks. Secret-bearing and
 unfamiliar fields are skipped. A mixed document whose recovery would require saving unrecognized settings
-is ineligible for writes. Linked, tracked and managed paths are protected. The service publishes absent files
-exclusively on Linux. An existing destination is left in place when the filesystem offers no guarded
-replacement, including removal during undo. **Fix with agent** opens a draft in Plan mode on the chosen
-provider and project or **No project**. It prefills a sanitized request for a proposed diff.
+is ineligible for writes. Linked, tracked and managed paths are protected.
 
-Native permission changes, external adapter execution, canonical instruction proposals, and direct application
-of an agent's proposed diff are outside the currently implemented adapter coverage. Shared instruction files
-remain under the canonical instructions flow.
+On Linux and macOS, the service stages writes in the destination directory and syncs the staged file.
+It rechecks the exact destination, its Git and management protections, its content hash, and its
+modification time before committing. Replacements preserve file mode and deletions use the same check.
+New files are published exclusively. **Changed since preview** leaves that destination alone and other
+files can still apply. The final check and atomic commit have the same small race window as an editor
+save. Undo checks the version written by sync and never replaces an intervening edit. Restored hook
+definitions require separate approval. Windows displays that setup sync is unavailable.
+
+The adapters translate exact MCP tool denials for matching servers between Claude Code's
+`permissions.deny` and Codex's `disabled_tools`. For Codex, the destination must already declare a list
+to append to. Creating a list could replace denials from a lower configuration layer. Removing a synced
+denial would widen access, so the service does not propagate the removal or undo the addition.
+Other rules and provider-specific permission settings appear in the untranslated list.
+
+**Fix with agent** opens a read-only Plan draft on the target provider in the project or **No project**.
+The person can paste the agent's JSON into **Sync details → Paste proposal → Review proposal**. The server
+validates the item and derives its destination. The normal preview and guarded apply are required, and
+any proposed hook requires its own approval.
+
+**Compare instructions** shows safe native text alongside the personal or project `AGENTS.md`, even when
+setup sync is off. Personal differences appear as proposals for review and project differences as
+read-only notices. Neither flow writes an instruction file or copies the text to a provider. The
+[canonical instructions PRD](../prd/PRD-MEM-canonical-instructions-and-shim.md) owns the broader personal
+merge and shim workflow.
+
+A local adapter can supplement a built-in target's translation. The operator registers the adapter in
+`<stateDir>/banneret/setup-adapters/<provider>.json` with `provider`, `capability: "setup-translation"`,
+`contractVersion: 1`, an array of exact `providerVersions`, and its `port`. **Try local adapter** sends the
+sanitized item to `POST /translate` on IPv4 loopback. The app accepts either a response containing a
+`proposal` JSON object or a refusal. It uses the same preview and apply path as an agent proposal.
+The adapter receives the scope kind without a path. Missing or incompatible registrations produce a
+reason without a write. Provider paths come from the built-in adapters.
+
+Sources: [setup sync engine](../../../apps/server/src/banneret/setupSync/engine.ts),
+[native files](../../../apps/server/src/banneret/setupSync/files.ts),
+[provider adapters](../../../apps/server/src/banneret/setupSync/adapters.ts),
+[local translation](../../../apps/server/src/banneret/setupSync/localAdapters.ts).

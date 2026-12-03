@@ -13,6 +13,8 @@ const before = {
 };
 const view: SetupSyncView = {
   enabled: true,
+  supported: true,
+  instructions: [],
   batchMinutes: 5,
   status: "attention",
   deadline: null,

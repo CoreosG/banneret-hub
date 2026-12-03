@@ -8,6 +8,8 @@ import * as Schedule from "effect/Schedule";
 
 import { ServerConfig } from "../../config.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import { localAdapters } from "./localAdapters.ts";
 import { makeSetupSync } from "./engine.ts";
 
 export class SetupSync extends Context.Reference<{
@@ -24,7 +26,28 @@ const layer = Layer.effect(
     const { stateDir } = yield* ServerConfig;
     const home = yield* HostProcess.HomeDirectory;
     const projects = yield* ProjectStoreV2;
-    const engine = makeSetupSync(stateDir, home, yield* HostProcess.Platform);
+    const platform = yield* HostProcess.Platform;
+    const registry = yield* ProviderInstanceRegistry;
+    const runLocal = Effect.runPromiseWith(yield* Effect.context<never>());
+    const translate = localAdapters(stateDir, platform, (provider) =>
+      runLocal(
+        Effect.gen(function* () {
+          const versions = new Set<string>();
+          const driver = provider === "claudeCode" ? "claudeAgent" : "codex";
+          for (const instance of yield* registry.listInstances) {
+            const snapshot = yield* instance.snapshot.getSnapshot;
+            if (snapshot.driver !== driver || !snapshot.installed) continue;
+            const version =
+              snapshot.installedVersion === undefined
+                ? snapshot.version
+                : snapshot.installedVersion;
+            if (version) versions.add(version);
+          }
+          return versions.size === 1 ? [...versions][0]! : null;
+        }),
+      ),
+    );
+    const engine = makeSetupSync(stateDir, home, platform, undefined, Date.now, translate);
     const scopeKey = (id: string) => `project:${id}`;
 
     yield* Effect.gen(function* () {

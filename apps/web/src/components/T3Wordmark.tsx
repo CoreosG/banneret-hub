@@ -1,5 +1,6 @@
 import type { SVGProps } from "react";
 
+// Banneret Hub: upstream's T3 wordmark is replaced by the pennant mark (assets/banneret/mark.svg).
 export function T3Wordmark(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...props} viewBox="248 116 544 740" xmlns="http://www.w3.org/2000/svg">

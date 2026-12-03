@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { ProjectId } from "./baseSchemas.ts";
 
+export const setupSyncThreadPrefix = "setup-sync-";
 export const setupSyncMethod = "server.banneretSetupSync";
 const Provider = Schema.Literals(["claudeCode", "codex"]);
 const Refusal = Schema.Literals([
@@ -33,15 +34,23 @@ const Skip = Schema.Struct({
   provider: Provider,
   reason: Refusal,
   source: Schema.optional(Schema.String),
+  detail: Schema.optional(Schema.String),
+});
+const InstructionNotice = Schema.Struct({
+  provider: Provider,
+  source: Version,
+  canonical: Version,
 });
 const Preview = Schema.Struct({
   token: Schema.String,
-  kind: Schema.Literals(["first", "automatic", "confirm", "resolution", "undo"]),
+  kind: Schema.Literals(["first", "automatic", "confirm", "resolution", "undo", "proposal"]),
   deadline: Schema.NullOr(Schema.Number),
   changes: Schema.Array(Change),
 });
 export const SetupSyncView = Schema.Struct({
   enabled: Schema.Boolean,
+  supported: Schema.Boolean,
+  instructions: Schema.Array(InstructionNotice),
   batchMinutes: Schema.Number,
   status: Schema.Literals(["pending", "syncing", "synced", "attention"]),
   deadline: Schema.NullOr(Schema.Number),
@@ -54,7 +63,11 @@ export const SetupSyncView = Schema.Struct({
 });
 export type SetupSyncView = typeof SetupSyncView.Type;
 const Action = Schema.Union([
-  Schema.Struct({ kind: Schema.Literals(["status", "preview", "disable", "syncNow", "undo"]) }),
+  Schema.Struct({
+    kind: Schema.Literal("status"),
+    includeInstructions: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({ kind: Schema.Literals(["preview", "disable", "syncNow", "undo"]) }),
   Schema.Struct({ kind: Schema.Literals(["apply", "cancel"]), token: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal("batch"),
@@ -64,6 +77,17 @@ const Action = Schema.Union([
     kind: Schema.Literal("resolve"),
     id: Schema.String,
     choice: Schema.Union([Provider, Schema.Literal("separate")]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("proposal"),
+    id: Schema.String,
+    provider: Provider,
+    proposal: Schema.String.check(Schema.isMaxLength(64 * 1024)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("localAdapter"),
+    id: Schema.String,
+    provider: Provider,
   }),
   Schema.Struct({ kind: Schema.Literal("approveHook"), token: Schema.String, id: Schema.String }),
 ]);

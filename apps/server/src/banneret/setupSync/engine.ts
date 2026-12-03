@@ -4,16 +4,27 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
 
+import type { LocalTranslation } from "./localAdapters.ts";
+import { instructionNotices } from "./instructions.ts";
 import type { FileStamp } from "./adapters.ts";
 import { nativeFiles, sameStamp, type SetupFiles } from "./files.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint } from "./model.ts";
-import { declaredPath, planSetup, refusal, scanSetup, type Versions, type Write } from "./plan.ts";
+import {
+  declaredPath,
+  planProposal,
+  planSetup,
+  refusal,
+  scanSetup,
+  type Versions,
+  type Write,
+} from "./plan.ts";
 
 type Action = SetupSyncInput["action"];
 type Change = SetupSyncView["outcomes"][number];
 type Preview = NonNullable<SetupSyncView["preview"]>;
 type Batch = {
   revision: string;
+  versions: Versions;
   preview: Preview;
   writes: readonly Write[];
   hooks: readonly Write[];
@@ -23,6 +34,7 @@ type Backup = {
   writes: readonly Write[];
   staged: Record<string, FileStamp | null>;
   settled?: boolean;
+  restrictedPaths: readonly string[];
   time: number;
   root: string | null;
   undoOf?: string;
@@ -92,6 +104,7 @@ export function makeSetupSync(
   platform: NodeJS.Platform,
   filesFor: (root: string | null) => SetupFiles = (root) => nativeFiles(root, platform),
   now = Date.now,
+  translate?: (skip: SetupSyncView["skips"][number], project: boolean) => Promise<LocalTranslation>,
 ) {
   const base = NodePath.join(stateDir, "banneret", "setup-sync");
   const scopes = new Map<string, Scope>();
@@ -191,7 +204,10 @@ export function makeSetupSync(
   function undoCandidate(scope: Scope) {
     const backups = scope.backups.filter((backup) => now() - backup.time < RETENTION_MS);
     return backups.findLast(
-      (backup) => !backup.undoOf && !backups.some((undo) => undo.undoOf === backup.path),
+      (backup) =>
+        !backup.undoOf &&
+        backup.writes.some(({ file }) => !backup.restrictedPaths?.includes(file.path)) &&
+        !backups.some((undo) => undo.undoOf === backup.path),
     );
   }
 
@@ -201,7 +217,8 @@ export function makeSetupSync(
     return result;
   }
 
-  function show(scope: Scope): SetupSyncView {
+  const supported = platform === "linux" || platform === "darwin";
+  async function show(scope: Scope, includeInstructions: boolean): Promise<SetupSyncView> {
     const batch = scope.phase.kind === "preview" ? scope.phase.batch : null;
     const attention =
       scope.skips.length > 0 ||
@@ -209,6 +226,11 @@ export function makeSetupSync(
       (batch && (batch.hooks.length > 0 || batch.preview.deadline === null));
     return {
       enabled: scope.saved.enabled,
+      supported,
+      instructions:
+        supported && includeInstructions
+          ? await instructionNotices(home, scope.saved.root, platform)
+          : [],
       batchMinutes: scope.saved.batchMinutes,
       status:
         scope.phase.kind === "pending"
@@ -242,7 +264,10 @@ export function makeSetupSync(
       deadline: kind === "automatic" ? now() + PREVIEW_MS : null,
       changes: writes.map(({ change }) => change),
     };
-    scope.phase = { kind: "preview", batch: { revision, preview, writes, hooks } };
+    scope.phase = {
+      kind: "preview",
+      batch: { revision, versions: scope.lastScan!.versions, preview, writes, hooks },
+    };
   }
 
   function prepare(scope: Scope, first: boolean) {
@@ -267,7 +292,17 @@ export function makeSetupSync(
     scope: Scope,
     files: SetupFiles,
     writes: readonly Write[],
-    { suppress = false, undoOf }: { suppress?: boolean; undoOf?: string } = {},
+    {
+      suppress = false,
+      undoOf,
+      reviewedSource,
+      adaptation = false,
+    }: {
+      suppress?: boolean;
+      undoOf?: string;
+      reviewedSource?: Versions;
+      adaptation?: boolean;
+    } = {},
   ) {
     const grouped = new Map<string, Write[]>();
     for (const write of writes) {
@@ -285,14 +320,33 @@ export function makeSetupSync(
       time: now(),
       ...(undoOf ? { undoOf } : {}),
       staged: {},
+      restrictedPaths: [...grouped].flatMap(([path, group]) =>
+        group.some(({ change }) => change.id.startsWith("permission:")) ? [path] : [],
+      ),
     };
     if (after.length) await saveJson(path, backup, platform);
+    const current = reviewedSource ? await scan(scope, files) : null;
     const writeSkips: SetupSyncView["skips"][number][] = [];
     const completed: Write[] = [];
     for (const write of after) {
       if (disablePending.has(key)) break;
       const group = grouped.get(write.file.path)!;
       try {
+        if (
+          reviewedSource &&
+          group.some(({ change }) => {
+            const source = change.provider === "codex" ? "claudeCode" : "codex";
+            const native = current!.scan[source];
+            const entry = native.items.get(change.id);
+            return (
+              native.blocked.has(change.id.split(":")[0]!) ||
+              (entry && "reason" in entry) ||
+              (reviewedSource[change.id]?.[source] ?? null) !==
+                (current!.versions[change.id]?.[source] ?? null)
+            );
+          })
+        )
+          throw new Error("changed");
         if (!declaredPath(write.file.path, home, scope.saved.root)) throw new Error("protected");
         await files.replace(write.file, async (stamp) => {
           backup.staged[write.file.path] = stamp;
@@ -319,12 +373,12 @@ export function makeSetupSync(
       scope.backups.push(settled);
     }
     if (after.length && completed.length === 0) await NodeFSP.rm(path, { force: true });
-    const reviewed = scope.lastScan?.versions ?? {};
+    const reviewed = reviewedSource ?? scope.lastScan?.versions ?? {};
     const result = await scan(scope, files);
     scope.saved.observed = result.revision;
     for (const { id } of successful) {
       const current = result.versions[id] ?? absent;
-      if (current.claudeCode === current.codex) scope.saved.agreed[id] = current;
+      if (adaptation || current.claudeCode === current.codex) scope.saved.agreed[id] = current;
     }
     if (suppress) scope.saved.agreed = result.versions;
     const appliedIds = new Set(successful.map(({ id }) => id));
@@ -348,7 +402,8 @@ export function makeSetupSync(
       (previous?.revision ?? scope.saved.observed) !== result.revision ||
       (scope.saved.observed === null && scope.phase.kind === "watching")
     ) {
-      scope.phase = { kind: "pending", deadline: now() + scope.saved.batchMinutes * 60_000 };
+      if (scope.phase.kind !== "preview")
+        scope.phase = { kind: "pending", deadline: now() + scope.saved.batchMinutes * 60_000 };
       return;
     }
     if (!previous && scope.saved.observed === result.revision) {
@@ -368,7 +423,7 @@ export function makeSetupSync(
       phase.batch.preview.deadline !== null &&
       phase.batch.preview.deadline <= now()
     ) {
-      await apply(key, scope, files, phase.batch.writes);
+      await apply(key, scope, files, phase.batch.writes, { reviewedSource: phase.batch.versions });
       const hooks = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate).hooks;
       if (hooks.length) setPreview(scope, "confirm", [], hooks);
       else scope.phase = { kind: "watching" };
@@ -388,6 +443,7 @@ export function makeSetupSync(
       return serial(async () => {
         const scope = await load(key, root);
         const files = filesFor(root);
+        if (!supported && action.kind !== "status") throw new Error("unavailable");
         switch (action.kind) {
           case "status":
             break;
@@ -445,6 +501,31 @@ export function makeSetupSync(
             }
             break;
           }
+          case "localAdapter":
+          case "proposal": {
+            const skip = scope.skips.find(
+              (item) => item.id === action.id && item.provider === action.provider && item.source,
+            );
+            if (!scope.saved.enabled || !skip) throw new Error("stale");
+            const translated =
+              action.kind === "proposal"
+                ? { proposal: action.proposal }
+                : await translate?.(skip, root !== null);
+            if (!translated || "refusal" in translated) {
+              const detail = translated?.refusal ?? "No local adapter is available.";
+              scope.skips = scope.skips.map((item) => (item === skip ? { ...item, detail } : item));
+              break;
+            }
+            const result = await scan(scope, files);
+            const writes = planProposal(result, action.id, action.provider, translated.proposal);
+            setPreview(
+              scope,
+              "proposal",
+              writes.filter(({ change }) => change.approval !== "hook"),
+              writes.filter(({ change }) => change.approval === "hook"),
+            );
+            break;
+          }
           case "undo": {
             if (!scope.saved.enabled) throw new Error("stale");
             const backup = undoCandidate(scope);
@@ -452,7 +533,7 @@ export function makeSetupSync(
             await scan(scope, files);
             const writes: Write[] = [];
             for (const { file, change } of backup.writes) {
-              if (change.approval === "hook") continue;
+              if (backup.restrictedPaths?.includes(file.path)) continue;
               const expected = backup.staged[file.path]!;
               try {
                 const current = await files.read(file.path);
@@ -469,7 +550,8 @@ export function makeSetupSync(
                     ...change,
                     before: change.after,
                     after: change.before,
-                    approval: "confirm",
+                    approval:
+                      change.approval === "hook" && file.before !== null ? "hook" : "confirm",
                   },
                 });
               } catch (error) {
@@ -479,7 +561,12 @@ export function makeSetupSync(
                 ];
               }
             }
-            setPreview(scope, "undo", writes, []);
+            setPreview(
+              scope,
+              "undo",
+              writes.filter(({ change }) => change.approval !== "hook"),
+              writes.filter(({ change }) => change.approval === "hook"),
+            );
             break;
           }
           case "apply":
@@ -495,15 +582,28 @@ export function makeSetupSync(
                 ? batch.hooks.filter(({ change }) => change.id === action.id)
                 : batch.writes;
             if (action.kind === "approveHook" && !writes.length) throw new Error("stale");
+            if (
+              action.kind === "apply" &&
+              (batch.preview.kind === "proposal" || batch.hooks.length > 0) &&
+              batch.preview.kind !== "first" &&
+              !writes.length
+            )
+              throw new Error("stale");
             await apply(key, scope, files, writes, {
               suppress: !!candidate,
+              adaptation: batch.preview.kind === "proposal",
               ...(candidate ? { undoOf: candidate.path } : {}),
+              ...(batch.preview.kind === "proposal" || batch.preview.kind === "undo"
+                ? {}
+                : { reviewedSource: batch.versions }),
             });
             const savedSkips = scope.skips;
             scope.phase = { kind: "watching" };
             const next = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate);
             const failed = new Set(savedSkips.map(({ id }) => id));
-            const hooks = next.hooks.filter(({ change }) => !failed.has(change.id));
+            const hooks = candidate
+              ? []
+              : next.hooks.filter(({ change }) => !failed.has(change.id));
             const remaining =
               action.kind === "approveHook"
                 ? next.writes.filter(({ change }) =>
@@ -516,14 +616,14 @@ export function makeSetupSync(
             break;
           }
         }
-        return show(scope);
+        return show(scope, action.kind !== "status" || action.includeInstructions === true);
       });
     },
     tick(key: string, root: string | null) {
       return serial(async () => {
         const scope = await load(key, root);
         await expire(scope);
-        if (scope.saved.enabled) await tick(key, scope, filesFor(root));
+        if (supported && scope.saved.enabled) await tick(key, scope, filesFor(root));
       });
     },
   };

@@ -11,6 +11,7 @@ export type Portable =
   | { kind: "prompt"; text: string }
   | { kind: "server"; endpoint: string }
   | { kind: "server"; command: string; args: readonly string[] }
+  | { kind: "permission"; server: string; tool: string }
   | { kind: "hook"; event: "SessionStart"; command: string };
 
 export const providers: readonly [Provider, Provider] = ["claudeCode", "codex"];

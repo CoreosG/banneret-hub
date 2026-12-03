@@ -40,6 +40,8 @@ export interface SetupAdapter {
   };
   readServers(text: string): Map<string, Item>;
   readHooks(text: string): Map<string, Item>;
+  readPermissions(text: string): Map<string, Item>;
+  renderPermission(text: string | null, value: Extract<Portable, { kind: "permission" }>): string;
   renderServer(text: string | null, name: string, value: Portable | undefined): string | null;
   renderHook(text: string | null, value: Portable): string;
 }
@@ -81,10 +83,16 @@ function json(text: string) {
   return record(value);
 }
 
-function server(value: unknown, claude: boolean): Item {
+export function server(value: unknown, claude: boolean): Item {
   const fields = record(value);
-  const known = claude ? ["type", "url", "command", "args"] : ["url", "command", "args"];
-  if (Object.keys(fields).some((key) => !known.includes(key))) return { reason: "unsafe" };
+  const known = claude
+    ? ["type", "url", "command", "args"]
+    : ["url", "command", "args", "disabled_tools"];
+  if (
+    Object.keys(fields).some((key) => !known.includes(key)) ||
+    (fields.disabled_tools !== undefined && !names(fields.disabled_tools))
+  )
+    return { reason: "unsafe" };
 
   if (typeof fields.url === "string" && fields.command === undefined && fields.args === undefined) {
     try {
@@ -127,7 +135,7 @@ function server(value: unknown, claude: boolean): Item {
   return { reason: "unsafe" };
 }
 
-function hooks(text: string) {
+export function hooks(text: string) {
   const result = new Map<string, Item>();
   for (const [event, value] of Object.entries(record(json(text).hooks))) {
     if (!safeName(event)) continue;
@@ -152,10 +160,97 @@ function hooks(text: string) {
       });
     }
   }
-  if (Object.hasOwn(json(text), "permissions")) {
-    result.set("permissions", { reason: "unsupported" });
-  }
   return result;
+}
+
+const literalName = (value: string) => safeName(value) && /^[a-zA-Z0-9_-]+$/.test(value);
+const names = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((name) => typeof name === "string" && literalName(name));
+const permissionName = (server: string, tool: string) => `mcp__${server}__${tool}`;
+
+function readPermissions(text: string, claude: boolean) {
+  const items = new Map<string, Item>();
+  if (claude) {
+    const permissions = record(json(text).permissions);
+    for (const [mode, rules] of Object.entries(permissions)) {
+      if (!safeName(mode)) continue;
+      if (!Array.isArray(rules)) {
+        items.set(mode, { reason: "unsupported" });
+        continue;
+      }
+      for (const [index, rule] of rules.entries()) {
+        const match =
+          typeof rule === "string" && /^mcp__([a-zA-Z0-9_-]+?)__([a-zA-Z0-9_-]+)$/.exec(rule);
+        if (mode === "deny" && match && literalName(match[1]!) && literalName(match[2]!)) {
+          items.set(rule as string, {
+            value: { kind: "permission", server: match[1]!, tool: match[2]! },
+          });
+        } else items.set(`${mode}-rule-${index + 1}`, { reason: "unsupported" });
+      }
+    }
+  } else {
+    for (const [id, value] of Object.entries(record(parse(text).mcp_servers))) {
+      if (!literalName(id) || id.includes("__")) continue;
+      const fields = record(value);
+      for (const [key, rules] of Object.entries(fields)) {
+        if (key === "disabled_tools" && names(rules)) {
+          for (const tool of rules) {
+            items.set(permissionName(id, tool), {
+              value: { kind: "permission", server: id, tool },
+            });
+          }
+        } else if (
+          [
+            "disabled_tools",
+            "enabled_tools",
+            "tools",
+            "default_tools_approval_mode",
+            "enabled",
+          ].includes(key)
+        ) {
+          items.set(`${id}-${key}`, { reason: "unsupported" });
+        }
+      }
+    }
+    const config = parse(text);
+    for (const key of [
+      "approval_policy",
+      "sandbox_mode",
+      "permissions",
+      "default_permissions",
+      "profiles",
+    ]) {
+      if (Object.hasOwn(config, key)) items.set(key, { reason: "unsupported" });
+    }
+  }
+  return items;
+}
+
+function renderPermission(
+  text: string | null,
+  value: Extract<Portable, { kind: "permission" }>,
+  claude: boolean,
+) {
+  if (claude) {
+    const config = text === null ? {} : json(text);
+    const permissions = record(config.permissions);
+    config.permissions = {
+      ...permissions,
+      deny: appendName(permissions.deny, permissionName(value.server, value.tool)),
+    };
+    return JSON.stringify(config, null, 2) + "\n";
+  }
+  const config = record(parse(text ?? ""));
+  const server = record(record(config.mcp_servers)[value.server]);
+  // Creating a list could replace denials inherited from a lower Codex config layer.
+  if (!names(server.disabled_tools)) throw new Error("unsupported");
+  server.disabled_tools = appendName(server.disabled_tools, value.tool);
+  return stringify(config);
+}
+
+function appendName(existing: unknown, name: string) {
+  if (existing !== undefined && !names(existing)) throw new Error("unsafe");
+  return [...new Set([...(existing ?? []), name])];
 }
 
 function readServers(text: string, claude: boolean) {
@@ -182,6 +277,10 @@ function renderServer(
       "endpoint" in value
         ? { ...(claude ? { type: "http" } : {}), url: value.endpoint }
         : { command: value.command, args: value.args };
+    const previous = record(record(config[field])[name]);
+    if (!claude && previous.disabled_tools !== undefined) {
+      record(servers[name]).disabled_tools = previous.disabled_tools;
+    }
   } else {
     delete servers[name];
   }
@@ -192,7 +291,7 @@ function renderServer(
 export function portableDocument(kind: Portable["kind"], provider: Provider, text: string | null) {
   if (text === null) return true;
   if (!safeText(text)) return false;
-  if (kind === "server") {
+  if (kind === "server" || (kind === "permission" && provider === "codex")) {
     const claude = provider === "claudeCode";
     const field = claude ? "mcpServers" : "mcp_servers";
     const config = claude ? json(text) : record(parse(text));
@@ -202,10 +301,15 @@ export function portableDocument(kind: Portable["kind"], provider: Provider, tex
       entries.every(([name, value]) => safeName(name) && "value" in server(value, claude))
     );
   }
-  if (kind === "hook") {
+  if (kind === "hook" || kind === "permission") {
     const config = json(text);
     return (
-      Object.keys(config).every((key) => key === "hooks") &&
+      Object.keys(config).every(
+        (key) => key === "hooks" || (provider === "claudeCode" && key === "permissions"),
+      ) &&
+      Object.entries(record(config.permissions)).every(
+        ([mode, rules]) => ["deny", "allow", "ask"].includes(mode) && names(rules),
+      ) &&
       [...hooks(text).values()].every((item) => "value" in item)
     );
   }
@@ -238,6 +342,8 @@ export const adapters: readonly SetupAdapter[] = [
     },
     readServers: (text) => readServers(text, true),
     readHooks: hooks,
+    readPermissions: (text) => readPermissions(text, true),
+    renderPermission: (text, value) => renderPermission(text, value, true),
     renderServer: (text, name, value) => renderServer(text, name, value, true),
     renderHook,
   },
@@ -254,6 +360,8 @@ export const adapters: readonly SetupAdapter[] = [
     },
     readServers: (text) => readServers(text, false),
     readHooks: hooks,
+    readPermissions: (text) => readPermissions(text, false),
+    renderPermission: (text, value) => renderPermission(text, value, false),
     renderServer: (text, name, value) => renderServer(text, name, value, false),
     renderHook,
   },

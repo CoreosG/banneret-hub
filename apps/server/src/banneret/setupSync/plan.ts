@@ -4,6 +4,8 @@ import type { SetupSyncView } from "@t3tools/contracts";
 import {
   adapters,
   portableDocument,
+  hooks as readHooks,
+  server as readServer,
   safeName,
   safeText,
   type FileStamp,
@@ -46,6 +48,8 @@ function refusal(error: unknown): Refusal {
       return "changed";
     case "unsafe":
       return "unsafe";
+    case "unsupported":
+      return "unsupported";
     default:
       return "unreadable";
   }
@@ -102,6 +106,11 @@ async function scanAdapter(
   for (const [kind, path, parse] of [
     ["server", paths.servers, adapter.readServers],
     ["hook", paths.hooks, adapter.readHooks],
+    [
+      "permission",
+      adapter.provider === "claudeCode" ? paths.hooks : paths.servers,
+      adapter.readPermissions,
+    ],
   ] as const) {
     try {
       const text = await read(path);
@@ -136,12 +145,12 @@ async function scanAdapter(
             const text = await read(entryPath);
             if (text === null) continue;
             if (!safeText(text)) throw new Error("unsafe");
+            docs.set(entryPath, text);
             if (/\$[1-9]|\$ARGUMENTS|!\x60|@(?:\.\/|\/)/.test(text)) {
               items.set(id, { reason: "unsupported", source: text, paths: [entryPath] });
               continue;
             }
             items.set(id, { value: { kind: "prompt", text }, paths: [entryPath] });
-            docs.set(entryPath, text);
           } else if (kind === "skill") {
             const files = await readFolder(bounded, entryPath);
             if (Object.keys(files).length === 0) continue;
@@ -274,11 +283,11 @@ export function planSetup(
     const kind = id.slice(0, separator);
     const name = id.slice(separator + 1);
     const entries = { claudeCode: scan.claudeCode.items.get(id), codex: scan.codex.items.get(id) };
-    const refusal = providers.some((provider) => {
+    const refused = providers.some((provider) => {
       const entry = entries[provider];
       return entry && "reason" in entry;
     });
-    if (refusal) continue;
+    if (refused) continue;
     const comparison = resolution
       ? {
           kind: "copy" as const,
@@ -295,16 +304,16 @@ export function planSetup(
       continue;
     }
     const { from, to } = comparison;
+    const source = value(entries[from]);
     if (scan[from].blocked.has(kind) || scan[to].blocked.has(kind)) {
       skips.push({
         id,
         provider: to,
         reason: "unsupported",
-        source: JSON.stringify(display(entries[from])),
+        ...(source ? { source: JSON.stringify(source) } : {}),
       });
       continue;
     }
-    const source = value(entries[from]);
     const destination = value(entries[to]);
     const adapter = adapters.find((adapter) => adapter.provider === to)!;
     const { paths, docs, stamps } = scan[to];
@@ -331,7 +340,7 @@ export function planSetup(
         approval:
           source?.kind === "hook"
             ? "hook"
-            : !source || after === null || source.kind === "server"
+            : !source || after === null || source.kind === "server" || source.kind === "permission"
               ? "confirm"
               : "automatic",
       };
@@ -339,17 +348,41 @@ export function planSetup(
         change,
         file: { path, before, after, expected: stamps.get(path) ?? null },
       });
-      afterByPath.set(path, after);
+      if (change.approval !== "hook") afterByPath.set(path, after);
     }
     if (kind === "server") {
       const path = paths.servers;
       const before = afterByPath.get(path) ?? docs.get(path) ?? null;
+      const hasRestrictions = [...scan[from].items].some(([key]) =>
+        key.startsWith(`permission:mcp__${name}__`),
+      );
+      const removesRestrictions =
+        !source && [...scan[to].items].some(([key]) => key.startsWith(`permission:mcp__${name}__`));
+      if ((source && hasRestrictions && !destination) || removesRestrictions) {
+        skips.push({ id, provider: to, reason: "unsupported" });
+        continue;
+      }
       add(
         path,
         adapter.renderServer(before, name, source),
         destination ? JSON.stringify(destination, null, 2) : null,
         source ? JSON.stringify(source, null, 2) : null,
       );
+    } else if (kind === "permission") {
+      const sourceServer = source?.kind === "permission" ? `server:${source.server}` : "";
+      const left = value(scan[from].items.get(sourceServer));
+      const right = value(scan[to].items.get(sourceServer));
+      if (source?.kind !== "permission" || !left || version(left) !== version(right)) {
+        skips.push({ id, provider: to, reason: "unsupported" });
+        continue;
+      }
+      const path = to === "claudeCode" ? paths.hooks : paths.servers;
+      const before = afterByPath.get(path) ?? docs.get(path) ?? null;
+      try {
+        add(path, adapter.renderPermission(before, source), null, JSON.stringify(source, null, 2));
+      } catch (error) {
+        skips.push({ id, provider: to, reason: refusal(error) });
+      }
     } else if (source?.kind === "hook") {
       const path = paths.hooks;
       add(
@@ -375,9 +408,86 @@ export function planSetup(
         id,
         provider: to,
         reason: "unsupported",
-        source: JSON.stringify(display(entries[from])),
+        ...(source ? { source: JSON.stringify(source) } : {}),
       });
     }
   }
   return { writes, hooks, conflicts, skips };
+}
+
+export function planProposal(snapshot: ScanResult, id: string, provider: Provider, raw: string) {
+  const [sourceKind, name, extra] = id.split(":");
+  if (!name || !safeName(name) || extra !== undefined || !safeText(raw)) throw new Error("unsafe");
+  const adapter = adapters.find((entry) => entry.provider === provider)!;
+  const target = snapshot.scan[provider];
+  const payload: unknown = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    throw new Error("unsupported");
+  const { kind: proposedKind, ...item } = payload as Record<string, unknown>;
+  const kind = proposedKind ?? sourceKind;
+  const promptOrSkill =
+    (kind === "skill" || kind === "prompt") && (sourceKind === "skill" || sourceKind === "prompt");
+  if (
+    typeof kind !== "string" ||
+    (kind !== sourceKind && !promptOrSkill) ||
+    target.blocked.has(kind)
+  )
+    throw new Error("unsupported");
+
+  function file(path: string, after: string, kind: Portable["kind"], itemId = `${kind}:${name}`) {
+    const before = target.docs.get(path) ?? null;
+    if (!portableDocument(kind, provider, before) || !portableDocument(kind, provider, after))
+      throw new Error("unsafe");
+    const approval = kind === "hook" ? "hook" : "confirm";
+    if (!safeText(path)) throw new Error("unsafe");
+    return {
+      file: { path, before, after, expected: target.stamps.get(path) ?? null },
+      change: {
+        id: itemId,
+        provider,
+        before: { path, text: before },
+        after: { path, text: after },
+        approval,
+      },
+    } satisfies Write;
+  }
+  if (
+    kind === "prompt" &&
+    target.paths.prompts &&
+    Object.keys(item).length === 1 &&
+    typeof item.text === "string" &&
+    !/\$[1-9]|\$ARGUMENTS|!`|@(?:\.\/|\/)/.test(item.text)
+  ) {
+    const path = NodePath.join(target.paths.prompts, name + ".md");
+    return [file(path, item.text, "prompt")];
+  }
+  if (kind === "skill" && Object.keys(item).length === 1 && typeof item.text === "string") {
+    const path = NodePath.join(target.paths.skills, name, "SKILL.md");
+    return [file(path, item.text, "skill")];
+  }
+  if (kind === "server" && !Object.hasOwn(item, "disabled_tools")) {
+    const candidate = readServer(item, provider === "claudeCode");
+    if (!("value" in candidate)) throw new Error("unsafe");
+    const path = target.paths.servers;
+    const after = adapter.renderServer(target.docs.get(path) ?? null, name, candidate.value);
+    if (after === null) throw new Error("unsupported");
+    return [file(path, after, "server")];
+  }
+  if (kind === "hook" && item.event === "SessionStart" && Object.keys(item).length === 2) {
+    const native = JSON.stringify({
+      hooks: { SessionStart: [{ hooks: [{ type: "command", command: item.command }] }] },
+    });
+    const candidate = readHooks(native).get("SessionStart");
+    if (!candidate || !("value" in candidate)) throw new Error("unsafe");
+    const path = target.paths.hooks;
+    return [
+      file(
+        path,
+        adapter.renderHook(target.docs.get(path) ?? null, candidate.value),
+        "hook",
+        "hook:SessionStart",
+      ),
+    ];
+  }
+  throw new Error("unsupported");
 }

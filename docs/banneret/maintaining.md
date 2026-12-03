@@ -48,6 +48,10 @@ size.
 - A PR that changes layout shows the per-size screenshots. Look at them: the assertions do not catch
   everything.
 
+**Agent decision.** Fork changes belong in source. Put fork logic in fork-owned files and use thin
+call sites in the upstream files that need it. Build and test tooling does not patch upstream app or
+test source. The existing identity substitutions in `scripts/banneret/brand.mjs` are the exception.
+
 ## Identity
 
 |                               | Value                                                                                                                             |

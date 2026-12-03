@@ -5,6 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { safeText, type FileStamp, type SetupFile, type SetupReader } from "./adapters.ts";
+import { darwinOperation } from "./darwinFiles.ts";
 import { fingerprint } from "./model.ts";
 
 const git = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -167,19 +168,35 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
       if (platform !== "linux" && platform !== "darwin") throw new Error("unguarded");
       if (after !== null && !safeText(after)) throw new Error("unsafe");
       const parent = NodePath.dirname(path);
-      let directory: NodeFSP.FileHandle;
-      let anchored: string;
-      if (platform === "linux") {
-        ({ directory, anchored } = await openDirectory(
-          parent,
-          expected === null && after !== null,
-        ));
-      } else {
+      if (platform === "darwin") {
         if (expected === null && after !== null) await createDirectories(parent);
-        await validate(parent);
-        directory = await NodeFSP.open(parent, flags | NodeFSP.constants.O_DIRECTORY);
-        anchored = parent;
+        const directory = await validate(parent);
+        await darwinOperation(
+          path,
+          directory,
+          {
+            path,
+            expected,
+            after,
+            before: null,
+            ...(restoreMode === undefined ? {} : { restoreMode }),
+          },
+          async (next) => {
+            await journal(next);
+            await untracked(path, true);
+            const current = await read(path);
+            if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
+            const visible = await validate(parent);
+            if (visible.dev !== directory.dev || visible.ino !== directory.ino)
+              throw new Error("changed");
+          },
+        );
+        return;
       }
+      const { directory, anchored } = await openDirectory(
+        parent,
+        expected === null && after !== null,
+      );
       const target = NodePath.join(anchored, NodePath.basename(path));
       const temporary = NodePath.join(anchored, `.hub-sync-${NodeCrypto.randomUUID()}`);
       let staged = false;
@@ -205,8 +222,7 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
         const visible = await validate(parent);
         const opened = await directory.stat({ bigint: true });
         if (visible.dev !== opened.dev || visible.ino !== opened.ino) throw new Error("changed");
-        if (platform === "linux" && (await NodeFSP.readlink(anchored)) !== parent)
-          throw new Error("changed");
+        if ((await NodeFSP.readlink(anchored)) !== parent) throw new Error("changed");
         // Like an editor save, the final check and atomic commit have a small race window.
         if (after === null) await NodeFSP.unlink(target);
         else if (expected !== null) {
@@ -214,6 +230,8 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
           staged = false;
         } else {
           await NodeFSP.link(temporary, target);
+          await NodeFSP.unlink(temporary);
+          staged = false;
         }
         await directory.sync();
       } catch (error) {
@@ -222,12 +240,7 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
         throw error;
       } finally {
         try {
-          if (staged) {
-            const visible = await validate(parent).catch(() => null);
-            const opened = await directory.stat({ bigint: true });
-            if (platform === "linux" || (visible?.dev === opened.dev && visible.ino === opened.ino))
-              await NodeFSP.unlink(temporary);
-          }
+          if (staged) await NodeFSP.unlink(temporary);
         } finally {
           await directory.close();
         }
@@ -241,10 +254,9 @@ async function createDirectories(path: string): Promise<void> {
     if (!(await validate(path)).isDirectory()) throw new Error("protected");
   } catch (error) {
     if (code(error) !== "ENOENT") throw error;
-    await createDirectories(NodePath.dirname(path));
-    await NodeFSP.mkdir(path, { mode: 0o700 }).catch((failure: unknown) => {
-      if (code(failure) !== "EEXIST") throw failure;
-    });
+    const parent = NodePath.dirname(path);
+    await createDirectories(parent);
+    await darwinOperation(path, await validate(parent));
     await validate(path);
   }
 }

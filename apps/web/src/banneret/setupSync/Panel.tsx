@@ -26,7 +26,9 @@ type Choice = Extract<Action, { kind: "resolve" }>["choice"];
 type DialogMode =
   | { kind: "details" | "preview" }
   | { kind: "conflict"; conflict: Conflict }
-  | { kind: "hook"; hook: Change };
+  | { kind: "hook"; hook: Change }
+  | { kind: "proposal"; skip: Skip }
+  | { kind: "instructions"; notice: SetupSyncView["instructions"][number] };
 
 const providers = { claudeCode: "Claude Code", codex: "Codex" } as const;
 const statuses = {
@@ -41,7 +43,7 @@ const reasons = {
   protected: "This path is linked, tracked, or managed.",
   unreadable: "This setup could not be read.",
   unguarded: "This machine cannot safely replace this file while other apps can edit it.",
-  changed: "The file changed after it was reviewed.",
+  changed: "Changed since preview",
 };
 export { reasons };
 
@@ -150,6 +152,7 @@ const dialogTitle = {
   confirm: "Review agent setup changes",
   resolution: "Preview the chosen version",
   undo: "Undo last sync?",
+  proposal: "Review agent proposal",
 };
 const primaryText = {
   first: "Enable and apply",
@@ -157,6 +160,7 @@ const primaryText = {
   confirm: "Apply changes",
   resolution: "Apply change",
   undo: "Undo sync",
+  proposal: "Apply proposal",
 };
 
 export function SetupSyncPanel({
@@ -179,6 +183,7 @@ export function SetupSyncPanel({
   const [mode, setMode] = useState<DialogMode | null>(initialDetails ? { kind: "details" } : null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [proposal, setProposal] = useState("");
   const preview = view.preview;
   const place = `${project ?? "Global setup"} · ${machine}`;
   const manual = view.skips.filter((skip) => skip.source);
@@ -190,7 +195,13 @@ export function SetupSyncPanel({
         ? "Approve synced hook?"
         : mode?.kind === "preview" && preview
           ? dialogTitle[preview.kind]
-          : "Sync details";
+          : mode?.kind === "instructions"
+            ? project
+              ? "Compare project instructions"
+              : "Review personal instructions proposal"
+            : mode?.kind === "proposal"
+              ? "Paste agent proposal"
+              : "Sync details";
 
   async function act(action: Action, next?: DialogMode | null) {
     setFailed(false);
@@ -198,8 +209,21 @@ export function SetupSyncPanel({
     const updated = await send(action).catch(() => null);
     setBusy(false);
     setFailed(updated === null);
-    if (updated && next !== undefined) setMode(next);
+    if (updated && next !== undefined) {
+      setMode(
+        action.kind === "undo" && updated.hooks.length > 0 && !updated.preview?.changes.length
+          ? { kind: "details" }
+          : next,
+      );
+    }
   }
+
+  if (!view.supported)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Agent setup sync is not supported on Windows yet.
+      </p>
+    );
 
   return (
     <>
@@ -242,6 +266,19 @@ export function SetupSyncPanel({
             description="Sync is unavailable on this machine."
           />
         )}
+        {!disabled &&
+          view.instructions.map((notice) => (
+            <SettingsRow
+              key={notice.source.path}
+              title={project ? "Project instructions differ" : "Personal instructions proposal"}
+              description={providers[notice.provider]}
+              control={
+                <Button variant="outline" onClick={() => setMode({ kind: "instructions", notice })}>
+                  Compare instructions
+                </Button>
+              }
+            />
+          ))}
         <SettingsRow
           title="Wait after an edit"
           description="Each new edit restarts the wait for this scope."
@@ -325,6 +362,70 @@ export function SetupSyncPanel({
                     )
                   }
                 />
+              ) : mode?.kind === "instructions" ? (
+                <>
+                  <DialogPanel>
+                    <ItemDiff
+                      change={{
+                        id: "instructions",
+                        provider: mode.notice.provider,
+                        before: mode.notice.canonical,
+                        after: { ...mode.notice.source, path: mode.notice.canonical.path },
+                        approval: "confirm",
+                      }}
+                    />
+                    <p className="break-all text-sm">
+                      Provider instructions from {mode.notice.source.path}.
+                    </p>
+                    <p className="text-sm">
+                      Review the shared text before editing AGENTS.md yourself.
+                    </p>
+                  </DialogPanel>
+                  <DialogFooter>
+                    <Button onClick={() => setMode(null)}>Done</Button>
+                  </DialogFooter>
+                </>
+              ) : mode?.kind === "proposal" ? (
+                <>
+                  <DialogPanel>
+                    <label className="grid gap-2 text-sm">
+                      Agent proposal
+                      <textarea
+                        className="min-h-28 rounded-md border bg-background p-2 font-mono text-sm"
+                        value={proposal}
+                        onChange={(event) => setProposal(event.target.value)}
+                        maxLength={64 * 1024}
+                      />
+                    </label>
+                  </DialogPanel>
+                  <DialogFooter>
+                    <Button variant="ghost" onClick={details}>
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={busy || disabled}
+                      onClick={() => {
+                        const { id, provider } = mode.skip;
+                        void act({ kind: "localAdapter", id, provider }, { kind: "details" });
+                      }}
+                    >
+                      Try local adapter
+                    </Button>
+                    <Button
+                      disabled={busy || disabled || !proposal.trim()}
+                      onClick={() => {
+                        const { id, provider } = mode.skip;
+                        void act(
+                          { kind: "proposal", id, provider, proposal },
+                          { kind: id.startsWith("hook:") ? "details" : "preview" },
+                        );
+                      }}
+                    >
+                      Review proposal
+                    </Button>
+                  </DialogFooter>
+                </>
               ) : mode?.kind === "hook" && preview ? (
                 <>
                   <DialogPanel>
@@ -481,21 +582,35 @@ export function SetupSyncPanel({
                       <SettingsRow
                         key={skip.id + skip.provider + skip.reason}
                         title={`${providers[skip.provider]} · ${skip.id.replace(":", " ")}`}
-                        description={reasons[skip.reason]}
+                        description={skip.detail ?? reasons[skip.reason]}
                         control={
                           skip.source && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() =>
-                                void fix(skip).then((opened) => {
-                                  if (opened) setMode(null);
-                                  else setFailed(true);
-                                })
-                              }
-                            >
-                              Fix with agent
-                            </Button>
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  void fix(skip).then((opened) => {
+                                    if (opened) setMode(null);
+                                    else setFailed(true);
+                                  })
+                                }
+                              >
+                                Fix with agent
+                              </Button>
+                              {view.enabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setProposal("");
+                                    setMode({ kind: "proposal", skip });
+                                  }}
+                                >
+                                  Paste proposal
+                                </Button>
+                              )}
+                            </div>
                           )
                         }
                       />

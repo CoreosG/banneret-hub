@@ -1,6 +1,9 @@
 # PRD-MEM: Agent setup sync
 
-- **Status:** draft
+## Status
+
+Approved PRD · 2026-12-03. Partially built.
+
 - **Folds into:** [Skills and instructions](../map/skills-and-instructions.md),
   [machines and environments](../map/machines-and-environments.md), [providers](../map/providers.md),
   [plugins and capabilities](../map/plugins-and-capabilities.md), and [safety](../map/safety.md).
@@ -48,9 +51,11 @@ provider integration registry and hook translation are still proposed.
   first batch and every deletion. A later unambiguous addition or edit can apply automatically after its
   preview has been available to cancel for 30 seconds, subject to R6. Apply and undo must update each
   destination atomically, including conditional creation or removal. Each operation must check and change
-  the exact previewed destination and version as one guarded operation. An edit made between comparison
-  and replacement must survive. If the machine cannot enforce this, or the destination changes, leave that
-  file untouched and explain why. A changed destination needs a fresh preview.
+  the destination's content hash and modification time immediately before rename or unlink. If either
+  differs from the preview, leave the file untouched, show **Changed since preview**, and continue the
+  remaining files. A changed destination needs a fresh preview. The check and the final filesystem
+  operation have the small race window of a normal editor save. Setup sync supports Linux and macOS.
+  Windows displays that setup sync is unavailable.
 
   Before apply or undo replaces a file, save the operation, destination, before-and-after version
   hashes and sanitized recovery data to disk so they survive a crash. Keep undo data locally for 30 days.
@@ -213,8 +218,8 @@ Recheck unresolved conflicts and previews before showing them again. Never resum
    and **Apply**.
 6. Interrupt apply and undo during a replacement. The destination ends as one complete version. On restart,
    completed writes remain undoable, and incomplete writes require a fresh preview. Save from an editor
-   between comparison and replacement during apply and again during undo. The editor's complete version
-   survives and the app explains why the operation was skipped. Where a guarded replacement is unavailable,
+   after preview and before the final version check during apply and again during undo. The editor's full
+   version survives and the app reports the conflict. Where a guarded replacement is unavailable,
    the app leaves the file untouched and explains why. Turning the scope off before apply cancels the write.
    After 30 days the undo data has expired.
 7. Use distinct test credentials in a URL, a command argument and an unfamiliar nested field. Exercise
@@ -261,7 +266,7 @@ five minutes and can be changed. Undo data expires after 30 days, following #203
 isolation, tracked-file protection and approval before executable setup becomes active are fixed rules.
 Which providers are installed and the contents of their personal and project files are local configuration.
 
-## Decisions for approval in the implementation PR
+## Approved interaction
 
 - The workspace feature row links to the selected machine's dedicated settings page. The global and project
   switches are independent and start off. Each project has a sidebar action, and every sync icon opens details
@@ -276,10 +281,18 @@ Which providers are installed and the contents of their personal and project fil
 - Claude Code and Codex are built-in adapters. Cursor is listed without an adapter until
   [its follow-up](https://github.com/CoreosG/banneret-hub/issues/320).
 
-- **Agent decision, pending approval.** Start a fresh window for unsynced edits on restart. The app cannot
+## Agent decisions
+
+- Start a fresh window for unsynced edits on restart. The app cannot
   know when an edit happened while it was off. Rebuild the preview from the current files.
-- **Agent decision, pending approval.** Keep unsafe permission mappings local and give translation adapters
+- Keep unsafe permission mappings local and give translation adapters
   no direct file access. This keeps the person in control of which setup can run and which files it can affect.
+
+- Stage replacements beside their destination and sync the contents before the final check. This uses
+  the same small check-to-rename window as an editor save while keeping each replacement atomic.
+- Use the personal home directory's `AGENTS.md` and the registered checkout root's `AGENTS.md` as the
+  comparison targets. Until the canonical instruction workflow can classify shared and provider-only
+  text, show the differences for review and leave the editing to the person.
 
 ## Out of scope
 

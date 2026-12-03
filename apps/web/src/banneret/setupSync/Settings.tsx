@@ -4,6 +4,8 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-run
 import {
   ProjectId,
   setupSyncMethod,
+  setupSyncThreadPrefix,
+  ThreadId,
   type EnvironmentId,
   type SetupSyncInput,
   type SetupSyncView,
@@ -41,6 +43,8 @@ const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 const initial: SetupSyncView = {
   enabled: false,
+  supported: true,
+  instructions: [],
   batchMinutes: 5,
   status: "synced",
   deadline: null,
@@ -52,7 +56,11 @@ const initial: SetupSyncView = {
   canUndo: false,
 };
 
-export function useSetupSync(environmentId: EnvironmentId, projectId: ProjectId | null) {
+export function useSetupSync(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null,
+  includeInstructions = false,
+) {
   const permitted = useAtomValue(command.permissionAtom(environmentId));
   const [view, setView] = useState<SetupSyncView | null>(null);
   const [failure, setFailure] = useState(false);
@@ -82,7 +90,7 @@ export function useSetupSync(environmentId: EnvironmentId, projectId: ProjectId 
         command,
         {
           environmentId,
-          input: { projectId, action: { kind: "status" } },
+          input: { projectId, action: { kind: "status", includeInstructions } },
         },
         { reportFailure: false, reportDefect: false },
       ).catch(() => null);
@@ -96,7 +104,7 @@ export function useSetupSync(environmentId: EnvironmentId, projectId: ProjectId 
       active = false;
       clearTimeout(timeout);
     };
-  }, [environmentId, projectId, permitted]);
+  }, [environmentId, includeInstructions, projectId, permitted]);
   return { view, permitted, failure, send };
 }
 
@@ -109,7 +117,7 @@ function ScopePanel({
   projectId: ProjectId | null;
   details: boolean;
 }) {
-  const { view, permitted, failure, send } = useSetupSync(environmentId, projectId);
+  const { view, permitted, failure, send } = useSetupSync(environmentId, projectId, true);
   const env = useEnvironment(environmentId);
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const navigate = useNavigate();
@@ -133,7 +141,7 @@ function ScopePanel({
       scopeProjectRef(environmentId, target),
       draftId,
       {
-        threadId: newThreadId(),
+        threadId: ThreadId.make(setupSyncThreadPrefix + newThreadId()),
         envMode: "local",
         runtimeMode: "approval-required",
         interactionMode: "plan",
@@ -150,7 +158,9 @@ function ScopePanel({
         `Propose the closest working equivalent for this agent setup item in ${instance.displayName}.`,
         `Item: ${skip.id}.`,
         `Reason: ${reasons[skip.reason]}`,
-        "Return a proposed diff in chat. Do not edit any live setup files or run the setup.",
+        "Return one JSON object. Use {text} for a prompt or skill, {event, command} for a hook, or {url} / {command, args} for an MCP server. Do not include surrounding prose, credentials, or file paths.",
+        'If a prompt has no native equivalent, you can propose a skill with {"kind":"skill","text":"…"} instead.',
+        "The person will paste this proposal into Sync details to review it. Do not edit or run the setup.",
         skip.source,
       ].join("\n\n"),
     );

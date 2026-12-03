@@ -41,6 +41,8 @@ const skip = {
 } as const;
 const off: SetupSyncView = {
   enabled: false,
+  supported: true,
+  instructions: [],
   status: "synced",
   batchMinutes: 5,
   deadline: null,
@@ -186,4 +188,27 @@ it("previews undo and opens an agent draft without applying a skipped item", asy
   await page.getByRole("button", { name: "Fix with agent" }).click();
   expect(fix).toHaveBeenCalledExactlyOnceWith(skip);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("previews a pasted proposal before enabling its apply button", async () => {
+  const followup = { ...skip, id: "prompt:review" };
+  const { Example, send } = harness({ ...on, status: "attention", skips: [followup] }, (action) =>
+    action.kind === "proposal" ? { ...on, preview: preview("proposal") } : on,
+  );
+  await using _screen = await render(<Example />);
+  await details();
+  await page.getByRole("button", { name: "Paste proposal" }).click();
+  const proposal = '{"text":"Check headings."}';
+  await page.getByRole("textbox", { name: "Agent proposal" }).fill(proposal);
+  await page.getByRole("button", { name: "Review proposal" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review agent proposal" });
+  await expect.element(dialog.getByText(paths.codex)).toBeVisible();
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    kind: "proposal",
+    id: followup.id,
+    provider: "codex",
+    proposal,
+  });
+  await dialog.getByRole("button", { name: "Apply proposal" }).click();
+  expect(send).toHaveBeenLastCalledWith({ kind: "apply", token: "proposal-preview" });
 });

@@ -1,11 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests use disposable filesystem trees and a deterministic clock.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { makeSetupSync } from "./engine.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
+import { localAdapters } from "./localAdapters.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS } from "./model.ts";
 
 const roots: string[] = [];
@@ -13,8 +15,10 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await NodeFSP.rm(root, { recursive: true, force: true });
 });
 
-async function fixture() {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-setup-sync-"));
+async function fixture(platform: NodeJS.Platform = NodeOS.platform()) {
+  const root = await NodeFSP.realpath(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-setup-sync-")),
+  );
   roots.push(root);
   const home = NodePath.join(root, "home");
   const project = NodePath.join(root, "project");
@@ -30,9 +34,9 @@ async function fixture() {
     makeSetupSync(
       state,
       home,
-      "linux",
+      platform,
       (scope): SetupFiles => {
-        const native = nativeFiles(scope, "linux");
+        const native = nativeFiles(scope, platform);
         return {
           ...native,
           replace(change, journal) {
@@ -60,7 +64,7 @@ async function fixture() {
     advance: (delta: number) => {
       now += delta;
     },
-    read: async (path: string) => (await nativeFiles(project, "linux").read(path))?.text ?? null,
+    read: async (path: string) => (await nativeFiles(project, platform).read(path))?.text ?? null,
   };
 }
 
@@ -207,6 +211,21 @@ describe("agent setup sync", () => {
     const changed = await engine.run("p", f.project, { kind: "syncNow" });
     expect(changed.hooks[0]?.after.text).toContain("Check links");
     expect(await f.read(target)).not.toContain("Check links");
+    await engine.run("p", f.project, {
+      kind: "approveHook",
+      token: changed.preview!.token,
+      id: "hook:SessionStart",
+    });
+    const undo = await engine.run("p", f.project, { kind: "undo" });
+    expect(undo.preview?.changes).toHaveLength(0);
+    expect(undo.hooks[0]?.after.text).toContain("Check format");
+    expect(await f.read(target)).toContain("Check links");
+    await engine.run("p", f.project, {
+      kind: "approveHook",
+      token: undo.preview!.token,
+      id: "hook:SessionStart",
+    });
+    expect(await f.read(target)).toContain("Check format");
   });
 
   it("omits credentials in URLs, arguments, unknown fields and companion files", async () => {
@@ -279,30 +298,34 @@ describe("agent setup sync", () => {
     expect((await restarted.run("p", f.project, { kind: "status" })).canUndo).toBe(false);
   });
 
-  it("edits and deletes an existing destination, and can undo the deletion", async () => {
-    const f = await fixture();
-    const engine = f.make();
-    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
-    const apply = async (kind: "preview" | "syncNow" | "undo") => {
-      const proposed = await run({ kind });
-      return run({ kind: "apply", token: proposed.preview!.token });
-    };
-    const source = f.skill(".claude");
-    const target = f.skill(".agents");
-    await f.write(source, "First version");
-    await apply("preview");
-    await NodeFSP.chmod(target, 0o640);
-    await f.write(source, "New version");
-    expect((await apply("syncNow")).skips).toHaveLength(0);
-    expect(await f.read(target)).toBe("New version");
-    expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
-    await NodeFSP.unlink(source);
-    expect((await apply("syncNow")).skips).toHaveLength(0);
-    expect(await f.read(target)).toBeNull();
-    await apply("undo");
-    expect(await f.read(target)).toBe("New version");
-    expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
-  });
+  it.each(["linux", "darwin"] as const)(
+    "edits, deletes and restores an existing file via %s",
+    async (platform) => {
+      if (platform === "linux" && NodeOS.platform() !== "linux") return;
+      const f = await fixture(platform);
+      const engine = f.make();
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+      const apply = async (kind: "preview" | "syncNow" | "undo") => {
+        const proposed = await run({ kind });
+        return run({ kind: "apply", token: proposed.preview!.token });
+      };
+      const source = f.skill(".claude");
+      const target = f.skill(".agents");
+      await f.write(source, "First version");
+      await apply("preview");
+      await NodeFSP.chmod(target, 0o640);
+      await f.write(source, "New version");
+      expect((await apply("syncNow")).skips).toHaveLength(0);
+      expect(await f.read(target)).toBe("New version");
+      expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
+      await NodeFSP.unlink(source);
+      expect((await apply("syncNow")).skips).toHaveLength(0);
+      expect(await f.read(target)).toBeNull();
+      await apply("undo");
+      expect(await f.read(target)).toBe("New version");
+      expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
+    },
+  );
 
   it("checks mtime again just before apply and preserves unrelated writes", async () => {
     const f = await fixture();
@@ -355,5 +378,185 @@ describe("agent setup sync", () => {
     expect(await NodeFSP.readFile(NodePath.join(outside, "skills/review/SKILL.md"), "utf8")).toBe(
       "Outside",
     );
+  });
+
+  it("adds exact MCP tool denials in both directions and reports rules without equivalents", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const config = NodePath.join(f.project, ".codex/config.toml");
+    const settings = NodePath.join(f.project, ".claude/settings.local.json");
+    await f.write(
+      NodePath.join(f.project, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: { docs: { type: "http", url: "https://docs.example/mcp" } },
+      }),
+    );
+    await f.write(
+      config,
+      '[mcp_servers.docs]\nurl = "https://docs.example/mcp"\ndisabled_tools = ["replace"]\n',
+    );
+    await f.write(
+      settings,
+      JSON.stringify({
+        permissions: { deny: ["mcp__docs__erase"], allow: ["Read"] },
+      }),
+    );
+    const first = await run({ kind: "preview" });
+    expect(first.preview?.changes.map(({ id }) => id)).toEqual([
+      "permission:mcp__docs__erase",
+      "permission:mcp__docs__replace",
+    ]);
+    expect(first.skips).toContainEqual({
+      id: "permission:allow-rule-1",
+      provider: "claudeCode",
+      reason: "unsupported",
+    });
+    const applied = await run({ kind: "apply", token: first.preview!.token });
+    expect(applied.skips.every(({ reason }) => reason === "unsupported")).toBe(true);
+    expect(await f.read(config)).toContain('disabled_tools = [ "replace", "erase" ]');
+    expect(JSON.parse((await f.read(settings))!).permissions).toEqual({
+      deny: ["mcp__docs__erase", "mcp__docs__replace"],
+      allow: ["Read"],
+    });
+    expect(applied.canUndo).toBe(false);
+  });
+
+  it("previews a sanitized agent proposal and applies it with guarded writes", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(NodePath.join(f.project, ".claude/commands/review.md"), "Check $ARGUMENTS.");
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    const proposal = await run({
+      kind: "proposal",
+      id: "prompt:review",
+      provider: "codex",
+      proposal: JSON.stringify({ kind: "skill", text: "Check the selected notes." }),
+    });
+    const target = NodePath.join(f.project, ".agents/skills/review/SKILL.md");
+    expect(proposal.preview).toMatchObject({
+      kind: "proposal",
+      changes: [{ after: { path: target, text: "Check the selected notes." } }],
+    });
+    expect(await f.read(target)).toBeNull();
+    await run({ kind: "apply", token: proposal.preview!.token });
+    expect(await f.read(target)).toBe("Check the selected notes.");
+  });
+
+  it("requires a separate approval to install a proposed hook", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(
+      NodePath.join(f.project, ".claude/settings.local.json"),
+      JSON.stringify({
+        hooks: { SessionEnd: [{ hooks: [{ type: "command", command: "echo 'Finished'" }] }] },
+      }),
+    );
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    const proposal = await run({
+      kind: "proposal",
+      id: "hook:SessionEnd",
+      provider: "codex",
+      proposal: JSON.stringify({ event: "SessionStart", command: "echo 'Ready'" }),
+    });
+    const target = NodePath.join(f.project, ".codex/hooks.json");
+    expect(proposal.preview?.changes).toHaveLength(0);
+    expect(proposal.hooks).toHaveLength(1);
+    await expect(run({ kind: "apply", token: proposal.preview!.token })).rejects.toThrow("stale");
+    expect(await f.read(target)).toBeNull();
+    await run({ kind: "approveHook", token: proposal.preview!.token, id: "hook:SessionStart" });
+    expect(await f.read(target)).toContain("echo 'Ready'");
+  });
+
+  it("shows personal and project canonical instruction differences while sync is off", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const personal = NodePath.join(f.home, ".claude/CLAUDE.md");
+    const canonical = NodePath.join(f.project, "AGENTS.md");
+    await f.write(personal, "Read the documentation.");
+    await f.write(canonical, "Run the checks.");
+    await f.write(NodePath.join(f.project, "CLAUDE.md"), "Read the glossary.");
+    const global = await engine.run("global", null, { kind: "status", includeInstructions: true });
+    const project = await engine.run("p", f.project, { kind: "status", includeInstructions: true });
+    expect(global.instructions).toMatchObject([
+      {
+        source: { path: personal, text: "Read the documentation." },
+        canonical: { path: NodePath.join(f.home, "AGENTS.md"), text: null },
+      },
+    ]);
+    expect(project.instructions).toMatchObject([
+      {
+        source: { text: "Read the glossary." },
+        canonical: { path: canonical, text: "Run the checks." },
+      },
+    ]);
+    expect(await f.read(canonical)).toBe("Run the checks.");
+  });
+
+  it("checks a local adapter contract before sending sanitized data and previews the proposal", async () => {
+    const f = await fixture();
+    const seen: string[] = [];
+    const server = NodeHttp.createServer((request, response) => {
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => seen.push(chunk));
+      request.on("end", () =>
+        response.end(JSON.stringify({ proposal: { text: "Check headings." } })),
+      );
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test port");
+      const manifest = NodePath.join(f.state, "banneret/setup-adapters/codex.json");
+      const register = (contractVersion: number) =>
+        f.write(
+          manifest,
+          JSON.stringify({
+            contractVersion,
+            capability: "setup-translation",
+            provider: "codex",
+            providerVersions: ["1.2.3"],
+            port: address.port,
+          }),
+        );
+      const platform = NodeOS.platform();
+      const engine = makeSetupSync(
+        f.state,
+        f.home,
+        platform,
+        undefined,
+        Date.now,
+        localAdapters(f.state, platform, async () => "1.2.3"),
+      );
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+      await f.write(NodePath.join(f.home, ".claude/commands/review.md"), "Check $ARGUMENTS.");
+      const initial = await run({ kind: "preview" });
+      await run({ kind: "apply", token: initial.preview!.token });
+      const action = { kind: "localAdapter", id: "prompt:review", provider: "codex" } as const;
+      await register(2);
+      const rejected = await run(action);
+      expect(rejected.skips[0]?.detail).toContain("declares contract 2");
+      expect(seen).toHaveLength(0);
+      await register(1);
+      const preview = await run(action);
+      const input = JSON.parse(seen.join(""));
+      expect(input).toMatchObject({
+        contractVersion: 1,
+        scope: "personal",
+        source: "Check $ARGUMENTS.",
+      });
+      expect(seen.join("")).not.toContain(f.home);
+      const target = NodePath.join(f.home, ".codex/prompts/review.md");
+      expect(await f.read(target)).toBeNull();
+      await run({ kind: "apply", token: preview.preview!.token });
+      expect(await f.read(target)).toBe("Check headings.");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
