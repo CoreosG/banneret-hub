@@ -280,16 +280,17 @@ const feed = {
 const neverGitHub = new Proxy({} as LeaseServiceShape, {
   get: () => () => Effect.die("A company's task reached Banneret's GitHub leases."),
 });
-const handoffDependencies = Layer.mergeAll(
-  Layer.mock(OrchestratorV2)({}),
-  Layer.mock(ManagedProjectFolders)({
-    namedProjectsRoot: "/unused",
-    isScratchProject: () => Effect.succeed(true),
-  }),
-  Layer.mock(ServerSettingsService)({}),
-  Layer.mock(ThreadLaunchService)({}),
-  Layer.mock(ScheduledTaskService)({}),
-);
+const handoffDependencies = (isScratch: boolean) =>
+  Layer.mergeAll(
+    Layer.mock(OrchestratorV2)({}),
+    Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(isScratch),
+    }),
+    Layer.mock(ServerSettingsService)({}),
+    Layer.mock(ThreadLaunchService)({}),
+    Layer.mock(ScheduledTaskService)({}),
+  );
 
 const setUp = (
   name: string,
@@ -371,14 +372,18 @@ const enrolledAs = (
     }),
 });
 
-const run = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
+const run = <A, E, R>(
+  name: string,
+  body: Effect.Effect<A, E, R>,
+  project: "scratch" | "named" = "scratch",
+) =>
   inThread(
     ThreadId.make(name),
     body.pipe(
       Effect.provideService(BanneretRelayFeed, feed),
       Effect.provideService(LeaseService, neverGitHub),
       Effect.provideService(BanneretEnrolment, enrolledAs("member-a")),
-      Effect.provide(handoffDependencies),
+      Effect.provide(handoffDependencies(project === "scratch")),
     ),
   );
 
@@ -1073,6 +1078,7 @@ describe("linking a thread to the task its agent claimed", () => {
         );
         expect(keys()).toEqual(["PLAT-7"]);
       }),
+      "named",
     ),
   );
 
