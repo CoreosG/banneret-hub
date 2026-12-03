@@ -59,7 +59,7 @@ import { useNowMs } from "./ui/RelativeTime";
 import { Section, SectionRow } from "./ui/Section";
 import { humanizeWord } from "./ui/status";
 import { LAYOUT_HEALTH_TILES, LAYOUT_TODAY_COLUMNS, TYPE } from "./ui/tokens";
-import { useEnterpriseFeed } from "./useEnterpriseFeed";
+import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 
 /** The Feed page's frame. Today and Needs you use `FeedFrame`. */
 export function FeedPage(props: { readonly title: string; readonly children: React.ReactNode }) {
@@ -342,6 +342,7 @@ export function TodayPage() {
             </li>
           )),
         ];
+    const receipts = approvalReceiptItems(today.needsYou.items, feed);
     body = (
       <>
         <div {...LAYOUT_TODAY_COLUMNS}>
@@ -349,7 +350,8 @@ export function TodayPage() {
             <Block
               title="Needs you"
               icon={InboxIcon}
-              items={today.needsYou.items}
+              items={[...today.needsYou.items, ...receipts]}
+              count={today.needsYou.items.length}
               notMeasured={today.needsYou.notMeasured}
               empty={{
                 fact: "Nobody needs you right now.",
@@ -371,6 +373,9 @@ export function TodayPage() {
                     key={item.id}
                     item={item}
                   />
+                ))}
+                {receipts.map((item) => (
+                  <NeedsRow target={enterprise.target} key={item.id} item={item} receiptOnly />
                 ))}
               </ul>
             </Block>

@@ -429,14 +429,34 @@ Waiting and stale requests produce one class 2 Needs item for each eligible pers
 stay in the signed detail route, which is unavailable to agents acting via `asHandle`. See the
 [relay contract](../../banneret/relay-v1/README.md#approval-requests).
 
+The Hub reads and decides through signed person access. Today and Needs you expand the neutral item into the
+request card. Needs you offers an Approvals filter. The Task panel lists waiting, stale and decided requests
+for the task. The details include the asker, repository, task, full commit, ordered steps, evidence and risks.
+The next step appears when the request names a persona and supplies that step.
+
+Approve and Decline both confirm the exact commit and place initial focus on Cancel. Decline uses the neutral
+action style. Each confirmation sends the displayed fingerprint. While a decision is pending, all cards
+for that fingerprint on the same relay target show that it is saving. Submission returns focus to the card.
+Readers who lack the named deciding permission see the details and a read-only reason. A late deciding
+permission refusal also makes the card read-only. The first-decision receipt names the decider and outcome.
+A head-change notice says a fresh request is needed. A scope change clears the details, confirmation and
+receipt until a fresh scoped read succeeds. The task panel clears its requests when the task becomes
+unavailable. Today and Needs you remove the details and confirmation when the item leaves their feed.
+After a local decision, a dismissible receipt can remain if a signed read still returns the decision.
+Refresh rereads the request and the Needs lists.
+
+The Hub shows and reads approval requests only when the relay offers the signed flag and the workspace turns
+on Asks, Review requests and Provider integrations. It checks these again before dispatch. Tracker-comment
+flows continue independently. The Hub exposes no agent tool for deciding approval requests.
+
+See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
+
 ## Known gaps
 
 - Safety limits a company cannot loosen (post rates, hop cap, sizes, channel caps, read-only answer turns):
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- Approval cards in Hub Needs and the task panel are pending:
-  [PRD-SAFE-approvals-by-named-permission](../prd/PRD-SAFE-approvals-by-named-permission.md).
 - The chat composer warning and shared pattern integration in Hub are pending:
   [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md).
 - The signed machine policy with sandbox image pins is not built:

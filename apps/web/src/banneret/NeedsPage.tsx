@@ -1,4 +1,5 @@
 import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
+import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 import { WorkflowNeeds } from "./WorkflowReview";
 import { WaitingAsks } from "./chat/AgentAskCards";
 import { HandoffCards } from "./chat/HandoffCards";
@@ -20,11 +21,12 @@ import { FeedFrame, NeedsRow } from "./TodayRows";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
-import { useEnterpriseFeed } from "./useEnterpriseFeed";
+import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 
 const groups = {
   Questions: ["agent_ask", "chat_ask", "thread_question", "founder_question", "persona_ask"],
   Mentions: ["mention", "agent_message"],
+  Approvals: [APPROVAL_REQUEST_NEEDS_KIND],
   Reviews: [
     "review_request",
     "chat_join_requests",
@@ -35,9 +37,9 @@ const groups = {
     "promotion",
   ],
 };
-const filters = ["All", "Questions", "Mentions", "Reviews"] as const;
+const filters = ["All", "Questions", "Mentions", "Reviews", "Approvals"] as const;
 export function NeedsPage() {
-  const [filter, setFilter] = useState<(typeof filters)[number]>("All");
+  const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
   const [loading, setLoading] = useState(false);
   const boardRead = enterprise?.feed.board;
@@ -92,6 +94,8 @@ export function NeedsPage() {
       </ul>
     </Section>
   );
+  const filter = selected === "Approvals" && !feed.approvalRequests ? "All" : selected;
+  const shownFilters = feed.approvalRequests ? filters : filters.filter((f) => f !== "Approvals");
   if (!offersSection(feed, "needs")) {
     return (
       <FeedFrame title="Needs you" company={workspace.name}>
@@ -106,10 +110,12 @@ export function NeedsPage() {
       </FeedFrame>
     );
   }
-  const items =
-    filter === "All"
-      ? feed.needs
-      : (feed.needs?.filter((i) => groups[filter].includes(i.kind)) ?? null);
+  const matches = (item: { kind: string }) =>
+    filter === "All" || groups[filter].includes(item.kind);
+  const items = feed.needs?.filter(matches) ?? null;
+  const receipts =
+    items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
+  const visibleCount = feed.needs?.filter(matches).length ?? 0;
   const count = items === null && feed.needsCount === null ? null : needsFigure(feed, null);
   return (
     <FeedFrame title="Needs you" company={workspace.name}>
@@ -148,11 +154,11 @@ export function NeedsPage() {
         aria-label="Needs you filters"
         value={[filter]}
         onValueChange={(values) => {
-          const next = filters.find((f) => f === values[0]);
+          const next = shownFilters.find((f) => f === values[0]);
           if (next) setFilter(next);
         }}
       >
-        {filters.map((f) => (
+        {shownFilters.map((f) => (
           <Toggle key={f} value={f}>
             {f}
           </Toggle>
@@ -162,9 +168,16 @@ export function NeedsPage() {
         feed.needsProblem === null && !feed.unreachable ? (
           <QuietLine fact="Loading…" />
         ) : null
-      ) : items.length === 0 && pendingCards.length > 0 && filter === "All" ? null : (
-        <Section title="Needs you" icon={InboxIcon} count={items.length}>
-          {items.length === 0 ? (
+      ) : items.length === 0 &&
+        receipts.length === 0 &&
+        pendingCards.length > 0 &&
+        filter === "All" ? null : (
+        <Section
+          title="Needs you"
+          icon={InboxIcon}
+          {...(visibleCount === 0 && items.length > 0 ? {} : { count: visibleCount })}
+        >
+          {items.length === 0 && receipts.length === 0 ? (
             <SectionEmpty
               icon={InboxIcon}
               title={
@@ -212,6 +225,9 @@ export function NeedsPage() {
                   />
                 ),
               )}
+              {receipts.map((item) => (
+                <NeedsRow target={target} key={item.id} item={item} receiptOnly />
+              ))}
             </ul>
           )}
         </Section>

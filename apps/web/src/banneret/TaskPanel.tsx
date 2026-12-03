@@ -1,10 +1,12 @@
-import { useProjectBoardActions, useRelayFeature } from "./featuresStore";
+import { TaskApprovalRequests } from "./ApprovalRequests";
+import { useProjectBoardActions, useRelayFeature, useWorkspaceFeatures } from "./featuresStore";
 // Banneret Hub: the Task tab. The header and facts come from the board card, the relay's task read, or
 // the map item; take and release sit in the header when the board flags `leases`. The body is
 // upstream's issue thread when a project here is on the task's tracker, else one row that links out.
 // Relay strings stay text.
 import {
   ChatThreadLocation,
+  approvalRequestFeatures,
   allBoardCards,
   EnvironmentId,
   ThreadId,
@@ -668,6 +670,8 @@ function TaskPanelBody(props: {
   const taskId = surface.task.id;
   const feed = useEnvironmentFeed(target);
   const enrolment = useEnrolmentView(environmentId, relayOrigin);
+  const featureOn = useWorkspaceFeatures(environmentId, enrolment?.workspaceId ?? null);
+  const approvals = feed.approvalRequests === true && approvalRequestFeatures.every(featureOn);
   const issueRef = useTaskIssueRef(environmentId, surface.task);
   const leases = feed.board?.leases === true;
   // With tasks owned by a company source, its claims decide, whatever the board's `leases` flag says.
@@ -811,6 +815,14 @@ function TaskPanelBody(props: {
         savedStatus={savedStatus}
         note={note}
       />
+      {approvals && answer?.notFound !== true && (!offered || shown !== null) && (
+        <TaskApprovalRequests
+          target={target}
+          taskId={taskId}
+          taskTitle={shown?.task.title ?? surface.task.title}
+          boardRead={feed.board?.fetchedAt ?? null}
+        />
+      )}
       {feed.chatFlags?.includes("reviews") && shown && shown.prs.length > 0 && (
         <TaskReviews
           target={target}

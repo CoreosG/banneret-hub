@@ -1,3 +1,4 @@
+import type { ApprovalDecisionInput } from "@t3tools/contracts";
 import { LEASE_TAKEOVER_PATH, type TaskLeaseRef } from "@t3tools/contracts";
 import { featureEnabled, type FeatureService } from "../Features.ts";
 import {
@@ -248,7 +249,7 @@ const MachinesReply = Schema.Struct({
   ),
   nextCursor: Schema.NullOr(Schema.String),
 });
-const RepositoriesReply = Schema.Struct({
+export const RepositoriesReply = Schema.Struct({
   items: Schema.Array(Schema.Struct({ projectKey: Schema.String, name: Schema.String })),
   nextCursor: Schema.NullOr(Schema.String),
 });
@@ -400,6 +401,10 @@ export interface RelayEnrolment {
   readonly signedTakeover: (
     ref: Pick<TaskLeaseRef, "tracker" | "host" | "scope" | "key">,
     requestId?: string,
+  ) => Effect.Effect<RelayReply, RelayCallError>;
+  readonly signedApprovalDecision: (
+    id: string,
+    decision: ApprovalDecisionInput,
   ) => Effect.Effect<RelayReply, RelayCallError>;
   readonly signedGet: (
     target: string,
@@ -1847,6 +1852,16 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     signedTakeover: (ref, requestId) =>
       Effect.flatMap(configuredNow, (from) =>
         signedCall(from, "POST", LEASE_TAKEOVER_PATH, undefined, { ref, requestId }),
+      ),
+    signedApprovalDecision: (id, decision) =>
+      Effect.flatMap(configuredNow, (from) =>
+        signedCall(
+          from,
+          "POST",
+          `/relay/v1/approval-requests/${encodeURIComponent(id)}/decide`,
+          undefined,
+          decision,
+        ),
       ),
     signedGet: (target, options = {}) =>
       Effect.flatMap(configuredNow, (from) =>

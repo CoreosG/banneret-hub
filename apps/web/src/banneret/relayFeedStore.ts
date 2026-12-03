@@ -155,6 +155,9 @@ export interface OlderPages<T> {
 }
 
 export interface EnvironmentFeed {
+  readonly approvalRequests?: boolean | undefined;
+  readonly revision?: number;
+  readonly approvalReceiptItems?: ReadonlyArray<BanneretFeedNeedsItem> | undefined;
   readonly disabledSections?: ReadonlyArray<string>;
   readonly boardChannels?: Readonly<Record<string, string | null>> | undefined;
   readonly chatFlags?: readonly string[] | undefined;
@@ -323,6 +326,24 @@ async function refreshNeeds(target: RelayTarget) {
   });
 }
 
+export function retainApprovalReceipt(target: RelayTarget, item: BanneretFeedNeedsItem) {
+  const feed = useRelayFeedStore.getState().feeds[relayKey(target)];
+  if (!feed?.joined || !feed.approvalRequests) return;
+  const items = feed.approvalReceiptItems ?? [];
+  if (!items.some(({ id }) => id === item.id))
+    update(target, { approvalReceiptItems: [...items, item] });
+}
+
+export function forgetApprovalReceipt(target: RelayTarget, id: string) {
+  const items = useRelayFeedStore.getState().feeds[relayKey(target)]?.approvalReceiptItems;
+  if (items?.some((item) => item.id === id))
+    update(target, { approvalReceiptItems: items.filter((item) => item.id !== id) });
+}
+
+export async function refreshApprovalFeeds(target: RelayTarget) {
+  await Promise.all([refreshToday(target), refreshNeeds(target)]);
+}
+
 export async function loadMoreNeeds(target: RelayTarget) {
   if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
   const current = useRelayFeedStore.getState().feeds[relayKey(target)];
@@ -451,6 +472,9 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     joined: state.joined,
     live: state.live,
     liveSince: state.since,
+    approvalRequests: state.approvalRequests,
+    revision: state.revision,
+    ...((!state.joined || !state.approvalRequests) && { approvalReceiptItems: undefined }),
     chatRevision: state.chatRevision,
     chatFlags: state.chatFlags,
     chatPinSuggestions: state.chatPinSuggestions,
@@ -507,6 +531,7 @@ export function watchFeed(target: RelayTarget): () => void {
       watchers.delete(relayKey(target));
       seenRevisions.delete(relayKey(target));
       update(target, {
+        approvalReceiptItems: undefined,
         activityOlder: null,
         activityOlderProblem: null,
         graveyardOlder: null,

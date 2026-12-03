@@ -4,6 +4,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
+  type ApprovalRequestAction,
+  type BanneretFeature,
   type BanneretFeedState,
   type BanneretFeedTodayRead,
   EnvironmentId,
@@ -17,6 +19,8 @@ import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { Features } from "../Features.ts";
+import requestExample from "../../../../../docs/banneret/relay-v1/examples/approval-request.json" with { type: "json" };
 import * as Enrolment from "./Enrolment.ts";
 import * as Facts from "./Facts.ts";
 import * as RelayFeed from "./RelayFeed.ts";
@@ -57,13 +61,30 @@ const feedLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
-const onFreshHub = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+const onFreshHub = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  disabled: BanneretFeature | null = null,
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "banneret-feed-" }));
   }).pipe(
     Effect.provide(NodeServices.layer),
-    Effect.flatMap((baseDir) => Effect.provide(effect, feedLayer(baseDir))),
+    Effect.flatMap((baseDir) =>
+      Effect.provide(
+        effect,
+        feedLayer(baseDir).pipe(
+          Layer.provide(
+            Layer.succeed(Features, {
+              set: () => Effect.void,
+              watch: Stream.make({ choices: [] }),
+              changes: Stream.never,
+              enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
+            }),
+          ),
+        ),
+      ),
+    ),
   );
 
 /** The fake behind the shared recording forwarder, with a movable event-log clock. */
@@ -158,6 +179,134 @@ const eventsRequests = (relay: Forwarder) =>
   relay.requests.filter((request) => request.url === "/relay/v1/events");
 
 describe("BanneretRelayFeed", () => {
+  it.live("keeps the first approval receipt and handles stale or refused decisions", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            const client = yield* subscribe;
+            yield* join(fake, relay);
+            const live = yield* client.next(
+              (event) => event.live && event.approvalRequests === true,
+              "approval requests",
+            );
+            yield* control(fake, "/capabilities/bump", {});
+            yield* client.next(
+              (event) => event.revision > live.revision,
+              "refresh approval reads after capabilities change",
+            );
+            const { decision, ...original } = requestExample;
+            const path = "/relay/v1/approval-requests/" + original.id;
+            const decide = {
+              kind: "decide",
+              id: original.id,
+              decision: {
+                outcome: "approved",
+                fingerprint: original.fingerprint,
+              },
+            } as const;
+            const run = (action: ApprovalRequestAction) =>
+              feed.approvalRequests(relay.origin, action);
+            let mode: "waiting" | "stale" | "denied" = "waiting";
+            let recorded = false;
+            const reply = (status: number, body: unknown) => ({
+              status,
+              body: JSON.stringify(body),
+            });
+            relay.intercept = (request) => {
+              if (request.url === path)
+                return reply(200, {
+                  ...original,
+                  canDecide: mode === "waiting" && !recorded,
+                  ...(recorded && { decision }),
+                });
+              if (request.url === "/relay/v1/repositories?limit=100")
+                return reply(200, {
+                  items: [{ projectKey: original.projectKey, name: "tools/desktop" }],
+                  nextCursor: null,
+                });
+              if (request.url !== path + "/decide") return undefined;
+              expect(request.method).toBe("POST");
+              expect(request.headers["x-banneret-signature"]).toBeTruthy();
+              if (mode === "stale") return reply(409, { error: { code: "approval_head_changed" } });
+              if (mode === "denied")
+                return reply(403, { error: { code: "role_permission_missing" } });
+              if (recorded)
+                return reply(409, {
+                  error: {
+                    code: "approval_already_decided",
+                    details: {
+                      decider: decision.decider,
+                      outcome: decision.outcome,
+                    },
+                  },
+                });
+              expect(JSON.parse(request.body)).toEqual(decide.decision);
+              recorded = true;
+              return reply(200, { ...original, decision });
+            };
+            expect(yield* run({ kind: "read", id: original.id })).toMatchObject({
+              kind: "request",
+              value: { repository: "tools/desktop", request: { canDecide: true } },
+            });
+            expect(yield* run(decide)).toMatchObject({
+              kind: "request",
+              value: { request: { decision } },
+            });
+            expect(
+              yield* run({ ...decide, decision: { ...decide.decision, outcome: "declined" } }),
+            ).toEqual({
+              kind: "alreadyDecided",
+              decider: decision.decider,
+              outcome: "approved",
+            });
+            mode = "stale";
+            expect(yield* run(decide)).toEqual({ kind: "headChanged" });
+            mode = "denied";
+            expect(yield* run(decide)).toEqual({ kind: "readOnly" });
+          }),
+        ),
+      { approvalRequests: { enabled: true } },
+    ),
+  );
+
+  it.live("skips approval requests when the relay flag or a workspace switch is off", () =>
+    Effect.forEach([null, "asks", "reviewRequests", "providerIntegrations"] as const, (disabled) =>
+      withFake(
+        (fake, relay) =>
+          onFreshHub(
+            Effect.gen(function* () {
+              const feed = yield* RelayFeed.BanneretRelayFeed;
+              const client = yield* subscribe;
+              yield* join(fake, relay);
+              const state = yield* client.next(isLive, "relay live");
+              expect(state.approvalRequests).toBeUndefined();
+              const id = requestExample.id;
+              const run = (action: ApprovalRequestAction) =>
+                feed.approvalRequests(relay.origin, action);
+              expect(yield* run({ kind: "read", id })).toEqual({ kind: "off" });
+              expect(yield* run({ kind: "list", taskId: requestExample.taskId })).toEqual({
+                kind: "off",
+              });
+              expect(
+                yield* run({
+                  kind: "decide",
+                  id,
+                  decision: { outcome: "approved", fingerprint: id },
+                }),
+              ).toEqual({ kind: "off" });
+              expect(
+                relay.requests.some((request) => request.url.includes("/approval-requests")),
+              ).toBe(false);
+            }),
+            disabled,
+          ),
+        { approvalRequests: { enabled: disabled !== null } },
+      ),
+    ),
+  );
+
   it.live("recovers channel messages written while the event stream is disconnected", () =>
     withFake(
       (fake, relay) =>

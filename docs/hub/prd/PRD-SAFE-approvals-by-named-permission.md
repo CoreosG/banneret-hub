@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Relay-v1 contract adopted. Hub UI pending.
+Approved PRD · 2026-12-01. Relay-v1 contract adopted. Hub UI implemented for review.
 
 ## What an approval request is
 
@@ -15,7 +15,7 @@ evidence. It is different from an exact-call approval, which holds one tool call
 
 - Relay-v1 defines [approval requests](../../banneret/relay-v1/README.md#approval-requests) and neutral Needs
   items for relays that advertise the capability.
-- Approval request cards in Hub Needs and the task panel are pending.
+- Today, Needs you and the Task panel show approval requests on relays that offer them.
 
 ## Requirements
 
@@ -37,7 +37,13 @@ evidence. It is different from an exact-call approval, which holds one tool call
 8. **R8. Persona selection.** The request type's settings select the persona and the approval card's next step
    when a persona is configured. Without a persona selection, the card omits that step.
 9. **R9. Contract.** relay-v1 gains list, read and decide calls for requests, and the Hub shows the card in Needs
-   you and the task panel.
+   you, Today and the Task panel.
+10. **R10. Opt-in.** The signed relay flag enables this feature per relay. The Asks, Review requests and
+    Provider integrations switches must also be on. Tracker comments continue to work independently.
+11. **R11. People decide in the Hub.** This slice exposes no agent tool for deciding. If the Hub adds one
+    later, the company must grant that permission explicitly. It will never be a Hub default.
+12. **R12. Confirmation.** Approve and Decline both show the bound commit and focus Cancel. Decline uses
+    a neutral button because someone can ask again. Red is reserved for irreversible deletes.
 
 ## Acceptance criteria
 

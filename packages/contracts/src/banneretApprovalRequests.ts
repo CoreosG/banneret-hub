@@ -71,3 +71,42 @@ export const ApprovalRequestPage = Schema.Struct({
   nextCursor: Schema.optionalKey(ApprovalFingerprint),
 });
 export type ApprovalRequestPage = typeof ApprovalRequestPage.Type;
+
+export const ApprovalRequestAction = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("read"), id: ApprovalFingerprint }),
+  Schema.Struct({
+    kind: Schema.Literal("list"),
+    taskId: ApprovalRequestInput.fields.taskId,
+    cursor: Schema.optionalKey(ApprovalFingerprint),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("decide"),
+    id: ApprovalFingerprint,
+    decision: ApprovalDecisionInput,
+  }),
+]);
+export type ApprovalRequestAction = typeof ApprovalRequestAction.Type;
+
+const ApprovalRequestView = Schema.Struct({
+  request: ApprovalRequest,
+  repository: Schema.optionalKey(Schema.String),
+});
+export type ApprovalRequestView = typeof ApprovalRequestView.Type;
+
+export const ApprovalRequestResult = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("request"), value: ApprovalRequestView }),
+  Schema.Struct({
+    kind: Schema.Literal("page"),
+    items: Schema.Array(ApprovalRequestView),
+    nextCursor: Schema.optionalKey(ApprovalFingerprint),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("alreadyDecided"),
+    decider: ChatPerson,
+    outcome,
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["headChanged", "bindingChanged", "readOnly", "off", "unavailable"]),
+  }),
+]);
+export type ApprovalRequestResult = typeof ApprovalRequestResult.Type;

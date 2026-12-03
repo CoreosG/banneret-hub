@@ -1,3 +1,4 @@
+import { ApprovalRequestAction, ApprovalRequestResult } from "./banneretApprovalRequests.ts";
 import { TaskLeaseTakeoverNotice } from "./taskLeases.ts";
 import { RoleRef, Admission } from "./banneretChat.ts";
 // Banneret Hub: Today, Needs you, the board, the map, the feed and one task from the company relay
@@ -34,6 +35,8 @@ export const BANNERET_RELAY_FEED_WS_METHODS = {
   feedPage: "banneretRelay.feedPage",
   graveyardPage: "banneretRelay.graveyardPage",
   task: "banneretRelay.task",
+  // Keep the larger WebSocket handler group below TypeScript's instantiation limit.
+  approvalRequests: "server.banneretApprovalRequests",
 } as const;
 
 /** Where an item opens: a thread on a machine. `machineLabel` is the relay's label for that machine. */
@@ -729,6 +732,7 @@ export const BanneretFeedState = Schema.Struct({
   since: Schema.NullOr(Schema.String),
   /** False until the relay's capabilities have been read. */
   sectionsKnown: Schema.Boolean,
+  approvalRequests: Schema.optionalKey(Schema.Boolean),
   dashboards: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -859,6 +863,11 @@ export const BANNERET_RELAY_FEED_RPCS = [
   WsBanneretRelayFeedPageRpc,
   WsBanneretRelayGraveyardPageRpc,
   WsBanneretRelayTaskRpc,
+  Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.approvalRequests, {
+    payload: Schema.Struct({ relayOrigin: Schema.String, action: ApprovalRequestAction }),
+    success: ApprovalRequestResult,
+    error: EnvironmentAuthorizationError,
+  }),
 ] as const;
 
 export const BANNERET_RELAY_FEED_RPC_SCOPES = {
@@ -872,6 +881,7 @@ export const BANNERET_RELAY_FEED_RPC_SCOPES = {
   [BANNERET_RELAY_FEED_WS_METHODS.feedPage]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_FEED_WS_METHODS.graveyardPage]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_FEED_WS_METHODS.task]: AuthOrchestrationOperateScope,
+  [BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]: AuthOrchestrationOperateScope,
 } as const;
 
 export const BANNERET_RELAY_FEED_RPC_AGGREGATES = {
@@ -885,4 +895,5 @@ export const BANNERET_RELAY_FEED_RPC_AGGREGATES = {
   [BANNERET_RELAY_FEED_WS_METHODS.feedPage]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.graveyardPage]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.task]: "banneret-relay",
+  [BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]: "banneret-relay",
 } as const;

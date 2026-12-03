@@ -1,3 +1,5 @@
+import { ApprovalNeedRow } from "./ApprovalRequests";
+import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 // Banneret Hub: the rows Today and Needs you draw, on the fork UI kit. Every relay string renders as
 // plain text; links out are http(s) only.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -179,7 +181,16 @@ export function NeedsRow(props: {
   readonly item: BanneretFeedNeedsItem;
   target: RelayTarget;
   asks?: boolean | undefined;
+  receiptOnly?: boolean | undefined;
 }) {
+  if (props.item.kind === APPROVAL_REQUEST_NEEDS_KIND)
+    return (
+      <ApprovalNeedRow item={props.item} target={props.target} receiptOnly={props.receiptOnly} />
+    );
+  return <StandardNeedsRow {...props} />;
+}
+
+function StandardNeedsRow(props: Parameters<typeof NeedsRow>[0]) {
   const { item } = props;
   const navigate = useNavigate();
   const [error, setError] = useState("");
