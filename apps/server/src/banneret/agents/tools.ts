@@ -277,6 +277,12 @@ const LeaseTakeTool = writes(
       "Take a task before you edit for it. First tell your person which task you are about to take, unless they already told you to work on it. The work tracker decides who holds the task. Edit only when the outcome is taken.",
     parameters: Schema.Struct({
       ...TaskInput.fields,
+      retryProjectStatus: Schema.optional(
+        Schema.Boolean.annotate({
+          description:
+            "Retry only a failed project status update reported by the lease check. This leaves the claim alone.",
+        }),
+      ),
       sandboxId: Schema.optional(
         Schema.String.annotate({ description: "Required for a sandbox take. Use its booking ID." }),
       ),

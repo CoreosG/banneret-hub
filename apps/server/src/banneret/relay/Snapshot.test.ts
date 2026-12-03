@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
   allBoardCards,
@@ -21,6 +22,8 @@ import {
   TaskLeaseError,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -32,7 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-import * as ProjectBoardLease from "../lease/ProjectBoardLease.ts";
+import { checkTask, LeaseService, releaseLocalTask, takeLocalTask } from "../lease/LeaseService.ts";
 import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
 import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -374,9 +377,7 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             draftRepository: "example-org/example-app",
           },
         };
-        const take = ProjectBoardLease.takeProjectTask(command, (input) =>
-          service.take(input, true),
-        );
+        const take = takeLocalTask(command, true);
         yield* Effect.gen(function* () {
           const denied = yield* Effect.flip(take);
           expect(denied.detail).toContain("cannot create an issue");
@@ -386,37 +387,45 @@ describe("BanneretRelayFeed board from the snapshot", () => {
           const answer = yield* take;
           expect(answer.outcome).toBe("taken");
           expect(answer.status.lease?.holder).toBe(login);
-          expect(answer.projectStatusProblem?.message).toContain("cannot update");
+          expect(answer.projectStatusProblem?.message).toContain("Could not update");
+          expect((yield* checkTask(command)).pendingProjectStatus).toMatchObject({
+            change: answer.projectStatusProblem!.change,
+            projectBoard: command.projectBoard,
+          });
           expect(writes).toMatchObject([{ viewer: login, key: "7", option: "option_working" }]);
           expect(conversions).toMatchObject([
             { viewer: login },
             { viewer: login, resolveOnly: false },
+            { viewer: login, resolveOnly: true },
           ]);
 
+          const reopened = yield* leases(tracker, enrolledAs(login));
+          expect(
+            (yield* checkTask(command).pipe(Effect.provideService(LeaseService, reopened)))
+              .pendingProjectStatus?.change,
+          ).toEqual(answer.projectStatusProblem!.change);
           allowStatus = true;
           const retry = {
-            relayOrigin: relay.origin,
-            projectBoard: command.projectBoard,
-            change: answer.projectStatusProblem!.change,
+            ...command,
+            retryProjectStatus: answer.projectStatusProblem!.change,
           };
           const before = [...tracker.writes];
-          yield* ProjectBoardLease.retryStatus(retry, service.check);
+          yield* takeLocalTask(retry, true);
           expect(conversions.at(-1)?.resolveOnly).toBe(true);
           expect(tracker.writes).toEqual(before);
           expect(writes).toHaveLength(2);
+          expect((yield* checkTask({ ...command, key: "7" })).pendingProjectStatus).toBeUndefined();
           expect(
             (yield* Effect.flip(
-              ProjectBoardLease.retryStatus(
-                {
-                  ...retry,
-                  change: { ...retry.change, at: "1900-01-01T00:00:00Z" },
-                },
-                service.check,
-              ),
+              takeLocalTask({
+                ...retry,
+                retryProjectStatus: { ...retry.retryProjectStatus, at: "1900-01-01T00:00:00Z" },
+              }),
             )).detail,
           ).toContain("no longer applies");
           expect(writes).toHaveLength(2);
         }).pipe(
+          Effect.provideService(LeaseService, service),
           Effect.provideService(Trackers, () => ({
             tracker: "github",
             name: "GitHub",
@@ -427,8 +436,87 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             projects,
           })),
         );
-      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        onFreshHub({ threads: [], reads: 0 }),
+      ),
     ),
+  );
+
+  it.live.each(["local", "remote"] as const)(
+    "reconciles a slow mapped take after a %s release",
+    (location) =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const joined = yield* join(fake, relay);
+          const login = joined.me!.login;
+          const tracker = newTracker({ viewer: login });
+          const service = yield* leases(tracker, enrolledAs(login));
+          yield* control(fake, "/board/seed", {
+            boards: [
+              { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+            ],
+            tasks: [
+              {
+                id: "issue",
+                repository: "example-org/example-app",
+                projectItem: { id: "item_issue", status: "ready" },
+              },
+            ],
+          });
+          const working = yield* Deferred.make<void>();
+          const unblock = yield* Deferred.make<void>();
+          const options: string[] = [];
+          const projects: TrackerProjects = {
+            convert: () => Effect.die("existing issue"),
+            status: ({ option }) =>
+              Effect.gen(function* () {
+                if (option === "option_working") {
+                  yield* Deferred.succeed(working, undefined);
+                  yield* Deferred.await(unblock);
+                }
+                options.push(option);
+              }),
+          };
+          const command = {
+            relayOrigin: relay.origin,
+            tracker: IssueTrackerKind.make("github"),
+            host: "github.com",
+            scope: "example-org/example-app",
+            key: "1",
+            projectBoard: { boardId: "delivery", itemId: "item_issue" },
+          };
+          const release = { ...command, reason: "done", freeToContinue: true };
+          yield* Effect.gen(function* () {
+            const taking = yield* Effect.forkChild(takeLocalTask(command, true));
+            yield* Deferred.await(working);
+            if (location === "remote") {
+              expect((yield* service.release(release)).outcome).toBe("released");
+              yield* Deferred.succeed(unblock, undefined);
+            } else {
+              const releasing = yield* Effect.forkChild(releaseLocalTask(release));
+              yield* Effect.yieldNow;
+              expect((yield* service.check(command)).lease?.holder).toBe(login);
+              yield* Deferred.succeed(unblock, undefined);
+              expect((yield* Fiber.join(releasing)).outcome).toBe("released");
+            }
+            yield* Fiber.join(taking);
+            expect(options).toEqual(["option_working", "option_ready"]);
+            expect((yield* service.check(command)).lease).toBeNull();
+          }).pipe(
+            Effect.provideService(LeaseService, service),
+            Effect.provideService(Trackers, () => ({
+              tracker: "github",
+              name: "GitHub",
+              issues: undefined,
+              pullRequests: null,
+              commentEdits: undefined,
+              headRef: undefined,
+              projects,
+            })),
+          );
+        }).pipe(onFreshHub({ threads: [], reads: 0 })),
+      ),
   );
 
   it.live("an environment that has not joined reads no snapshot, nor anything else", () =>

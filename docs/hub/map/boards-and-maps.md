@@ -61,25 +61,31 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
   `labels` (any, when empty) [relay internal/hub/config/config.go:228-237]. A task on two boards is one card
   computed once [relay internal/hub/relayviews/board.go:88-115].
 - `mode` and `source.kind` are open tokens in the contract. A client draws an unknown mode as plain columns
-  [docs/banneret/relay-v1/README.md:420-423]. The flag `status_columns` enables project sources. The Hub and
+  [docs/banneret/relay-v1/README.md:420-423]. The flag `status_columns` enables project metadata and write actions. Without it, the Hub draws the board as plain columns. The Hub and
   fake relay support it. Live relays advertise it when they implement configured project sources.
   [docs/banneret/relay-v1/README.md, "Project sources"].
 
 ### Tracker project boards
 
 - The relay scopes the index, counts and board files to the viewer's project and repository access. Search draws
-  from those same files. A viewer may see a draft without being able to see its conversion repository.
+  from those same files. Team sessions and their counts follow card scope. Presence events include a seat only
+  for viewers who can see its board. Draft references identify the project and item. A conversion target is
+  visible only to viewers who can access its repository.
 - The board picker is searchable and takes keyboard input. It sits in the empty state when a project has no
   visible cards. Status options appear in the tracker's order and empty columns collapse. A development board
   shows the tracker status on the card. Project cards show the supplied assignee and due date.
 - Take on a draft requires a visible conversion target. The confirmation names the repository, tracker login and
   machine. The selected machine converts the draft in place and takes the resulting issue. Retrying resolves the
-  same item, so it can resume after the issue already exists.
+  same item, so it can resume after the issue already exists. Existing issues use the company task owner’s
+  claim path when one is configured. A task owner must support draft conversion to offer it.
 - Take and Release use the existing claim path and release reasons. A board can map either action to a tracker
   status. Both writes use the selected machine's verified tracker login. The card follows the status from the
   refreshed snapshot.
-- Agent decision. If a mapped status write fails, the claim or release stands. The card names the outcome and
-  offers Retry for the status alone. Retry checks that the same claim or release and mapping still apply.
+- Agent decision. If a mapped status write fails, the claim or release stands. The machine saves the outcome for
+  that company, member and project item. The board, task panel, Needs you and agent tools offer Retry for the
+  status alone. Retry checks that the same claim or release and mapping still apply. The machine orders status
+  writes with lease changes for the same issue. When a remote lease change overlaps a status write, it checks
+  the lease again and applies the current generation’s mapped status.
   [docs/banneret/relay-v1/README.md, "Project sources"].
 
 ### Board files and limits

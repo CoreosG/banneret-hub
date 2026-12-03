@@ -2,7 +2,7 @@ import { useFeature } from "./featuresStore";
 // Banneret Hub: Take, Release, Finish and Withdraw for one task, the Release dialog, the machine picker,
 // and the line that says how the last change went. Every button follows the server's `leases.check`
 // answer from the machine the route picked; nothing here decides who may do what.
-import type { EnvironmentId, TaskLeaseStatus } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectLeaseSelection, TaskLeaseStatus } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -92,6 +92,7 @@ export function useLeaseCheck(
   machine: LeaseMachine | null,
   enabled: boolean,
   boardRevision?: string,
+  project?: ProjectLeaseSelection,
 ): LeaseEntry | undefined {
   const entry = useLeaseEntry(target, taskId);
   const { environmentId, relayOrigin } = target;
@@ -103,11 +104,17 @@ export function useLeaseCheck(
   const scope = machine?.ref.scope ?? "";
   const key = machine?.ref.key ?? "";
   const boardTaskId = machine?.ref.taskId;
+  const boardId = project?.boardId;
+  const itemId = project?.itemId;
+  const draftRepository = project?.draftRepository;
+  const currentMachine =
+    machine && project ? { ...machine, ref: { ...machine.ref, projectBoard: project } } : machine;
   const takeoverEnabled = useTakeoverEnabled(target, on);
   const revision = takeoverEnabled ? boardRevision : undefined;
   const previousRevision = useRef(revision);
   const refreshBoardLease = useEffectEvent(() => {
-    if (enabled && machine) void checkLease(target, taskId, machine, { keepNotice: true });
+    if (enabled && currentMachine)
+      void checkLease(target, taskId, currentMachine, { keepNotice: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the tracker's lease when the task is shown
   useEffect(() => {
@@ -121,6 +128,14 @@ export function useLeaseCheck(
         scope,
         key,
         ...(boardTaskId === undefined ? {} : { taskId: boardTaskId }),
+        ...(boardId &&
+          itemId && {
+            projectBoard: {
+              boardId,
+              itemId,
+              ...(draftRepository && { draftRepository }),
+            },
+          }),
       },
     });
   }, [
@@ -135,6 +150,9 @@ export function useLeaseCheck(
     scope,
     key,
     boardTaskId,
+    boardId,
+    itemId,
+    draftRepository,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows changes to the board's takeover status
   useEffect(() => {
@@ -634,6 +652,7 @@ export function LeaseButtons(props: {
   readonly title: string;
   readonly route: Extract<LeaseRoute, { kind: "ready" }>;
   readonly entry: LeaseEntry | undefined;
+  readonly project?: BoardLeaseContext | undefined;
   /** The last holder left notes for whoever continues: Take reads "Continue". */
   readonly continues: boolean;
 }) {

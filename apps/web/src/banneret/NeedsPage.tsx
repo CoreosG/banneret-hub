@@ -1,3 +1,4 @@
+import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
 import { WorkflowNeeds } from "./WorkflowReview";
 import { WaitingAsks } from "./chat/AgentAskCards";
 import { HandoffCards } from "./chat/HandoffCards";
@@ -39,6 +40,24 @@ export function NeedsPage() {
   const [filter, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
   const [loading, setLoading] = useState(false);
+  const boardRead = enterprise?.feed.board;
+  const pending = useProjectStatusProblems(
+    enterprise &&
+      boardRead?.leases &&
+      !enterprise.feed.elsewhere?.tasks &&
+      boardRead.value?.boards.some(({ board }) => board?.project)
+      ? enterprise.target
+      : null,
+    boardRead?.fetchedAt ?? null,
+  );
+  const pendingCards = pending.flatMap((pending) => {
+    const { boardId, itemId } = pending.projectBoard;
+    const board = boardRead?.value?.boards.find(({ id }) => id === boardId)?.board;
+    const card = board?.cards.find(
+      ({ task, projectItem }) => task.id === pending.taskId && projectItem?.id === itemId,
+    );
+    return card ? [{ card, pending }] : [];
+  });
   if (enterprise === null) {
     return (
       <FeedFrame title="Needs you">
@@ -56,6 +75,23 @@ export function NeedsPage() {
     );
   }
   const { feed, workspace, target } = enterprise;
+  const projectStatuses = pendingCards.length > 0 && (
+    <Section title="Project status" icon={InboxIcon} count={pendingCards.length}>
+      <ul className="space-y-2">
+        {pendingCards.map(({ card, pending }) => (
+          <li key={JSON.stringify([pending.projectBoard.boardId, pending.projectBoard.itemId])}>
+            <p>{card.task.title}</p>
+            <ProjectStatusNotice
+              target={target}
+              task={card.task}
+              saved={pending}
+              {...pending.projectBoard}
+            />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
   if (!offersSection(feed, "needs")) {
     return (
       <FeedFrame title="Needs you" company={workspace.name}>
@@ -64,6 +100,7 @@ export function NeedsPage() {
           <WorkflowNeeds />
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
+          {projectStatuses}
         </>
         <QuietLine fact={`${workspace.name} does not offer Needs you.`} />
       </FeedFrame>
@@ -95,7 +132,12 @@ export function NeedsPage() {
           <LocalCallApprovals />
         </>
       )}
-      {filter === "All" && <LocalWorktreeNeeds />}
+      {filter === "All" && (
+        <>
+          <LocalWorktreeNeeds />
+          {projectStatuses}
+        </>
+      )}
       <FeedStatus
         feed={feed}
         company={workspace.name}
@@ -122,7 +164,9 @@ export function NeedsPage() {
         ) : null
       ) : (
         <Section title="Needs you" icon={InboxIcon} count={items.length}>
-          {items.length === 0 ? (
+          {items.length === 0 &&
+          pendingCards.length > 0 &&
+          filter === "All" ? null : items.length === 0 ? (
             <SectionEmpty
               icon={InboxIcon}
               title={

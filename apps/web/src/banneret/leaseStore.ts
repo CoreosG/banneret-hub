@@ -11,6 +11,7 @@ import {
   TASK_LEASE_WS_METHODS,
   type EnvironmentId,
   type ProjectLeaseSelection,
+  type PendingProjectStatus,
   type RetryProjectStatusInput,
   type TaskLeaseRef,
   type ScopedThreadRef,
@@ -38,6 +39,10 @@ import { machineAgent, type LeaseMachine } from "./leaseRoute.logic";
 const checkCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:check",
   tag: TASK_LEASE_WS_METHODS.check,
+});
+const projectProblemsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret-lease:project-problems",
+  tag: TASK_LEASE_WS_METHODS.projectProblems,
 });
 export const takeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:take",
@@ -84,6 +89,14 @@ async function call<A>(run: Promise<AtomCommandResult<A, unknown>>): Promise<Lea
  * server checks the tracker login against that company's account.
  */
 export const leaseRpc = {
+  projectProblems: ({ environmentId, relayOrigin }: RelayTarget) =>
+    call(
+      runAtomCommand(appAtomRegistry, projectProblemsCommand, {
+        environmentId,
+        input: { relayOrigin },
+      }),
+    ),
+
   check: (
     { environmentId, relayOrigin }: RelayTarget,
     ref: LeaseMachine["ref"],
@@ -209,6 +222,7 @@ export interface LeaseEntry {
 
 interface LeaseStoreState {
   readonly entries: Readonly<Record<string, LeaseEntry>>;
+  readonly projectRevision?: number;
 }
 
 export const useLeaseStore = create<LeaseStoreState>(() => ({ entries: {} }));
@@ -218,7 +232,12 @@ const leaseKey = (target: RelayTarget, taskId: string) => `${relayKey(target)}\u
 const entryOf = (key: string): LeaseEntry | undefined => useLeaseStore.getState().entries[key];
 
 const put = (key: string, entry: LeaseEntry) =>
-  useLeaseStore.setState((state) => ({ entries: { ...state.entries, [key]: entry } }));
+  useLeaseStore.setState((state) => ({
+    entries: { ...state.entries, [key]: entry },
+    ...(state.entries[key]?.projectProblem !== entry.projectProblem && {
+      projectRevision: (state.projectRevision ?? 0) + 1,
+    }),
+  }));
 
 /** Applies an answer only while the call that asked is still the latest one for the task. */
 const settle = (key: string, seq: number, change: (entry: LeaseEntry) => LeaseEntry) => {
@@ -259,7 +278,22 @@ export async function checkLease(
   const answer = await leaseRpc.check(on(target, machine), machine.ref);
   settle(key, seq, (current) =>
     answer.ok
-      ? { ...current, phase: { kind: "settled" }, status: answer.value }
+      ? {
+          ...current,
+          phase: { kind: "settled" },
+          status: answer.value,
+          projectProblem: answer.value.pendingProjectStatus
+            ? {
+                kind: "status",
+                selection: answer.value.pendingProjectStatus.projectBoard,
+                change: answer.value.pendingProjectStatus.change,
+                message: answer.value.pendingProjectStatus.message,
+                machine,
+              }
+            : current.projectProblem?.kind === "draft"
+              ? current.projectProblem
+              : undefined,
+        }
       : {
           ...current,
           phase: { kind: "settled" },
@@ -365,8 +399,15 @@ export async function runLease(
                   }
                 : {}),
             },
-      projectProblem:
-        projectBoard && result.projectStatusProblem
+      projectProblem: result.status.pendingProjectStatus
+        ? {
+            kind: "status",
+            selection: result.status.pendingProjectStatus.projectBoard,
+            machine,
+            change: result.status.pendingProjectStatus.change,
+            message: result.status.pendingProjectStatus.message,
+          }
+        : projectBoard && result.projectStatusProblem
           ? { kind: "status", selection: projectBoard, machine, ...result.projectStatusProblem }
           : projectBoard?.draftRepository && result.outcome !== "taken" && message
             ? { kind: "draft", selection: projectBoard, machine, message }
@@ -394,11 +435,33 @@ export async function runLease(
   return answer;
 }
 
-export async function retryProjectChange(target: RelayTarget, taskId: string): Promise<void> {
+export async function retryProjectChange(
+  target: RelayTarget,
+  taskId: string,
+  saved?: { readonly pending: PendingProjectStatus; readonly machine: LeaseMachine },
+): Promise<void> {
   const key = leaseKey(target, taskId);
-  const entry = entryOf(key);
-  const failure = entry?.projectProblem;
-  if (!failure || entry.phase.kind === "running") return;
+  const entry = entryOf(key) ?? {
+    seq: 0,
+    phase: { kind: "settled" } as const,
+    status: null,
+    statusOn: null,
+    notice: null,
+    takenAt: null,
+    heldOn: null,
+    projectProblem: undefined,
+  };
+  if (entry.phase.kind === "running") return;
+  const failure =
+    (!saved ? entry.projectProblem : undefined) ??
+    (saved && {
+      kind: "status" as const,
+      machine: saved.machine,
+      selection: saved.pending.projectBoard,
+      change: saved.pending.change,
+      message: saved.pending.message,
+    });
+  if (!failure) return;
   if (failure.kind === "draft") {
     await runLease(
       target,
@@ -416,6 +479,7 @@ export async function retryProjectChange(target: RelayTarget, taskId: string): P
     ...entry,
     seq,
     phase: { kind: "running", operation: failure.change.action, startedAt: Date.now() },
+    projectProblem: failure,
   });
   const result = await leaseRpc.retryStatus(
     on(target, failure.machine),

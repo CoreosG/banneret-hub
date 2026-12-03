@@ -1509,6 +1509,69 @@ function projectChecks(stack: DisposableStack) {
 }
 
 describe("Tracker project board", () => {
+  it("takes an existing issue through the task owner and hides draft conversion", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    projectChecks(stack);
+    sourceChecks(stack);
+    const take = stack.use(vi.spyOn(leaseRpc, "take")).mockResolvedValue({
+      ok: true,
+      value: { outcome: "taken", status: sourceStatus },
+    });
+    const issue = {
+      ...sourceCard,
+      column: "ready",
+      projectItem: { id: "item_issue", status: "ready" },
+    };
+    await emit({ ...projectRead([issue, projectDraft]), elsewhere: sourceBoard().elsewhere });
+    await expect.element(column("Ready").getByText(projectDraft.task.title)).toBeVisible();
+    expect(draftActions().elements()).toHaveLength(0);
+    await sourceActions().click();
+    await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
+    await dialog.getByRole("button", { name: "Take on Machine A" }).click();
+    expect(take).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({ tracker: "external", taskId: "1" }),
+      "Machine-A",
+      undefined,
+    );
+  });
+
+  it("offers a saved status-only retry after reopening the board", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    projectChecks(stack);
+    const change = { action: "release" as const, at: ago(0), optionId: "option_ready" };
+    const projectBoard = { boardId: "delivery", itemId: "item_issue" };
+    stack
+      .use(vi.spyOn(leaseRpc, "projectProblems"))
+      .mockResolvedValueOnce({
+        ok: true,
+        value: [
+          { taskId: "42", projectBoard, change, message: "Could not update the project status." },
+        ],
+      })
+      .mockResolvedValue({ ok: true, value: [] });
+    const retry = stack
+      .use(vi.spyOn(leaseRpc, "retryStatus"))
+      .mockResolvedValue({ ok: true, value: undefined });
+    await emit(
+      projectRead([
+        card("42", "Finish the release", "doing", { projectItem: { id: "item_issue" } }),
+      ]),
+    );
+    await column("In progress").getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledWith(
+      RELAY,
+      { relayOrigin: RELAY.relayOrigin, change, projectBoard },
+      expect.objectContaining({ key: "42" }),
+    );
+  });
+
   it("finds visible project boards by keyboard and hides Take on a draft without a target", async () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openBoard(stack);

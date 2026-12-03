@@ -998,10 +998,30 @@ const make = Effect.gen(function* () {
         );
       }),
     ),
-    banneret_lease_take: McpToolAccess.actsAsCaller(({ taskId, sandboxId }) =>
+    banneret_lease_take: McpToolAccess.actsAsCaller(({ taskId, sandboxId, retryProjectStatus }) =>
       Effect.gen(function* () {
         const { thread, relay } = yield* requireRelay;
         const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
+        if (retryProjectStatus) {
+          const status = yield* checkTask({ ...ref, relayOrigin }).pipe(
+            Effect.provideContext(threadContext),
+          );
+          const pending = status.pendingProjectStatus;
+          if (!pending)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "There is no current project status update to retry for this task.",
+            });
+          return yield* takeTask(
+            {
+              ...ref,
+              relayOrigin,
+              projectBoard: pending.projectBoard,
+              retryProjectStatus: pending.change,
+            },
+            thread.threadId,
+          ).pipe(Effect.provideContext(threadContext));
+        }
         if (sourceTask && sandboxId !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",

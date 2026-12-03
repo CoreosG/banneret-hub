@@ -25,7 +25,14 @@ function LeaseItems(props: {
 }) {
   const { card, target } = props;
   const route = useLeaseRoute(target, card.task);
-  const entry = useLeaseCheck(target, card.task.id, routeMachine(route), true);
+  const entry = useLeaseCheck(
+    target,
+    card.task.id,
+    routeMachine(route),
+    true,
+    undefined,
+    props.project?.selection,
+  );
   if (route.kind !== "ready") {
     return (
       <MenuItem disabled data-testid="lease-menu-off">

@@ -1,24 +1,27 @@
 import {
   BANNERET_STATUS_COLUMNS_FLAG,
+  BanneretFeature,
   IssueTrackerKind,
   TaskLeaseError,
   type ProjectLeaseSelection,
+  type BanneretBoards,
+  type PendingProjectStatus,
   type RetryProjectStatusInput,
   type TaskLeaseRef,
   type TaskLeaseResult,
   type TaskLeaseStatus,
-  type TaskLeaseTakeInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
+import { featureEnabled } from "../Features.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { makeSnapshotReader, reshapeBoards } from "../relay/Snapshot.ts";
 import { isNamedHost, isRepositoryPath, Trackers } from "../trackers.ts";
-import { externalTasks } from "../sources/providerLeases.ts";
+import type { ProjectStatusStore, StoredStatus } from "./ProjectStatusStore.ts";
 
-const unavailable = () =>
+export const unavailable = () =>
   new TaskLeaseError({
     reason: "unavailable",
     detail: "This project item is no longer available on this machine.",
@@ -34,13 +37,28 @@ const capabilities = Schema.decodeUnknownOption(
 
 const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
+const isFeature = Schema.is(BanneretFeature);
+
+export const requireProjectActions = Effect.fn("ProjectBoardLease.requireActions")(function* (
+  relayOrigin: string,
+) {
+  for (const feature of ["tasksAndLeases", "providerIntegrations", "boards"]) {
+    if (isFeature(feature) && !(yield* featureEnabled(feature, relayOrigin)))
+      return yield* new TaskLeaseError({
+        reason: "feature_unavailable",
+        detail: "Project board actions are off in this workspace.",
+      });
+  }
+});
+
 export const readProjectItem = Effect.fn("ProjectBoardLease.readItem")(function* (
   relayOrigin: string,
   selection: ProjectLeaseSelection,
 ) {
+  yield* requireProjectActions(relayOrigin);
   const enrolment = yield* BanneretEnrolment;
   const relay = yield* enrolment.relay(relayOrigin);
-  if (!relay || (yield* externalTasks(relayOrigin))) return yield* unavailable();
+  if (!relay) return yield* unavailable();
   const me = (yield* relay.status).me;
   const trackers = yield* Trackers;
   if (!me) return yield* unavailable();
@@ -78,11 +96,21 @@ export const readProjectItem = Effect.fn("ProjectBoardLease.readItem")(function*
     return yield* unavailable();
   }
   const tracker = Option.getOrUndefined(
-    Schema.decodeUnknownOption(IssueTrackerKind)(card.task.ref.tracker),
+    Schema.decodeOption(IssueTrackerKind)(card.task.ref.tracker),
   );
   const adapter = tracker && trackers(tracker)?.projects;
   if (!tracker || !adapter) return yield* unavailable();
-  return { project, card, item, adapter, tracker, viewer: me.login, relayOrigin };
+  return {
+    project,
+    card,
+    item,
+    adapter,
+    tracker,
+    viewer: me.login,
+    member: me.id,
+    relayOrigin,
+    selection,
+  };
 });
 
 type ProjectItem = Effect.Success<ReturnType<typeof readProjectItem>>;
@@ -144,14 +172,36 @@ const mapping = ({ project }: ProjectItem, action: "take" | "release") => {
   return project.statusOptions.find((option) => option.id === id)?.optionId;
 };
 
-const statusAt = (context: ProjectItem, status: TaskLeaseStatus, action: "take" | "release") =>
-  action === "take"
-    ? status.lease && same(status.lease.holder, context.viewer)
-      ? status.lease.since
-      : null
-    : !status.lease && status.lastRelease && same(status.lastRelease.by, context.viewer)
-      ? status.lastRelease.at
-      : null;
+type CheckLease = (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseStatus, TaskLeaseError>;
+
+export function selectionForTask(boards: BanneretBoards | null | undefined, taskId: string) {
+  for (const { id, board } of boards?.boards ?? []) {
+    if (!board?.project) continue;
+    const card = board.cards.find(({ task, projectItem }) => task.id === taskId && projectItem);
+    if (card?.projectItem) return { boardId: id, itemId: card.projectItem.id };
+  }
+  return undefined;
+}
+
+const generation = (status: TaskLeaseStatus) =>
+  status.lease?.since
+    ? { action: "take" as const, actor: status.lease.holder, at: status.lease.since }
+    : !status.lease && status.lastRelease
+      ? { action: "release" as const, actor: status.lastRelease.by, at: status.lastRelease.at }
+      : undefined;
+
+const sameGeneration = (first: TaskLeaseStatus, second: TaskLeaseStatus) => {
+  const a = generation(first);
+  const b = generation(second);
+  return a?.action === b?.action && a?.actor === b?.actor && a?.at === b?.at;
+};
+
+const notCurrent = () =>
+  new TaskLeaseError({
+    reason: "refused",
+    detail:
+      "The claim or the board’s status setting changed. This status update no longer applies.",
+  });
 
 const writeStatus = Effect.fn("ProjectBoardLease.writeStatus")(function* (
   context: ProjectItem,
@@ -163,74 +213,163 @@ const writeStatus = Effect.fn("ProjectBoardLease.writeStatus")(function* (
   yield* context.adapter.status({ ...address(context, ref.scope), key: ref.key, field, option });
 });
 
+export const scopedPending = (context: ProjectItem, pending: StoredStatus) =>
+  pending.projectId === context.project.id &&
+  pending.projectBoard.boardId === context.selection.boardId &&
+  pending.projectBoard.itemId === context.item.id &&
+  pending.ref.tracker === context.tracker &&
+  same(pending.ref.host, context.project.host) &&
+  (context.card.kind === "draft"
+    ? !!context.project.conversionTarget &&
+      same(context.project.conversionTarget.repository, pending.ref.scope)
+    : same(context.card.task.ref.scope, pending.ref.scope) &&
+      context.card.task.ref.key === pending.ref.key);
+
+export const pendingView = (
+  context: ProjectItem,
+  { change, message }: StoredStatus,
+): PendingProjectStatus => ({
+  taskId: context.card.task.id,
+  projectBoard: context.selection,
+  change,
+  message,
+});
+
+const currentChange = (context: ProjectItem, status: TaskLeaseStatus) => {
+  const current = generation(status);
+  if (!current || status.availability !== "available") return undefined;
+  const optionId = mapping(context, current.action);
+  return optionId ? { action: current.action, at: current.at, optionId } : undefined;
+};
+
+const sameChange = (
+  a: PendingProjectStatus["change"] | undefined,
+  b: PendingProjectStatus["change"],
+) => a?.action === b.action && a.at === b.at && a.optionId === b.optionId;
+
+export const isCurrent = (
+  context: ProjectItem,
+  change: PendingProjectStatus["change"],
+  status: TaskLeaseStatus,
+) => sameChange(currentChange(context, status), change);
+
+export const readIssue = (context: ProjectItem) =>
+  context.card.kind === "draft"
+    ? context.selection.draftRepository
+      ? convertDraft(context, context.selection.draftRepository, true)
+      : Effect.fail(unavailable())
+    : Effect.succeed(issueRef(context));
+
+export const resolveIssue = Effect.fn("ProjectBoardLease.resolveIssue")(function* (
+  context: ProjectItem,
+  input: TaskLeaseRef,
+  mode: "take" | "release" | "read",
+) {
+  if (context.card.kind !== "draft") return yield* existingIssue(context, input);
+  const target = context.selection.draftRepository;
+  if (mode === "release" || target === undefined) return yield* unavailable();
+  return yield* convertDraft(context, target, mode === "read");
+});
+
+const clear = (store: ProjectStatusStore, context: ProjectItem) =>
+  store.clear(context.relayOrigin, context.member, context.selection.boardId, context.item.id);
+
+const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
+  context: ProjectItem,
+  ref: TaskLeaseRef,
+  store: ProjectStatusStore,
+  check: CheckLease,
+  initial: TaskLeaseStatus,
+  retry = false,
+) {
+  const pendingFor = (change: PendingProjectStatus["change"], message: string): StoredStatus => ({
+    taskId: context.card.task.id,
+    projectBoard: context.selection,
+    projectId: context.project.id,
+    ref,
+    change,
+    message,
+  });
+  let status = initial;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const change = currentChange(context, status);
+    if (!change) {
+      yield* clear(store, context);
+      return undefined;
+    }
+    const pending = pendingFor(change, "Could not update the project status.");
+    yield* store.save(context.relayOrigin, context.member, pending);
+    const before = yield* check(ref).pipe(Effect.result);
+    if (before._tag === "Failure") return pending;
+    if (!sameGeneration(before.success, status)) {
+      if (retry && attempt === 0) return yield* notCurrent();
+      status = before.success;
+      continue;
+    }
+    if (before.success.availability !== "available") return pending;
+    const written = yield* writeStatus(context, ref, change.optionId).pipe(Effect.result);
+    const after = yield* check(ref).pipe(Effect.result);
+    if (after._tag === "Failure") return pending;
+    if (sameGeneration(after.success, status)) {
+      if (written._tag === "Failure") return pending;
+      yield* clear(store, context);
+      return undefined;
+    }
+    status = after.success;
+  }
+  const change = currentChange(context, status);
+  if (!change) {
+    yield* clear(store, context);
+    return undefined;
+  }
+  const pending = pendingFor(change, "The claim changed while the project status was updating.");
+  yield* store.save(context.relayOrigin, context.member, pending);
+  return pending;
+});
+
 export const afterLease = Effect.fn("ProjectBoardLease.afterLease")(function* (
   context: ProjectItem,
   ref: TaskLeaseRef,
   result: TaskLeaseResult,
   action: "take" | "release",
+  store: ProjectStatusStore,
+  check: CheckLease,
 ) {
-  const optionId = mapping(context, action);
-  if (!optionId || result.outcome !== (action === "take" ? "taken" : "released")) return result;
-  const outcome = yield* writeStatus(context, ref, optionId).pipe(Effect.result);
-  if (outcome._tag === "Success") return result;
-  return {
-    ...result,
-    projectStatusProblem: {
-      change: { action, at: statusAt(context, result.status, action) ?? "", optionId },
-      message: outcome.failure.detail,
-    },
-  };
-});
-
-export const takeProjectTask = Effect.fn("ProjectBoardLease.take")(function* <R>(
-  input: TaskLeaseTakeInput & { readonly projectBoard: ProjectLeaseSelection },
-  take: (ref: TaskLeaseTakeInput) => Effect.Effect<TaskLeaseResult, TaskLeaseError, R>,
-) {
-  const context = yield* readProjectItem(input.relayOrigin, input.projectBoard);
-  const draft = input.projectBoard.draftRepository;
-  const ref =
-    draft === undefined
-      ? yield* existingIssue(context, input)
-      : yield* convertDraft(context, draft);
-  const answer = yield* take({ ...input, ...ref }).pipe(
-    Effect.mapError((error) =>
-      draft === undefined
-        ? error
-        : new TaskLeaseError({
-            reason: error.reason,
-            detail: `Issue ${ref.scope}#${ref.key} exists. ${error.detail}`,
-          }),
-    ),
-  );
-  return yield* afterLease(context, ref, answer, "take");
-});
-
-export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(
-  function* (
-    { relayOrigin, projectBoard, change }: RetryProjectStatusInput,
-    check: (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseStatus, TaskLeaseError>,
+  if (result.outcome !== (action === "take" ? "taken" : "released")) return result;
+  const current = generation(result.status);
+  if (
+    !mapping(context, action) ||
+    current?.action !== action ||
+    !same(current.actor, context.viewer)
   ) {
-    const context = yield* readProjectItem(relayOrigin, projectBoard);
-    const ref = projectBoard.draftRepository
-      ? yield* convertDraft(context, projectBoard.draftRepository, true)
-      : issueRef(context);
-    const status = yield* check(ref);
-    if (
-      status.busy ||
-      status.availability !== "available" ||
-      statusAt(context, status, change.action) !== change.at ||
-      mapping(context, change.action) !== change.optionId
-    )
-      return yield* new TaskLeaseError({
-        reason: "refused",
-        detail:
-          "The claim or the board’s status setting changed. This status update no longer applies.",
-      });
-    yield* writeStatus(context, ref, change.optionId);
-    return {
-      outcome: change.action === "take" ? "taken" : "released",
-      status,
-    } satisfies TaskLeaseResult;
-  },
-  Effect.map((result): TaskLeaseResult => result),
-);
+    yield* clear(store, context);
+    return result;
+  }
+  const pending = yield* syncStatus(context, ref, store, check, result.status);
+  return pending
+    ? {
+        ...result,
+        projectStatusProblem: { change: pending.change, message: pending.message },
+        status: { ...result.status, pendingProjectStatus: pendingView(context, pending) },
+      }
+    : result;
+});
+
+export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* (
+  input: RetryProjectStatusInput,
+  context: ProjectItem,
+  ref: TaskLeaseRef,
+  store: ProjectStatusStore,
+  check: CheckLease,
+): Effect.fn.Return<TaskLeaseResult, TaskLeaseError> {
+  const pending = (yield* store.list(context.relayOrigin, context.member)).find((row) =>
+    scopedPending(context, row),
+  );
+  if (!pending || !sameChange(pending.change, input.change)) return yield* notCurrent();
+  const status = yield* check(ref);
+  if (status.busy || !sameChange(currentChange(context, status), input.change))
+    return yield* notCurrent();
+  const failed = yield* syncStatus(context, ref, store, check, status, true);
+  if (failed) return yield* new TaskLeaseError({ reason: "failed", detail: failed.message });
+  return { outcome: input.change.action === "take" ? "taken" : "released", status };
+});

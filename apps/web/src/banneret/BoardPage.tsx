@@ -2,7 +2,12 @@
 // and one `board.<id>` file per board. The relay computes columns, statuses and leases; this page only
 // draws them. A switcher picks the board, filters narrow it, and both live in the URL. A card opens its
 // Task tab; its menu takes and releases through the server's LeaseService when the boards flag `leases`.
-import type { BanneretBoardCard, BanneretBoardEntry, BanneretBoardTask } from "@t3tools/contracts";
+import type {
+  BanneretBoardCard,
+  BanneretBoardEntry,
+  BanneretBoardTask,
+  PendingProjectStatus,
+} from "@t3tools/contracts";
 import { SquareKanbanIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -40,6 +45,7 @@ import {
 } from "./board.logic";
 import { OfficeChat } from "./offices/OfficeChat";
 import { ProjectBoardPicker, ProjectCardFields, projectLeaseContext } from "./ProjectBoardParts";
+import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
 import { BoardCardMenu } from "./BoardCardMenu";
 import { rememberBoard, rememberedBoard } from "./boardChoice";
 import {
@@ -60,7 +66,7 @@ import { freeToContinueFirst, freeToContinueLine, isFreeToContinue } from "./lea
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem } from "./leaseRoute.logic";
-import { retryProjectChange, useLeaseEntry } from "./leaseStore";
+import { useLeaseEntry } from "./leaseStore";
 import { notMeasuredReason, offersSection } from "./relayFeed.logic";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import { LeaseChip } from "./ui/Chips";
@@ -142,6 +148,8 @@ function BoardCard(props: {
   readonly atWork: boolean;
   readonly leases: boolean;
   readonly claimActions: boolean;
+  readonly projectActions: boolean;
+  readonly pendingStatuses: readonly PendingProjectStatus[];
   readonly me: string;
   /** Reviewing the person's expired or incomplete claims: the card shows its lease buttons. */
   readonly review: boolean;
@@ -150,13 +158,15 @@ function BoardCard(props: {
   const { card } = props;
   const entry = useLeaseEntry(props.target, card.task.id);
   const draft = card.kind === "draft";
-  const project = projectLeaseContext(props.boardEntry, card, props.me);
-  const pending = entry?.projectProblem;
-  const projectProblem =
-    pending?.selection.boardId === props.boardEntry?.id &&
-    pending?.selection.itemId === card.projectItem?.id
-      ? pending
-      : undefined;
+  const project = props.projectActions
+    ? projectLeaseContext(props.boardEntry, card, props.me)
+    : undefined;
+  const saved = props.pendingStatuses.find(
+    (row) =>
+      row.taskId === card.task.id &&
+      row.projectBoard.boardId === project?.selection.boardId &&
+      row.projectBoard.itemId === project?.selection.itemId,
+  );
   const releasedAt = entry?.status?.lastRelease?.at;
   const lease =
     props.leases && !(project && releasedAt && card.lease && card.lease.since <= releasedAt)
@@ -250,27 +260,13 @@ function BoardCard(props: {
         project={project}
         onOpen={props.onOpen}
       />
-      {projectProblem && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-2 py-1 text-xs">
-          <span role="status" className="min-w-0 flex-1 wrap-anywhere">
-            {projectProblem.kind === "status"
-              ? projectProblem.change.action === "take"
-                ? "Taken, status not updated. "
-                : "Released, status not updated. "
-              : "Could not finish taking the draft. "}
-            {projectProblem.message}
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={entry?.phase.kind === "running"}
-            onClick={() => {
-              void retryProjectChange(props.target, card.task.id);
-            }}
-          >
-            Retry
-          </Button>
-        </div>
+      {project && (
+        <ProjectStatusNotice
+          target={props.target}
+          task={card.task}
+          saved={saved}
+          {...project.selection}
+        />
       )}
       {entry?.notice && (entry.notice.destination || (!props.leases && props.claimActions)) && (
         <p role="status" className="break-words">
@@ -283,7 +279,7 @@ function BoardCard(props: {
         </p>
       )}
       {props.review && props.leases ? (
-        <ClaimReviewActions target={props.target} card={card} />
+        <ClaimReviewActions target={props.target} card={card} project={project} />
       ) : null}
     </li>
   );
@@ -296,10 +292,18 @@ function BoardCard(props: {
 function ClaimReviewActions(props: {
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
+  readonly project?: ReturnType<typeof projectLeaseContext>;
 }) {
   const { card, target } = props;
   const route = useLeaseRoute(target, card.task);
-  const entry = useLeaseCheck(target, card.task.id, routeMachine(route), true);
+  const entry = useLeaseCheck(
+    target,
+    card.task.id,
+    routeMachine(route),
+    true,
+    undefined,
+    props.project?.selection,
+  );
   if (route.kind === "loading") return null;
   if (route.kind !== "ready") {
     return (
@@ -319,6 +323,7 @@ function ClaimReviewActions(props: {
         route={route}
         entry={entry}
         continues={false}
+        project={props.project}
       />
       <LeaseNoticeLine entry={entry} />
     </div>
@@ -356,6 +361,8 @@ function BoardColumn(props: {
   readonly atWork: ReadonlySet<string>;
   readonly leases: boolean;
   readonly claimActions: boolean;
+  readonly projectActions: boolean;
+  readonly pendingStatuses: readonly PendingProjectStatus[];
   readonly me: string;
   readonly review: boolean;
   readonly onOpen: (task: BanneretBoardTask) => void;
@@ -401,6 +408,8 @@ function BoardColumn(props: {
             atWork={props.atWork.has(card.task.id)}
             leases={props.leases}
             claimActions={props.claimActions}
+            projectActions={props.projectActions}
+            pendingStatuses={props.pendingStatuses}
             me={props.me}
             review={props.review}
             onOpen={props.onOpen}
@@ -590,6 +599,16 @@ export function BoardPage() {
     readonly workspaceId: string;
     readonly view: MineView;
   } | null>(null);
+  const projectRead = enterprise?.feed.board;
+  const pendingStatuses = useProjectStatusProblems(
+    enterprise &&
+      projectRead?.leases &&
+      !enterprise.feed.elsewhere?.tasks &&
+      projectRead.value?.boards.some(({ board }) => board?.project)
+      ? enterprise.target
+      : null,
+    projectRead?.fetchedAt ?? null,
+  );
   if (enterprise === null) {
     return (
       <BoardFrame>
@@ -826,6 +845,8 @@ export function BoardPage() {
                       atWork={atWork}
                       leases={leases}
                       claimActions={claimActions}
+                      projectActions={claimActions && !owner}
+                      pendingStatuses={pendingStatuses}
                       me={me}
                       review={review}
                       onOpen={openTask}

@@ -15,6 +15,7 @@ export const TASK_LEASE_WS_METHODS = {
   orchestrator: "leases.orchestrator",
   orchestratorChanges: "leases.orchestratorChanges",
   check: "leases.check",
+  projectProblems: "leases.projectProblems",
   take: "leases.take",
   release: "leases.release",
   finish: "leases.finish",
@@ -60,6 +61,27 @@ export const TaskLeaseTakeoverNotice = Schema.Struct({
   by: Schema.String,
   deadline: Schema.String,
 });
+const ProjectLeaseSelection = Schema.Struct({
+  boardId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
+  itemId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_/+=-]{1,128}$/)),
+  draftRepository: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type ProjectLeaseSelection = typeof ProjectLeaseSelection.Type;
+
+const ProjectStatusChange = Schema.Struct({
+  action: Schema.Literals(["take", "release"]),
+  at: Schema.String,
+  optionId: Schema.NonEmptyString,
+});
+
+export const PendingProjectStatus = Schema.Struct({
+  taskId: Schema.String,
+  projectBoard: ProjectLeaseSelection,
+  change: ProjectStatusChange,
+  message: Schema.String,
+});
+export type PendingProjectStatus = typeof PendingProjectStatus.Type;
+
 export const TaskLeaseStatus = Schema.Struct({
   availability: TaskLeaseAvailability,
   /** One plain sentence when take and release are unavailable. */
@@ -79,6 +101,7 @@ export const TaskLeaseStatus = Schema.Struct({
   }),
   /** An operation on this task is running on this server. */
   busy: Schema.Boolean,
+  pendingProjectStatus: Schema.optional(PendingProjectStatus),
 });
 export type TaskLeaseStatus = typeof TaskLeaseStatus.Type;
 
@@ -96,19 +119,6 @@ export const TaskLeaseOutcome = Schema.Literals([
   "incomplete",
 ]);
 export type TaskLeaseOutcome = typeof TaskLeaseOutcome.Type;
-
-const ProjectLeaseSelection = Schema.Struct({
-  boardId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
-  itemId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_/+=-]{1,128}$/)),
-  draftRepository: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
-});
-export type ProjectLeaseSelection = typeof ProjectLeaseSelection.Type;
-
-const ProjectStatusChange = Schema.Struct({
-  action: Schema.Literals(["take", "release"]),
-  at: Schema.String,
-  optionId: Schema.NonEmptyString,
-});
 
 export const TaskLeaseResult = Schema.Struct({
   orchestratorThreadId: Schema.optional(ThreadId),
@@ -170,12 +180,12 @@ export const TaskLeaseRef = Schema.Struct({
    * this alone, on its own copy of the board.
    */
   taskId: Schema.optional(Schema.NonEmptyString),
+  projectBoard: Schema.optional(ProjectLeaseSelection),
 });
 export type TaskLeaseRef = typeof TaskLeaseRef.Type;
 
 export const TaskLeaseTakeInput = Schema.Struct({
   ...TaskLeaseRef.fields,
-  projectBoard: Schema.optional(ProjectLeaseSelection),
   retryProjectStatus: Schema.optional(ProjectStatusChange),
   /** A board task ID requests one hand-off after the claim succeeds. */
   handoffTaskId: Schema.optional(Schema.NonEmptyString),
@@ -186,7 +196,6 @@ export type TaskLeaseTakeInput = typeof TaskLeaseTakeInput.Type;
 
 export const TaskLeaseReleaseInput = Schema.Struct({
   ...TaskLeaseRef.fields,
-  projectBoard: Schema.optional(ProjectLeaseSelection),
   /** A token on the company's list (the workflow document's `release.reasons`), or `other`. */
   reason: Schema.String.check(Schema.isPattern(RELEASE_TOKEN)),
   /** Required for `other`. One line, at most 200 characters. */
@@ -310,6 +319,11 @@ export const TASK_LEASE_RPCS = [
     success: Schema.Int,
     error: LeaseRpcError,
   }),
+  Rpc.make(TASK_LEASE_WS_METHODS.projectProblems, {
+    payload: Schema.Struct({ relayOrigin: TaskLeaseRef.fields.relayOrigin }),
+    success: Schema.Array(PendingProjectStatus),
+    error: LeaseRpcError,
+  }),
   WsTaskLeaseCheckRpc,
   WsTaskLeaseTakeRpc,
   WsTaskLeaseReleaseRpc,
@@ -323,6 +337,7 @@ export const TASK_LEASE_RPC_SCOPES = {
   [TASK_LEASE_WS_METHODS.orchestrator]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.check]: AuthOrchestrationOperateScope,
+  [TASK_LEASE_WS_METHODS.projectProblems]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.take]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.release]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.finish]: AuthOrchestrationOperateScope,
@@ -334,6 +349,7 @@ export const TASK_LEASE_RPC_AGGREGATES = {
   [TASK_LEASE_WS_METHODS.orchestrator]: "leases",
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: "leases",
   [TASK_LEASE_WS_METHODS.check]: "leases",
+  [TASK_LEASE_WS_METHODS.projectProblems]: "leases",
   [TASK_LEASE_WS_METHODS.take]: "leases",
   [TASK_LEASE_WS_METHODS.release]: "leases",
   [TASK_LEASE_WS_METHODS.finish]: "leases",
