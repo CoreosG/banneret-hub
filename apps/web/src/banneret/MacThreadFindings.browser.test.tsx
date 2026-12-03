@@ -339,7 +339,7 @@ it("starts exactly one turn on first Return while a No project draft loads provi
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${threadId}`),
   );
   const message = page
-    .getByLabel("Conversation", { exact: true })
+    .getByLabelText("Conversation", { exact: true })
     .getByText(prompt, { exact: true });
   await expect.element(message).toBeVisible();
   await vi.waitFor(() => expect(composer.element().textContent).toBe(""));

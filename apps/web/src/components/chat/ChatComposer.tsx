@@ -2044,7 +2044,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
   });
-  const holdSend = useHeldProviderSend(providerCatalogPending, attachmentTargetKey, prompt);
+  const providerLoading = providerCatalogPending && submissionTarget === "provider-turn";
+  const holdSend = useHeldProviderSend(providerLoading, attachmentTargetKey, prompt);
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
@@ -2391,7 +2392,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
-      if (providerCatalogPending && submissionIntent && hasMessageToSend && canOperateThread) {
+      if (providerLoading && submissionIntent && hasMessageToSend && canOperateThread) {
         holdSend(() => submitComposerRef.current(dispatchMode, submissionIntent));
       }
       return false;
