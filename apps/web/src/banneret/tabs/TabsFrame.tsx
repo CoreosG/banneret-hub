@@ -33,12 +33,12 @@ export function TabsFrame() {
       >
         {!on ? null : workspaces ? <WorkspaceTabsBar /> : <TabsBar />}
       </div>
-      {pathname === "/welcome" ? null : <NarrowSwitcher />}
       <WorkspaceTabsFollower />
       {/* The old page is still up while a tab click finds the chat to show; it takes no input. */}
       <div data-banneret-tabs-body="" inert={selecting} data-selecting={selecting ? "" : undefined}>
         <Outlet />
       </div>
+      {pathname === "/welcome" ? null : <NarrowSwitcher />}
     </div>
   );
 }

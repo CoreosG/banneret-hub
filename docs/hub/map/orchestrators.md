@@ -77,13 +77,14 @@ or `personal`. Persistent state is the JSON file. The web keeps a cache only.
 | Designated(t)     | `set` with `threadId: null` (Retire main, Demote project)             | Empty           | t stays an ordinary active thread                                                                                                                                                                                                                                                                                               |
 | Empty (main only) | `create`                                                              | Designated(new) | Launches a new thread in the machine's scratch project, titled `<company display name> orchestrator` (`Company orchestrator` if the relay has no display name; `Personal orchestrator` in Personal), with the model and Banneret tool level the card chose, else the default model and read and write [Orchestrator.ts:213-222] |
 | Empty (main only) | `create` when the machine has no model                                | Empty           | No thread is launched and nothing is saved. The error is `no_model` [apps/server/src/banneret/Orchestrator.ts:82-100]                                                                                                                                                                                                           |
-| Designated(t)     | `create`                                                              | Designated(t)   | Nothing is launched: the held thread is returned, so a second window or a second click makes no second thread                                                                                                                                                                                                                   |
+| Designated(t)     | `create`                                                              | Designated(t)   | The call is refused, so a second window or a second click makes no second thread                                                                                                                                                                                                                                                |
 | Designated(t)     | `configure`                                                           | Designated(t)   | Applies the model and Banneret tool level to t. Refused with "Set up a main orchestrator for `<workspace>` first." when the slot is empty                                                                                                                                                                                       |
 | Designated(t)     | t settled, archived or deleted (by hand)                              | Empty           | Every role t holds, in every workspace, is cleared [Orchestrator.ts:49-50, 67-83]                                                                                                                                                                                                                                               |
 | Designated(t)     | T3's automatic settlement sweep                                       | Designated(t)   | t is not a candidate, whatever its settings say [ThreadSettlementService.ts:361, 384-389]                                                                                                                                                                                                                                       |
 | Designated(t)     | t moved out of the workspace                                          | Empty           | A main role ends when the thread lands in a project that is not of the workspace; a project role ends when it lands in another project [ThreadMove.ts:253-262]                                                                                                                                                                  |
-| Designated(t)     | any `get`, `set`, `create` or `choose`, and t is no longer valid      | Empty, saved    | Lazy check on read [Orchestrator.ts:140-160]                                                                                                                                                                                                                                                                                    |
-| Any               | Restart                                                               | same            | Read from the file. Nothing is in memory on the server [OrchestratorState.ts:17-23]                                                                                                                                                                                                                                             |
+| Designated(t)     | `get`, and t is no longer valid                                       | Same on disk    | The returned view omits stale roles and reports `choice: "deferred"` for a stale main. The read writes nothing [Orchestrator.ts]                                                                                                                                                                                                |
+| Designated(t)     | A successful selection mutation, and t is no longer valid             | Valid roles     | The mutation saves its result without stale roles [Orchestrator.ts]                                                                                                                                                                                                                                                             |
+| Any               | Restart                                                               | same            | The designation is read from the file [OrchestratorState.ts:17-23]                                                                                                                                                                                                                                                              |
 
 A thread is **valid** for a slot when all of these hold [Orchestrator.ts:128-139]:
 
@@ -100,7 +101,7 @@ A thread is **valid** for a slot when all of these hold [Orchestrator.ts:128-139
 - Writes are atomic: the file is written to `orchestrators.json.new`, then renamed [OrchestratorState.ts:32-33].
 - One server-wide semaphore serialises every selection, every clean-up and every move [OrchestratorState.ts:11]
   [Orchestrator.ts:247-250].
-- The web drops a `get` result that arrives after a newer `set`, using a per-relay revision counter
+- The web uses a per-workspace revision to keep an older `get` result from overwriting a newer read or mutation
   [orchestratorStore.ts:54-66].
 - A replace that settles checks the old thread first and changes nothing when it is still working. If the settle
   itself fails after the new one is set, the error says so and the new designation stands [Orchestrator.ts:226-244].
@@ -288,12 +289,16 @@ project, under the lock it already holds, and refuses when `plan` says copy or r
 ### The sidebar row
 
 A company workspace shows one row above Today, and Personal shows one above its projects; a named Solo workspace
-shows none [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-110] [apps/web/src/banneret/PersonalRows.tsx]. Its label
-is the designated thread's title; with none set it is **Main orchestrator**, and after a Deferred or Declined answer
-**Set up orchestrator** in a quiet style. Clicking it reads the designation: with a main it opens the thread, without
-one it opens the setup card and makes nothing. The row is hidden for people whose admission is `outside`. The web
-refreshes the designation when the cached main thread is settled or archived in another window
-[OrchestratorMarker.tsx:7-21].
+shows none [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-110] [apps/web/src/banneret/PersonalRows.tsx]. The row reads the
+saved designation on mount, on reconnect, and when its workspace receives an invalidation on the
+`leases.orchestratorChanges` WebSocket subscription. A server save signals the workspace after the file is
+renamed. While a window is catching up, saves to its workspace coalesce into one pending invalidation.
+The row shows the designated thread's title while the main is active.
+An empty slot shows **Main orchestrator** before the first answer and **Set up orchestrator** after deferring,
+declining, or clearing a main. If a window sees that the main was settled, archived or deleted, it refreshes
+the designation without waiting for a click. Clicking the row reads the designation and opens the thread or
+the setup card. The row is hidden for people whose admission is `outside`.
+[apps/web/src/banneret/MainOrchestratorRow.tsx]
 
 ### What designation changes for the thread
 
@@ -329,6 +334,13 @@ one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                           | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get` (with the person's `choice`); `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it; `create` makes the main orchestrator thread with the defaults and is refused when a main is set; the thread is recorded as made by an agent. `create` and `set` of the main are refused after the person's "I don't want one" ("They said they don't want one; they can set one up from the Set up orchestrator row."). An agent never records the person's answer. Both only at the person's request. `replace` can only be keep: an agent never settles a thread, its person does |
+
+The `get` action reads the caller's workspace without an approval. Its access checks read existing thread
+and run records without importing pending transcripts. It returns `main: null` for an empty
+slot, including after archive, and returns a stale main as deferred in memory. A single three-second deadline
+covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
+orchestrator in time." The `set`, `clear` and `create` actions go through exact-call approval.
+[apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/plugins/approvals.ts]
 
 An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
 for a No project thread, the one it is main orchestrator of, else Personal; a thread of a named Solo workspace has

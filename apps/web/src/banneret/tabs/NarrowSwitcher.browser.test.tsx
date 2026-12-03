@@ -292,10 +292,7 @@ forEachViewport("names the workspace in the sidebar switcher without clipping it
       trigger.clientWidth,
     );
   });
-  // The product name gives way to the workspace's, so neither is cut.
-  const brand = trigger.querySelector<HTMLElement>("[data-brand-label]")!;
-  expect(getComputedStyle(brand).display).toBe("none");
-  // The full name, for a name the button cuts short.
+  // The button and its tooltip use the same name.
   expect(trigger.getAttribute("aria-description")).toBe("banneret");
   expect(router.state.location.pathname).toContain(THREAD.id);
   await at.screenshot();

@@ -29,6 +29,12 @@ import { pluginsForThread } from "./session.ts";
 import { isPersonTool, offeredToThread } from "../sources/filters.ts";
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
+import {
+  isOrchestratorRead,
+  orchestratorReadAccess,
+  orchestratorReadTimeout,
+  orchestratorReadTimeoutMessage,
+} from "../agents/threadTools.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
@@ -98,8 +104,19 @@ export function holdWrite(options: Registration): Registration["handle"] {
   )
     return options.handle;
   const normallyHeld = tool.name.startsWith("banneret_") && classify(tool) !== "read";
-  return (args) =>
-    Effect.gen(function* () {
+  return (args) => {
+    if (isOrchestratorRead(tool.name, args))
+      return Effect.flatMap(orchestratorReadAccess, (check) =>
+        Effect.flatMap(check, (allowed) =>
+          allowed ? options.handle(args) : Effect.fail(error("A Hub thread is required.")),
+        ),
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: orchestratorReadTimeout,
+          orElse: () => Effect.succeed(resultError(orchestratorReadTimeoutMessage)),
+        }),
+      );
+    return Effect.gen(function* () {
       if ((yield* replay) === tool.name)
         return yield* options.handle(args).pipe(Effect.provideService(replay, undefined));
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
@@ -121,6 +138,7 @@ export function holdWrite(options: Registration): Registration["handle"] {
         classify(tool) === "sensitive",
       );
     });
+  };
 }
 
 export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>

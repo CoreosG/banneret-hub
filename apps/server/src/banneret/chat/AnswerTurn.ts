@@ -14,7 +14,7 @@ export const answeringAsk = (messageId: string) =>
   /^agent-ask:([\w-]+):[\w-]+$/.exec(messageId)?.[1];
 
 export const activeRun = Effect.fn(function* (
-  threads: ThreadManagementServiceShape,
+  threads: Pick<ThreadManagementServiceShape, "getThreadShell" | "getThreadRecords">,
   thread: ThreadId,
 ) {
   const active = (yield* threads.getThreadShell(thread))?.activeRunId;

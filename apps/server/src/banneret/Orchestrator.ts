@@ -20,7 +20,9 @@ import { resolveNewThreadModel } from "../../../web/src/banneret/newThreadModel.
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import {
+  designationChanges,
   designationLock,
+  designationView,
   dropThreadRoles,
   emptyDesignations,
   readDesignations,
@@ -214,7 +216,9 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       main: state.main && (yield* valid(state.main)) ? state.main : null,
     };
   });
-  let { all, state, currentProjects, main } = yield* read();
+  const { all, state, ...current } = yield* read();
+  let { currentProjects, main } = current;
+  if (input.action === "get") return designationView(state, { main, projects: currentProjects });
   let old: ThreadId | null = null;
   if (input.action === "set" && input.threadId) {
     const id = input.threadId;
@@ -250,7 +254,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       }
     }
     if (!(yield* valid(id, input.projectId))) yield* moveLocked({ threadId: id, projectId: null });
-    ({ all, state, currentProjects, main } = yield* read());
+    ({ currentProjects, main } = yield* read());
   }
   if (input.action === "set") {
     if (input.projectId) {
@@ -291,16 +295,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     projects: currentProjects,
     ...(input.action === "choose" ? { choice: input.choice } : {}),
   };
-  let saved: OrchestratorDesignations = {
-    ...next,
-    ...(state.choice && !main ? { choice: state.choice } : {}),
-  };
-  if (
-    input.action !== "get" ||
-    main !== state.main ||
-    Object.keys(currentProjects).length !== Object.keys(state.projects).length
-  )
-    saved = yield* saveDesignations(scope.key, next);
+  const saved = yield* saveDesignations(scope.key, next);
   if (input.action === "set" && old && input.replace === "settle") {
     const oldThread = yield* threads.getThreadShell(old);
     yield* threads
@@ -326,6 +321,17 @@ export const selection = (input: OrchestratorSelection, asker: "person" | "agent
   designationLock
     .withPermits(1)(select(input, asker))
     .pipe(Effect.mapError((error) => (isNoModel(error) ? error : unavailable(error.message))));
+
+export const subscribeDesignations = (relayOrigin: string | undefined) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const scope = (yield* loadScopes()).find(
+        (candidate) => candidate.relayOrigin === relayOrigin,
+      );
+      if (!scope) return yield* unavailable("Choose a company workspace.");
+      return designationChanges(scope.key);
+    }),
+  );
 
 export interface TaskHandoff {
   readonly newThread?: true;

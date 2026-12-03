@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { selection } from "../Orchestrator.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
@@ -28,7 +29,7 @@ export const reason = (error: unknown) =>
 
 /** A linked or shared thread acts for someone else's session, not for this machine's person. */
 const assertOwnCaller = Effect.fn("BanneretAgents.assertOwnCaller")(function* (caller: ThreadId) {
-  const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(caller, []);
+  const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(caller, []);
   if (thread.linkOrigin || thread.guestShare)
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",

@@ -48,6 +48,8 @@ import {
   type BanneretFeedState,
   type BanneretWorkspace,
   EnvironmentId,
+  EventId,
+  MessageId,
   type OrchestrationProjectShell,
   type OrchestrationV2Run,
   OrchestratorMcpFailure,
@@ -60,7 +62,10 @@ import {
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -70,6 +75,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -81,7 +88,17 @@ import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import * as ThreadIssueService from "../../orchestration-v2/ThreadIssueService.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as LegacyImporter from "../../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { layerReaderDatabase } from "../../persistence/testkit/SqliteRouting.ts";
+import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
@@ -110,7 +127,7 @@ import { type Forwarder, withFake } from "../relay/relayHarness.testkit.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { answerInboxAsks, makeDeliveries } from "../chat/Deliveries.ts";
 import { readDeliveries } from "../chat/lenient.ts";
-import { saveDesignations } from "../OrchestratorState.ts";
+import { designationLock, saveDesignations } from "../OrchestratorState.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
@@ -147,6 +164,7 @@ const THREAD_PROJECTS = new Map([
   ["thread-solo", "project-solo"],
   ["scratch-main", "scratch"],
   ["scratch-solo", "scratch"],
+  ["archived-main", "scratch"],
   ["thread-unjoined", "project-unjoined"],
 ]);
 const COMPANY_THREAD = ThreadId.make("thread-company1a2b3c4d");
@@ -175,30 +193,41 @@ const writeWorkspaces = (origin: string) =>
   });
 
 const sandboxNotices: string[] = [];
-const threadsLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
-  sendToThread: (input) =>
-    Effect.sync(() => {
-      sandboxNotices.push(input.text);
-      return {} as ThreadManagementService.ThreadManagementSendResult;
+const threadsLayer = (beforeThreadShell: Effect.Effect<void>) => {
+  const reads = {
+    getThreadRecords: (id: ThreadId) =>
+      Effect.succeed(
+        idleThreadProjection({
+          ...liveThreadShell(id),
+          projectId: ProjectId.make(THREAD_PROJECTS.get(id)!),
+        }),
+      ),
+    getThreadShell: (threadId: ThreadId) => {
+      const projectId = THREAD_PROJECTS.get(threadId);
+      return projectId === undefined
+        ? Effect.die(new Error("the thread store is unavailable"))
+        : Effect.as(beforeThreadShell, {
+            ...liveThreadShell(threadId),
+            activeRunId: RunId.make("active"),
+            ...(threadId === "archived-main"
+              ? { archivedAt: DateTime.makeUnsafe(UPDATED_AT) }
+              : {}),
+            projectId: ProjectId.make(projectId),
+          });
+    },
+  };
+  return Layer.merge(
+    Layer.mock(Orchestrator.OrchestratorV2)(reads),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      ...reads,
+      sendToThread: (input) =>
+        Effect.sync(() => {
+          sandboxNotices.push(input.text);
+          return {} as ThreadManagementService.ThreadManagementSendResult;
+        }),
     }),
-  getThreadRecords: (id) =>
-    Effect.succeed(
-      idleThreadProjection({
-        ...liveThreadShell(id),
-        projectId: ProjectId.make(THREAD_PROJECTS.get(id)!),
-      }),
-    ),
-  getThreadShell: (threadId) => {
-    const projectId = THREAD_PROJECTS.get(threadId);
-    return projectId === undefined
-      ? Effect.die(new Error("the thread store is unavailable"))
-      : Effect.succeed({
-          ...liveThreadShell(threadId),
-          activeRunId: RunId.make("active"),
-          projectId: ProjectId.make(projectId),
-        });
-  },
-});
+  );
+};
 
 /** The checkouts the hand-off tool may verify a pushed branch in. */
 const checkouts: Array<OrchestrationProjectShell> = [];
@@ -223,14 +252,20 @@ const threadIssuesLayer = Layer.mock(ThreadIssueService.ThreadIssueService)({
     }),
 });
 
-const localLayer = (baseDir: string) =>
+const localLayer = (
+  baseDir: string,
+  beforeThreadShell = Effect.void,
+  threadServices?: Layer.Layer<
+    ThreadManagementService.ThreadManagementService | Orchestrator.OrchestratorV2
+  >,
+) =>
   Layer.mergeAll(
     NodeSqliteClient.layer({ filename: baseDir + "/pause.sqlite" }),
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: (id) => Effect.succeed(id === "scratch"),
     }),
-    threadsLayer,
+    threadServices ?? threadsLayer(beforeThreadShell),
     threadIssuesLayer,
     projectsLayer,
     providersLayer,
@@ -545,10 +580,15 @@ describe("agent toolkit listing", () => {
   });
 
   /** The agent layer composed as McpHttpServer's `layer` composes it: beside upstream's registrations. */
-  const serveAgents = (options: { readonly relistEvery?: Duration.Input }) =>
+  const serveAgents = (options: {
+    readonly relistEvery?: Duration.Input;
+    readonly beforeThreadShell?: Effect.Effect<void>;
+    readonly clock?: Clock.Clock;
+    readonly threadServices?: Parameters<typeof localLayer>[2];
+  }) =>
     Effect.gen(function* () {
       const baseDir = yield* tempDir;
-      const local = localLayer(baseDir);
+      const local = localLayer(baseDir, options.beforeThreadShell, options.threadServices);
       yield* writeWorkspaces(ORIGIN).pipe(Effect.provide(local));
       yield* saveDesignations("ent-company", {
         main: ThreadId.make("scratch-main"),
@@ -579,14 +619,25 @@ describe("agent toolkit listing", () => {
       const turns = new Map<ThreadId, Effect.Effect<void>>();
       for (const scope of scopes.values())
         turns.set(scope.thread.threadId, yield* activity.begin(scope.thread.threadId));
+      const clock = options.clock ?? (yield* Clock.Clock);
       yield* HttpRouter.serve(
         serverLayer.pipe(Layer.provide(Layer.succeed(Activity.PreviewAgentActivity, activity))),
         {
           disableListenLog: true,
           disableLogger: true,
+          middleware: (http) => Effect.provideService(http, Clock.Clock, clock),
         },
       ).pipe(Layer.build);
       return {
+        readOrchestrators: FileSystem.FileSystem.use((fs) =>
+          Effect.flatMap(Workspaces.workspacesFilePath, (file) =>
+            fs.readFileString(file.replace(/workspaces\.json$/, "orchestrators.json")),
+          ),
+        ).pipe(Effect.provide(local)),
+        setStaleDesignations: (main: ThreadId) =>
+          saveDesignations("personal", { main, projects: { scratch: main } }).pipe(
+            Effect.provide(local),
+          ),
         setSoloSkills: (enabled: boolean) =>
           memorySettingsHandlers["skills.setSetting"]({ enabled }).pipe(Effect.provide(local)),
         companySkills: skillCatalog(COMPANY_THREAD, EnvironmentId.make(ENVIRONMENT)).pipe(
@@ -706,6 +757,239 @@ describe("agent toolkit listing", () => {
       relayPermissions = [];
       relayDevice = undefined;
     }),
+  );
+
+  it.live("reads an empty Personal slot before and after archive without an approval", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { setStaleDesignations, readOrchestrators } = yield* serveAgents({});
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const read = personal
+          .call("banneret_orchestrator", { action: "get" })
+          .pipe(Effect.timeout("2 seconds"));
+        expect((yield* read).result?.structuredContent).toEqual({ main: null, projects: {} });
+
+        yield* setStaleDesignations(ThreadId.make("archived-main"));
+        const before = yield* readOrchestrators;
+        expect((yield* read).result?.structuredContent).toEqual({
+          main: null,
+          projects: {},
+          choice: "deferred",
+        });
+        expect(yield* readOrchestrators).toBe(before);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("reads the orchestrator without writing a pending legacy transcript", () => {
+    const stores = Layer.mergeAll(
+      EventStore.layer,
+      ProjectionStore.layer,
+      CommandReceiptStore.layer,
+    ).pipe(Layer.provideMerge(layerReaderDatabase));
+    const replay = ProviderReplayHarness.layerWithRegistry(
+      { name: "orchestrator-get-legacy-caller" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer: layerReaderDatabase, runEffectWorker: false },
+    );
+    const importer = LegacyImporter.layer.pipe(Layer.provide(Layer.merge(stores, replay)));
+    const threadManagement = ThreadManagementService.layerWithLegacyImporter.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          stores,
+          replay,
+          importer,
+          ServerSettings.layerTest(),
+          Layer.mock(ThreadWorktreeRestore)({}),
+        ),
+      ),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const legacy = yield* LegacyImporter.LegacyV1ThreadImporter;
+        const sink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const threadId = scopes.get("scratch-solo")!.thread.threadId;
+        const messageId = MessageId.make("legacy-question");
+        const runId = RunId.make("active");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const now = DateTime.makeUnsafe(UPDATED_AT);
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, scripts_json, created_at, updated_at
+          ) VALUES ('scratch', 'No project', '/scratch', '[]', ${UPDATED_AT}, ${UPDATED_AT})
+        `;
+        yield* sql`
+          INSERT INTO projection_threads (
+            thread_id, project_id, title, model_selection_json, runtime_mode,
+            interaction_mode, created_at, updated_at
+          ) VALUES (
+            ${threadId}, 'scratch', 'Legacy thread', '{"instanceId":"codex","model":"test"}',
+            'full-access', 'default', ${UPDATED_AT}, ${UPDATED_AT}
+          )
+        `;
+        yield* sql`
+          INSERT INTO projection_thread_messages (
+            message_id, thread_id, role, text, is_streaming, created_at, updated_at
+          ) VALUES
+            ('legacy-earliest', ${threadId}, 'user', 'First question', 0,
+              '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+            (${messageId}, ${threadId}, 'user', 'Latest question', 0, ${UPDATED_AT}, ${UPDATED_AT})
+        `;
+        yield* legacy.reconcileShells;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("active-run"),
+              type: "run.created",
+              threadId,
+              runId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId,
+                modelSelection: { instanceId: providerInstanceId, model: "test" },
+                providerThreadId: null,
+                userMessageId: messageId,
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "running",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        expect((yield* threads.getThreadShell(threadId))?.activeRunId).toBe(runId);
+        expect(yield* legacy.pendingThreadCount).toBe(1);
+        yield* serveAgents({
+          threadServices: Layer.merge(
+            Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+            Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+          ),
+        });
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`;
+        const before = yield* changes;
+        const reply = yield* personal.call("banneret_orchestrator", { action: "get" });
+        expect(reply.result?.structuredContent).toEqual({ main: null, projects: {} });
+        expect(yield* changes).toEqual(before);
+        expect(yield* legacy.pendingThreadCount).toBe(1);
+
+        yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+        expect(yield* legacy.pendingThreadCount).toBe(0);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(stores, replay, importer, threadManagement, NodeHttpServer.layerTest),
+      ),
+    );
+  });
+
+  it.live("returns a plain error when the designation lock is busy", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveAgents({});
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const read = personal
+          .call("banneret_orchestrator", { action: "get" })
+          .pipe(Effect.timeout("5 seconds"));
+        const reply = yield* designationLock.withPermits(1)(read);
+        expect(reply.result).toEqual({
+          isError: true,
+          content: [{ type: "text", text: "Could not read the orchestrator in time." }],
+        });
+        expect((yield* read).result?.structuredContent).toEqual({ main: null, projects: {} });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("returns a plain error when the read access check stalls", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const clock = yield* TestClock.make();
+        let delay = false;
+        yield* serveAgents({
+          clock,
+          beforeThreadShell: Effect.suspend(() =>
+            delay
+              ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+          ),
+        });
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        delay = true;
+        const call = yield* personal
+          .call("banneret_orchestrator", { action: "get" })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        yield* clock.adjust("4 seconds");
+        const read = yield* Fiber.join(call).pipe(Effect.timeout("2 seconds"));
+        expect(read.result).toEqual({
+          isError: true,
+          content: [{ type: "text", text: "Could not read the orchestrator in time." }],
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("holds set, clear and create for approval even when access is slow", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const clock = yield* TestClock.make();
+        let delayNext = false;
+        const { readOrchestrators } = yield* serveAgents({
+          clock,
+          beforeThreadShell: Effect.suspend(() => {
+            if (!delayNext) return Effect.void;
+            delayNext = false;
+            return Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+            );
+          }),
+        });
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const before = yield* readOrchestrators;
+        for (const action of ["set", "clear", "create"] as const) {
+          delayNext = action === "set";
+          const call = yield* personal
+            .call("banneret_orchestrator", { action })
+            .pipe(Effect.forkScoped);
+          if (action === "set") {
+            yield* Deferred.await(entered);
+            yield* clock.adjust("4 seconds");
+            yield* Deferred.succeed(resume, undefined);
+          }
+          const rows = yield* approvals.updates.pipe(
+            Stream.mapEffect(() => approvals.list()),
+            Stream.filter((rows) => rows.length > 0),
+            Stream.runHead,
+            Effect.timeout("2 seconds"),
+          );
+          const row = Option.getOrThrow(rows)[0]!;
+          expect(JSON.parse(row.args)).toEqual({ action });
+          expect(yield* readOrchestrators).toBe(before);
+          yield* approvals.decide(row.id, "refuse", "Owner", "Not approved.");
+          expect((yield* Fiber.join(call)).result).toMatchObject({
+            isError: true,
+            content: [{ type: "text", text: "Not approved." }],
+          });
+        }
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.live("picture a: Banneret owns everything, so tools and join file are as without owners", () =>

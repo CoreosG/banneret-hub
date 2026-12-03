@@ -84,7 +84,7 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   the chat column's 480 px [apps/web/src/hooks/usePreviewPanelInlineSize.ts:17]. So in a row narrower than
   840 px the chat gets less than 480 px. In a terminal narrower than 36 rem with a single terminal, the toolbar
   gets a strip of its own above the first line (with several terminals the toolbar is in the side list)
-  [apps/web/src/components/ThreadTerminalDrawer.tsx].
+  [apps/web/src/components/ThreadTerminalDrawer.tsx] [apps/web/src/banneret/tabs/tabsFrame.css].
 
 ### Workspace switcher
 
@@ -96,9 +96,13 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 [apps/web/src/components/sidebar/SidebarChrome.tsx:175-177] [apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90]
 [apps/web/src/banneret/tabs/NarrowSwitcher.tsx:1-20] [apps/web/src/banneret/tabs/tabsFrame.css:12-40].
 
-- In the sidebar the brand mark shows the active workspace's name in place of "Banneret Hub", so neither is cut
-  short in a narrow sidebar. Personal, with no name of its own, keeps "Banneret Hub". The button's tooltip is the
-  full name. It is a real button: Enter, Space and the down arrow open the menu.
+- The sidebar button and its tooltip name the current workspace, including **Personal**. The narrow button
+  shows the same name in its tooltip when the window leaves room only for the icon.
+- Closing the sidebar sheet dismisses its tooltips. When the right panel sheet reaches the macOS window
+  buttons, its tabs start to their right. Drag regions leave pointer input available to buttons, inputs,
+  textareas, selects, links, summary elements, editable elements, elements with a tab index, and controls
+  with the tab, button or separator role.
+  [apps/web/src/banneret/tabs/tabsFrame.css] [apps/web/src/components/ui/shared-tooltip.tsx]
 
 - A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:122-137].
 - Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:138-157].

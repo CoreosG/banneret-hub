@@ -4,14 +4,20 @@ import { useQuietThreadShell } from "../state/entities";
 import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { relayKey } from "./enrolmentStore";
 
-export function useRefreshInactiveDesignation(
+export const isInactiveDesignation = (shell: ReturnType<typeof useQuietThreadShell>) =>
+  Boolean(
+    shell?.archivedAt ||
+    shell?.deletedAt ||
+    shell?.settledAt ||
+    shell?.settledOverride === "settled",
+  );
+
+function useRefreshInactiveDesignation(
   shell: ReturnType<typeof useQuietThreadShell>,
   environmentId: EnvironmentId | undefined,
   relayOrigin: string | undefined,
 ) {
-  const inactive = Boolean(
-    shell?.archivedAt || shell?.settledAt || shell?.settledOverride === "settled",
-  );
+  const inactive = isInactiveDesignation(shell);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a settlement or archive invalidates the designation cached by this window
   useEffect(() => {
     if (inactive && environmentId && relayOrigin !== undefined)

@@ -64,7 +64,7 @@ export function WorkspaceSwitcher(props: {
     workspaces,
   );
   const active = workspaces.find((workspace) => workspace.id === activeId) ?? null;
-  const activeName = active?.name ?? null;
+  const activeName = active?.name ?? "Personal";
   // Each Enterprise workspace has its own relay, so its own enrolment on this machine.
   const environment = usePrimaryEnvironmentId();
   const views = useEnrolmentViews(environment);
@@ -88,21 +88,20 @@ export function WorkspaceSwitcher(props: {
     <>
       <Menu>
         <SharedTooltipTrigger
-          label={activeName ?? "Personal"}
+          label={activeName}
           render={
             <MenuTrigger
               render={
                 <button
                   type="button"
                   aria-label="Switch workspace"
-                  aria-description={activeName ?? undefined}
+                  aria-description={activeName}
                   data-banneret-switcher={props.narrow ? "narrow" : "sidebar"}
-                  {...(activeName ? { "data-named": "" } : {})}
                   className={cn(
                     "relative z-10 flex h-7 min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset",
                     props.narrow
                       ? "pointer-events-auto w-(--banneret-narrow-switcher-width) px-1.5 text-foreground"
-                      : "w-fit shrink md:ml-[var(--workspace-titlebar-content-left)] data-named:[&_[data-brand-label]]:hidden",
+                      : "w-fit shrink md:ml-[var(--workspace-titlebar-content-left)] [&_[data-brand-label]]:hidden",
                     props.onBackdrop ? "text-white hover:bg-white/10" : "text-foreground",
                   )}
                 />
@@ -111,17 +110,15 @@ export function WorkspaceSwitcher(props: {
           }
         >
           {props.narrow ? <LayersIcon aria-hidden className="size-3.5 shrink-0" /> : props.children}
-          {activeName || props.narrow ? (
-            <span
-              className={cn(
-                "min-w-0 truncate text-xs",
-                props.narrow ? "hidden text-left sm:block" : "shrink-0 max-w-40",
-                props.onBackdrop ? "text-white/70" : "text-muted-foreground",
-              )}
-            >
-              {activeName ?? "Personal"}
-            </span>
-          ) : null}
+          <span
+            className={cn(
+              "min-w-0 truncate text-xs",
+              props.narrow ? "hidden text-left sm:block" : "shrink-0 max-w-40",
+              props.onBackdrop ? "text-white/70" : "text-muted-foreground",
+            )}
+          >
+            {activeName}
+          </span>
           {enrolment?.me?.admission === "outside" && !props.narrow && (
             <span className="rounded bg-info/10 px-1.5 text-xs text-info">
               Outside collaborator
