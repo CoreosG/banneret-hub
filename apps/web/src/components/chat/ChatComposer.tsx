@@ -279,7 +279,6 @@ import {
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
-import { useHeldProviderSend } from "../../banneret/useHeldProviderSend";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
@@ -2044,8 +2043,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
   });
-  const providerLoading = providerCatalogPending && submissionTarget === "provider-turn";
-  const holdSend = useHeldProviderSend(providerLoading, attachmentTargetKey, prompt);
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
@@ -2392,9 +2389,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
-      if (providerLoading && submissionIntent && hasMessageToSend && canOperateThread) {
-        holdSend(() => submitComposerRef.current(dispatchMode, submissionIntent));
-      }
       return false;
     }
     if (composerSendHeld) {

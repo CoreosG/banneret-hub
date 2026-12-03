@@ -14,22 +14,36 @@ const terminalLabels = {
 };
 
 const terminalDrawer = "/apps/web/src/components/ThreadTerminalDrawer.tsx";
+const chatComposer = "/apps/web/src/components/chat/ChatComposer.tsx";
 const webCatalog = /\/apps\/web\/src\/i18n\/translations\/([\w-]+)\.json$/;
 
-function terminalSidebarCopy() {
+function replaceAnchor(code, file, from, to) {
+  if (!code.includes(from)) throw new Error(`Update Banneret web hook for ${file}: ${from}`);
+  return code.replace(from, to);
+}
+
+function terminalSidebar() {
   const upstreamLabel = 'gt("Single", { $context: "terminal group with one terminal" })';
   const label = `gt(${JSON.stringify(terminalLabels.en)})`;
   const key = hashCatalogSource(terminalLabels.en, "ICU");
   return {
-    name: "banneret:terminal-sidebar-copy",
+    name: "banneret:terminal-sidebar",
     enforce: "pre",
     transform(code, id) {
       const file = id.split("?")[0].replaceAll("\\", "/");
       if (file.endsWith(terminalDrawer)) {
-        if (!code.includes(upstreamLabel)) {
-          throw new Error(`Update terminal sidebar copy for ${file}: ${upstreamLabel}`);
-        }
-        return { code: code.replace(upstreamLabel, label), map: null };
+        const withLabel = replaceAnchor(code, file, upstreamLabel, label);
+        return {
+          code: replaceAnchor(
+            withLabel,
+            file,
+            `const showGroupHeaders =
+    resolvedTerminalGroups.length > 1 ||
+    resolvedTerminalGroups.some((terminalGroup) => terminalGroup.terminalIds.length > 1);`,
+            "const showGroupHeaders = resolvedTerminalGroups.length > 1;",
+          ),
+          map: null,
+        };
       }
       const locale = webCatalog.exec(file)?.[1];
       if (!locale || !Object.hasOwn(terminalLabels, locale)) return null;
@@ -41,48 +55,49 @@ function terminalSidebarCopy() {
   };
 }
 
-const repository = "https://github.com/CoreosG/banneret-hub";
-const latestRelease = repository + "/releases/latest";
-const webIdentityRules = {
-  "/apps/web/src/branding.ts": [
-    ['?.baseName ?? "T3 Code"', '?.baseName ?? "Banneret Hub"'],
-    ["https://t3.codes/download", latestRelease],
-  ],
-  "/apps/web/src/components/InstallT3Commands.tsx": [
-    ["https://t3.codes/install.sh", latestRelease + "/download/install.sh"],
-    ["https://t3.codes/install.ps1", latestRelease + "/download/install.ps1"],
-  ],
-  "/apps/web/src/legalLinks.ts": [
-    ["https://t3.codes/privacy-policy", repository + "/blob/main/docs/banneret/privacy.md"],
-  ],
-  "/apps/web/src/lib/bootError.ts": [
-    ["https://github.com/pingdotgg/t3code/issues/new", repository + "/issues/new"],
-  ],
-};
-
-function webIdentity() {
+function heldProviderSend() {
+  const hook =
+    "const heldProviderSend = useHeldProviderSend(environmentId, attachmentTargetKey, prompt, promptRef, submissionTarget === 'provider-turn', providerCatalogPending, noProviderAvailable, environmentUnavailable?.connection);";
+  const blocked =
+    "if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {";
   return {
-    name: "banneret:web-identity",
+    name: "banneret:held-provider-send",
     enforce: "pre",
-    transformIndexHtml(html) {
-      return html
-        .replace('aria-label="T3 Code splash screen"', 'aria-label="Banneret Hub splash screen"')
-        .replace('alt="T3 Code"', 'alt="Banneret Hub"');
-    },
     transform(code, id) {
       const file = id.split("?")[0].replaceAll("\\", "/");
-      const rules = Object.entries(webIdentityRules).find(([suffix]) => file.endsWith(suffix))?.[1];
-      if (!rules) return null;
-      for (const [from, to] of rules) {
-        if (!code.includes(from))
-          throw new Error(`Update Banneret web identity for ${file}: ${from}`);
-        code = code.replaceAll(from, to);
-      }
-      return { code, map: null };
+      if (!file.endsWith(chatComposer)) return null;
+      code = replaceAnchor(
+        code,
+        file,
+        "const submitComposer = (",
+        `${hook}\n  const submitComposer = (`,
+      );
+      code = replaceAnchor(
+        code,
+        file,
+        blocked,
+        `${blocked}\n      heldProviderSend.offer(Boolean(submissionIntent && hasMessageToSend && canOperateThread), () => submitComposerRef.current(dispatchMode, submissionIntent));`,
+      );
+      code = replaceAnchor(
+        code,
+        file,
+        "    if (composerSendHeld) {",
+        "    heldProviderSend.acceptDirectSend();\n    if (composerSendHeld) {",
+      );
+      code = replaceAnchor(
+        code,
+        file,
+        "<ComposerBannerStack items={shelfItems} />",
+        "<ComposerBannerStack items={heldProviderSend.banners(shelfItems)} />",
+      );
+      return {
+        code: 'import { useHeldProviderSend } from "../../banneret/useHeldProviderSend";\n' + code,
+        map: null,
+      };
     },
   };
 }
 
 export function banneretWebPlugins() {
-  return [webIdentity(), banneretBrandPlugin({ vite: true }), terminalSidebarCopy()];
+  return [banneretBrandPlugin({ vite: true }), terminalSidebar(), heldProviderSend()];
 }

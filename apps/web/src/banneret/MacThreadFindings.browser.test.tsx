@@ -18,6 +18,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -31,15 +32,14 @@ import {
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import {
   answerRpc,
   ENVIRONMENT_ID,
   fakeDriver,
   installFakeEnvironment,
-  projectionOf,
   PROJECT_ID,
-  shellOf,
   type FakeThread,
   threadWithHistory,
   type FakeDriver,
@@ -115,12 +115,15 @@ function openRoute(
   return router.load().then(() => render(<AppRoot router={router} />, { router: false }));
 }
 
+type FakeClient = Effect.Success<ReturnType<FakeDriver["connect"]>>["session"]["client"];
+
 function openNoProjectDraft(
   stack: DisposableStack,
   launch?: {
     readonly router: ReturnType<typeof getRouter>;
     readonly threads: FakeThread[];
     readonly published: Deferred.Deferred<FakeThread>;
+    readonly client: Deferred.Deferred<FakeClient>;
   },
 ) {
   const scratchProjectId = launch ? PROJECT_ID : ProjectId.make("old-scratch");
@@ -128,11 +131,16 @@ function openNoProjectDraft(
   const at = "2026-01-01T00:00:00.000Z";
   stack.use(
     answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () => {
-      const snapshot = (thread?: FakeThread): OrchestrationV2ShellStreamItem => ({
+      const snapshot = (
+        threads: Extract<
+          OrchestrationV2ShellStreamItem,
+          { kind: "snapshot" }
+        >["snapshot"]["threads"] = [],
+      ): OrchestrationV2ShellStreamItem => ({
         kind: "snapshot",
         snapshot: {
           schemaVersion: 1,
-          snapshotSequence: thread ? 1 : 0,
+          snapshotSequence: threads.length > 0 ? 1 : 0,
           projects: [
             {
               id: scratchProjectId,
@@ -145,7 +153,7 @@ function openNoProjectDraft(
               updatedAt: at,
             },
           ],
-          threads: thread ? [shellOf(thread)] : [],
+          threads,
           archivedThreads: [],
         },
       });
@@ -155,7 +163,18 @@ function openNoProjectDraft(
       ]);
       if (!launch) return initial;
       return initial.pipe(
-        Stream.concat(Stream.fromEffect(Effect.map(Deferred.await(launch.published), snapshot))),
+        Stream.concat(
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              const thread = yield* Deferred.await(launch.published);
+              const client = yield* Deferred.await(launch.client);
+              const family = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({
+                threadId: thread.id,
+              });
+              return snapshot(family.threads);
+            }),
+          ),
+        ),
         Stream.concat(Stream.never),
       );
     }),
@@ -241,9 +260,7 @@ forEachViewport("a short conversation leaves the reply gutter clear", async (at)
   await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
 });
 
-it("starts exactly one turn on first Return while a No project draft loads providers", async () => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
+function gateProviderCatalog(stack: DisposableStack) {
   // This route starts cold even after the other cases have connected to the fake environment.
   coldConnection.active = true;
   appAtomRegistry.reset();
@@ -260,30 +277,56 @@ it("starts exactly one turn on first Return while a No project draft loads provi
   );
   const ready = Deferred.makeUnsafe<void>();
   const connect = fakeDriver.connect;
-  using _connection = vi.spyOn(fakeDriver, "connect").mockImplementation((entry) =>
-    Effect.map(connect(entry), (lease) => ({
-      ...lease,
-      session: {
-        ...lease.session,
-        // Let the shell subscribe while the full configuration is still on its way.
-        initialConfig: Effect.flatMap(Deferred.isDone(ready), (done) =>
-          done
-            ? lease.session.initialConfig
-            : Effect.fail(
-                new ConnectionTransientError({
-                  reason: "session-pending",
-                  detail: "Loading providers",
-                }),
-              ),
-        ),
-        subscribeServerConfig: () =>
-          Stream.concat(
-            Stream.fromEffect(Deferred.await(ready)).pipe(Stream.drain),
-            lease.session.subscribeServerConfig(),
+  const closed = Deferred.makeUnsafe<never, ConnectionTransientError>();
+  const client = Deferred.makeUnsafe<FakeClient>();
+  const connection = vi.spyOn(fakeDriver, "connect").mockImplementation((entry) =>
+    Effect.map(connect(entry), (lease) => {
+      Deferred.doneUnsafe(client, Effect.succeed(lease.session.client));
+      return {
+        ...lease,
+        session: {
+          ...lease.session,
+          closed: Effect.flatMap(Deferred.isDone(ready), (done) =>
+            done ? Effect.never : Deferred.await(closed),
           ),
-      },
-    })),
+          // Let the shell subscribe while the full configuration is still on its way.
+          initialConfig: Effect.flatMap(Deferred.isDone(ready), (done) =>
+            done
+              ? lease.session.initialConfig
+              : Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "session-pending",
+                    detail: "Loading providers",
+                  }),
+                ),
+          ),
+          subscribeServerConfig: () =>
+            Stream.concat(
+              Stream.fromEffect(Deferred.await(ready)).pipe(Stream.drain),
+              lease.session.subscribeServerConfig(),
+            ),
+        },
+      };
+    }),
   );
+  stack.defer(() => connection.mockRestore());
+  return {
+    client,
+    ready: () => Deferred.doneUnsafe(ready, Effect.void),
+    fail: () =>
+      Deferred.doneUnsafe(
+        closed,
+        Effect.fail(
+          new ConnectionTransientError({ reason: "remote-unavailable", detail: "Catalog failed" }),
+        ),
+      ),
+  };
+}
+
+it("starts exactly one turn on first Return while a No project draft loads providers", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const catalog = gateProviderCatalog(stack);
   stack.use(
     answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
       Effect.succeed({
@@ -301,15 +344,22 @@ it("starts exactly one turn on first Return while a No project draft loads provi
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   const threads: FakeThread[] = [];
   const published = Deferred.makeUnsafe<FakeThread>();
-  await using _app = await openNoProjectDraft(stack, { router, threads, published });
+  await using _app = await openNoProjectDraft(stack, {
+    router,
+    threads,
+    published,
+    client: catalog.client,
+  });
 
   const composer = page.getByTestId("composer-editor");
   const prompt = "Plan the weekend.";
   await expect.element(question()).toBeVisible();
   await composer.fill(prompt);
   await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
   expect(launch).not.toHaveBeenCalled();
-  Deferred.doneUnsafe(ready, Effect.void);
+  catalog.ready();
   await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
   const [{ threadId, projectId, initialMessage, title, modelSelection }] = launch.mock.calls[0]!;
   expect(projectId).toBe(PROJECT_ID);
@@ -326,14 +376,17 @@ it("starts exactly one turn on first Return while a No project draft loads provi
   threads.push(thread);
   Deferred.doneUnsafe(
     launched,
-    Effect.succeed({
-      threadId,
-      projection: projectionOf(thread),
-      resumed: false,
-      sequence: 1,
+    Effect.gen(function* () {
+      const client = yield* Deferred.await(catalog.client);
+      const result = yield* Stream.runHead(
+        client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({ threadId }),
+      ).pipe(Effect.orDie);
+      const first = Option.getOrThrow(result);
+      if (first.kind !== "snapshot") throw new Error("Missing launched thread snapshot");
+      Deferred.doneUnsafe(published, Effect.succeed(thread));
+      return { threadId, projection: first.projection, resumed: false, sequence: 1 };
     }),
   );
-  Deferred.doneUnsafe(published, Effect.succeed(thread));
 
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${threadId}`),
@@ -349,4 +402,35 @@ it("starts exactly one turn on first Return while a No project draft loads provi
     `${ENVIRONMENT_ID}:${threadId}`,
   );
   await expect.element(page.getByText("Unsent draft", { exact: true })).not.toBeInTheDocument();
+});
+
+it.each([
+  { exit: "fails", reason: "Couldn't load providers. Send again when providers are available." },
+  { exit: "is cancelled", reason: "Send cancelled." },
+])("keeps the draft when the held provider send $exit", async ({ exit, reason }) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const catalog = gateProviderCatalog(stack);
+  const launch = vi.fn(() => Effect.never);
+  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  await using _app = await openNoProjectDraft(stack);
+  const composer = page.getByTestId("composer-editor");
+  const prompt = "Keep this draft.";
+  await composer.fill(prompt);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+
+  if (exit === "fails") {
+    catalog.fail();
+  } else {
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    catalog.ready();
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
+    );
+  }
+
+  await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+  await expect.element(composer).toHaveTextContent(prompt);
+  expect(launch).not.toHaveBeenCalled();
 });
