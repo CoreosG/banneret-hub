@@ -64,8 +64,9 @@ unsigned and unofficial [banneret-release.yml:77-96, 302-310].
 1. **Resolve version:** given, or `next-version.mjs`; must match `^[0-9]+\.[0-9]+\.[0-9]+$`; an existing tag
    fails [banneret-release.yml:57-75].
 2. **Patch budget:** fetch the upstream tag and run `hook-budget.mjs` [banneret-release.yml:77-96].
-3. **Bundle:** check identity, build, then scan the bundle for upstream destinations; build with empty Clerk
-   and relay keys [banneret-release.yml:98-170].
+3. **Bundle:** check shipped identity, including bare `t3` launcher names, across app and package source
+   (including fork-owned `banneret/` directories) and release scripts. Build with empty Clerk and relay
+   keys, then scan the bundle for upstream destinations [banneret-release.yml:98-170].
 4. **Platforms:** Linux x64 AppImage, Windows x64 NSIS, macOS arm64 dmg, each with a CLI archive
    [banneret-release.yml:172-243].
 5. **Publish:** generate `install.sh` / `install.ps1`, rename Windows feed files to `<channel>.yml`, write

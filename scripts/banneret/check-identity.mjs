@@ -21,7 +21,7 @@ const patterns = [
   { id: "app-id", regex: /com\.t3tools\./ },
   { id: "release-repo", regex: /pingdotgg\/t3code/ },
   { id: "profile-dir", regex: /"t3code(-v2|-dev)?"/ },
-  { id: "launcher-name", regex: /"t3\.cmd"|"t3\.exe"|command -v t3\b/ },
+  { id: "launcher-name", regex: /(["'`])t3(?:\.(?:cmd|exe))?\1|command -v t3\b/ },
   // The app-link scheme: `t3code://`, "t3code-dev:" protocol checks, /^t3code(?:-[a-z]+)?:$/.
   { id: "deep-link", regex: /\bt3code(-dev)?:(\/\/|["'$])|\^t3code\(/ },
   // Copy naming the command, which brand.mjs renames in every bundle (the About row's title).
@@ -38,17 +38,11 @@ const serverBundle = /^(apps\/server\/src|packages\/[^/]+\/src)\//;
 const bundled = /^(apps\/(server|desktop|web)\/src|packages\/[^/]+\/src)\/.*\.[cm]?[jt]sx?$/;
 const comment = /^\s*(\/\/|\*|\/\*)/;
 
-const scanned = [
-  "apps/server/src",
-  "apps/desktop/src",
-  "apps/desktop/scripts",
-  "apps/web/src",
-  "packages",
-  "scripts",
-];
+const scanned = ["apps", "packages", "scripts"];
 const excluded = [
+  /^apps\/marketing\//, // The upstream marketing site is not part of a Hub release.
   /\.test\.[cm]?[jt]sx?$/,
-  /\/test\//,
+  /\/test\/|\.integration\.[cm]?[jt]sx?$/,
   /__tests__/,
   /\/node_modules\//,
   /\/i18n\/translations\//,
@@ -72,13 +66,14 @@ for (const file of files) {
     const key = `${file} :: ${id} :: ${line.trim().slice(0, 160)}`;
     hits[key] = (hits[key] ?? 0) + 1;
   };
-  const shipped = bundled.test(file) ? rebrandSource(text, filePath) : text;
+  const inServerBundle = bundled.test(file) && serverBundle.test(file);
+  const shipped = bundled.test(file)
+    ? rebrandSource(text, filePath, { cli: inServerBundle })
+    : text;
   for (const line of shipped.split("\n")) {
     for (const { id, regex } of patterns) if (regex.test(line)) record(id, line);
-  }
-  if (serverBundle.test(file) && /\.[cm]?[jt]sx?$/.test(file)) {
-    for (const line of rebrandSource(text, filePath, { cli: true }).split("\n")) {
-      if (!comment.test(line) && cliNamePattern.regex.test(line)) record(cliNamePattern.id, line);
+    if (inServerBundle && !comment.test(line) && cliNamePattern.regex.test(line)) {
+      record(cliNamePattern.id, line);
     }
   }
 }
