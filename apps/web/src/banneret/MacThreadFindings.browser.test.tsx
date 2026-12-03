@@ -109,8 +109,8 @@ function openSavedNoProjectDraft(stack: DisposableStack) {
   return openRoute(`/draft/${draftId}`);
 }
 
-function openConversation(stack: DisposableStack) {
-  const thread = threadWithHistory("Weekend", 2);
+function openConversation(stack: DisposableStack, turns = 2) {
+  const thread = threadWithHistory("Weekend", turns);
   stack.use(
     installFakeEnvironment([
       {
@@ -143,6 +143,24 @@ it("does not show bare minimap strokes next to two visible turns", async () => {
   await using _app = await openConversation(stack);
   await expect.element(reply()).toBeVisible();
   await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
+});
+
+it("keeps the gutter clear when three short turns already fit", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const size = [window.innerWidth, window.innerHeight] as const;
+  await page.viewport(1600, 1000);
+  try {
+    await using _app = await openConversation(stack, 3);
+    await expect.element(page.getByText("Answer 2 for Weekend.", { exact: true })).toBeVisible();
+    await vi.waitFor(() => {
+      const rail = page.getByTestId("timeline-minimap").element();
+      expect(rail.querySelectorAll('[data-minimap-strip][data-in-view="true"]')).toHaveLength(3);
+      expect(getComputedStyle(rail).visibility).toBe("hidden");
+    });
+  } finally {
+    await page.viewport(...size);
+  }
 });
 
 forEachViewport("a saved No project draft asks what to work on", async (at) => {

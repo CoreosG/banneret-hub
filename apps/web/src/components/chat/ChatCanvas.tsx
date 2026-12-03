@@ -188,6 +188,7 @@ export function ChatCanvas({
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         style={
           {
+            "--banneret-composer-height": `${measurements.composerHeight}px`,
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
             "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,

@@ -7,6 +7,7 @@ import {
   type ContextMenuItem,
   type PauseStatus,
 } from "@t3tools/contracts";
+import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { useStore } from "zustand";
@@ -239,7 +240,7 @@ async function open({
   withEmbedded?: boolean;
   withPauseHost?: boolean;
   personalMain?: boolean;
-  desktop?: { manyNotes?: boolean };
+  desktop?: { manyNotes?: boolean; onDetailsAction?: () => void };
 } = {}) {
   fixture.denied.clear();
   for (const tag of denied) fixture.denied.add(tag);
@@ -388,26 +389,30 @@ async function open({
                 />
               </header>
               {desktop ? (
-                <ChatCanvas
-                  store={canvas}
-                  threadRef={thread}
-                  preview={null}
-                  composerOverlayElement={null}
-                  rightPanelOpen={false}
-                >
+                <CanvasWithComposer store={canvas}>
                   {conversation}
-                  <div data-chat-composer-overlay className="absolute inset-x-0 bottom-0 z-20">
-                    <textarea aria-label="Message" />
-                  </div>
                   <ThreadDetailsCard
                     threadRef={thread}
                     anchor={anchor}
                     handle={handle}
                     contentKey="release"
                   >
-                    {() => <div className="h-48 p-4">Release thread details</div>}
+                    {() => (
+                      <div className="h-48 p-4">
+                        Release thread details
+                        {desktop.onDetailsAction && (
+                          <button
+                            type="button"
+                            className="mt-4 block"
+                            onClick={desktop.onDetailsAction}
+                          >
+                            Open details
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </ThreadDetailsCard>
-                </ChatCanvas>
+                </CanvasWithComposer>
               ) : (
                 conversation
               )}
@@ -436,6 +441,28 @@ async function open({
     await screen[Symbol.asyncDispose]();
     throw error;
   }
+}
+
+function CanvasWithComposer({ store, children }: { store: ChatCanvasStore; children: ReactNode }) {
+  const [composer, setComposer] = useState<HTMLDivElement | null>(null);
+  return (
+    <ChatCanvas
+      store={store}
+      threadRef={thread}
+      preview={null}
+      composerOverlayElement={composer}
+      rightPanelOpen={false}
+    >
+      {children}
+      <div
+        ref={setComposer}
+        data-chat-composer-overlay
+        className="absolute inset-x-0 bottom-0 z-20"
+      >
+        <textarea aria-label="Message" />
+      </div>
+    </ChatCanvas>
+  );
 }
 
 const title = () => page.getByRole("button", { name: "Thread actions for Release checklist" });
@@ -606,6 +633,44 @@ it.each([
     }
   },
 );
+
+it("keeps a toast clear of the docked details card at 1300 px", async () => {
+  using _storage = keepBrowserStorage();
+  using restore = new DisposableStack();
+  const before = useRightPanelStore.getState();
+  const size = [window.innerWidth, window.innerHeight] as const;
+  restore.defer(() => useRightPanelStore.setState(before, true));
+  await page.viewport(1300, 780);
+  try {
+    before.setThreadPanelOpen(thread, "inline", true);
+    const onDetailsAction = vi.fn();
+    await using _screen = await open({ desktop: { onDetailsAction } });
+    const button = page.getByRole("button", { name: "Open details" });
+    await expect.element(button).toBeVisible();
+    const card = button.element().closest('[data-thread-details-panel="inline"]')!;
+    expect(card).not.toBeNull();
+
+    const id = await act(() =>
+      toastManager.add({
+        title: "Star on GitHub",
+        description: "Support the project.",
+        timeout: 0,
+      }),
+    );
+    restore.defer(() => toastManager.close(id));
+    const message = page.getByText("Star on GitHub");
+    await expect.element(message).toBeVisible();
+    const toast = message.element().closest("[data-position]")!;
+    await Promise.all(
+      toast.getAnimations({ subtree: true }).map((animation) => animation.finished),
+    );
+    await clickHeaderControl(button.element(), "center");
+    expect(onDetailsAction).toHaveBeenCalledOnce();
+    expectNoOverlap({ toast, card });
+  } finally {
+    await page.viewport(...size);
+  }
+});
 
 it("keeps toast actions clickable and passes clicks through empty toast space", async () => {
   using _storage = keepBrowserStorage();
@@ -986,7 +1051,9 @@ for (const memory of ["empty", "populated"] as const) {
     await expect
       .element(memoryPanel().getByText(memory === "empty" ? /Notes will appear here/ : note.text))
       .toBeVisible();
-    await expect.element(page.getByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await expect.element(composer).toBeVisible();
+    expectClickable(composer.element(), "Message");
     expectInside(memoryPanel().element(), windowRect(), "Memory");
     expectMemoryHeaderAligned(memoryPanel());
     expectNoDragControls(memoryPanel().element());
@@ -995,7 +1062,7 @@ for (const memory of ["empty", "populated"] as const) {
   });
 }
 
-forEachViewport("Memory fills the chat and scrolls a long list internally", async (at) => {
+forEachViewport("Memory scrolls above a usable composer", async (at) => {
   using _storage = keepBrowserStorage();
   await using _screen = await open({ desktop: { manyNotes: true } });
   await choose("Memory…");
@@ -1004,7 +1071,13 @@ forEachViewport("Memory fills the chat and scrolls a long list internally", asyn
   const close = memoryPanel().getByRole("button", { name: "Close Memory" }).element();
   const last = memoryPanel().getByText("Keep the checklist for step 40.");
   await expect.element(last).toBeInTheDocument();
-  expect(panel.getBoundingClientRect().bottom).toBe(window.innerHeight);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect.element(composer).toBeVisible();
+  const overlay = composer.element().closest("[data-chat-composer-overlay]")!;
+  expect(panel.getBoundingClientRect().bottom).toBeCloseTo(overlay.getBoundingClientRect().top, 0);
+  await clickHeaderControl(composer.element(), "center");
+  await userEvent.keyboard("Follow up on the checklist");
+  await expect.element(composer).toHaveValue("Follow up on the checklist");
   expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
   const approval = page.getByText("Approve command").element();
   expect(approval.closest("[inert]")).not.toBeNull();

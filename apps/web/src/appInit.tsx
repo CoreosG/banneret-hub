@@ -7,6 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -132,15 +133,6 @@ function startClientAppearance(): void {
   apply();
 }
 
-function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
-  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  const draft =
-    target?.kind === "draft"
-      ? useComposerDraftStore.getState().getDraftSession(target.draftId)
-      : null;
-  return resolveActiveThreadRouteRef(target, draft);
-}
-
 function windowTitleThreadStatus(
   thread: Parameters<typeof resolveWindowTitleThreadStatus>[0] | null,
 ): string | null {
@@ -152,9 +144,9 @@ function windowTitleThreadStatus(
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
-  const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
-  let openThreadRef = readOpenThreadRef(router);
-  let onGuestPage = readOnGuestPage();
+  let openThreadRef: ScopedThreadRef | null = null;
+  let onGuestPage = false;
+  let onDraftPage = false;
   const write = () => {
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage) return;
@@ -179,7 +171,7 @@ function startDocumentTitle(router: AppRouter): void {
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
       projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? null,
+      threadTitle: thread?.title ?? (onDraftPage ? m(msg("New thread")) : null),
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
@@ -202,28 +194,42 @@ function startDocumentTitle(router: AppRouter): void {
             write,
           );
   };
-  // The draft store changes on every keystroke; only a new open thread matters here.
-  const updateOpenThread = () => {
-    const next = readOpenThreadRef(router);
-    const nextOnGuestPage = readOnGuestPage();
+  const updateRoute = () => {
+    const matches = router.state.matches;
+    const target = resolveThreadRouteTarget(matches.at(-1)?.params ?? {});
+    const drafts = useComposerDraftStore.getState();
+    const draftId = target?.kind === "draft" ? target.draftId : null;
+    const next = resolveActiveThreadRouteRef(
+      target,
+      draftId === null ? null : drafts.getDraftSession(draftId),
+      draftId === null ? null : drafts.getPromotedDraftRedirect(draftId),
+    );
+    const nextKey = next === null ? null : scopedThreadKey(next);
+    const currentKey = openThreadRef === null ? null : scopedThreadKey(openThreadRef);
+    const nextOnGuestPage = matches.some((match) => match.routeId === "/guest");
+    const nextOnDraftPage = draftId !== null;
     if (
+      nextKey === currentKey &&
       nextOnGuestPage === onGuestPage &&
-      (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
-    ) {
+      nextOnDraftPage === onDraftPage
+    )
       return;
-    }
-    openThreadRef = next;
     onGuestPage = nextOnGuestPage;
-    watchOpenThread();
+    onDraftPage = nextOnDraftPage;
+    if (nextKey !== currentKey) {
+      openThreadRef = next;
+      watchOpenThread();
+    }
     write();
   };
-  watchOpenThread();
+  updateRoute();
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
   subscribeI18n(write);
-  router.subscribe("onResolved", updateOpenThread);
-  useComposerDraftStore.subscribe(updateOpenThread);
+  router.subscribe("onResolved", updateRoute);
+  router.subscribe("onRendered", updateRoute);
+  useComposerDraftStore.subscribe(updateRoute);
 }
 
 /**

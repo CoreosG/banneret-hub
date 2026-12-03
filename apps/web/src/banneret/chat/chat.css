@@ -321,9 +321,9 @@
   background: color-mix(in srgb, var(--outside) 16%, var(--card));
 }
 
-/* Two in-view turns leave two bare strokes in the gutter with nowhere to jump. */
-[data-testid="timeline-minimap"]:has([data-minimap-strip] + [data-minimap-strip]):not(
-    :has([data-minimap-strip] + [data-minimap-strip] + [data-minimap-strip])
-  ):not(:has([data-minimap-strip][data-in-view="false"])):not(:focus-within) {
+/* The minimap has nowhere to jump when the whole conversation fits. */
+[data-testid="timeline-minimap"]:has([data-minimap-strip][data-in-view="true"]):not(
+    :has([data-minimap-strip][data-in-view="false"])
+  ):not(:focus-within) {
   visibility: hidden;
 }
