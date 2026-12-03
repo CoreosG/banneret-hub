@@ -229,14 +229,15 @@ project or **No project** row is checked and disabled. Projects on another machi
 machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
 on the thread's machine.
 
-**Agent decision, pending approval.** The server marks a project with `legacyScratch` when its saved path
-names `.t3/scratch` under the server's OS home or that home's canonical path. This works even when scratch
-is missing. Linux matches case exactly. On macOS and Windows the server probes existing directory names for
-case sensitivity. The app data path gives no additional home. Discovery skips the verified roots and their
-descendants before probing them. The sidebar and **Move to…** show saved scratch threads under **No project**.
-The scratch service refuses to create a **No project** folder or record when its data directory is within the
-account's `.t3` tree, including through an alias. These boundaries preserve ordinary projects and keep new
-scratch records out of the upstream data directory.
+**Agent decision, pending approval.** The server marks a project with `legacyScratch` when its normalized saved
+path exactly matches the `scratch` folder under the server account’s `.t3` directory. The server recognizes
+the directory by its home-relative path and its canonical path, even when `scratch` is missing. Discovery
+skips those roots and their descendants before probing them and uses the same exact comparison for resolved
+paths. Case differences preserve ordinary projects on every platform, including when a separate volume
+contains both spellings. The sidebar and **Move to…** show saved scratch threads under **No project**.
+The scratch service refuses to create a **No project** folder or record when its configured base is the
+account’s `.t3` directory or any of its descendants. This includes paths through symlinks and descendants
+that have yet to be created.
 
 An ordinary project named No project appears as **No project (project)** in the picker and in the confirmation.
 A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates

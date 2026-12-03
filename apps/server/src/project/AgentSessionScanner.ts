@@ -968,14 +968,12 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
-  const { containsScratch: legacy } = yield* makeLegacyScratchPaths();
+  const { containsScratch: legacy, realPathOf } = yield* makeLegacyScratchPaths();
   const configuredT3Dirs = {
     baseDir: path.resolve(serverConfig.baseDir),
     worktreesDir: path.resolve(serverConfig.worktreesDir),
   };
   // Resolved candidates are compared with T3's folders as resolved too, so a symlinked base still matches.
-  const realPathOf = (directory: string) =>
-    fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
   const realT3Dirs = {
     baseDir: yield* realPathOf(configuredT3Dirs.baseDir),
     worktreesDir: yield* realPathOf(configuredT3Dirs.worktreesDir),

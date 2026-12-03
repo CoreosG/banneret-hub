@@ -108,11 +108,16 @@ it("checks link-only drag regions and allows empty regions", async () => {
       <div className="drag-region">
         <a href="#destination">Link</a>
       </div>
-      <div className="drag-region">Drag here</div>
+      <div className="drag-region h-4" />
     </div>,
   );
   const fixture = page.getByTestId("link-only-fixture").element();
   expect([...fixture.children].map(region)).toEqual(["drag", "drag"]);
+  expect(fixture.lastElementChild?.checkVisibility()).toBe(true);
+  const link = fixture.querySelector("a")!;
+  link.style.setProperty("-webkit-app-region", "drag");
+  expect(() => expectVisibleDragRegionsHaveNoDragControls(fixture)).toThrow();
+  link.style.setProperty("-webkit-app-region", "no-drag");
   expectVisibleDragRegionsHaveNoDragControls(fixture);
 });
 
