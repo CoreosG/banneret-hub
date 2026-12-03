@@ -1,8 +1,5 @@
-import {
-  readScratchOwners,
-  readScratchWorkspaceId,
-  recordScratchOwner,
-} from "./ScratchOwnership.ts";
+import { withScratchWorkspace } from "./scratchCreation.ts";
+import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import { scratchThreadWorkspaceId } from "@t3tools/contracts";
 import { readForMemory } from "./Workspaces.ts";
 import { registerWorkflow } from "./memory/workflowHandlers.ts";
@@ -134,22 +131,19 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
       reason: "no_model",
       detail: "No model is available on this machine.",
     });
-  const threadId =
-    scratchWorkspace === undefined ? undefined : ThreadId.make(`${commandId}:thread`);
-  if (threadId !== undefined && scratchWorkspace !== undefined)
-    yield* recordScratchOwner(threadId, scratchWorkspace);
-  const thread = yield* (yield* ThreadLaunchService).launch({
-    ...(threadId === undefined ? {} : { threadId }),
-    commandId,
-    projectId,
-    title,
-    modelSelection,
-    runtimeMode: settings.defaultRuntimeMode,
-    interactionMode: "default",
-    workspaceStrategy: { type: "root" },
-    createdBy: asker === "agent" ? "agent" : "user",
-    creationSource: asker === "agent" ? "mcp" : "web",
-  });
+  const thread = yield* (yield* ThreadLaunchService)
+    .launch({
+      commandId,
+      projectId,
+      title,
+      modelSelection,
+      runtimeMode: settings.defaultRuntimeMode,
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      createdBy: asker === "agent" ? "agent" : "user",
+      creationSource: asker === "agent" ? "mcp" : "web",
+    })
+    .pipe(withScratchWorkspace(scratchWorkspace));
   return thread;
 });
 /** Removes a thread made a moment ago whose setup failed; a failure here is only logged. */

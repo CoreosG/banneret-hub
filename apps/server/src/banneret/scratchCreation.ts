@@ -14,12 +14,20 @@ import { ServerConfig } from "../config.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
 
 const LaunchWorkspace = Context.Reference<string | undefined>("Banneret/ScratchLaunchWorkspace", {
   defaultValue: () => undefined,
 });
+
+export const withScratchWorkspace =
+  (workspaceId: string | undefined) =>
+  <A, E, R>(launch: Effect.Effect<A, E, R>) =>
+    workspaceId === undefined
+      ? launch
+      : launch.pipe(Effect.provideService(LaunchWorkspace, workspaceId));
 
 export const authorizeScratchLaunch =
   (
@@ -41,12 +49,19 @@ export const authorizeScratchLaunch =
       if (
         !session.scopes.includes(AuthEnvironmentMaintainScope) ||
         input.reuseExistingThread ||
-        !(yield* folders.isScratchProject(input.projectId)) ||
-        !(yield* readForMemory.pipe(Effect.mapError(refused))).some(
-          (workspace) => workspace.id === workspaceId && !workspace.deleted,
-        )
+        !(yield* folders.isScratchProject(input.projectId))
       )
         return yield* refused();
+      const workspace = (yield* readForMemory.pipe(Effect.mapError(refused))).find(
+        (candidate) => candidate.id === workspaceId && !candidate.deleted,
+      );
+      if (!workspace) return yield* refused();
+      if (workspace.kind === "enterprise") {
+        if (!workspace.relay) return yield* refused();
+        const enrolment = yield* (yield* BanneretEnrolment).status(workspace.relay.origin);
+        if (enrolment.state !== "configured" || enrolment.workspaceId !== workspace.id)
+          return yield* refused();
+      }
       if (input.threadId !== undefined) {
         const owners = yield* readScratchOwners;
         const assigned = Object.hasOwn(owners, input.threadId) ? owners[input.threadId] : undefined;
@@ -57,7 +72,7 @@ export const authorizeScratchLaunch =
         if ((assigned !== undefined || existing !== null) && assigned !== workspaceId)
           return yield* refused();
       }
-      return yield* launch.pipe(Effect.provideService(LaunchWorkspace, workspaceId));
+      return yield* launch.pipe(withScratchWorkspace(workspaceId));
     });
   };
 
@@ -66,7 +81,10 @@ export const makeScratchLaunch = Effect.fn("Banneret.makeScratchLaunch")(functio
 ) {
   const threads = yield* ThreadManagementService;
   const folders = yield* ManagedProjectFolders;
-  const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
+  const enrolment = yield* BanneretEnrolment;
+  const state = (yield* Effect.context<Effect.Services<typeof readForMemory>>()).pipe(
+    Context.add(BanneretEnrolment, enrolment),
+  );
   return (input: OrchestrationV2ThreadLaunchInput) =>
     <A, E, R>(launch: Effect.Effect<A, E, R>) =>
       authorizeScratchLaunch(

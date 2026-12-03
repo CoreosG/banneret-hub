@@ -1,3 +1,4 @@
+import { withScratchWorkspace } from "./scratchCreation.ts";
 import { readScratchWorkspaceId, recordScratchOwner } from "./ScratchOwnership.ts";
 import { featureEnabled } from "./Features.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
@@ -391,6 +392,15 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const commandId = CommandId.make(`thread-copy:${yield* random.uuidV4()}`);
   const copyId = ThreadId.make(`${commandId}:copy`);
+  const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
+  const owner =
+    target.scratch && Option.isSome(identity)
+      ? (yield* threadWorkspace(
+          thread.id,
+          thread.projectId,
+          yield* identity.value.getEnvironmentId,
+        ))?.owner?.id
+      : undefined;
   yield* (yield* ThreadManagementService)
     .dispatch({
       type: "thread.fork",
@@ -402,18 +412,7 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
       createdBy: asker === "agent" ? "agent" : "user",
       creationSource: asker === "agent" ? "mcp" : "web",
     })
-    .pipe(Effect.mapError(failed("Could not copy the thread.")));
-  if (target.scratch) {
-    const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
-    const owner = Option.isSome(identity)
-      ? (yield* threadWorkspace(
-          thread.id,
-          thread.projectId,
-          yield* identity.value.getEnvironmentId,
-        ))?.owner?.id
-      : undefined;
-    if (owner) yield* recordScratchOwner(copyId, owner);
-  }
+    .pipe(withScratchWorkspace(owner), Effect.mapError(failed("Could not copy the thread.")));
   const created = yield* readThread(copyId);
   yield* relocate(created, target, "start").pipe(
     // A copy that stays in the old project would be a stray duplicate, so remove it.

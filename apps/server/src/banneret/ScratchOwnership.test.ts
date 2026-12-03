@@ -134,6 +134,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* put({ workspaces: [company] });
+      const enterprise = {
+        ...company,
+        id: "enterprise",
+        kind: "enterprise" as const,
+        relay: { origin: "https://enterprise.example.test", displayName: "Enterprise" },
+      };
+      yield* put({ workspaces: [enterprise] });
       const input = {
         threadId: companyThread,
         projectId: scratch,
@@ -152,6 +159,16 @@ it.effect(
       expect(
         (yield* Effect.result(authorizeScratchLaunch(owner, input, existing, folders)(launch)))
           ._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          authorizeScratchLaunch(
+            owner,
+            { ...input, scratchWorkspaceId: enterprise.id },
+            empty,
+            folders,
+          )(launch),
+        ))._tag,
       ).toBe("Failure");
       expect(yield* authorizeScratchLaunch(owner, input, empty, folders)(launch)).toBe("launched");
       expect(yield* readScratchOwners).toEqual({});

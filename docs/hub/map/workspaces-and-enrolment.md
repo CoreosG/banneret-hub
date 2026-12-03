@@ -114,7 +114,8 @@ Rules:
 - A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
   the previous route [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
 - A client with environment maintenance authority can name a workspace when launching a new No project thread.
-  The server checks the destination and stores ownership before publishing the creation. An existing thread keeps
+  An Enterprise destination also requires a configured join on that machine. The server stores ownership before
+  publishing the creation. An existing thread keeps
   its ownership. An agent's new scratch thread inherits the workspace of its creator or source thread.
   Unreadable ownership files are quarantined. Threads fall back to Personal until ownership can be recorded
   again [apps/server/src/banneret/scratchCreation.ts] [apps/server/src/banneret/ScratchOwnership.ts].

@@ -17,6 +17,12 @@ import { readDesignations } from "./OrchestratorState.ts";
 import { readForMemory, workspacesFilePath } from "./Workspaces.ts";
 
 const json = Schema.fromJsonString(ScratchOwners);
+class ScratchOwnerConflict extends Schema.TaggedError<ScratchOwnerConflict>()(
+  "ScratchOwnerConflict",
+  {
+    threadId: Schema.String,
+  },
+) {}
 const lock = Semaphore.makeUnsafe(1);
 const cache = new Map<string, ScratchOwners>();
 const pendingQuarantine = new Map<string, string>();
@@ -104,7 +110,7 @@ export const recordScratchOwner = (threadId: ThreadId, workspaceId: string, requ
       const owners = yield* readOrSeed;
       if (Object.hasOwn(owners, threadId)) {
         if (requireMatch && owners[threadId] !== workspaceId)
-          return yield* Effect.fail(new Error("This thread already belongs to another workspace."));
+          return yield* new ScratchOwnerConflict({ threadId });
         return;
       }
       yield* write({ ...owners, [threadId]: workspaceId });
