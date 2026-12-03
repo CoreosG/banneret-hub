@@ -7,7 +7,6 @@ import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import type { WorkspaceFilesError } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +15,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { Features } from "../banneret/Features.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -24,7 +24,14 @@ import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspaceFiles from "./WorkspaceFiles.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
+let transfersOn = true;
 const layerServices = Layer.empty.pipe(
+  Layer.provideMerge(
+    Layer.succeed(Features, {
+      ...Features.defaultValue(),
+      enabled: (feature) => Effect.sync(() => feature !== "workspaceFileTransfer" || transfersOn),
+    }),
+  ),
   Layer.provideMerge(
     WorkspaceFileSystem.layer.pipe(
       Layer.provide(
@@ -50,15 +57,12 @@ const layerRpcRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const method = decodeURIComponent(request.url.split("/test-rpc/")[1] ?? "");
     const input = yield* request.json;
+    type Handler = (typeof WorkspaceFiles.rpcHandlers)[keyof typeof WorkspaceFiles.rpcHandlers];
+    type Result = ReturnType<Handler>;
     const handler: (
       input: never,
-    ) => Effect.Effect<
-      unknown,
-      WorkspaceFilesError,
-      | AssetSigner.AssetSigner
-      | WorkspaceEntries.WorkspaceEntries
-      | WorkspaceFileSystem.WorkspaceFileSystem
-    > = WorkspaceFiles.rpcHandlers[method as keyof typeof WorkspaceFiles.rpcHandlers];
+    ) => Effect.Effect<unknown, Effect.Error<Result>, Effect.Services<Result>> =
+      WorkspaceFiles.rpcHandlers[method as keyof typeof WorkspaceFiles.rpcHandlers];
     return yield* handler(input as never).pipe(
       Effect.map((result) => HttpServerResponse.jsonUnsafe({ ok: true, result })),
       Effect.catch((error) =>
@@ -143,6 +147,25 @@ beforeAll(() => {
 afterAll(async () => {
   await app.dispose();
   NodeFS.rmSync(cwd, { recursive: true, force: true });
+});
+
+it("pauses file transfer calls and signed URLs without deleting the files", async () => {
+  write("keep.txt", "keep this");
+  const signed = await rpc("workspaceFiles.createDownloadUrl", { relativePath: "keep.txt" });
+  expect(signed.ok).toBe(true);
+  const url = base + signed.result!.relativeUrl;
+  try {
+    transfersOn = false;
+    expect(await rpc("workspaceFiles.createDownloadUrl", { relativePath: "keep.txt" })).toEqual({
+      ok: false,
+      failure: "feature_unavailable",
+    });
+    const denied = await app.handler(new Request(url));
+    expect(denied.status).toBe(403);
+  } finally {
+    transfersOn = true;
+  }
+  expect(await (await app.handler(new Request(url))).text()).toBe("keep this");
 });
 
 describe("WorkspaceFiles", () => {

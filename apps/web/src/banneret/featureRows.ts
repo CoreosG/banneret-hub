@@ -75,3 +75,10 @@ export type FeatureRow = readonly [BanneretFeature, string, string];
 export const labels = new Map<BanneretFeature, string>(
   [...groups, ...Object.values(details).flat()].map(([key, title]) => [key, title]),
 );
+
+export function featureSection(feature: BanneretFeature) {
+  return (
+    Object.entries(details).find(([, rows]) => rows.some(([key]) => key === feature))?.[0] ??
+    feature
+  );
+}

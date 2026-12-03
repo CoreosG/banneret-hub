@@ -1,3 +1,4 @@
+import { featureSection } from "./featureRows";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useRightPanelStore } from "../rightPanelStore";
 import { readProject, readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
@@ -259,7 +260,7 @@ export function WorkspaceFeaturePage({
   ) : (
     <main className="p-6 text-sm">
       <p>This feature is off in this workspace.</p>
-      <Link to="/settings/banneret" hash={feature} className="underline">
+      <Link to="/settings/banneret" hash={featureSection(feature)} className="underline">
         Open Banneret settings
       </Link>
     </main>
