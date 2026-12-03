@@ -116,15 +116,14 @@ export function nativeFiles(
         const buffer = Buffer.alloc(maxFileBytes + 1);
         const { bytesRead } = await file.read(buffer);
         if (bytesRead > maxFileBytes) throw new Error("protected");
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(
-          buffer.subarray(0, bytesRead),
-        );
+        const bytes = buffer.subarray(0, bytesRead);
+        const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
         if (managed.test(text)) throw new Error("protected");
         const version = await file.stat({ bigint: true });
         if (opened.mtimeNs !== version.mtimeNs || opened.size !== BigInt(bytesRead)) {
           throw new Error("changed");
         }
-        return { text, stamp: stamp(text, version) };
+        return { text, stamp: stamp(bytes, version) };
       } finally {
         await file.close();
       }
@@ -264,9 +263,9 @@ export async function createDirectories(path: string, invocation: SelfInvocation
   }
 }
 
-function stamp(text: string, info: import("node:fs").BigIntStats): FileStamp {
+function stamp(bytes: string | Buffer, info: import("node:fs").BigIntStats): FileStamp {
   return {
-    hash: fingerprint(text),
+    hash: fingerprint(bytes),
     mtime: String(info.mtimeNs),
     mode: Number(info.mode) & 0o7777,
     uid: Number(info.uid),

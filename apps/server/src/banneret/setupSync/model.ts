@@ -1,4 +1,5 @@
 import type { FileStamp } from "./adapters.ts";
+import { comparableText } from "./textStyle.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Stable synchronous fingerprints let the comparison remain pure.
 import * as NodeCrypto from "node:crypto";
 
@@ -17,12 +18,21 @@ export type Portable =
 
 export const providers: readonly [Provider, Provider] = ["claudeCode", "codex"];
 
-export function fingerprint(value: string) {
+export function fingerprint(value: string | Uint8Array) {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");
 }
 
 export function version(item: Portable | undefined) {
-  return item ? fingerprint(JSON.stringify(item)) : null;
+  if (!item) return null;
+  if (item.kind === "prompt") return fingerprint(comparableText(item.text));
+  if (item.kind === "skill") {
+    return fingerprint(
+      JSON.stringify(
+        Object.entries(item.files).map(([path, text]) => [path, comparableText(text)]),
+      ),
+    );
+  }
+  return fingerprint(JSON.stringify(item));
 }
 
 type Pair<T> = Readonly<Record<Provider, T>>;

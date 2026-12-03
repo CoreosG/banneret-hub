@@ -1,19 +1,23 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Semantic equality checks the result of a source-preserving edit.
 import * as NodeUtil from "node:util";
 import { parse, stringify } from "smol-toml";
+import { lineEnding, preserveTextEdges, stripBom } from "./textStyle.ts";
+
+export const parseToml = (text: string) => parse(stripBom(text));
 
 type Fields = Record<string, unknown>;
 
 // Keep every unrelated byte. Verify the parsed result, since a line matching a table or key
 // can also occur inside a multiline value.
 export function editServerTable(
-  text: string,
+  original: string | null,
   name: string,
   previous: Fields | undefined,
   next: Fields | undefined,
   expected: Fields,
 ) {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const text = stripBom(original ?? "");
+  const eol = lineEnding(text);
   const table = stringify({ mcp_servers: { [name]: next ?? {} } });
   let result: string;
   if (previous === undefined && next) {
@@ -77,8 +81,9 @@ export function editServerTable(
       ...(end === -1 ? [] : lines.slice(end)),
     ].join("");
   }
+  if (original !== null) result = preserveTextEdges(original, result);
   try {
-    if (NodeUtil.isDeepStrictEqual(parse(result), parse(stringify(expected)))) return result;
+    if (NodeUtil.isDeepStrictEqual(parseToml(result), parse(stringify(expected)))) return result;
   } catch {
     // Refuse edits to layouts the patcher cannot preserve.
   }

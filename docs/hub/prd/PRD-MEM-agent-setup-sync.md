@@ -59,9 +59,11 @@ provider integration registry and hook translation are still proposed.
 
   Before apply or undo replaces a file, save the operation, destination, before-and-after version
   hashes and sanitized recovery data to disk so they survive a crash. Keep undo data locally for 30 days.
-  On restart, compare any interrupted replacement with the versions recorded for it. Keep an undo entry for a
-  completed apply and mark a completed undo as restored. Treat an absent file as a version for creation
-  and removal. If the file matches neither recorded version, leave it alone and report the conflict.
+  On restart, compare any interrupted replacement with the versions recorded for it. This is the only
+  background provider read while sync is off, and it preserves undo for writes the person already started.
+  A clean off-state startup reads no provider files. Keep an undo entry for a completed apply and mark a
+  completed undo as restored. Treat an absent file as a version for creation and removal. If the file matches
+  neither recorded version, leave it alone and report the conflict.
   Any unfinished write requires a fresh preview. Undo previews the restoration against the version
   written by sync, including removal of a file it created. If that version has changed, show a conflict
   and leave the file alone. The watcher leaves restored or cancelled changes in place until a new edit
@@ -83,7 +85,8 @@ provider integration registry and hook translation are still proposed.
   when any of that content changes. Undo that restores executable content requires the same approval before
   it can run. If a provider cannot keep the changed hook inactive, wait for approval before writing the
   live change. Skip a hook whose behavior or executable content cannot be checked, or whose event has no
-  equivalent.
+  equivalent. Markdown files in provider setup directories follow the same approval rule for executable
+  or permission frontmatter, including sync, proposals and undo.
   Adding or changing an MCP server's executable command or endpoint needs explicit confirmation before
   it can become active. Translate native permission rules only when their effect can be established and
   the change cannot widen access. Report the rest. The provider's permission prompts and the machine's
@@ -148,8 +151,8 @@ provider integration registry and hook translation are still proposed.
 | Applying        | Show **Syncing**. Finish each guarded replacement before starting another. Keep completed writes undoable after a failure or interruption. Queue new edits for a later batch.                                                                     |
 | Needs attention | Show unresolved items and their reasons. Unaffected items can continue. A choice, approval or retry goes through a fresh preview if the destination has changed. Return to watching when unresolved items have been cleared.                      |
 
-Keep agreed versions, last-written hashes and undo data across restarts under R5. When an enabled scope starts
-again, reconcile interrupted writes first. Detect unsynced edits and start a fresh batch window for them.
+Keep agreed versions, last-written hashes and undo data across restarts under R5. Reconcile interrupted writes
+under R4 on startup. In an enabled scope, detect unsynced edits and start a fresh batch window for them.
 Recheck unresolved conflicts and previews before showing them again. Never resume a write from an old preview.
 
 ## Fit with existing decisions and requirements

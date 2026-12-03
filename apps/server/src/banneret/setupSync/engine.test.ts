@@ -590,15 +590,65 @@ describe("setup sync write safety", () => {
     await f.write(f.skill(".agents"), nextSkill);
     const pending = await run({ kind: "syncNow" });
     expect(pending.preview?.changes).toHaveLength(0);
-    expect(pending.hooks[0]?.after.text).toBe(nextSkill);
+    expect(pending.hooks[0]?.after.text).toBe(nextSkill + "\n");
     expect(await f.read(f.skill(".claude"))).toBe(firstSkill);
     await run({ kind: "approveHook", token: pending.preview!.token, id: "skill:review" });
-    expect(await f.read(f.skill(".claude"))).toBe(nextSkill);
+    expect(await f.read(f.skill(".claude"))).toBe(nextSkill + "\n");
     const undo = await run({ kind: "undo" });
     expect(undo.preview?.changes).toHaveLength(0);
     expect(undo.hooks[0]?.after.text).toBe(firstSkill);
     await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:review" });
     expect(await f.read(f.skill(".claude"))).toBe(firstSkill);
+  });
+
+  it("holds command frontmatter for approval in sync and undo", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+    const source = NodePath.join(f.home, ".codex/prompts/review.md");
+    const target = NodePath.join(f.home, ".claude/commands/review.md");
+    const original = skillWith("Read");
+    const updated = skillWith("Bash");
+    await f.write(source, original);
+    await f.write(target, original);
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(source, updated);
+    const pending = await run({ kind: "syncNow" });
+    expect(pending.preview?.changes).toHaveLength(0);
+    expect(pending.hooks[0]?.after).toEqual({ path: target, text: updated });
+    await expect(run({ kind: "apply", token: pending.preview!.token })).rejects.toThrow("stale");
+    expect(await f.read(target)).toBe(original);
+    await run({ kind: "approveHook", token: pending.preview!.token, id: "prompt:review" });
+    expect(await f.read(target)).toBe(updated);
+
+    const undo = await run({ kind: "undo" });
+    expect(undo.preview?.changes).toHaveLength(0);
+    expect(undo.hooks[0]?.after).toEqual({ path: target, text: original });
+    await run({ kind: "approveHook", token: undo.preview!.token, id: "prompt:review" });
+    expect(await f.read(target)).toBe(original);
+  });
+
+  it("holds proposed command frontmatter for approval", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+    const target = NodePath.join(f.home, ".claude/commands/review.md");
+    await f.write(NodePath.join(f.home, ".codex/prompts/review.md"), "Check $ARGUMENTS.");
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    const text = skillWith("Bash");
+    const pending = await run({
+      kind: "proposal",
+      id: "prompt:review",
+      provider: "claudeCode",
+      proposal: JSON.stringify({ text }),
+    });
+    expect(pending.preview?.changes).toHaveLength(0);
+    expect(pending.hooks[0]?.after).toEqual({ path: target, text });
+    expect(await f.read(target)).toBeNull();
+    await run({ kind: "approveHook", token: pending.preview!.token, id: "prompt:review" });
+    expect(await f.read(target)).toBe(text);
   });
 
   it.each(["proposal", "localAdapter"] as const)(
@@ -714,6 +764,139 @@ describe("setup sync write safety", () => {
     );
     await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
     expect(await f.read(NodePath.join(f.project, ".codex/config.toml"))).not.toContain("docs");
+  });
+
+  it.each(["docs", "docs.tools", "docs__tools"])(
+    "keeps Codex disabled_tools attached to server %s",
+    async (name) => {
+      const f = await fixture();
+      const engine = f.make();
+      await f.write(
+        NodePath.join(f.project, ".codex/config.toml"),
+        `[mcp_servers."${name}"]\ncommand = "docs"\ndisabled_tools = ["replace"]\n` +
+          '[mcp_servers.notes]\ncommand = "notes"\n',
+      );
+      const first = await engine.run("p", f.project, { kind: "preview" });
+      expect(first.preview?.changes.map(({ id }) => id)).toEqual(["server:notes"]);
+      expect(first.skips).toContainEqual(
+        expect.objectContaining({
+          id: `server:${name}`,
+          provider: "claudeCode",
+          reason: "unsupported",
+        }),
+      );
+      await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
+      expect(JSON.parse((await f.read(NodePath.join(f.project, ".mcp.json")))!).mcpServers).toEqual(
+        {
+          notes: { command: "notes", args: [] },
+        },
+      );
+    },
+  );
+
+  it("blocks every candidate of an ambiguous Claude MCP restriction", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    await f.write(
+      NodePath.join(f.project, ".mcp.json"),
+      '{"mcpServers":{"docs":{"command":"docs"},"docs__tools":{"command":"docs"}}}',
+    );
+    await f.write(
+      NodePath.join(f.project, ".claude/settings.local.json"),
+      '{"permissions":{"deny":["mcp__docs__tools__replace"]}}',
+    );
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    expect(first.preview?.changes).toHaveLength(0);
+    expect(first.skips).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "server:docs", reason: "unsupported" }),
+        expect.objectContaining({ id: "server:docs__tools", reason: "unsupported" }),
+      ]),
+    );
+  });
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it.each([
+      ["BOM", "\uFEFF", "\n", "\n"],
+      ["CRLF", "", "\r\n", "\r\n"],
+      ["no trailing newline", "", "\n", ""],
+    ])(`preserves %s through TOML edit and undo via ${platform}`, async (_name, bom, eol, end) => {
+      if (platform === "linux" && platformUnderTest !== "linux") return;
+      const f = await fixture(platform);
+      const engine = f.make();
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+      const config = NodePath.join(f.project, ".codex/config.toml");
+      const source = NodePath.join(f.project, ".mcp.json");
+      const original = `${bom}# Original${eol}[mcp_servers.docs]${eol}command = "docs"${end}`;
+      const updated =
+        original +
+        `${end ? "" : eol}[mcp_servers.notes]${eol}command = "notes"${eol}args = []${end}`;
+      await f.write(config, original);
+      await f.write(
+        source,
+        '{"mcpServers":{"docs":{"command":"docs"},"notes":{"command":"notes"}}}',
+      );
+      const first = await run({ kind: "preview" });
+      expect(first.preview?.changes[0]?.before.text).toBe(original);
+      expect(first.preview?.changes[0]?.after.text).toBe(updated);
+      expect((await run({ kind: "apply", token: first.preview!.token })).skips).toHaveLength(0);
+      expect(await NodeFSP.readFile(config)).toEqual(Buffer.from(updated));
+      const restarted = f.make();
+      const undo = await restarted.run("p", f.project, { kind: "undo" });
+      expect(undo.preview?.changes[0]?.after.text).toBe(original);
+      await restarted.run("p", f.project, { kind: "apply", token: undo.preview!.token });
+      expect(await NodeFSP.readFile(config)).toEqual(Buffer.from(original));
+    });
+  }
+
+  it("preserves the destination Markdown style without replaying the edit", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+    const source = NodePath.join(f.home, ".codex/prompts/review.md");
+    const target = NodePath.join(f.home, ".claude/commands/review.md");
+    const original = "\uFEFFReview.\r\nOriginal";
+    const updated = "\uFEFFReview.\r\nUpdated";
+    await f.write(source, "Review.\nOriginal\n");
+    await f.write(target, original);
+    const first = await run({ kind: "preview" });
+    expect(first.conflicts).toHaveLength(0);
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(source, "Review.\nUpdated\n");
+    const edit = await run({ kind: "syncNow" });
+    expect(edit.preview?.changes[0]?.after.text).toBe(updated);
+    await run({ kind: "apply", token: edit.preview!.token });
+    expect(await NodeFSP.readFile(target)).toEqual(Buffer.from(updated));
+    expect((await run({ kind: "syncNow" })).preview).toBeNull();
+    const undo = await run({ kind: "undo" });
+    await run({ kind: "apply", token: undo.preview!.token });
+    expect(await NodeFSP.readFile(target)).toEqual(Buffer.from(original));
+  });
+
+  it("keeps BOM, CRLF and no trailing newline in a rewritten JSON file", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const config = NodePath.join(f.project, ".mcp.json");
+    const original = '\uFEFF{\r\n  "mcpServers": {}\r\n}';
+    await f.write(config, original);
+    await f.write(
+      NodePath.join(f.project, ".codex/config.toml"),
+      '[mcp_servers.docs]\ncommand = "docs"\n',
+    );
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    const updated = await NodeFSP.readFile(config, "utf8");
+    expect(updated).toBe(
+      "\uFEFF" +
+        JSON.stringify({ mcpServers: { docs: { command: "docs", args: [] } } }, null, 2).replaceAll(
+          "\n",
+          "\r\n",
+        ),
+    );
+    const undo = await run({ kind: "undo" });
+    await run({ kind: "apply", token: undo.preview!.token });
+    expect(await NodeFSP.readFile(config)).toEqual(Buffer.from(original));
   });
 
   it("preserves TOML comments and shows the exact resulting whole file for every affected item", async () => {
@@ -907,6 +1090,8 @@ describe("setup sync write safety", () => {
       worker,
     );
     await f.write(NodePath.join(f.home, ".claude/CLAUDE.md"), "Compare me.");
+    expect((await engine.run("p", f.project, { kind: "status" })).enabled).toBe(false);
+    expect(reads).toBe(0);
     await engine.tick("global", null);
     expect(await engine.run("global", null, { kind: "status" })).toMatchObject({
       enabled: false,

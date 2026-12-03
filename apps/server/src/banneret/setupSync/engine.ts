@@ -18,7 +18,7 @@ import {
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import { setupJournal } from "./journal.ts";
 import { backupPattern } from "./journalRecords.ts";
-import { skillFrontmatter } from "./skillFrontmatter.ts";
+import { classifyWrite } from "./markdownFrontmatter.ts";
 import type { Portable } from "./model.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint, sameStamp } from "./model.ts";
@@ -179,18 +179,10 @@ function storedFile(
     if (kind === "skill") {
       const prefix = NodePath.join(paths.skills, name) + NodePath.sep;
       if (!path.startsWith(prefix)) return false;
-      if (NodePath.basename(path) === "SKILL.md") {
-        try {
-          const prior = skillFrontmatter(before, secrets);
-          const next = skillFrontmatter(after, secrets);
-          if (after !== null && (prior || next) && item.approval !== "hook") return false;
-        } catch {
-          return false;
-        }
-      }
     } else if (path !== expectedPath) return false;
     try {
       return (
+        classifyWrite(path, before, after, secrets, item.approval) === item.approval &&
         !documentHasSecret(kind as Portable["kind"], adapter.provider, before, secrets) &&
         !documentHasSecret(kind as Portable["kind"], adapter.provider, after, secrets) &&
         portableDocument(kind as Portable["kind"], adapter.provider, before) &&
@@ -801,10 +793,6 @@ export function makeSetupSync(
               try {
                 const current = await files.read(file.path);
                 if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
-                const restoresSkill =
-                  items.some(({ id }) => id.startsWith("skill:")) &&
-                  NodePath.basename(file.path) === "SKILL.md";
-                const sensitiveSkill = restoresSkill && skillFrontmatter(file.before, secrets);
                 for (const item of items) {
                   writes.push({
                     file: {
@@ -818,10 +806,13 @@ export function makeSetupSync(
                       ...item,
                       before: { path: file.path, text: file.after },
                       after: { path: file.path, text: file.before },
-                      approval:
-                        (item.approval === "hook" && file.before !== null) || sensitiveSkill
-                          ? "hook"
-                          : "confirm",
+                      approval: classifyWrite(
+                        file.path,
+                        file.after,
+                        file.before,
+                        secrets,
+                        item.approval === "hook" && file.before !== null ? "hook" : "confirm",
+                      ),
                     },
                   });
                 }

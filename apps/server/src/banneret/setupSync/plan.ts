@@ -5,6 +5,7 @@ import {
   adapters,
   documentHasSecret,
   portableDocument,
+  readClaudePermissions,
   hooks as readHooks,
   server as readServer,
   safeName,
@@ -17,7 +18,8 @@ import {
   type SetupReader,
 } from "./adapters.ts";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
-import { skillFrontmatter } from "./skillFrontmatter.ts";
+import { classifyWrite, markdownFrontmatter } from "./markdownFrontmatter.ts";
+import { preserveTextStyle } from "./textStyle.ts";
 import { compare, fingerprint, providers, version, type Portable, type Provider } from "./model.ts";
 
 type Pair<T> = Record<Provider, T>;
@@ -86,7 +88,7 @@ async function readFolder(
       const value = (await reader.read(NodePath.join(root, path)))?.text ?? null;
       if (secrets.has(value)) throw new Error("secret");
       if (value === null || !safeText(value)) throw new Error("unsafe");
-      if (name === "SKILL.md") skillFrontmatter(value, secrets);
+      markdownFrontmatter(path, value, secrets);
       files[path] = value;
     }
   }
@@ -118,30 +120,46 @@ async function scanAdapter(
   const docs = new Map<string, string | null>();
   const blocked = new Set<string>();
 
-  for (const [kind, path, parse] of [
-    ["server", paths.servers, adapter.readServers],
-    ["hook", paths.hooks, adapter.readHooks],
+  function collect(kind: string, path: string, entries: Map<string, Item>) {
+    for (const [name, item] of entries) {
+      if (secrets.has(name) || secrets.has(item)) {
+        if (kind === "permission") blocked.add(kind);
+        if (!secrets.has(name)) items.set(`${kind}:${name}`, { reason: "secret", paths: [path] });
+        continue;
+      }
+      items.set(`${kind}:${name}`, { ...item, paths: [path] });
+    }
+  }
+
+  for (const [path, kinds, extract] of [
     [
-      "permission",
-      adapter.provider === "claudeCode" ? paths.hooks : paths.servers,
-      adapter.readPermissions,
+      paths.servers,
+      adapter.provider === "codex" ? ["server", "permission"] : ["server"],
+      (text: string) => {
+        const { servers, permissions } = adapter.readMcp(text);
+        collect("server", paths.servers, servers);
+        collect("permission", paths.servers, permissions);
+      },
+    ],
+    [
+      paths.hooks,
+      adapter.provider === "claudeCode" ? ["hook", "permission"] : ["hook"],
+      (text: string) => {
+        collect("hook", paths.hooks, adapter.readHooks(text));
+        if (adapter.provider === "claudeCode")
+          collect("permission", paths.hooks, readClaudePermissions(text));
+      },
     ],
   ] as const) {
     try {
       const text = await read(path);
       docs.set(path, text);
-      if (text !== null) {
-        for (const [name, item] of parse(text)) {
-          if (secrets.has(name)) continue;
-          items.set(`${kind}:${name}`, {
-            ...(secrets.has(item) ? { reason: "secret" as const } : item),
-            paths: [path],
-          });
-        }
-      }
+      if (text !== null) extract(text);
     } catch (error) {
-      blocked.add(kind);
-      items.set(kind, { reason: refusal(error), paths: [] });
+      for (const kind of kinds) {
+        blocked.add(kind);
+        items.set(kind, { reason: refusal(error), paths: [] });
+      }
     }
   }
 
@@ -152,14 +170,15 @@ async function scanAdapter(
       docs.set(shared, text);
       if (text !== null && secrets.has(text)) throw new Error("secret");
       if (text !== null) {
-        for (const [name, rule] of adapter.readPermissions(text)) {
+        for (const [name, rule] of readClaudePermissions(text)) {
           const server =
             "value" in rule && rule.value.kind === "permission"
               ? rule.value.server
               : "reason" in rule
                 ? rule.server
                 : undefined;
-          if (!server || secrets.has(name) || secrets.has(server)) continue;
+          if (!server) continue;
+          if (secrets.has(name) || secrets.has(server)) throw new Error("secret");
           items.set(`permission:shared-${name}`, {
             reason: "unsupported",
             server,
@@ -195,6 +214,7 @@ async function scanAdapter(
             if (text === null) continue;
             if (secrets.has(text)) throw new Error("secret");
             if (!safeText(text)) throw new Error("unsafe");
+            markdownFrontmatter(entryPath, text, secrets);
             docs.set(entryPath, text);
             if (/\$[1-9]|\$ARGUMENTS|!\x60|@(?:\.\/|\/)/.test(text)) {
               items.set(id, { reason: "unsupported", source: text, paths: [entryPath] });
@@ -320,10 +340,10 @@ function display(entry: Entry | undefined) {
 function serverRules(scan: ScopeScan, name: string) {
   return [...scan.items].filter(
     ([key, entry]) =>
-      key.startsWith(`permission:mcp__${name}__`) ||
-      (key.startsWith("permission:") &&
-        "reason" in entry &&
-        (entry.server === name || entry.server === "*")),
+      key.startsWith("permission:") &&
+      ("value" in entry
+        ? entry.value.kind === "permission" && entry.value.server === name
+        : entry.server === name || entry.server === "*"),
   );
 }
 
@@ -401,6 +421,8 @@ export function planSetup(
     const { paths, docs, stamps } = scan[to];
     function add(path: string, after: string | null, approval?: Change["approval"]) {
       const before = docs.get(path) ?? null;
+      if ((kind === "prompt" || kind === "skill") && after !== null)
+        after = preserveTextStyle(before, after);
       if (
         secrets.has(path) ||
         documentHasSecret(kind as Portable["kind"], to, before, secrets) ||
@@ -422,13 +444,21 @@ export function planSetup(
         provider: to,
         before: { path, text: before },
         after: { path, text: after },
-        approval:
+        approval: classifyWrite(
+          path,
+          before,
+          after,
+          secrets,
           approval ??
-          (source?.kind === "hook"
-            ? "hook"
-            : !source || after === null || source.kind === "server" || source.kind === "permission"
-              ? "confirm"
-              : "automatic"),
+            (source?.kind === "hook"
+              ? "hook"
+              : !source ||
+                  after === null ||
+                  source.kind === "server" ||
+                  source.kind === "permission"
+                ? "confirm"
+                : "automatic"),
+        ),
       };
       (change.approval === "hook" ? hooks : writes).push({
         change,
@@ -479,7 +509,11 @@ export function planSetup(
     } else if (kind === "prompt" && paths.prompts) {
       const path = NodePath.join(paths.prompts, name + ".md");
       const text = source?.kind === "prompt" ? source.text : null;
-      add(path, text);
+      try {
+        add(path, text);
+      } catch (error) {
+        skips.push({ id, provider: to, reason: refusal(error) });
+      }
     } else if (kind === "skill") {
       const files = source?.kind === "skill" ? source.files : {};
       const previous = destination?.kind === "skill" ? destination.files : {};
@@ -492,8 +526,8 @@ export function planSetup(
         );
         let approvals = false;
         for (const file of definition) {
-          const prior = skillFrontmatter(previous[file] ?? null, secrets);
-          const next = skillFrontmatter(files[file] ?? null, secrets);
+          const prior = markdownFrontmatter(file, previous[file] ?? null, secrets);
+          const next = markdownFrontmatter(file, files[file] ?? null, secrets);
           // An edit to a companion may also change what an installed hook uses.
           if ((prior || next) && Object.hasOwn(files, file)) approvals = true;
         }
@@ -561,9 +595,14 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
       throw new Error("secret");
     if (!portableDocument(kind, provider, before) || !portableDocument(kind, provider, after))
       throw new Error("unsafe");
-    const priorSkill = kind === "skill" && skillFrontmatter(before, snapshot.secrets);
-    const nextSkill = kind === "skill" && skillFrontmatter(after, snapshot.secrets);
-    const approval = kind === "hook" || priorSkill || nextSkill ? "hook" : "confirm";
+    if (kind === "prompt" || kind === "skill") after = preserveTextStyle(before, after);
+    const approval = classifyWrite(
+      path,
+      before,
+      after,
+      snapshot.secrets,
+      kind === "hook" ? "hook" : "confirm",
+    );
     if (!safeText(path)) throw new Error("unsafe");
     return {
       file: { path, before, after, expected: target.stamps.get(path) ?? null },

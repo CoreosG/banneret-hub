@@ -14,7 +14,7 @@ const portable = new Set([
 ]);
 const sensitive = new Set(["hooks", "allowed-tools", "context", "agent", "model", "shell"]);
 
-export function skillFrontmatter(text: string | null, secrets: Pick<SecretScanner, "has">) {
+function frontmatter(text: string | null, secrets: Pick<SecretScanner, "has">) {
   const opening = text?.match(/^\uFEFF?[ \t]*---[ \t]*\r?\n/);
   if (!opening || text === null) return false;
   const body = text.slice(opening[0].length);
@@ -32,4 +32,25 @@ export function skillFrontmatter(text: string | null, secrets: Pick<SecretScanne
   const keys = Object.keys(fields);
   if (keys.some((key) => !portable.has(key) && !sensitive.has(key))) throw new Error("unsupported");
   return keys.some((key) => sensitive.has(key));
+}
+
+// All writable Markdown paths have already been scoped to provider directories.
+export function markdownFrontmatter(
+  path: string,
+  text: string | null,
+  secrets: Pick<SecretScanner, "has">,
+) {
+  return /\.md$/i.test(path) && frontmatter(text, secrets);
+}
+
+export function classifyWrite(
+  path: string,
+  before: string | null,
+  after: string | null,
+  secrets: Pick<SecretScanner, "has">,
+  approval: "automatic" | "confirm" | "hook",
+) {
+  const prior = markdownFrontmatter(path, before, secrets);
+  const next = markdownFrontmatter(path, after, secrets);
+  return after !== null && (prior || next) ? "hook" : approval;
 }

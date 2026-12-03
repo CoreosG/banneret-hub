@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
 import * as NodePath from "node:path";
-import { parse } from "smol-toml";
-import { editServerTable } from "./tomlEdit.ts";
+import { editServerTable, parseToml } from "./tomlEdit.ts";
+import { preserveTextStyle, stripBom } from "./textStyle.ts";
 import type { SecretScanner } from "../safety/secretScan.ts";
 import { scanMemory } from "../memory/files.ts";
 import type { Portable, Provider } from "./model.ts";
@@ -48,9 +48,8 @@ export interface SetupAdapter {
     servers: string;
     hooks: string;
   };
-  readServers(text: string): Map<string, Item>;
+  readMcp(text: string): { servers: Map<string, Item>; permissions: Map<string, Item> };
   readHooks(text: string): Map<string, Item>;
-  readPermissions(text: string): Map<string, Item>;
   renderPermission(text: string | null, value: Extract<Portable, { kind: "permission" }>): string;
   renderServer(text: string | null, name: string, value: Portable | undefined): string | null;
   renderHook(text: string | null, value: Portable): string;
@@ -88,7 +87,7 @@ export function safeText(value: string) {
 }
 
 function json(text: string) {
-  const value: unknown = JSON.parse(text);
+  const value: unknown = JSON.parse(stripBom(text));
   if (!value || Array.isArray(value) || typeof value !== "object") throw new Error("unreadable");
   return record(value);
 }
@@ -178,70 +177,91 @@ const names = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((name) => typeof name === "string" && literalName(name));
 const permissionName = (server: string, tool: string) => `mcp__${server}__${tool}`;
 
-function readPermissions(text: string, claude: boolean) {
+export function readClaudePermissions(text: string) {
   const items = new Map<string, Item>();
-  if (claude) {
-    const permissions = record(json(text).permissions);
-    for (const [mode, rules] of Object.entries(permissions)) {
-      if (!safeName(mode)) continue;
-      if (!Array.isArray(rules)) {
-        items.set(mode, {
+  const config = json(text);
+  const permissions = record(config.permissions);
+  if (config.permissions !== undefined && config.permissions !== permissions)
+    throw new Error("unsupported");
+  for (const [mode, rules] of Object.entries(permissions)) {
+    if (!safeName(mode)) continue;
+    if (!Array.isArray(rules)) {
+      items.set(mode, {
+        reason: "unsupported",
+        ...(mode === "deny" || mode === "ask" ? { server: "*" } : {}),
+      });
+      continue;
+    }
+    for (const [index, rule] of rules.entries()) {
+      const selector = typeof rule === "string" ? rule.trim().split("(")[0]!.trimEnd() : "";
+      const mcp = selector.startsWith("mcp__") ? selector.slice(5) : "";
+      const [server, tool, ...extra] = mcp.split("__");
+      const ambiguous = extra.length > 0 || /___/.test(mcp);
+      const restriction = mode === "deny" || mode === "ask";
+      if (
+        mode === "deny" &&
+        server &&
+        tool &&
+        !ambiguous &&
+        exactMcpName(server) &&
+        exactMcpName(tool) &&
+        rule === permissionName(server, tool)
+      ) {
+        items.set(rule, { value: { kind: "permission", server, tool } });
+      } else {
+        const scope =
+          server && safeName(server) && !ambiguous
+            ? server
+            : !/^[a-zA-Z][\w-]*$/.test(selector) || selector.startsWith("mcp__")
+              ? "*"
+              : undefined;
+        items.set(`${mode}-rule-${index + 1}`, {
           reason: "unsupported",
-          ...(mode === "deny" || mode === "ask" ? { server: "*" } : {}),
+          ...(restriction && scope
+            ? {
+                server: scope,
+                detail: "The server has a native restriction with no exact mapping.",
+              }
+            : {}),
         });
-        continue;
-      }
-      for (const [index, rule] of rules.entries()) {
-        const match =
-          typeof rule === "string" && /^mcp__([a-zA-Z0-9_-]+?)__([a-zA-Z0-9_-]+)$/.exec(rule);
-        if (mode === "deny" && match && literalName(match[1]!) && literalName(match[2]!)) {
-          items.set(rule as string, {
-            value: { kind: "permission", server: match[1]!, tool: match[2]! },
-          });
-        } else {
-          const restriction =
-            typeof rule === "string" &&
-            /^mcp__([a-zA-Z0-9_-]+?)(?:__|\s*\(|\s*$)/.exec(rule.trim());
-          const server =
-            restriction && literalName(restriction[1]!)
-              ? restriction[1]
-              : typeof rule === "string" && /^(?:mcp__|\*)/.test(rule.trim())
-                ? "*"
-                : undefined;
-          items.set(`${mode}-rule-${index + 1}`, {
-            reason: "unsupported",
-            ...(mode !== "allow" && server
-              ? { server, detail: "The server has a native restriction with no exact mapping." }
-              : {}),
-          });
-        }
       }
     }
-  } else {
-    for (const [id, value] of Object.entries(record(parse(text).mcp_servers))) {
-      if (!literalName(id) || id.includes("__")) continue;
-      const fields = record(value);
-      for (const [key, rules] of Object.entries(fields)) {
-        if (key === "disabled_tools" && names(rules)) {
+  }
+  return items;
+}
+
+// Both provider names must survive the MCP permission separator unchanged.
+const exactMcpName = (name: string) =>
+  literalName(name) && !name.includes("__") && !name.startsWith("_") && !name.endsWith("_");
+
+function readMcp(text: string, claude: boolean) {
+  const config = claude ? json(text) : record(parseToml(text));
+  const servers = new Map<string, Item>();
+  const permissions = new Map<string, Item>();
+  const inventory = config[claude ? "mcpServers" : "mcp_servers"];
+  if (inventory !== undefined && inventory !== record(inventory)) throw new Error("unsupported");
+  for (const [id, value] of Object.entries(record(inventory))) {
+    if (!safeName(id)) continue;
+    servers.set(id, server(value, claude));
+    if (claude) continue;
+    const fields = record(value);
+    for (const [key, rules] of Object.entries(fields)) {
+      if (key === "disabled_tools" && names(rules)) {
+        if (rules.length === 0) continue;
+        if (exactMcpName(id) && rules.every(exactMcpName)) {
           for (const tool of rules) {
-            items.set(permissionName(id, tool), {
+            permissions.set(permissionName(id, tool), {
               value: { kind: "permission", server: id, tool },
             });
           }
-        } else if (
-          [
-            "disabled_tools",
-            "enabled_tools",
-            "tools",
-            "default_tools_approval_mode",
-            "enabled",
-          ].includes(key)
-        ) {
-          items.set(`${id}-${key}`, { reason: "unsupported", server: id });
+          continue;
         }
       }
+      if (!["url", "command", "args"].includes(key))
+        permissions.set(`${id}#${key}`, { reason: "unsupported", server: id });
     }
-    const config = parse(text);
+  }
+  if (!claude) {
     for (const key of [
       "approval_policy",
       "sandbox_mode",
@@ -249,10 +269,15 @@ function readPermissions(text: string, claude: boolean) {
       "default_permissions",
       "profiles",
     ]) {
-      if (Object.hasOwn(config, key)) items.set(key, { reason: "unsupported" });
+      if (Object.hasOwn(config, key)) {
+        permissions.set(key, {
+          reason: "unsupported",
+          ...(key === "profiles" ? { server: "*" } : {}),
+        });
+      }
     }
   }
-  return items;
+  return { servers, permissions };
 }
 
 function renderPermission(
@@ -267,30 +292,20 @@ function renderPermission(
       ...permissions,
       deny: appendName(permissions.deny, permissionName(value.server, value.tool)),
     };
-    return JSON.stringify(config, null, 2) + "\n";
+    return renderJson(text, config);
   }
-  const config = record(parse(text ?? ""));
+  const config = record(parseToml(text ?? ""));
   const server = record(record(config.mcp_servers)[value.server]);
   // Creating a list could replace denials inherited from a lower Codex config layer.
   if (!names(server.disabled_tools)) throw new Error("unsupported");
   const previous = { ...server };
   server.disabled_tools = appendName(server.disabled_tools, value.tool);
-  return editServerTable(text ?? "", value.server, previous, server, config);
+  return editServerTable(text, value.server, previous, server, config);
 }
 
 function appendName(existing: unknown, name: string) {
   if (existing !== undefined && !names(existing)) throw new Error("unsafe");
   return [...new Set([...(existing ?? []), name])];
-}
-
-function readServers(text: string, claude: boolean) {
-  const field = claude ? "mcpServers" : "mcp_servers";
-  const config = claude ? json(text) : record(parse(text));
-  return new Map(
-    Object.entries(record(config[field])).flatMap(([name, value]) =>
-      safeName(name) ? [[name, server(value, claude)]] : [],
-    ),
-  );
 }
 
 function renderServer(
@@ -300,7 +315,7 @@ function renderServer(
   claude: boolean,
 ) {
   const field = claude ? "mcpServers" : "mcp_servers";
-  const config = text === null ? {} : claude ? json(text) : record(parse(text));
+  const config = text === null ? {} : claude ? json(text) : record(parseToml(text));
   const servers = { ...record(config[field]) };
   if (value?.kind === "server") {
     servers[name] =
@@ -318,9 +333,9 @@ function renderServer(
   if (!claude && Object.keys(servers).length === 0) delete config[field];
   else config[field] = servers;
   return claude
-    ? JSON.stringify(config, null, 2) + "\n"
+    ? renderJson(text, config)
     : editServerTable(
-        text ?? "",
+        text,
         name,
         previous === undefined ? undefined : record(previous),
         Object.hasOwn(servers, name) ? record(servers[name]) : undefined,
@@ -338,7 +353,7 @@ export function documentHasSecret(
   if (secrets.has(text)) return true;
   if (kind === "server" || kind === "permission" || kind === "hook") {
     const toml = provider === "codex" && kind !== "hook";
-    return secrets.has(toml ? parse(text) : json(text));
+    return secrets.has(toml ? parseToml(text) : json(text));
   }
   return false;
 }
@@ -349,7 +364,7 @@ export function portableDocument(kind: Portable["kind"], provider: Provider, tex
   if (kind === "server" || (kind === "permission" && provider === "codex")) {
     const claude = provider === "claudeCode";
     const field = claude ? "mcpServers" : "mcp_servers";
-    const config = claude ? json(text) : record(parse(text));
+    const config = claude ? json(text) : record(parseToml(text));
     const entries = Object.entries(record(config[field]));
     return (
       Object.keys(config).every((key) => key === field) &&
@@ -371,6 +386,10 @@ export function portableDocument(kind: Portable["kind"], provider: Provider, tex
   return true;
 }
 
+function renderJson(text: string | null, config: Fields) {
+  return preserveTextStyle(text, JSON.stringify(config, null, 2) + "\n");
+}
+
 function renderHook(text: string | null, value: Portable) {
   if (value.kind !== "hook") throw new Error("unsupported");
   const config = text === null ? {} : json(text);
@@ -378,7 +397,7 @@ function renderHook(text: string | null, value: Portable) {
     ...record(config.hooks),
     [value.event]: [{ hooks: [{ type: "command", command: value.command }] }],
   };
-  return JSON.stringify(config, null, 2) + "\n";
+  return renderJson(text, config);
 }
 
 export const adapters: readonly SetupAdapter[] = [
@@ -395,9 +414,8 @@ export const adapters: readonly SetupAdapter[] = [
         hooks: NodePath.join(root, project ? "settings.local.json" : "settings.json"),
       };
     },
-    readServers: (text) => readServers(text, true),
+    readMcp: (text) => readMcp(text, true),
     readHooks: hooks,
-    readPermissions: (text) => readPermissions(text, true),
     renderPermission: (text, value) => renderPermission(text, value, true),
     renderServer: (text, name, value) => renderServer(text, name, value, true),
     renderHook,
@@ -413,9 +431,8 @@ export const adapters: readonly SetupAdapter[] = [
         hooks: NodePath.join(root, "hooks.json"),
       };
     },
-    readServers: (text) => readServers(text, false),
+    readMcp: (text) => readMcp(text, false),
     readHooks: hooks,
-    readPermissions: (text) => readPermissions(text, false),
     renderPermission: (text, value) => renderPermission(text, value, false),
     renderServer: (text, name, value) => renderServer(text, name, value, false),
     renderHook,

@@ -4,13 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 import type { FileStamp, SetupFile } from "./adapters.ts";
 import { journalRecord, type JournalRequest } from "./journalRecords.ts";
-import { sameStamp } from "./model.ts";
+import { fingerprint, sameStamp } from "./model.ts";
 
 const flags = NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK;
 
 function stamp(bytes: string | Buffer, info: NodeFS.BigIntStats): FileStamp {
   return {
-    hash: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+    hash: fingerprint(bytes),
     mtime: String(info.mtimeNs),
     mode: Number(info.mode) & 0o7777,
     uid: Number(info.uid),

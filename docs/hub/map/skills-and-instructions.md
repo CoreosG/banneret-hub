@@ -215,13 +215,15 @@ under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service j
 file changes and every affected item. Each restored file is marked separately. Files skipped during undo
 remain eligible for a later retry within the 30-day retention period. A changed destination requires another
 preview. Turning off a scope stops polling its provider files and discards pending writes. Restart clears
-previews and starts a fresh wait for unsynced edits.
+previews and starts a fresh wait for unsynced edits in enabled scopes. The only background provider read in an
+off scope is to reconcile an interrupted write and keep it undoable if it reached disk.
 
 The adapters carry bounded skill text and text companions, plain prompt text where both providers have a
 mapping, a narrow portable subset of MCP definitions, and literal `SessionStart` hooks. Secret-bearing and
 unfamiliar fields are skipped. The shared secret scanner uses the active policy to check free text.
 A match is reported without its contents, and the text stays out of previews, recovery data and agent drafts.
-TOML edits preserve comments and unrelated formatting. Unsupported layouts are skipped. A mixed
+Edits keep the destination’s UTF-8 BOM, line-ending style and final newline. TOML edits also preserve comments
+and unrelated bytes. Undo restores the original bytes. Unsupported layouts are skipped. A mixed
 document whose recovery would require saving unrecognized settings is ineligible for writes.
 Linked, tracked and managed paths are protected in both scopes. The journal pins its storage folder
 and rejects linked records and recovery destinations outside the provider’s declared paths.
@@ -233,7 +235,8 @@ If preservation fails, the file is skipped. Deletions use the same checks.
 New files are published exclusively. **Changed since preview** leaves that destination alone and other
 files can still apply. The final check and atomic commit have the same small race window as an editor
 save. Undo checks the version written by sync and never replaces an intervening edit. Restored hook
-definitions and changes to a skill’s executable or permission fields require separate approval.
+definitions and Markdown changes with executable or permission frontmatter require separate approval.
+The same check applies to sync, proposals and undo.
 Windows displays that setup sync is unavailable.
 
 The adapters translate exact MCP tool denials for matching servers between Claude Code's
@@ -241,7 +244,8 @@ The adapters translate exact MCP tool denials for matching servers between Claud
 to append to. Creating a list could replace denials from a lower configuration layer. Removing a synced
 denial would widen access, so the service does not propagate the removal or undo the addition.
 Other rules and provider-specific permission settings appear in the untranslated list. A server with a
-restriction that cannot be preserved stays with its original provider.
+restriction that cannot be preserved stays with its original provider. If a restriction cannot be attributed
+with certainty, it blocks transfer of every server it could apply to.
 
 **Fix with agent** opens a read-only Plan draft on the target provider in the project or **No project**.
 The person can paste the agent's JSON into **Sync details → Paste proposal → Review proposal**. The server
