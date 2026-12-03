@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- an aborted executable probe must not wait for the child to exit a stalled mount.
 import * as NodeChildProcess from "node:child_process";
 
+import { makeTerminalHistoryPrivacy } from "../banneret/safety/terminalHistorySecrets.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import {
   DEFAULT_TERMINAL_ID,
@@ -2405,7 +2406,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* registerKillFiber(process, fiber);
   });
 
-  const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
+  const persistedHistory = yield* makeTerminalHistoryPrivacy(historyByteLimit * 2);
   const persistWorker = yield* makeKeyedCoalescingWorker<
     string,
     PersistHistoryRequest,
@@ -2426,9 +2427,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         return;
       }
 
-      const update = request.history.persistenceUpdate(
-        request.immediate ? undefined : persistedHistory.get(request.history),
-      );
+      const update = yield* persistedHistory.prepare(request, historyPath(threadId, terminalId));
       if (update.append && update.data.length === 0) return;
       // An append may partially succeed before failing. Retry from a full snapshot,
       // never from an uncertain file offset.
@@ -2547,7 +2546,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         ),
       );
       const history = new BoundedTerminalHistory(historyLineLimit, raw, historyByteLimit);
-      const capped = history.value();
+      const capped = persistedHistory.redact(history.value());
       if (migrating || truncated || capped !== raw) {
         const write = Effect.gen(function* () {
           const temporaryPath = yield* fileSystem.makeTempFileScoped({

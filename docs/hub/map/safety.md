@@ -164,6 +164,10 @@ Any failure returns an error result to the agent; nothing retries.
 | `running` | The process stops                                                               | `unknown` (set when the store opens)                               | final; the card says `The call may or may not have run.` The Hub never re-runs it |
 
 Sources: [plugins/approvalStore.ts:21, 49-54, 117-155; plugins/approvals.ts:276-289, 386-421; CallApprovals.tsx:122-127].
+A secret match that blocks the call leaves no approval row. A call that can run with masked arguments uses
+its original data only in the live request. It can be approved once and expires when the request is lost, including
+on process restart. See [Secret scans](safety-limits.md#secret-scans).
+
 One timer follows the oldest pending row [plugins/approvals.ts:401-421].
 
 **Where cards appear:** in the thread under the timeline [apps/web/src/banneret/chat/AgentSettings.tsx:365],

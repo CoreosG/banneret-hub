@@ -70,6 +70,9 @@ channel and the two service variables [brand.mjs:22-41]. The full list is `ENV_R
 | `runtime/versions/<v>/`                         | installed runtimes                                                                                        | [maintaining.md:56]                                     |
 | `service.env`                                   | `KEY=VALUE` for the service; survives installs and updates                                                | [docs/user/background-service.md:27-37]                 |
 
+Thread deletion removes the thread's current and rotated provider event files, drops buffered records for
+that thread, and releases its log state. Global provider logs follow their normal rotation and retention.
+
 ### Ownership lock
 
 The lock is an exclusive transaction on `server-owner.sqlite`, held for the server's lifetime

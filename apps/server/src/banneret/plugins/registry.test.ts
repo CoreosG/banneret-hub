@@ -147,12 +147,15 @@ it.live(
                     id: rpc.id,
                     result:
                       rpc.method === "tools/call"
-                        ? { content: [] }
+                        ? rpc.params.arguments?.task?.startsWith("check ")
+                          ? { isError: true, content: [] }
+                          : { content: [] }
                         : {
                             tools: [
                               { name: "skills_get" },
                               { name: "tasks_read", annotations: { readOnlyHint: true } },
                               { name: "delete_issue" },
+                              { name: "banneret_memory_propose" },
                               { name: "banneret_memory_search" },
                             ],
                           },
@@ -311,6 +314,29 @@ it.live(
           send(server.headers.Authorization!, JSON.stringify(body)).pipe(
             Effect.flatMap((res) => res.json),
           );
+        const token = ["gh", "p_", "Z".repeat(30)].join("");
+        yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
+        const refused = yield* submit({
+          ...request,
+          params: { name: "banneret_memory_propose", arguments: { task: token } },
+        }).pipe(Effect.timeout("2 seconds"));
+        expect(JSON.stringify(refused)).toContain("This message looks like it contains a secret.");
+        expect(yield* approvals.list(threadId)).toEqual([]);
+
+        const masked = yield* submit({
+          ...request,
+          params: { ...request.params, arguments: { task: `check ${token}` } },
+        }).pipe(Effect.forkChild);
+        const maskedCard = yield* nextCard;
+        expect(JSON.parse(maskedCard.args)).toEqual({ task: "check [redacted]" });
+        expect(JSON.stringify(maskedCard)).not.toContain(token);
+        yield* approvals.decide(maskedCard.id, "once", "Ana", "");
+        expect(yield* Fiber.join(masked)).toMatchObject({ result: { isError: true } });
+        expect(writes.shift()).toMatchObject({ params: { arguments: { task: `check ${token}` } } });
+        const failed = yield* approvals.list(threadId);
+        expect(failed[0]?.state).toBe("failed");
+        expect(JSON.stringify(failed)).not.toContain(token);
+
         const held = yield* submit(request).pipe(Effect.forkChild);
         const first = yield* nextCard;
         expect(writes).toEqual([]);

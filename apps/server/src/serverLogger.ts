@@ -9,6 +9,7 @@ import * as References from "effect/References";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpLogger from "effect/observability/OtlpLogger";
 
+import { layerRedactedLogs } from "./banneret/safety/serverLogSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as OtlpExportFailures from "./observability/OtlpExportFailures.ts";
 
@@ -67,7 +68,7 @@ export const layer = Effect.gen(function* () {
 
   // Logger.layer replaces the whole set; name every logger here.
   // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
-  const layerLogger = Logger.layer(
+  const layerLogger = layerRedactedLogs(
     otlpLogger === undefined
       ? [consolePretty(), Logger.tracerLogger]
       : [consolePretty(), otlpLogger],

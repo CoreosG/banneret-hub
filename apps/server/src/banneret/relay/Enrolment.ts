@@ -1,3 +1,4 @@
+import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import type { ApprovalDecisionInput } from "@t3tools/contracts";
 import type { SecretScanner } from "../safety/secretScan.ts";
 import { makeSecretPolicy } from "./SecretPolicy.ts";
@@ -613,6 +614,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
   let current: Persisted = { state: "none", relayOrigin: origin };
+  (yield* LocalSecretPolicy).register(() =>
+    current.state === "configured" ? secretPolicy.currentScanner() : null,
+  );
   let onDisk = loaded !== undefined;
   let health: BanneretRelayHealth | undefined;
   let unreachableSince: string | undefined;

@@ -23,6 +23,7 @@ import {
   ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
+import { makeProviderLogPrivacy } from "../banneret/safety/providerLogFiles.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -77,6 +78,7 @@ export interface EventNdjsonLogStore {
   readonly filePath: string;
   readonly logger: (stream: EventNdjsonStream) => ProviderEventLoggers.EventNdjsonLogger;
   readonly close: () => Effect.Effect<void>;
+  readonly deleteThread: (threadId: ThreadId) => Effect.Effect<void, Error>;
 }
 
 export interface EventNdjsonLogStoreOptions {
@@ -121,7 +123,7 @@ export interface PendingRecord {
 
 type AsyncFileSink = Effect.Success<ReturnType<typeof makeAsyncRotatingFileSink>>;
 
-interface StoreState {
+export interface StoreState {
   readonly pending: Array<PendingRecord>;
   readonly pendingBytes: number;
   readonly sinks: ReadonlyMap<string, AsyncFileSink>;
@@ -155,14 +157,11 @@ function logWarning(message: string, context: Record<string, unknown>): Effect.E
   return Effect.logWarning(message, context).pipe(Effect.annotateLogs({ scope: LOG_SCOPE }));
 }
 
-function resolveThreadSegment(raw: string | null | undefined): string {
+export function resolveThreadSegment(raw: string | null | undefined): string {
   if (typeof raw !== "string") return GLOBAL_THREAD_SEGMENT;
   const normalized = toSafeThreadAttachmentSegment(raw);
-  if (normalized === null) return GLOBAL_THREAD_SEGMENT;
-  // Delegated thread ids share a prefix longer than the segment, so ids that may be cut get a hash.
-  if (raw.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return normalized;
-  const hash = NodeCrypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
-  return `${normalized}-${hash}`;
+  const hash = NodeCrypto.createHash("sha256").update(raw, "utf16le").digest("hex").slice(0, 16);
+  return `${normalized?.slice(0, ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS - 17) ?? "thread"}-${hash}`;
 }
 
 function resolveStreamLabel(stream: EventNdjsonStream): string {
@@ -176,7 +175,7 @@ function providerLogPrefix(filePath: string): string {
 }
 
 function providerLogPath(directory: string, prefix: string, threadSegment: string): string {
-  return NodePath.join(directory, `${prefix}${threadSegment}.log`);
+  return NodePath.join(directory, `${prefix}${resolveThreadSegment(threadSegment || null)}.log`);
 }
 
 export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unknown): boolean {
@@ -609,7 +608,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   ];
 });
 
-const serializeEvent = Effect.fnUntraced(function* (event: unknown) {
+const encodeEvent = Effect.fnUntraced(function* (event: unknown) {
   return yield* encodeUnknownJsonString(event).pipe(
     Effect.catch((error) =>
       logWarning("failed to serialize provider event log record", {
@@ -674,6 +673,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     lastRetentionAt: initializedAt,
   });
   const timerScope = yield* Scope.make();
+  const privacy = yield* makeProviderLogPrivacy(stateRef, directory, filePrefix, providerLogPath);
 
   const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
     const startedAt = yield* Clock.currentTimeMillis;
@@ -742,6 +742,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 
     const write = Effect.fnUntraced(function* (event: unknown, threadId: ThreadId | null) {
       if (!shouldPersistProviderEvent(stream, event)) return;
+      const serializeEvent = privacy.wrapSerializer(encodeEvent);
       let payload = yield* serializeEvent(boundProviderEventForLogging(event));
       if (payload === undefined) return;
       // Escaping can expand strings beyond their input size.
@@ -753,9 +754,9 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const observedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       const line = `[${observedAt}] ${resolveStreamLabel(stream)}: ${payload}\n`;
       const bytes = Buffer.byteLength(line);
-      const threadSegment = resolveThreadSegment(threadId);
+      const threadSegment = threadId ?? "";
       const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        if (state.closed) {
+        if (state.closed || privacy.isDeleted(threadSegment)) {
           return Effect.succeed([{ flush: false }, state] as const);
         }
         const pending = state.pending;
@@ -791,5 +792,5 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     return view;
   };
 
-  return { filePath, logger, close } satisfies EventNdjsonLogStore;
+  return { filePath, logger, close, deleteThread: privacy.deleteThread };
 });

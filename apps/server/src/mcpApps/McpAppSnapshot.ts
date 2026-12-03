@@ -14,6 +14,7 @@ import * as Predicate from "effect/Predicate";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
+import { LocalSecretPolicy, redactSecretText } from "../banneret/safety/localSecretPolicy.ts";
 
 const encoder = new TextEncoder();
 
@@ -77,9 +78,11 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (in
   const ui = Predicate.isObject(document.meta) ? document.meta : {};
   const csp = readMcpAppCsp(ui.csp);
   const fileSystem = yield* FileSystem.FileSystem;
+  const markup = injectMcpAppCsp(html, csp);
+  if (redactSecretText(markup, (yield* LocalSecretPolicy).scanners()) !== markup) return;
   // Failed or interrupted writes remove documents that thread deletion cannot yet find.
   yield* fileSystem
-    .writeFileString(filePath, injectMcpAppCsp(html, csp))
+    .writeFileString(filePath, markup)
     .pipe(Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)));
   const permissions = readMcpAppPermissions(ui.permissions);
   return {

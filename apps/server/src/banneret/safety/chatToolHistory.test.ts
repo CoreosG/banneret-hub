@@ -10,7 +10,7 @@ import {
   runReplayFixture,
 } from "../../orchestration-v2/testkit/ProviderReplayFixtures.ts";
 
-const fixtureText = ["fixture", "0000"].join("-");
+const fixtureText = ["gh", "p_", "Z".repeat(30)].join("");
 
 function assertPrivateInput(result: OrchestratorV2ScenarioResult, tool: string) {
   const tools = result.domainEvents.flatMap(({ type, payload }) =>
@@ -18,10 +18,17 @@ function assertPrivateInput(result: OrchestratorV2ScenarioResult, tool: string) 
   );
   const items = tools.filter((item) => item.toolName === tool);
   assert.isNotEmpty(items, `Expected ${tool} in ${tools.map((item) => item.toolName).join(", ")}`);
-  assert.isTrue(items.every((item) => item.input === "[redacted]"));
+  if (tool.endsWith("banneret_memory_propose")) {
+    for (const item of items) {
+      assert.notInclude(JSON.stringify(item), fixtureText);
+    }
+    assert.isTrue(items.some((item) => JSON.stringify(item.input)?.includes("[redacted]")));
+  } else {
+    assert.isTrue(items.every((item) => item.input === "[redacted]"));
+  }
 }
 
-it.effect.each(["banneret_agent_answer", "banneret_chat_progress"])(
+it.effect.each(["banneret_agent_answer", "banneret_chat_progress", "banneret_memory_propose"])(
   "withholds %s arguments from Claude turn history",
   (name) =>
     Effect.gen(function* () {
@@ -71,60 +78,61 @@ it("withholds chat inputs for Codex MCP and dynamic-tool names", () => {
   assert.strictEqual(chatToolHistoryInput("t3-code.banneret_chat_read", input), input);
 });
 
-it.effect("withholds banneret_chat_progress arguments from Codex turn history", () =>
-  Effect.gen(function* () {
-    const fixture = findReplayFixture("tool_call_workspace_never")!;
-    const tool = "banneret_chat_progress";
-    yield* runReplayFixture({
-      fixtureName: fixture.name,
-      buildInput: fixture.buildInput,
-      harness: CodexOrchestratorReplayHarness,
-      driver: {
-        ...fixture.providers.find((provider) => provider.driver === "codex")!,
-        assertOutput: (result) => assertPrivateInput(result, "t3-code." + tool),
-      },
-      materializeWorkspace: (transcript, workspace) =>
-        Effect.succeed({
+it.effect.each(["banneret_chat_progress", "banneret_memory_propose"])(
+  "withholds %s arguments from Codex turn history",
+  (tool) =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("tool_call_workspace_never")!;
+      yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        harness: CodexOrchestratorReplayHarness,
+        driver: {
+          ...fixture.providers.find((provider) => provider.driver === "codex")!,
+          assertOutput: (result) => assertPrivateInput(result, "t3-code." + tool),
+        },
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed({
+            ...transcript,
+            entries: transcript.entries.map((entry) => {
+              if (entry.type !== "expect_outbound" || entry.label !== "turn/start") return entry;
+              const frame = entry.frame as { params: { cwd: string } };
+              return { ...entry, frame: { ...frame, params: { ...frame.params, cwd: workspace } } };
+            }),
+          }),
+        transformTranscript: (transcript) => ({
           ...transcript,
           entries: transcript.entries.map((entry) => {
-            if (entry.type !== "expect_outbound" || entry.label !== "turn/start") return entry;
-            const frame = entry.frame as { params: { cwd: string } };
-            return { ...entry, frame: { ...frame, params: { ...frame.params, cwd: workspace } } };
-          }),
-        }),
-      transformTranscript: (transcript) => ({
-        ...transcript,
-        entries: transcript.entries.map((entry) => {
-          if (entry.type !== "emit_inbound") return entry;
-          const frame = entry.frame as {
-            params?: { item?: { type: string; id: string; status: string } };
-          };
-          const item = frame.params?.item;
-          if (item?.type !== "commandExecution") return entry;
-          return {
-            ...entry,
-            frame: {
-              ...frame,
-              params: {
-                ...frame.params,
-                item: {
-                  type: "mcpToolCall",
-                  id: item.id,
-                  status: item.status,
-                  server: "t3-code",
-                  tool,
-                  arguments: { text: fixtureText },
+            if (entry.type !== "emit_inbound") return entry;
+            const frame = entry.frame as {
+              params?: { item?: { type: string; id: string; status: string } };
+            };
+            const item = frame.params?.item;
+            if (item?.type !== "commandExecution") return entry;
+            return {
+              ...entry,
+              frame: {
+                ...frame,
+                params: {
+                  ...frame.params,
+                  item: {
+                    type: "mcpToolCall",
+                    id: item.id,
+                    status: item.status,
+                    server: "t3-code",
+                    tool,
+                    arguments: { text: fixtureText },
+                  },
                 },
               },
-            },
-          };
+            };
+          }),
         }),
-      }),
-    });
-  }),
+      });
+    }),
 );
 
-it.effect.each(["banneret_chat_reply", "banneret_chat_progress"])(
+it.effect.each(["banneret_chat_reply", "banneret_chat_progress", "banneret_memory_propose"])(
   "withholds %s arguments from ACP turn history",
   (tool) =>
     Effect.gen(function* () {

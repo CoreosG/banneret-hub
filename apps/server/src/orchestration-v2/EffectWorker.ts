@@ -1,3 +1,4 @@
+import { deleteProviderLogs } from "../banneret/safety/providerLogFiles.ts";
 import { CommandId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -684,6 +685,7 @@ export const layerExecutor: Layer.Layer<
           }
           case "thread-content.purge":
             return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+              Effect.tap(() => deleteProviderLogs(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>
