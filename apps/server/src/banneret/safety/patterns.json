@@ -1,0 +1,57 @@
+[
+  {
+    "id": "github",
+    "pattern": "(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]{16,}",
+    "ignoreCase": false
+  },
+  {
+    "id": "aws",
+    "pattern": "(?:AKIA|ASIA)[0-9A-Z]{16}",
+    "ignoreCase": false
+  },
+  {
+    "id": "private_key",
+    "pattern": "-----BEGIN (?:[A-Z ]*|(?:[A-Z0-9 ]+ )?)PRIVATE KEY-----",
+    "ignoreCase": true
+  },
+  {
+    "id": "credential_assignment",
+    "pattern": "(?:password|passwd|secret|token|api[_-]?key|client[_-]?secret|access[_-]?token|authorization)[\"']?\\s*=\\s*[\"']?[^\\s\"'\\x60\\[<][^\\s\"']{7,}",
+    "ignoreCase": true
+  },
+  {
+    "id": "credential_header",
+    "pattern": "(?:password|passwd|secret|token|api[_-]?key|client[_-]?secret|access[_-]?token)[\"']?\\s*:\\s*[\"']?[^\\s\"'\\x60\\[<][^\\s\"']{7,}|(?:\\b|_)authorization[\"']?\\s*:\\s*[\"']?(?:(?:bearer|basic|digest)\\s+[A-Za-z0-9+/_=.-]{8,}|[A-Za-z0-9+/_=.-]{4,}(?:[0-9+/_=]|[.-][A-Za-z0-9])[A-Za-z0-9+/_=.-]*|[A-Za-z0-9+/_=.-]*[0-9+/_=.-][A-Za-z0-9+/_=.-]{4,}|[A-Za-z]{16,})",
+    "ignoreCase": true
+  },
+  {
+    "id": "bearer",
+    "pattern": "Bearer[ \\t]+[A-Za-z0-9._~-]{16,}",
+    "ignoreCase": true
+  },
+  {
+    "id": "api_key",
+    "pattern": "sk-[A-Za-z0-9_-]{20,}|\\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}",
+    "ignoreCase": false
+  },
+  {
+    "id": "slack",
+    "pattern": "\\bxox[baprs]-[A-Za-z0-9_-]{16,}",
+    "ignoreCase": false
+  },
+  {
+    "id": "gitlab",
+    "pattern": "\\bglpat-[A-Za-z0-9_-]{16,}",
+    "ignoreCase": false
+  },
+  {
+    "id": "google",
+    "pattern": "\\bAIza[A-Za-z0-9_-]{16,}",
+    "ignoreCase": false
+  },
+  {
+    "id": "jwt",
+    "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+    "ignoreCase": false
+  }
+]
