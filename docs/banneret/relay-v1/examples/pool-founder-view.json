@@ -23,12 +23,12 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"
@@ -56,12 +56,12 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"
@@ -89,12 +89,12 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"

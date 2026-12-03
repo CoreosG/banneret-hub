@@ -490,6 +490,23 @@ describe("Team page", () => {
     await expect.element(page.getByLabelText("Workspace seats")).toHaveValue(4);
     if (import.meta.env.VITE_POOL_SCREENSHOTS)
       await page.screenshot({ path: import.meta.env.VITE_POOL_SCREENSHOTS + "/founder.png" });
+    const showNames = page.getByRole("checkbox", { name: "Show holder and queue names" });
+    await expect.element(showNames).toBeChecked();
+    await userEvent.click(showNames);
+    await page.getByLabelText("Sandbox gpu slots").fill("1");
+    await userEvent.click(page.getByRole("button", { name: "Save limits" }));
+    expect(rpc).toHaveBeenLastCalledWith(
+      { environmentId: LOCAL, relayOrigin: configured.relayOrigin },
+      expect.objectContaining({
+        action: "limits",
+        requested: expect.objectContaining({
+          limits: expect.objectContaining({
+            showNames: "off",
+            sandbox_slots: { gpu: 1, large: 1 },
+          }),
+        }),
+      }),
+    );
     rpc.mockResolvedValue({
       ok: true,
       value: { ...view, requests: view.requests.map((w) => ({ ...w, state: "approved" })) },
@@ -606,12 +623,15 @@ describe("Team page", () => {
     const { emit, screen } = await openTeam(stack, "/pool");
     await using _screen = screen;
     await emit(state(["pool"], null));
+    await expect
+      .element(page.getByRole("combobox", { name: "Sandbox size" }))
+      .toHaveTextContent("Size: gpu");
     await userEvent.click(page.getByRole("button", { name: "Launch a sandbox" }));
     expect(sandbox).toHaveBeenCalledWith(
       { environmentId: LOCAL, relayOrigin: configured.relayOrigin },
       {
         kind: "launch",
-        size: "small",
+        size: "gpu",
         hostId: "dev",
         image: poolExample.sandboxes!.images[0]!.digest,
       },
@@ -624,9 +644,14 @@ describe("Team page", () => {
   it("requests a seat on the selected company host and shows the receipt", async () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    const workspaceHost = poolExample.hosts[0]!;
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({
       ok: true,
-      value: { ...poolExample, me: { workspaces: [] } },
+      value: {
+        ...poolExample,
+        hosts: [workspaceHost, { ...workspaceHost, hostId: "sandbox-only", workspaces: "off" }],
+        me: { workspaces: [] },
+      },
     });
     const request = vi
       .spyOn(enrolmentRpc, "requestWorkspace")

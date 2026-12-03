@@ -10,6 +10,7 @@ import type {
   PoolLimitsPolicy,
   PoolSandbox,
   PoolSandboxRequest,
+  PoolSlots,
   PoolStateUpdate,
   PoolView,
   PoolWorkspace,
@@ -39,6 +40,10 @@ type PoolError =
   | "not_found"
   | "forbidden"
   | "malformed";
+
+function slotCount(slots: PoolSlots, size: string) {
+  return Object.hasOwn(slots, size) ? slots[size]! : 0;
+}
 
 export function createPool(
   config: PoolConfig | undefined,
@@ -84,8 +89,6 @@ export function createPool(
         ];
       }),
     );
-    const slots = (limits: PoolCeilings["limits"], name: string) =>
-      Object.hasOwn(limits.sandbox_slots, name) ? limits.sandbox_slots[name]! : 0;
     return {
       sizes,
       limits: {
@@ -93,7 +96,13 @@ export function createPool(
         workspaces: local.workspaces === "on" ? configured.workspaces : "off",
         showNames: local.showNames === "on" ? configured.showNames : "off",
         sandbox_slots: Object.fromEntries(
-          names.map((name) => [name, Math.min(slots(local, name), slots(configured, name))]),
+          names.map((name) => [
+            name,
+            Math.min(
+              slotCount(local.sandbox_slots, name),
+              slotCount(configured.sandbox_slots, name),
+            ),
+          ]),
         ),
         workspaceLimits: {
           max: Math.min(local.workspaceLimits.max, configured.workspaceLimits.max),
@@ -135,10 +144,6 @@ export function createPool(
     }
   };
   const mustHost = (id: string) => hosts.get(id) ?? fail("not_offered", "Host has not reported.");
-  const reportedFreeSlots = ({ contention }: PoolHostFacts, size: string) =>
-    Object.hasOwn(contention.freeSlots, size) ? contention.freeSlots[size]! : 0;
-  const offeredSlots = (policy: PoolLimitsPolicy, size: string) =>
-    Object.hasOwn(policy.limits.sandbox_slots, size) ? policy.limits.sandbox_slots[size]! : 0;
   const owned = (owner: string, id: string) => {
     const b = bookings.get(id);
     return b?.owner === owner ? b : fail("not_found", "Unknown sandbox.");
@@ -169,9 +174,7 @@ export function createPool(
           ([name, size]) =>
             !NodeUtil.isDeepStrictEqual(size, requested.sizes[name]) ||
             effective.limits.sandbox_slots[name] !==
-              (Object.hasOwn(requested.limits.sandbox_slots, name)
-                ? requested.limits.sandbox_slots[name]
-                : 0),
+              slotCount(requested.limits.sandbox_slots, name),
         )
       )
         return fail("pool_limit_reached", "Requested limits must fit the host ceilings.");
@@ -299,7 +302,10 @@ export function createPool(
                   name,
                   Math.max(
                     0,
-                    Math.min(limit - sizeHeld.length, reportedFreeSlots(facts, name) - pending),
+                    Math.min(
+                      limit - sizeHeld.length,
+                      slotCount(facts.contention.freeSlots, name) - pending,
+                    ),
                   ),
                 ];
               }),
@@ -323,7 +329,7 @@ export function createPool(
     },
     enqueue(owner: string, request: PoolSandboxRequest, proof: Proof) {
       const { policy } = mustHost(request.hostId);
-      if (offeredSlots(policy, request.size) <= 0)
+      if (slotCount(policy.limits.sandbox_slots, request.size) <= 0)
         fail("not_offered", "This host does not offer that sandbox size.");
       refresh();
       if (!config?.sandboxes.images.some((i) => i.digest === request.image))
@@ -361,8 +367,8 @@ export function createPool(
       if (
         Date.now() - report.received >= 120000 ||
         report.facts.contention.busy ||
-        held.length >= offeredSlots(report.policy, size) ||
-        pending.length >= reportedFreeSlots(report.facts, size)
+        held.length >= slotCount(report.policy.limits.sandbox_slots, size) ||
+        pending.length >= slotCount(report.facts.contention.freeSlots, size)
       )
         return { offer: null, directives: directives(host) };
       const b = waiting(host).find(

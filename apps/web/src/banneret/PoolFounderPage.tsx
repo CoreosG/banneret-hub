@@ -22,7 +22,7 @@ type Submit = (action: PoolFounderAction) => void;
 function fields({ limits, sizes }: PoolCeilings): Record<string, string | number | boolean> {
   return {
     "Offer workspaces": limits.workspaces === "on",
-    "Show sandbox names": limits.showNames === "on",
+    "Show holder and queue names": limits.showNames === "on",
     "Workspace seats": limits.workspaceLimits.max,
     "CPUs per workspace": limits.workspaceLimits.each.cpu,
     "Memory floor": limits.workspaceLimits.each.memory_floor,
@@ -61,7 +61,7 @@ function Limits({ host, submit }: { host: Host; submit: Submit }) {
               limits: {
                 ...host.requested.limits,
                 workspaces: data.has("Offer workspaces") ? "on" : "off",
-                showNames: data.has("Show sandbox names") ? "on" : "off",
+                showNames: data.has("Show holder and queue names") ? "on" : "off",
                 workspaceLimits: {
                   max: number("Workspace seats"),
                   each: {

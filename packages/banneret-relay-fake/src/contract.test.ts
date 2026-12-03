@@ -55,6 +55,12 @@ describe("default company template pack", () => {
       ),
     );
 
+  it("ships a sandbox-only host template with both switches off", () => {
+    const host = readTemplate("pool-host-sandboxes-only.json");
+    expect(spec.check("PoolHostLimits", host)).toBeNull();
+    expect(host).toMatchObject({ workspaces: "off", showNames: "off" });
+  });
+
   it("uses the relay workflow shape and the shipped workflow defaults", () => {
     const workflow = readTemplate("workflow.json");
     expect(spec.check("Workflow", workflow)).toBeNull();

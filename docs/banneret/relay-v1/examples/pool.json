@@ -43,7 +43,7 @@
         "poolMemoryUsedBytes": 1048576,
         "poolMemoryLimitBytes": 17179869184,
         "freeSlots": {
-          "small": 3,
+          "gpu": 3,
           "large": 1
         },
         "busy": false
@@ -69,7 +69,7 @@
             }
           },
           "sandbox_slots": {
-            "small": 3,
+            "gpu": 3,
             "large": 1
           }
         },
@@ -90,7 +90,7 @@
           }
         },
         "sizes": {
-          "small": {
+          "gpu": {
             "cpu": 2,
             "memory": "4G",
             "disk": "10G"
@@ -129,7 +129,7 @@
   },
   "sandboxes": {
     "sizes": {
-      "small": {
+      "gpu": {
         "cpu": 2,
         "memory": "4G",
         "disk": "10G"
