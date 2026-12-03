@@ -19,7 +19,6 @@
   "apps/server/src/policy/policyTemplates.ts :: app-id :: PayloadIdentifier: `com.t3tools.t3code.policy`,": 1,
   "apps/server/src/policy/policyTemplates.ts :: app-id :: PayloadType: \"com.t3tools.t3code\",": 1,
   "apps/server/src/policy/policyTemplates.ts :: profile-dir :: <target prefix=\"t3code\" namespace=\"T3Tools.Policies.T3Code\" />": 1,
-  "apps/server/src/project/AgentSessionScanner.ts :: home-dir :: normalized.includes(\"/.t3/worktrees/\") ||": 1,
   "apps/server/src/provider/ModelManifest.ts :: release-repo :: \"https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json\";": 1,
   "apps/server/src/serviceLauncher.ts :: launcher-name :: const executableName = process.platform === \"win32\" ? \"t3.exe\" : \"t3\";": 1,
   "apps/server/src/terminal/Manager.ts :: profile-dir :: spawnEnv.TERM_PROGRAM = \"t3code\";": 1,

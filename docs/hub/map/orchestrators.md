@@ -229,11 +229,14 @@ project or **No project** row is checked and disabled. Projects on another machi
 machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
 on the thread's machine.
 
-The server marks a project with `legacyScratch` when its saved path names `.t3/scratch` under the account home,
-the server process home, or the home that contains the app data folder. The comparison normalizes trailing
-separators and resolves aliases for those homes. It works even when the old scratch folder is missing.
-Session discovery excludes the old scratch folder and its descendants. The sidebar and **Move to…**
-include saved scratch threads in the machine's **No project** row with the current scratch project.
+**Agent decision, pending approval.** The server marks a project with `legacyScratch` when its saved path
+names `.t3/scratch` under the server's OS home or that home's canonical path. This works even when scratch
+is missing. Linux matches case exactly. On macOS and Windows the server probes existing directory names for
+case sensitivity. The app data path gives no additional home. Discovery skips the verified roots and their
+descendants before probing them. The sidebar and **Move to…** show saved scratch threads under **No project**.
+The scratch service refuses to create a **No project** folder or record when its data directory is within the
+account's `.t3` tree, including through an alias. These boundaries preserve ordinary projects and keep new
+scratch records out of the upstream data directory.
 
 An ordinary project named No project appears as **No project (project)** in the picker and in the confirmation.
 A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates
@@ -337,13 +340,16 @@ one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts
 | `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                           | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get` (with the person's `choice`); `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it; `create` makes the main orchestrator thread with the defaults and is refused when a main is set; the thread is recorded as made by an agent. `create` and `set` of the main are refused after the person's "I don't want one" ("They said they don't want one; they can set one up from the Set up orchestrator row."). An agent never records the person's answer. Both only at the person's request. `replace` can only be keep: an agent never settles a thread, its person does |
 
-The `get` action reads the caller's workspace without an approval, including from a linked or shared thread.
-Its access checks read existing thread and run records without importing pending transcripts. It returns
-`main: null` for an empty
+The `get` action reads without approval or importing pending transcripts. Same-machine local threads receive
+the full designation view for their workspace. It returns `main: null` for an empty
 slot, including after archive, and returns a stale main as deferred in memory. A single three-second deadline
 covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
 orchestrator in time." The `set`, `clear` and `create` actions go through exact-call approval. Linked or shared
 threads receive `capability_denied` when they try to change a designation or use the thread move tool.
+**Agent decision, pending approval.** Linked and shared reads return `isMainOrchestrator`,
+`isProjectOrchestrator`, and `projectOrchestratorThreadId` for the caller's own thread and project. The project
+thread ID is null for an empty slot or when the holder is the host's Personal main. Restricting the read to the
+caller's project protects the host's Personal main thread ID and other projects' designations.
 [apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/plugins/approvals.ts]
 
 An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;

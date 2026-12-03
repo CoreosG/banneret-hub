@@ -26,7 +26,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import type { WorkspaceWriteGuard } from "./WorkspaceFiles.ts";
+import { makeWriteGuard, type WorkspaceWriteGuard } from "./WorkspaceWriteGuard.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -643,11 +643,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  const resolveWritablePath: WorkspaceFileSystem["Service"]["resolveWritablePath"] = (input) =>
-    knownWorkspaces
-      .assertContains(input.cwd)
-      .pipe(Effect.andThen(resolveWriteTarget({ ...input, contents: "" })));
-
+  const resolveWritablePath = makeWriteGuard(knownWorkspaces.assertContains, resolveWriteTarget);
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, resolveWritablePath });
 });
 

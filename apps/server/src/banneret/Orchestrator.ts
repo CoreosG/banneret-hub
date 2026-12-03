@@ -28,7 +28,7 @@ import {
   readDesignations,
   saveDesignations,
 } from "./OrchestratorState.ts";
-import { loadScopes } from "./OrchestratorScope.ts";
+import { loadScopes, PERSONAL_KEY } from "./OrchestratorScope.ts";
 import { setLevel, toolkitSource } from "./plugins/levels.ts";
 import { moveLocked } from "./ThreadMove.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
@@ -162,6 +162,40 @@ const configureThread = Effect.fn("BanneretOrchestrator.configureThread")(functi
         ),
       );
 });
+const activeThread = Effect.fn("BanneretOrchestrator.activeThread")(function* (id: ThreadId) {
+  const thread = yield* (yield* ThreadManagementService).getThreadShell(id);
+  return thread &&
+    !thread.archivedAt &&
+    !thread.deletedAt &&
+    !thread.settledAt &&
+    thread.settledOverride !== "settled"
+    ? thread
+    : null;
+});
+
+const readThreadDesignation = Effect.fn("BanneretOrchestrator.readThreadDesignation")(function* (
+  workspace: string,
+  caller: ThreadId,
+  projectId: ProjectId,
+) {
+  const all = yield* readDesignations;
+  const state = all[workspace] ?? emptyDesignations;
+  const holder = state.projects[projectId];
+  const projectOrchestratorThreadId =
+    holder && (yield* activeThread(holder))?.projectId === projectId ? holder : null;
+  return {
+    isMainOrchestrator: state.main === caller && (yield* activeThread(caller)) !== null,
+    isProjectOrchestrator: projectOrchestratorThreadId === caller,
+    projectOrchestratorThreadId:
+      projectOrchestratorThreadId === all[PERSONAL_KEY]?.main ? null : projectOrchestratorThreadId,
+  };
+});
+
+export const threadDesignation = (workspace: string, caller: ThreadId, projectId: ProjectId) =>
+  designationLock
+    .withPermits(1)(readThreadDesignation(workspace, caller, projectId))
+    .pipe(Effect.mapError((error) => unavailable(error.message)));
+
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
   input: OrchestratorSelection,
   asker: "person" | "agent" = "person",
@@ -181,16 +215,6 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   const threads = yield* ThreadManagementService;
   const projects = yield* (yield* ProjectService).listShells();
   const folders = yield* ManagedProjectFolders;
-  const active = Effect.fn(function* (id: ThreadId) {
-    const thread = yield* threads.getThreadShell(id);
-    return thread &&
-      !thread.archivedAt &&
-      !thread.deletedAt &&
-      !thread.settledAt &&
-      thread.settledOverride !== "settled"
-      ? thread
-      : null;
-  });
   // The place a thread is: No project, or a project of this workspace.
   const inside = Effect.fn(function* (projectId: ProjectId) {
     if (yield* folders.isScratchProject(projectId)) return true;
@@ -198,7 +222,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     return project !== undefined && scope.contains(project);
   });
   const valid = Effect.fn(function* (id: ThreadId, projectId?: string) {
-    const thread = yield* active(id);
+    const thread = yield* activeThread(id);
     if (!thread) return false;
     if (!projectId) return yield* inside(thread.projectId);
     return thread.projectId === projectId && (yield* inside(thread.projectId));
@@ -222,7 +246,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   let old: ThreadId | null = null;
   if (input.action === "set" && input.threadId) {
     const id = input.threadId;
-    const thread = yield* active(id);
+    const thread = yield* activeThread(id);
     const slotHolder = input.projectId ? currentProjects[input.projectId] : main;
     old = slotHolder && slotHolder !== id ? slotHolder : null;
     if (!(yield* valid(id, input.projectId))) {

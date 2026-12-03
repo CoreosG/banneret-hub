@@ -73,10 +73,10 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
   switcher) [apps/web/src/banneret/tabs/tabsFrame.css:8-17]
   [apps/web/src/banneret/tabs/TabsFrame.tsx:23]. Hiding it never remounts the page
   [apps/web/src/banneret/tabs/TabsFrame.tsx:1-3].
-- **Agent decision, pending approval.** The macOS main window passes the first click through to its controls
-  when it gains focus. This makes header controls respond on the first click. **Stop all…** still opens a
-  confirmation and requires a separate click to stop running work.
-  [apps/desktop/src/window/DesktopWindow.ts] [apps/web/src/banneret/chat/StopMachineDialog.tsx]
+- **Agent decision, pending approval.** The first click on an unfocused macOS main window focuses it.
+  The window uses focus-only clicks while destructive actions such as role and message deletion can
+  execute with one click. Revisit click-through once every destructive action requires confirmation.
+  [apps/desktop/src/window/DesktopWindow.ts]
 - **Page area:** every company page is `h-dvh` with `overflow-hidden`; only its inner region scrolls
   [apps/web/src/banneret/TodayRows.tsx:73, 87] [apps/web/src/banneret/TeamFrame.tsx:10-38].
 - **Right panel:** T3's tabbed panel. The fork adds three surfaces: **Ports**, **Task** (one task with its

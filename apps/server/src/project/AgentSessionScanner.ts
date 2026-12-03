@@ -36,6 +36,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
+import { makeLegacyScratchPaths } from "../banneret/legacyScratch.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
@@ -879,7 +880,7 @@ function isT3ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
-    /\/\.(?:t3\/(?:scratch|worktrees)|banneret\/worktrees)\//.test(normalized)
+    /\/\.(?:t3|banneret)\/worktrees\//.test(normalized)
   );
 }
 
@@ -967,6 +968,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+  const { containsScratch: legacy } = yield* makeLegacyScratchPaths();
   const configuredT3Dirs = {
     baseDir: path.resolve(serverConfig.baseDir),
     worktreesDir: path.resolve(serverConfig.worktreesDir),
@@ -1006,7 +1008,7 @@ export const make = Effect.gen(function* () {
       normalizeForWorktreeMatch(t3Dirs.baseDir, foldWorktreeCase),
     ) || isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase);
   const isExcludedProjectPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
-    isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
+    legacy(candidatePath) || isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
 
   const listDirectory = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -2133,6 +2135,7 @@ export const make = Effect.gen(function* () {
     const importedProjectsByRoot = new Map<string, (typeof importedProjects)[number]>();
     for (const project of importedProjects) {
       const projectRoot = path.resolve(expandHomePath(project.workspaceRoot, homeDir));
+      if (isExcludedProjectPath(projectRoot)) continue;
       importedProjectsByRoot.set(normalizeProjectPathForComparison(projectRoot), project);
       importedProjectsByRoot.set(yield* directoryIdentity(projectRoot), project);
     }
@@ -2177,8 +2180,9 @@ export const make = Effect.gen(function* () {
     completedSources: ReadonlyArray<AgentSessionImportSource>,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
+    if (isExcludedProjectPath(root)) return Stream.empty;
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realT3Dirs)) {
+    if (isExcludedProjectPath(realRoot, realT3Dirs)) {
       return Stream.empty;
     }
     const rootIdentity = yield* directoryIdentity(root);
@@ -2200,6 +2204,7 @@ export const make = Effect.gen(function* () {
     const belongsToRoot = Effect.fn("AgentSessionScanner.belongsToRoot")(function* (
       resolved: string,
     ) {
+      if (isExcludedProjectPath(resolved)) return false;
       if ((yield* directoryIdentity(resolved)) === rootIdentity) return true;
       if (!directoryProjects.has(resolved)) {
         const project = (yield* resolveDirectoryProjects([resolved])).get(resolved) ?? null;

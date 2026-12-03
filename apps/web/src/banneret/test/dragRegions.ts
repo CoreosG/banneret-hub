@@ -19,15 +19,20 @@ export function expectNoDragControls(root: Element) {
     '[role="tab"]',
     '[role="separator"]',
   ].join(", ");
-  const controls = [...root.querySelectorAll(selector)].filter(
+  const controls = [root, ...root.querySelectorAll(selector)].filter(
     (control) =>
-      control.checkVisibility({ visibilityProperty: true }) && !control.closest("[inert]"),
+      control.matches(selector) &&
+      control.checkVisibility({ visibilityProperty: true }) &&
+      !control.closest("[inert]"),
   );
-  expect(
-    controls.length,
-    `interactive controls in ${root.outerHTML.slice(0, 140)}`,
-  ).toBeGreaterThan(0);
   for (const control of controls) {
     expect(appRegion(control), control.outerHTML.slice(0, 200)).toBe("no-drag");
+  }
+}
+
+export function expectVisibleDragRegionsHaveNoDragControls(container: ParentNode) {
+  for (const bar of container.querySelectorAll(".drag-region")) {
+    if (bar.checkVisibility({ visibilityProperty: true }) && appRegion(bar) === "drag")
+      expectNoDragControls(bar);
   }
 }

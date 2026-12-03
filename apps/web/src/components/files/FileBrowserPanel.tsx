@@ -207,7 +207,7 @@ export default function FileBrowserPanel({
   );
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
     buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
-  const fileOps = useWorkspaceFileOperations({
+  const { consumeTreeReset, flushPendingRename, ...fileOps } = useWorkspaceFileOperations({
     environmentId,
     cwd,
     hostFolder,
@@ -215,7 +215,6 @@ export default function FileBrowserPanel({
     load,
     tree: () => model,
   });
-  const { consumeTreeReset, flushPendingRename } = fileOps;
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
@@ -644,8 +643,7 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
-      {...fileOps.dropHandlers}
-      data-banneret-drop-target={fileOps.dropDirectory === null ? undefined : "true"}
+      {...fileOps.dropProps}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}

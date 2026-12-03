@@ -19,7 +19,11 @@ import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../../test/fakeEn
 import { act, render } from "../../../test/render";
 import { useOrchestrators } from "../orchestratorStore";
 import { keepBrowserStorage } from "../test/browserStorage";
-import { appRegion as region, expectNoDragControls } from "../test/dragRegions";
+import {
+  appRegion as region,
+  expectNoDragControls,
+  expectVisibleDragRegionsHaveNoDragControls,
+} from "../test/dragRegions";
 import { expectClickable, forEachViewport } from "../test/viewports";
 
 const { thread } = await vi.hoisted(async () => {
@@ -98,6 +102,20 @@ it("keeps every supported control out of the native drag region", async () => {
   });
 });
 
+it("checks link-only drag regions and allows empty regions", async () => {
+  await using _screen = await render(
+    <div data-testid="link-only-fixture">
+      <div className="drag-region">
+        <a href="#destination">Link</a>
+      </div>
+      <div className="drag-region">Drag here</div>
+    </div>,
+  );
+  const fixture = page.getByTestId("link-only-fixture").element();
+  expect([...fixture.children].map(region)).toEqual(["drag", "drag"]);
+  expectVisibleDragRegionsHaveNoDragControls(fixture);
+});
+
 it("opens the real thread title menu with a pointer", async () => {
   using _storage = keepBrowserStorage();
   await page.viewport(900, 700);
@@ -106,9 +124,7 @@ it("opens the real thread title menu with a pointer", async () => {
   await expect.element(title).toBeVisible();
   expect(region(title.element().closest(".drag-region")!)).toBe("drag");
   expect(region(title.element())).toBe("no-drag");
-  for (const bar of document.querySelectorAll(".drag-region")) {
-    if (bar.checkVisibility() && bar.querySelector("button")) expectNoDragControls(bar);
-  }
+  expectVisibleDragRegionsHaveNoDragControls(document);
   expectClickable(title.element(), "the thread title");
   await title.click();
   await expect

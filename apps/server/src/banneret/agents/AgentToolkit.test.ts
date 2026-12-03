@@ -259,6 +259,7 @@ const localLayer = (
   threadServices?: Layer.Layer<
     ThreadManagementService.ThreadManagementService | Orchestrator.OrchestratorV2
   >,
+  projectShells?: ReadonlyArray<OrchestrationProjectShell>,
 ) =>
   Layer.mergeAll(
     NodeSqliteClient.layer({ filename: baseDir + "/pause.sqlite" }),
@@ -268,7 +269,12 @@ const localLayer = (
     }),
     threadServices ?? threadsLayer(beforeThreadShell),
     threadIssuesLayer,
-    projectsLayer,
+    projectShells
+      ? Layer.mock(ProjectService.ProjectService)({
+          getShell: (projectId) => Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId))),
+          listShells: () => Effect.succeed(projectShells),
+        })
+      : projectsLayer,
     providersLayer,
     Layer.mock(ScheduledTaskService)({}),
     Layer.mock(ThreadLaunchService)({}),
@@ -586,10 +592,16 @@ describe("agent toolkit listing", () => {
     readonly beforeThreadShell?: Effect.Effect<void>;
     readonly clock?: Clock.Clock;
     readonly threadServices?: Parameters<typeof localLayer>[2];
+    readonly projectShells?: ReadonlyArray<OrchestrationProjectShell>;
   }) =>
     Effect.gen(function* () {
       const baseDir = yield* tempDir;
-      const local = localLayer(baseDir, options.beforeThreadShell, options.threadServices);
+      const local = localLayer(
+        baseDir,
+        options.beforeThreadShell,
+        options.threadServices,
+        options.projectShells,
+      );
       yield* writeWorkspaces(ORIGIN).pipe(Effect.provide(local));
       yield* saveDesignations("ent-company", {
         main: ThreadId.make("scratch-main"),
@@ -635,6 +647,8 @@ describe("agent toolkit listing", () => {
             fs.readFileString(file.replace(/workspaces\.json$/, "orchestrators.json")),
           ),
         ).pipe(Effect.provide(local)),
+        setPersonalDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
+          saveDesignations("personal", state).pipe(Effect.provide(local)),
         setStaleDesignations: (main: ThreadId) =>
           saveDesignations("personal", { main, projects: { scratch: main } }).pipe(
             Effect.provide(local),
@@ -903,23 +917,60 @@ describe("agent toolkit listing", () => {
           }
           expect((yield* threads.getThreadShell(threadId))?.activeRunId).toBe(runId);
           expect(yield* legacy.pendingThreadCount).toBe(1);
-          const { readOrchestrators } = yield* serveAgents({
+          const hostMain = ThreadId.make("host-main");
+          const otherHolder = ThreadId.make("other-project-orchestrator");
+          const otherProject = project("other-project", "/work/other");
+          const designationThreads = ThreadManagementService.ThreadManagementService.of({
+            ...threads,
+            getThreadShell: (id) =>
+              id === hostMain || id === otherHolder
+                ? Effect.succeed({
+                    ...liveThreadShell(id),
+                    projectId: id === hostMain ? ProjectId.make("scratch") : otherProject.id,
+                  })
+                : threads.getThreadShell(id),
+          });
+          const { readOrchestrators, setPersonalDesignations } = yield* serveAgents({
+            projectShells: [otherProject],
             threadServices: Layer.merge(
               Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
-              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, designationThreads),
             ),
           });
+          const hostDesignations = {
+            main: hostMain,
+            projects: { scratch: threadId, [otherProject.id]: otherHolder },
+          };
+          yield* setPersonalDesignations(hostDesignations);
           const personal = yield* (yield* mcpSessions)("scratch-solo");
           const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`;
           const before = yield* changes;
           const beforeDesignations = yield* readOrchestrators;
           const reply = yield* personal.call("banneret_orchestrator", { action: "get" });
-          expect(reply.result?.structuredContent).toEqual({ main: null, projects: {} });
+          expect(reply.result?.structuredContent).toEqual(
+            origin === "local"
+              ? hostDesignations
+              : {
+                  isMainOrchestrator: false,
+                  isProjectOrchestrator: true,
+                  projectOrchestratorThreadId: threadId,
+                },
+          );
           expect(yield* changes).toEqual(before);
           expect(yield* readOrchestrators).toBe(beforeDesignations);
           const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
           expect(yield* approvals.list()).toEqual([]);
           expect(yield* legacy.pendingThreadCount).toBe(1);
+
+          if (origin !== "local") {
+            yield* setPersonalDesignations({ ...hostDesignations, main: threadId });
+            const designated = yield* personal.call("banneret_orchestrator", { action: "get" });
+            expect(designated.result?.structuredContent).toEqual({
+              isMainOrchestrator: true,
+              isProjectOrchestrator: true,
+              projectOrchestratorThreadId: null,
+            });
+          }
 
           yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
           expect(yield* legacy.pendingThreadCount).toBe(0);
