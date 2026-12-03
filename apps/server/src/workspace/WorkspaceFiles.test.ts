@@ -5,6 +5,8 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -18,6 +20,10 @@ import * as Workspaces from "../banneret/Workspaces.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DirectoryProjects from "../banneret/files/DirectoryProjects.ts";
+import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { Features } from "../banneret/Features.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -53,27 +59,39 @@ const layerServices = Layer.empty.pipe(
   Layer.provideMerge(
     Layer.mock(KnownWorkspaces.KnownWorkspaces)({
       assertContains: () => Effect.void,
-      projectsForPath: (realPath) =>
-        Effect.sync(() =>
-          companyRoot !== undefined &&
-          (realPath === companyRoot || realPath.startsWith(companyRoot + NodePath.sep))
-            ? [
-                {
-                  id: ProjectId.make("company-project"),
-                  workspaceRoot: companyRoot,
-                } as OrchestrationProjectShell,
-              ]
-            : [],
-        ),
     }),
   ),
   Layer.provideMerge(
-    Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(env) }),
+    DirectoryProjects.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectStoreV2)({
+            listShells: () =>
+              Effect.sync(() =>
+                companyRoot === undefined
+                  ? []
+                  : [
+                      {
+                        id: ProjectId.make("company-project"),
+                        workspaceRoot: companyRoot,
+                      } as OrchestrationProjectShell,
+                    ],
+              ),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(GitVcsDriver)({}),
+        ),
+      ),
+    ),
   ),
   Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
   Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provideMerge(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+  Layer.provideMerge(
+    Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(env) }),
+  ),
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "banneret-files-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -83,6 +101,11 @@ const layerRpcRoute = HttpRouter.add(
   "POST",
   "/test-workspaces",
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS orchestration_v2_projection_threads (
+      project_id TEXT, payload_json TEXT, deleted_at TEXT
+    )`;
+    if (companyRoot === undefined) return HttpServerResponse.empty();
     yield* Workspaces.put({
       workspaces: [
         {
@@ -190,8 +213,10 @@ function unzip(bytes: Buffer): Map<string, string | null> {
   return entries;
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "banneret-files-"));
+  const registered = await app.handler(new Request(base + "/test-workspaces", { method: "POST" }));
+  expect(registered.status).toBe(204);
 });
 afterAll(async () => {
   await app.dispose();
@@ -246,6 +271,46 @@ it("rejects signing and redeeming uploads to a disabled workspace while Personal
   } finally {
     companyTransfersOn = true;
     companyRoot = undefined;
+  }
+});
+
+it("refuses recursive operations through a parent with transfers enabled", async () => {
+  const relativePath = "mixed";
+  write("mixed/allowed.txt", "Personal");
+  write("mixed/nested/company/keep.txt", "Company checkout");
+  companyRoot = NodeFS.realpathSync(NodePath.join(cwd, "mixed/nested/company"));
+  const registered = await app.handler(new Request(base + "/test-workspaces", { method: "POST" }));
+  expect(registered.status).toBe(204);
+  const sign = () => rpc("workspaceFiles.createDownloadUrl", { relativePath });
+  const signed = await sign();
+  expect(signed.ok).toBe(true);
+  const download = () => app.handler(new Request(base + signed.result!.relativeUrl));
+  try {
+    companyTransfersOn = false;
+    expect((await sign()).failure).toBe("feature_unavailable");
+    const denied = await download();
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).toContain("Company checkout");
+    expect(
+      (await rpc("workspaceFiles.move", { fromPath: relativePath, toPath: "relocated" })).failure,
+    ).toBe("feature_unavailable");
+    expect((await rpc("workspaceFiles.delete", { relativePath })).failure).toBe(
+      "feature_unavailable",
+    );
+    expect(read("mixed/allowed.txt")).toBe("Personal");
+    expect(read("mixed/nested/company/keep.txt")).toBe("Company checkout");
+    expect(exists("relocated")).toBe(false);
+
+    companyTransfersOn = true;
+    const allowed = await download();
+    expect(allowed.status).toBe(200);
+    expect(
+      unzip(Buffer.from(await allowed.arrayBuffer())).get("mixed/nested/company/keep.txt"),
+    ).toBe("Company checkout");
+  } finally {
+    companyTransfersOn = true;
+    companyRoot = undefined;
+    NodeFS.rmSync(NodePath.join(cwd, relativePath), { recursive: true, force: true });
   }
 });
 

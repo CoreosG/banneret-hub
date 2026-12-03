@@ -12,6 +12,9 @@ import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ReviewHosts from "./chat/ReviewHosts.ts";
 import * as Trackers from "./trackers.ts";
+import * as DirectoryProjects from "./files/DirectoryProjects.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 
 export const files = Layer.merge(
   WorkspaceFiles.layerUploadRoute,
@@ -24,6 +27,10 @@ export const services = Layer.mergeAll(
   handoffRecovery,
   Pause.layer,
   ProjectShellViews.layer,
+  DirectoryProjects.layer.pipe(
+    Layer.provide(ProjectStore.layer),
+    Layer.provide(GitVcsDriver.layer),
+  ),
 ).pipe(
   Layer.provideMerge(BanneretRelayFeed.layer),
   Layer.provideMerge(LeaseService.layer),

@@ -146,13 +146,16 @@ export const makeAnswerRuns = Effect.gen(function* () {
       );
   });
   const enforce = Effect.fn("AnswerRuns.enforce")(function* () {
-    const active = yield* sql<Row>`SELECT * FROM banneret_answer_runs WHERE stopped=0`.pipe(
-      Effect.orDie,
-    );
+    const active = yield* sql<Row>`SELECT * FROM banneret_answer_runs WHERE stopped=0`;
     for (const row of active)
       yield* check(row, false).pipe(
         Effect.catchCause((cause) => Effect.logWarning("Answer turn limit check failed", cause)),
       );
   });
-  return { remember, settings, policy, reconcile, enforce, rows };
+  const monitor = Effect.sleep("1 second").pipe(
+    Effect.andThen(enforce()),
+    Effect.catchCause((cause) => Effect.logWarning("Could not scan active answer runs", cause)),
+    Effect.forever,
+  );
+  return { remember, settings, policy, reconcile, monitor, rows };
 });

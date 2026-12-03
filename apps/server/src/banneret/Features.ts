@@ -16,9 +16,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ownerOf, ownersByKey } from "./relay/Facts.ts";
-import { KnownWorkspaces } from "../workspace/KnownWorkspaces.ts";
-import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ServerConfig } from "../config.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -58,22 +55,6 @@ export const featureEnabled = (
   localWorkspaceId?: string,
 ) => Effect.flatMap(Features, (service) => service.enabled(feature, origin, localWorkspaceId));
 
-export const featureForDirectory = Effect.fn("BanneretFeatures.forDirectory")(function* (
-  feature: BanneretFeature,
-  realPath: string,
-) {
-  const projects = yield* (yield* KnownWorkspaces).projectsForPath(realPath);
-  const owners = ownersByKey(yield* Workspaces.readForMemory);
-  const environment = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
-  const matches = new Set(projects.map((project) => ownerOf(owners, project, environment)));
-  const [owner] = matches;
-  if (matches.size > 1 || owner === null) return { enabled: false, workspaceId: null };
-  return {
-    enabled: yield* featureEnabled(feature, owner?.relay?.origin, owner?.id),
-    workspaceId: owner?.id ?? null,
-  };
-});
-
 export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
   function* (feature: "portsPanel" | "worktreeHousekeeping") {
     if (!(yield* featureEnabled(feature))) return false;
@@ -92,24 +73,27 @@ export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
 
 export const unavailableMessage = "feature_unavailable: This feature is off in this workspace.";
 
-export const toolFeatures = (name: string): readonly BanneretFeature[] => {
-  if (name.startsWith("skill://") || name.startsWith("banneret_skills_"))
-    return name === "banneret_skills_propose" ? ["skills", "memory"] : ["skills"];
-  if (name.startsWith("banneret_memory_")) return ["memory"];
-  if (name === "banneret_kb_search") return ["knowledgeSearch"];
-  if (name === "banneret_board") return ["boards"];
-  if (name === "banneret_needs") return ["needsYou"];
-  if (name === "banneret_task") return ["tasksAndLeases"];
-  if (name.startsWith("banneret_lease_") || name.startsWith("tasks_"))
-    return ["tasksAndLeases", "providerIntegrations"];
-  if (/^banneret_(pool_|sandbox_)/.test(name)) return ["sharedMachines"];
-  if (name.startsWith("banneret_handoff_")) return ["handoffs"];
-  if (name === "banneret_chat_ask" || /^banneret_agent_(ask|answer)$/.test(name)) return ["asks"];
-  if (name === "banneret_chat_search") return ["teamChat", "companySearch"];
-  if (name.startsWith("banneret_chat_")) return ["teamChat"];
-  if (name === "banneret_thread_move") return ["threadTransfer"];
-  return [];
-};
+const toolFeatureRules: ReadonlyArray<readonly [RegExp, readonly BanneretFeature[]]> = [
+  [/^banneret_skills_propose$/, ["skills", "memory"]],
+  [/^(skill:\/\/|banneret_skills_)/, ["skills"]],
+  [/^banneret_memory_/, ["memory"]],
+  [/^banneret_kb_search$/, ["knowledgeSearch"]],
+  [/^banneret_board$/, ["boards"]],
+  [/^banneret_needs$/, ["needsYou"]],
+  [/^banneret_task$/, ["tasksAndLeases"]],
+  [/^(banneret_lease_|tasks_)/, ["tasksAndLeases", "providerIntegrations"]],
+  [/^banneret_(pool_|sandbox_)/, ["sharedMachines"]],
+  [/^banneret_handoff_/, ["handoffs"]],
+  [/^(banneret_chat_ask|banneret_agent_(ask|answer))$/, ["asks"]],
+  [/^banneret_chat_search$/, ["teamChat", "companySearch"]],
+  [/^banneret_chat_/, ["teamChat"]],
+  [/^banneret_thread_move$/, ["threadTransfer"]],
+];
+
+export const toolFeatures = (name: string): readonly BanneretFeature[] =>
+  toolFeatureRules.find(([pattern]) => pattern.test(name))?.[1] ?? [];
+
+export const toolFeatureKeys = new Set(toolFeatureRules.flatMap(([, keys]) => keys));
 
 export const toolsFeatureEnabled = (name: string, origin?: string, localWorkspaceId?: string) =>
   Effect.forEach(toolFeatures(name), (key) => featureEnabled(key, origin, localWorkspaceId)).pipe(

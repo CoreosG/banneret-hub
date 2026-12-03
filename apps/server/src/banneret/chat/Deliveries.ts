@@ -293,9 +293,7 @@ export const makeDeliveries = Effect.gen(function* () {
   );
   const lock = yield* Semaphore.make(1);
   const answers = yield* makeAnswerRuns;
-  yield* forkParked(
-    Effect.forever(Effect.sleep("1 second").pipe(Effect.andThen(answers.enforce()))),
-  );
+  yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
     const company = yield* resolve(id);

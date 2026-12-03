@@ -1,4 +1,3 @@
-import { featureForDirectory } from "../banneret/Features.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- rename, link, streaming zip and exclusive publish are filesystem boundaries missing from Effect's API.
 // Banneret Hub: file-explorer operations. Every path goes through WorkspaceFileSystem's write guard
 // (known workspace, inside the real root, never in .git), at signing time and again at use.
@@ -34,6 +33,8 @@ import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+
+import { checkTransfer, transferAccess } from "../banneret/files/transferAccess.ts";
 
 const filesError = (failure: WorkspaceFilesFailure, message: string) =>
   new WorkspaceFilesError({ failure, message });
@@ -96,8 +97,9 @@ const refreshEntries = (cwd: string) =>
 const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMoveInput) {
   const source = yield* resolveEntry(input.cwd, input.fromPath);
   const destination = yield* resolveEntry(input.cwd, input.toPath);
-  yield* checkFeature(source.absolutePath);
-  yield* checkFeature(destination.absolutePath);
+  const access = yield* transferAccess(source.absolutePath, destination.absolutePath);
+  yield* access.check(source.absolutePath);
+  yield* access.check(destination.absolutePath);
   const sourceStat = yield* Effect.promise(() => lstatOrNull(source.absolutePath));
   if (!sourceStat) return yield* filesError("not_found", `'${input.fromPath}' no longer exists.`);
   if (
@@ -115,6 +117,8 @@ const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMo
   if (destinationStat && !sameEntry) {
     return yield* filesError("exists", `'${input.toPath}' already exists.`);
   }
+  if (sourceStat.isDirectory())
+    yield* access.checkDescendants(source.absolutePath, destination.absolutePath);
   const message = `Cannot move '${input.fromPath}' to '${input.toPath}'.`;
   yield* io(message, async () => {
     await NodeFSP.mkdir(NodePath.dirname(destination.absolutePath), { recursive: true });
@@ -137,10 +141,13 @@ const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMo
 
 const deleteEntry = Effect.fn("WorkspaceFiles.delete")(function* (input: WorkspaceFilesPathInput) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
-  yield* checkFeature(entry.absolutePath);
-  if (!(yield* Effect.promise(() => lstatOrNull(entry.absolutePath)))) {
+  const access = yield* transferAccess(entry.absolutePath);
+  yield* access.check(entry.absolutePath);
+  const info = yield* Effect.promise(() => lstatOrNull(entry.absolutePath));
+  if (!info) {
     return yield* filesError("not_found", `'${input.relativePath}' no longer exists.`);
   }
+  if (info.isDirectory()) yield* access.checkDescendants(entry.absolutePath);
   yield* io(`Cannot delete '${input.relativePath}'.`, () =>
     NodeFSP.rm(entry.absolutePath, { recursive: true }),
   );
@@ -152,7 +159,7 @@ const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
   input: WorkspaceFilesPathInput,
 ) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
-  yield* checkFeature(entry.absolutePath);
+  yield* checkTransfer(entry.absolutePath);
   if (yield* Effect.promise(() => lstatOrNull(entry.absolutePath))) {
     return yield* filesError("exists", `'${input.relativePath}' already exists.`);
   }
@@ -161,23 +168,6 @@ const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
   );
   yield* refreshEntries(input.cwd);
   return { relativePath: entry.relativePath };
-});
-
-const checkFeature = Effect.fn("WorkspaceFiles.feature")(function* (
-  absolutePath: string,
-  workspaceId?: string | null,
-) {
-  const scope = yield* featureForDirectory("workspaceFileTransfer", absolutePath).pipe(
-    Effect.mapError(() =>
-      filesError("outside_workspace", "Cannot resolve the workspace for this path."),
-    ),
-  );
-  if (!scope.enabled || (workspaceId !== undefined && scope.workspaceId !== workspaceId))
-    return yield* filesError(
-      "feature_unavailable",
-      "Workspace file transfer is off in this workspace.",
-    );
-  return scope.workspaceId;
 });
 
 const workspaceClaim = { workspaceId: Schema.NullOr(Schema.String) };
@@ -252,7 +242,7 @@ const createUploadUrl = Effect.fn("WorkspaceFiles.createUploadUrl")(function* (
   input: WorkspaceFilesCreateUploadUrlInput,
 ) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
-  const workspaceId = yield* checkFeature(entry.absolutePath);
+  const workspaceId = yield* checkTransfer(entry.absolutePath);
   const existing = yield* Effect.promise(() => lstatOrNull(entry.absolutePath));
   if (existing && (existing.isDirectory() || !input.overwrite)) {
     return yield* filesError("exists", `'${input.relativePath}' already exists.`);
@@ -301,10 +291,10 @@ const createDownloadUrl = Effect.fn("WorkspaceFiles.createDownloadUrl")(function
   const realPath = yield* io("Cannot resolve the download path.", () =>
     NodeFSP.realpath(entry.absolutePath),
   );
-  const workspaceId = yield* checkFeature(realPath);
-  const info = yield* io(`'${input.relativePath}' no longer exists.`, () =>
-    NodeFSP.stat(entry.absolutePath),
-  );
+  const access = yield* transferAccess(realPath);
+  const workspaceId = yield* access.check(realPath);
+  const info = yield* io(`'${input.relativePath}' no longer exists.`, () => NodeFSP.stat(realPath));
+  if (info.isDirectory()) yield* access.checkDescendants(realPath);
   const expiresAt = (yield* Clock.currentTimeMillis) + WORKSPACE_FILES_URL_TTL_MS;
   const claims: DownloadClaims = {
     version: 1,
@@ -346,7 +336,7 @@ const storeUpload = Effect.fn("WorkspaceFiles.storeUpload")(function* (
   body: HttpServerRequest.HttpServerRequest["stream"],
 ) {
   const entry = yield* resolveEntry(claims.cwd, claims.relativePath);
-  yield* checkFeature(entry.absolutePath, claims.workspaceId);
+  yield* checkTransfer(entry.absolutePath, claims.workspaceId);
   const directory = NodePath.dirname(entry.absolutePath);
   const partPath = NodePath.join(
     directory,
@@ -447,35 +437,50 @@ const isGitMetadataName = (name: string) => {
 };
 
 /** Regular files and folders under `root`; symlinks and .git are skipped, so nothing escapes. */
-async function collectZipSources(root: string, rootName: string, rootModified: Date) {
+const collectZipSources = Effect.fnUntraced(function* (
+  root: string,
+  rootName: string,
+  rootModified: Date,
+  access: Effect.Success<ReturnType<typeof transferAccess>>,
+  message: string,
+) {
   const sources: ZipSource[] = [];
   let totalBytes = 0;
-  const walk = async (directory: string, prefix: string): Promise<void> => {
-    const entries = await NodeFSP.readdir(directory, { withFileTypes: true });
+  const walk = Effect.fnUntraced(function* (
+    directory: string,
+    prefix: string,
+  ): Effect.fn.Return<void, WorkspaceFilesError> {
+    const entries = yield* io(message, () => NodeFSP.readdir(directory, { withFileTypes: true }));
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      if (isGitMetadataName(entry.name) || entry.isSymbolicLink()) continue;
       const absolutePath = NodePath.join(directory, entry.name);
+      yield* access.check(absolutePath);
+      if (entry.isSymbolicLink()) continue;
+      if (isGitMetadataName(entry.name)) {
+        if (entry.isDirectory()) yield* access.checkDescendants(absolutePath);
+        continue;
+      }
       const name = `${prefix}${entry.name}`;
-      const info = await NodeFSP.lstat(absolutePath);
+      const info = yield* io(message, () => NodeFSP.lstat(absolutePath));
       if (info.isDirectory()) {
         sources.push({ name: `${name}/`, absolutePath: null, modified: info.mtime });
-        await walk(absolutePath, `${name}/`);
+        yield* walk(absolutePath, `${name}/`);
       } else if (info.isFile()) {
         sources.push({ name, absolutePath, modified: info.mtime });
         totalBytes += info.size + 2 * (Buffer.byteLength(name) + 100);
       }
       if (sources.length > ZIP_MAX_ENTRIES || totalBytes > ZIP_MAX_BYTES) {
-        throw Object.assign(new Error("Folder too large to zip (over 4 GB or 65,535 entries)."), {
-          code: "ETOOBIG",
-        });
+        return yield* filesError(
+          "failed",
+          `${message} Folder too large to zip (over 4 GB or 65,535 entries).`,
+        );
       }
     }
-  };
+  });
   sources.push({ name: `${rootName}/`, absolutePath: null, modified: rootModified });
-  await walk(root, `${rootName}/`);
+  yield* walk(root, `${rootName}/`);
   return sources;
-}
+});
 
 function dosDateTime(date: Date) {
   const year = Math.max(date.getFullYear(), 1980);
@@ -566,13 +571,14 @@ const downloadResponse = Effect.fn("WorkspaceFiles.downloadResponse")(function* 
   const realPath = yield* io("Cannot resolve the download path.", () =>
     NodeFSP.realpath(entry.absolutePath),
   );
-  yield* checkFeature(realPath, claims.workspaceId);
+  const access = yield* transferAccess(realPath);
+  yield* access.check(realPath, claims.workspaceId);
   const info = yield* io(`'${claims.relativePath}' no longer exists.`, () =>
-    NodeFSP.stat(entry.absolutePath),
+    NodeFSP.stat(realPath),
   );
   if (info.isFile()) {
     return HttpServerResponse.stream(
-      Stream.fromAsyncIterable(NodeFS.createReadStream(entry.absolutePath), (cause) =>
+      Stream.fromAsyncIterable(NodeFS.createReadStream(realPath), (cause) =>
         filesError("failed", String(cause)),
       ),
       {
@@ -585,8 +591,12 @@ const downloadResponse = Effect.fn("WorkspaceFiles.downloadResponse")(function* 
       },
     );
   }
-  const sources = yield* io(`Cannot zip '${claims.relativePath || entry.name}'.`, () =>
-    collectZipSources(entry.absolutePath, entry.name, info.mtime),
+  const sources = yield* collectZipSources(
+    realPath,
+    entry.name,
+    info.mtime,
+    access,
+    `Cannot zip '${claims.relativePath || entry.name}'.`,
   );
   return HttpServerResponse.stream(
     Stream.fromAsyncIterable(zipStream(sources), (cause) => filesError("failed", String(cause))),

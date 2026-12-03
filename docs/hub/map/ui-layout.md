@@ -80,18 +80,25 @@ The Manage memory picker resets when an Orchestrators choice changes. It offers 
 designations whose workspace has Orchestrators on. Local and peer MCP thread lists omit the project
 orchestrator marker for disabled workspaces. The built-in MCP endpoint notifies clients listening
 for tool-list changes when a workspace choice changes, including in Personal and named Solo
-workspaces. A plugin proxy notifies its listening connections when their effective offerings change.
+workspaces. The built-in endpoint hides workspace-scoped tools and resources when it cannot look up the
+workspace. A plugin proxy notifies its listening connections when switches that affect discovery change.
 It checks the source capability at discovery, resource access, tool dispatch and approval replay.
 
 Needs you pages and Today filter items by their source switches, including cached pages and agent
 reads. The combined relay count is hidden while a source is off, and chat notifications follow the
 source of the message. Held chat deliveries retain their source, identity and expiry and are checked
 again before dispatch. The ten-second Team chat reconciliation runs only while Team chat is on.
-The local answer monitor runs separately.
+The local answer monitor continues to scan every second and resumes scanning after a database error.
 
-File transfer resolves the destination's workspace before signing a transfer URL and checks ownership
-and availability again when the URL is used. Ports and worktree disk usage summarize the whole
-machine and require the corresponding choice to be on in Personal and in the machine's workspaces.
+File transfer checks path ownership and availability when it signs a URL and again when the URL is
+used. Directory downloads, moves and deletes check descendants as well. A directory move also checks
+where those descendants would land.
+
+**Agent decision.** A disabled or ambiguous descendant workspace blocks the entire recursive operation
+with `feature_unavailable`. This preserves complete archives and leaves the directory intact on refusal.
+
+Ports and worktree disk usage summarize the whole machine and require the corresponding choice to
+be on in Personal and in the machine's workspaces.
 External board listing requires Boards, Provider integrations and Plugins. External claim operations
 require Tasks and leases, Provider integrations and Plugins.
 

@@ -1948,9 +1948,11 @@ describe("agent toolkit listing", () => {
           for (const token of ["solo", "scratch-solo", "unjoined", "broken"]) {
             const other = yield* session(token);
             const offered = ["broken", "unjoined"].includes(token) ? [] : skillNames;
-            expect(yield* other.tools).toEqual(
-              [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort(),
-            );
+            const tools =
+              token === "broken"
+                ? ["banneret_orchestrator", "upstream_tool"]
+                : [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort();
+            expect(yield* other.tools).toEqual(tools);
             expect(yield* other.prompts).toEqual([]);
             expect((yield* other.prompt("banneret_start_task")).error).toBeDefined();
             expect((yield* other.resources).sort()).toEqual(
@@ -1994,6 +1996,39 @@ describe("agent toolkit listing", () => {
         expect(yield* personal.tools).toContain("banneret_skills_list");
         expect(yield* solo.resources).not.toContain("skill://how-to-write-a-skill/");
         expect((yield* solo.readSkill("how-to-write-a-skill")).error).toBeDefined();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("hides workspace-scoped tools and resources when a Solo lookup fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let lookupFailed = false;
+        const { setFeature } = yield* serveAgents({
+          beforeThreadShell: Effect.suspend(() =>
+            lookupFailed ? Effect.die("workspace lookup failed") : Effect.void,
+          ),
+        });
+        const session = yield* mcpSessions;
+        const solo = yield* session("solo");
+        const personal = yield* session("scratch-solo");
+        expect(yield* solo.tools).toContain("banneret_thread_move");
+        yield* setFeature({ workspaceId: null, feature: "threadTransfer", enabled: true });
+        yield* setFeature({
+          workspaceId: "solo-personal",
+          feature: "threadTransfer",
+          enabled: false,
+        });
+        yield* setFeature({ workspaceId: null, feature: "skills", enabled: true });
+        yield* setFeature({ workspaceId: "solo-personal", feature: "skills", enabled: false });
+        expect(yield* personal.tools).toContain("banneret_thread_move");
+        expect(yield* solo.tools).not.toContain("banneret_thread_move");
+        lookupFailed = true;
+        const names = yield* solo.tools;
+        expect(names).toContain("upstream_tool");
+        expect(names).not.toContain("banneret_thread_move");
+        expect(names).not.toContain("banneret_skills_list");
+        expect(yield* solo.resources).not.toContain("skill://how-to-write-a-skill/");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
