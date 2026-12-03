@@ -63,6 +63,7 @@ beforeAll(async () => {
     autoApprove: false,
     retryAfterMs: 0,
     chat: {
+      channels: { maxMembers: 500 },
       agentAsks: { enabled: true },
       handoffs: { enabled: true, stallAfter: "1s" },
       reviews: { enabled: true },
@@ -6158,12 +6159,11 @@ describe("chat contract", () => {
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
     };
-    // Twenty writes between the two: six asks and four mentions one way, ten mentions back.
+    // Twenty pair writes with only ten message posts, within the owner's posting budget.
     for (let n = 0; n < 20; n++) {
       if (n % 4 === 0) await personReplies(threadRootId);
-      if (n < 6)
+      if (n < 10)
         await cancel(await postAsk(t, { to, threadRootId, question: n + "?", key: "pair" + n }));
-      else if (n < 10) await mention(t.from.id, "helper");
       else await mention(to.handle, "builder");
     }
     await personReplies(threadRootId);

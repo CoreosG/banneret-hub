@@ -7352,10 +7352,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             (reason === "answer"
               ? mayWake(person.id, target.view.owner.id)
               : canWake &&
+                (!h || sameOwner) &&
                 target.view.wake !== "nobody" &&
                 ((sameOwner && (!h || chatPolicyEnabled)) ||
-                  (!h &&
-                    target.view.wake === "everyone" &&
+                  (target.view.wake === "everyone" &&
                     (reviewPolicy || person.admission !== "outside") &&
                     has(person, "agents.wakeOthers"))));
           const row: ChatDelivery = {

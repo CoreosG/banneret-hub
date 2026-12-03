@@ -982,7 +982,6 @@ export const ThreadChatAction = Schema.Struct({
 const RoleFlag = Schema.optionalKey(Schema.Literal(true));
 export const NamedRolePermissions = Schema.Struct({
   "chat.deleteOthers": RoleFlag,
-  "agents.autoAccepted": RoleFlag,
   "health.details": RoleFlag,
   "usage.seeShared": RoleFlag,
   "enrolment.approve": RoleFlag,
