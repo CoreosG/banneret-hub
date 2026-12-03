@@ -83,6 +83,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
 });
 
+const coldConnection = vi.hoisted(() => ({ active: false }));
+
 vi.mock(import("~/connection/storage"), async (importOriginal) => {
   const storage = await importOriginal();
   return {
@@ -90,11 +92,11 @@ vi.mock(import("~/connection/storage"), async (importOriginal) => {
     layer: Layer.effectContext(
       Effect.map(Layer.build(storage.layer), (context) => {
         const cache = Context.get(context, Persistence.EnvironmentCacheStore);
-        // Fixtures publish their own shell and catalog, even after another test warmed the cache.
         return Context.add(context, Persistence.EnvironmentCacheStore, {
           ...cache,
-          loadShell: () => Effect.succeedNone,
-          loadServerConfig: () => Effect.succeedNone,
+          loadShell: (id) => (coldConnection.active ? Effect.succeedNone : cache.loadShell(id)),
+          loadServerConfig: (id) =>
+            coldConnection.active ? Effect.succeedNone : cache.loadServerConfig(id),
         });
       }),
     ),
@@ -194,11 +196,61 @@ it("asks a plain question in a saved No project draft", async () => {
   await expect.element(page.getByText("or start without a project")).not.toBeInTheDocument();
 });
 
+it("does not show bare minimap strokes next to two visible turns", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  await using _app = await openConversation(stack);
+  await expect.element(reply()).toBeVisible();
+  await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
+});
+
+it("keeps the gutter clear when three short turns already fit", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const size = [window.innerWidth, window.innerHeight] as const;
+  await page.viewport(1600, 1000);
+  try {
+    await using _app = await openConversation(stack, 3);
+    await expect.element(page.getByText("Answer 2 for Weekend.", { exact: true })).toBeVisible();
+    await vi.waitFor(() => {
+      const rail = page.getByTestId("timeline-minimap").element();
+      expect(rail.querySelectorAll('[data-minimap-strip][data-in-view="true"]')).toHaveLength(3);
+      expect(getComputedStyle(rail).visibility).toBe("hidden");
+    });
+  } finally {
+    await page.viewport(...size);
+  }
+});
+
+forEachViewport("a saved No project draft asks what to work on", async (at) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  await using _app = await openNoProjectDraft(stack);
+  await expect.element(page.getByText("No project", { exact: true }).first()).toBeVisible();
+  await at.screenshot();
+  expectUnclipped(question().element(), "Draft heading");
+});
+
+forEachViewport("a short conversation leaves the reply gutter clear", async (at) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  await using _app = await openConversation(stack);
+  await expect.element(reply()).toBeVisible();
+  await vi.waitFor(() => expectUnclipped(reply().element(), "Assistant reply"));
+  await at.screenshot();
+  await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
+});
+
 it("starts exactly one turn on first Return while a No project draft loads providers", async () => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
+  // This route starts cold even after the other cases have connected to the fake environment.
+  coldConnection.active = true;
   appAtomRegistry.reset();
-  stack.defer(() => appAtomRegistry.reset());
+  stack.defer(() => {
+    appAtomRegistry.reset();
+    coldConnection.active = false;
+  });
   stack.defer(
     subscribeDraftThreadPromotion({
       registry: appAtomRegistry,
@@ -286,7 +338,9 @@ it("starts exactly one turn on first Return while a No project draft loads provi
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${threadId}`),
   );
-  const message = page.getByText(prompt, { exact: true });
+  const message = page
+    .getByLabel("Conversation", { exact: true })
+    .getByText(prompt, { exact: true });
   await expect.element(message).toBeVisible();
   await vi.waitFor(() => expect(composer.element().textContent).toBe(""));
   expect(message.elements()).toHaveLength(1);
@@ -295,49 +349,4 @@ it("starts exactly one turn on first Return while a No project draft loads provi
     `${ENVIRONMENT_ID}:${threadId}`,
   );
   await expect.element(page.getByText("Unsent draft", { exact: true })).not.toBeInTheDocument();
-});
-
-it("does not show bare minimap strokes next to two visible turns", async () => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
-  await using _app = await openConversation(stack);
-  await expect.element(reply()).toBeVisible();
-  await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
-});
-
-it("keeps the gutter clear when three short turns already fit", async () => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
-  const size = [window.innerWidth, window.innerHeight] as const;
-  await page.viewport(1600, 1000);
-  try {
-    await using _app = await openConversation(stack, 3);
-    await expect.element(page.getByText("Answer 2 for Weekend.", { exact: true })).toBeVisible();
-    await vi.waitFor(() => {
-      const rail = page.getByTestId("timeline-minimap").element();
-      expect(rail.querySelectorAll('[data-minimap-strip][data-in-view="true"]')).toHaveLength(3);
-      expect(getComputedStyle(rail).visibility).toBe("hidden");
-    });
-  } finally {
-    await page.viewport(...size);
-  }
-});
-
-forEachViewport("a saved No project draft asks what to work on", async (at) => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
-  await using _app = await openNoProjectDraft(stack);
-  await expect.element(page.getByText("No project", { exact: true }).first()).toBeVisible();
-  await at.screenshot();
-  expectUnclipped(question().element(), "Draft heading");
-});
-
-forEachViewport("a short conversation leaves the reply gutter clear", async (at) => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
-  await using _app = await openConversation(stack);
-  await expect.element(reply()).toBeVisible();
-  await vi.waitFor(() => expectUnclipped(reply().element(), "Assistant reply"));
-  await at.screenshot();
-  await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
 });
