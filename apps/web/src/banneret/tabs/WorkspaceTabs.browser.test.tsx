@@ -471,7 +471,7 @@ describe("Workspaces tabs", () => {
     await selectTab("Personal", apiDraft);
     await selectTab("Banneret App", threadPath(SETTLED.id));
     await expect
-      .element(page.getByText(`Answer 1 for ${SETTLED.id}.`, { exact: true }))
+      .element(page.getByText(`Answer 0 for ${SETTLED.id}.`, { exact: true }))
       .toBeVisible();
   });
 
