@@ -4,7 +4,7 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
-import { useHeldProviderSend } from "../../banneret/useHeldProviderSend";
+import { canHoldProviderSend, useHeldProviderSend } from "../../banneret/useHeldProviderSend";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -243,7 +243,6 @@ import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import {
   getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
-  isComposerSubmissionBlocked,
   submitComposerDraft,
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
@@ -998,6 +997,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
+  const canHoldProvider = canHoldProviderSend(environmentUnavailable, providerCatalogPending);
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??
@@ -1051,7 +1051,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
-  const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
@@ -1346,6 +1345,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     : null;
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const canHoldLoadingSend = hasMessageToSend && !activePendingProgress && canHoldProvider;
+  const visibleSendDisabledReason = canHoldLoadingSend ? null : sendDisabledReason;
+  const isSendDisabled = visibleSendDisabledReason !== null;
+  const showNoProvider = !canHoldLoadingSend && noProviderAvailable;
+  const showEnvironmentUnavailable = !canHoldLoadingSend && environmentUnavailable !== null;
   const showResumeAction =
     canResume &&
     !composerDraftHasUserContent(composerDraft) &&
@@ -1356,9 +1360,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
-    noProviderAvailable ||
+    showNoProvider ||
     projectSelectionRequired ||
-    environmentUnavailable !== null ||
+    showEnvironmentUnavailable ||
     (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt("Sending when ready")
@@ -2037,24 +2041,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A compact footer gives the dictation capsule the whole row beside the send button.
   const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
-  const submissionBlocked = isComposerSubmissionBlocked({
+  const heldSend = useHeldProviderSend(props, prompt, {
     submissionTarget,
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
-    environmentUnavailable: environmentUnavailable !== null,
+    hasContentOrResume: hasMessageToSend || showResumeAction,
   });
+  const { submissionBlocked } = heldSend;
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
   );
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
-    (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
+    (activePendingProgress ? attachmentBlockReason : visibleSendDisabledReason) ??
     (speechInput.preparing ? gt("Preparing voice input") : null);
   const primaryActionEnvironmentUnavailable =
-    environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    showEnvironmentUnavailable ||
+    (!activePendingProgress && (showNoProvider || projectSelectionRequired));
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2316,7 +2321,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       options?: { readonly afterDictation?: boolean },
     ) => void
   >(() => {});
-  const heldSend = useHeldProviderSend(props, prompt, submissionTarget, noProviderAvailable);
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2325,6 +2329,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ) => {
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
+      if (heldSend.blockedByDictation(speechInput.preparing, dictationDisabled)) return false;
       const queuedOwnerKey = attachmentTargetKey;
       const capturedDraftTarget = composerDraftTarget;
       const resolvedDispatchMode =
@@ -2389,8 +2394,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-      heldSend.offer(submissionIntent, hasMessageToSend, dispatchMode, submitComposerRef);
+    if (heldSend.offerIfBlocked(submissionIntent, dispatchMode, submitComposerRef)) {
       event?.preventDefault();
       return false;
     }

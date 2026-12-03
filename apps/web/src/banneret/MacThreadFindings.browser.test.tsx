@@ -8,6 +8,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   WS_METHODS,
+  type CallApproval,
   type ProjectReadFileInput,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadLaunchInput,
@@ -36,6 +37,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import {
   answerRpc,
+  dispatchedCommands,
   ENVIRONMENT_ID,
   fakeDriver,
   installFakeEnvironment,
@@ -44,7 +46,10 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
+import { setMemoryPanel } from "./chat/memoryPanel";
+import { relayKey } from "./enrolmentStore";
+import { useOrchestrators } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
 
@@ -84,6 +89,35 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 const coldConnection = vi.hoisted(() => ({ active: false }));
+const connecting = vi.hoisted(() => ({ active: false, listeners: new Set<() => void>() }));
+
+vi.mock(import("~/state/environments"), async (importOriginal) => {
+  const [actual, { useSyncExternalStore }] = await Promise.all([importOriginal(), import("react")]);
+  function subscribe(notify: () => void) {
+    connecting.listeners.add(notify);
+    return () => connecting.listeners.delete(notify);
+  }
+  return {
+    ...actual,
+    useEnvironments() {
+      const current = actual.useEnvironments();
+      const pending = useSyncExternalStore(subscribe, () => connecting.active);
+      if (!pending) return current;
+      return {
+        ...current,
+        environments: current.environments.map((environment) => ({
+          ...environment,
+          connection: { phase: "connecting", error: null, traceId: null },
+        })),
+      } satisfies ReturnType<typeof actual.useEnvironments>;
+    },
+  };
+});
+
+function showConnecting(active: boolean) {
+  connecting.active = active;
+  for (const notify of connecting.listeners) notify();
+}
 
 vi.mock(import("~/connection/storage"), async (importOriginal) => {
   const storage = await importOriginal();
@@ -95,6 +129,8 @@ vi.mock(import("~/connection/storage"), async (importOriginal) => {
         return Context.add(context, Persistence.EnvironmentCacheStore, {
           ...cache,
           loadShell: (id) => (coldConnection.active ? Effect.succeedNone : cache.loadShell(id)),
+          loadThread: (environmentId, threadId) =>
+            coldConnection.active ? Effect.succeedNone : cache.loadThread(environmentId, threadId),
           loadServerConfig: (id) =>
             coldConnection.active ? Effect.succeedNone : cache.loadServerConfig(id),
         });
@@ -260,6 +296,92 @@ forEachViewport("a short conversation leaves the reply gutter clear", async (at)
   await expect.element(page.getByTestId("timeline-minimap")).not.toBeVisible();
 });
 
+forEachViewport(
+  "a long conversation keeps the gutter clear around Memory and approvals",
+  async (at) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    gateProviderCatalog(stack).ready();
+    const thread = threadWithHistory("Memory layout", 24);
+    const threadRef = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+    stack.defer(() => setMemoryPanel(threadRef, false));
+    const approval = Deferred.makeUnsafe<readonly CallApproval[]>();
+    stack.use(installFakeEnvironment([thread]));
+    stack.use(
+      answerRpc("memory.summary", () => Effect.succeed({ total: 0, proposed: 0, disputed: 0 })),
+    );
+    stack.use(
+      answerRpc("plugins.approvals", () =>
+        Stream.succeed<readonly CallApproval[]>([]).pipe(
+          Stream.concat(Stream.fromEffect(Deferred.await(approval))),
+          Stream.concat(Stream.never),
+        ),
+      ),
+    );
+    await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+    const rail = page.getByTestId("timeline-minimap");
+    await expect.element(rail).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(
+        rail.element().querySelector('[data-minimap-strip][data-in-view="true"]'),
+      ).not.toBeNull();
+      expect(
+        rail.element().querySelector('[data-minimap-strip][data-in-view="false"]'),
+      ).not.toBeNull();
+    });
+    if (rail.element().getAttribute("data-persistent-gutter") === "true") {
+      await expect.element(rail).toBeVisible();
+    }
+    const markersIn = (area: DOMRect) =>
+      [...rail.element().querySelectorAll("[data-minimap-strip]")].filter((marker) => {
+        const box = marker.getBoundingClientRect();
+        return (
+          marker.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+          box.left < area.right &&
+          box.right > area.left &&
+          box.top < area.bottom &&
+          box.bottom > area.top
+        );
+      });
+
+    await act(() => setMemoryPanel(threadRef, true));
+    const memory = page.getByRole("region", { name: "Memory", exact: true });
+    await expect.element(memory).toBeVisible();
+    expect
+      .soft(markersIn(memory.element().getBoundingClientRect()), "markers over Memory")
+      .toHaveLength(0);
+    await at.screenshot();
+    await memory.getByRole("button", { name: "Close Memory" }).click();
+
+    Deferred.doneUnsafe(
+      approval,
+      Effect.succeed([
+        {
+          id: "weekend-call",
+          threadId: thread.id,
+          threadTitle: thread.title,
+          source: "banneret",
+          name: "memory.propose",
+          args: JSON.stringify({ notes: Array.from({ length: 18 }, (_, i) => `Note ${i}`) }),
+          sensitive: false,
+          allowAlways: true,
+          state: "pending",
+          actor: "",
+          reason: "",
+        },
+      ]),
+    );
+    const card = page.getByRole("region", { name: "Exact call approval" });
+    await expect.element(card).toBeVisible();
+    card.element().scrollIntoView({ block: "center" });
+    const box = card.element().getBoundingClientRect();
+    const gutterLeft = rail.element().getBoundingClientRect().left;
+    const gutterAndCard = new DOMRect(gutterLeft, box.top, box.right - gutterLeft, box.height);
+    expect(markersIn(gutterAndCard), "markers beside the approval card").toHaveLength(0);
+  },
+);
+
 function gateProviderCatalog(stack: DisposableStack) {
   // This route starts cold even after the other cases have connected to the fake environment.
   coldConnection.active = true;
@@ -402,6 +524,103 @@ it("starts exactly one turn on first Return while a No project draft loads provi
     `${ENVIRONMENT_ID}:${threadId}`,
   );
   await expect.element(page.getByText("Unsent draft", { exact: true })).not.toBeInTheDocument();
+});
+
+async function openOrchestrator(stack: DisposableStack, providers?: readonly unknown[]) {
+  await using view = new AsyncDisposableStack();
+  const size = [window.innerWidth, window.innerHeight] as const;
+  view.defer(() => page.viewport(...size));
+  const thread = threadWithHistory("Orchestrator", 2);
+  const previous = useOrchestrators.getState();
+  stack.defer(() => useOrchestrators.setState(previous, true));
+  useOrchestrators.setState({
+    byRelay: {
+      [relayKey({ environmentId: ENVIRONMENT_ID, relayOrigin: "" })]: {
+        main: thread.id,
+        projects: {},
+      },
+    },
+  });
+  stack.use(
+    installFakeEnvironment([thread], {
+      acceptCommands: true,
+      ...(providers ? { providers } : {}),
+    }),
+  );
+  await page.viewport(1440, 900);
+  view.use(await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`));
+  return view.move();
+}
+
+it.each([
+  { loading: "providers", notice: "Waiting for providers…", submit: "Return" },
+  { loading: "environment", notice: "Waiting for the environment to connect", submit: "Return" },
+  {
+    loading: "environment",
+    notice: "Waiting for the environment to connect",
+    submit: "Send button",
+  },
+])(
+  "sends one follow-up from $submit after the existing orchestrator loads $loading",
+  async ({ loading, notice, submit }) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    const catalog = loading === "providers" ? gateProviderCatalog(stack) : null;
+    await using _app = await openOrchestrator(stack);
+    const composer = page.getByTestId("composer-editor");
+    const prompt = "Continue the weekend plan.";
+    await composer.fill(prompt);
+    if (!catalog) {
+      await expect
+        .element(page.getByRole("button", { name: "Submit message", exact: true }))
+        .toBeEnabled();
+      await act(() => showConnecting(true));
+      stack.defer(() => showConnecting(false));
+    }
+    if (submit === "Return") await userEvent.keyboard("{Enter}");
+    else await page.getByRole("button", { name: "Submit message", exact: true }).click();
+    await expect.element(page.getByText(notice, { exact: true })).toBeVisible();
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toHaveLength(0);
+    if (catalog) catalog.ready();
+    else await act(() => showConnecting(false));
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+        [expect.objectContaining({ threadId: "Orchestrator", text: prompt })],
+      ),
+    );
+  },
+);
+
+it.each([
+  { blockedBy: "an empty catalog", reason: "No provider available" },
+  { blockedBy: "loading thread details", reason: "Messages loading" },
+])("explains why Return cannot send with $blockedBy", async ({ blockedBy, reason }) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  gateProviderCatalog(stack).ready();
+  const noProvider = blockedBy === "an empty catalog";
+  if (!noProvider)
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.never));
+  await using _app = await openOrchestrator(stack, noProvider ? [] : undefined);
+  await vi.waitFor(() =>
+    expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
+  );
+  const composer = page.getByTestId("composer-editor");
+  if (noProvider) {
+    await expect
+      .element(composer)
+      .toHaveAttribute("aria-placeholder", "Enable a provider in Settings to send a message");
+  }
+  const prompt = "Keep the unsent follow-up.";
+  await composer.fill(prompt);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("status").filter({ hasText: reason })).toBeVisible();
+  await expect.element(composer).toHaveTextContent(prompt);
+  expect(
+    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+  ).toHaveLength(0);
 });
 
 it.each([

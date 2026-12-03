@@ -69,6 +69,15 @@ use the provider integration registry for supervision:
 The message for `provider_supervision_unavailable` says the agent’s provider doesn’t support that
 question or review in the Hub. [apps/web/src/banneret/chat/askEnding.ts:35-36].
 
+#### Sending while a connection or provider loads
+
+When someone submits a message while the environment is connecting or the provider catalog is
+loading, the thread composer holds the draft for up to 10 seconds. It shows what it is waiting
+for and offers **Cancel**. The first submit is replayed once the connection and provider are
+available. Editing or leaving the draft cancels the hold. A failed connection, an unavailable
+provider or another blocker leaves the draft in the composer and displays the reason.
+[apps/web/src/banneret/useHeldProviderSend.tsx] [apps/web/src/components/chat/ChatComposer.tsx]
+
 #### Unsupported provider notice
 
 In the chat composer, the Hub shows the selected provider’s missing

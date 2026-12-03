@@ -123,7 +123,8 @@ reconciliation loop per relay when the switch is on.
   it once into the same draft. A failed or empty catalog, a timeout or Cancel releases the send and
   leaves the draft in place with a reason. Editing the prompt or leaving the draft discards the queued
   send. [apps/web/src/banneret/useHeldProviderSend.tsx]
-- The conversation gutter hides the minimap when all turns fit in view.
+- The conversation gutter hides the minimap when all turns fit in view, when Memory covers the
+  conversation, or when the thread displays an approval card.
   [apps/web/src/banneret/chat/chat.css]
 
 ### Shell

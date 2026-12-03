@@ -1,3 +1,4 @@
+import { composerSendNotices } from "../../banneret/composerSendNotices";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -470,12 +471,13 @@ export function useComposerSend(input: ComposerSendInput) {
       Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
     const startsSideChat =
       onSideChat !== undefined && sideChatCommand !== null && sideChatDisabledReason === null;
+    const notices = composerSendNotices(Boolean(directAnnotation));
     // An answer responds to the open request rather than starting a turn, so the new-message
     // guards below (loading, busy, provider) must not swallow it.
     if (answeringQuestion && !startsSideChat && !directAnnotation) {
       if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
         onAdvanceActivePendingUserInput();
-      }
+      } else notices.cannotOperate();
       return;
     }
 
@@ -491,8 +493,9 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    const canOperate = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !canOperate ||
       !activeThread ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
@@ -500,7 +503,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
-      notifyDirectAnnotationAttached();
+      notices.preflight(input, canOperate, clientSettingsHydrated);
       return;
     }
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
@@ -756,7 +759,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (!sendCtx?.providerAvailable) {
-      notifyDirectAnnotationAttached();
+      notices.noProvider();
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
@@ -1314,6 +1317,7 @@ export function useComposerSend(input: ComposerSendInput) {
           currentRouteThreadKeyRef.current !== routeThreadKey
         ) {
           sendInFlightRef.current = false;
+          notices.feedback(isCurrentRouteThread(), changedBeforeDecline, approvalResponding);
           return;
         }
         const sent = await sendApprovalFeedback(
