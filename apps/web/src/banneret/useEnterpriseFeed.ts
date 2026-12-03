@@ -4,6 +4,7 @@
 import type { BanneretEnrolmentView, BanneretWorkspace, EnvironmentId } from "@t3tools/contracts";
 import { useEffect } from "react";
 
+import { useFeature } from "./featuresStore";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
 import { type EnvironmentFeed, useEnvironmentFeed, watchFeed } from "./relayFeedStore";
@@ -63,10 +64,16 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
     return watchFeed({ environmentId, relayOrigin: watchedOrigin });
   }, [environmentId, watchedOrigin]);
 
+  const todayEnabled = useFeature(environmentId, activeId, "today");
+  const teamEnabled = useFeature(environmentId, activeId, "teamOffice");
+  const pinsEnabled = useFeature(environmentId, activeId, "pinnedChats");
   const outside = enrolment?.me?.admission === "outside";
   const can = (permission: string) => hasRelayPermission(enrolment?.me, permission);
   const allowedSections = feed.sections.filter(
-    (s) => !["team", "health", "pool"].includes(s) || can("hub." + s),
+    (section) =>
+      (section !== "today" || todayEnabled) &&
+      (section !== "team" || teamEnabled) &&
+      (!["team", "health", "pool"].includes(section) || can("hub." + section)),
   );
   return target === null || workspace === null || enrolment === null
     ? null
@@ -77,11 +84,18 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
         enrolment,
         feed: {
           ...feed,
-          chatFlags: outside
-            ? (feed.chatFlags?.filter((flag) => flag !== "group_dms") ?? [])
-            : feed.chatFlags,
+          chatFlags:
+            outside || !pinsEnabled
+              ? (feed.chatFlags?.filter(
+                  (flag) => (!outside || flag !== "group_dms") && (pinsEnabled || flag !== "pins"),
+                ) ?? [])
+              : feed.chatFlags,
           sectionsKnown: outside || feed.sectionsKnown || !can("hub.team"),
           sections: allowedSections,
+          disabledSections: [
+            ...(!todayEnabled ? ["today"] : []),
+            ...(!teamEnabled ? ["team"] : []),
+          ],
           team: can("hub.team") ? feed.team : null,
           needs: feed.needs?.filter((it) => it.kind !== "health" || can("hub.health")) ?? null,
         },

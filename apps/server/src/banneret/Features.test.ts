@@ -1,0 +1,147 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import { type BanneretEnrolmentView, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as ServerConfig from "../config.ts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { rpcHandlers as leaseHandlers } from "./lease/LeaseService.ts";
+import { saveDesignations } from "./OrchestratorState.ts";
+import { makePause } from "./Pause.ts";
+import { Features, layer } from "./Features.ts";
+import { BanneretEnrolment } from "./relay/Enrolment.ts";
+import * as Workspaces from "./Workspaces.ts";
+
+it.effect("restores independent Personal and company choices for the enrolled member", () =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const origin = "https://relay.example.test";
+    let memberId = "member-1";
+    const view = Effect.sync(
+      () =>
+        ({
+          state: "configured",
+          workspaceId: "company",
+          relayOrigin: origin,
+          me: {
+            id: memberId,
+            login: memberId,
+            admission: "member",
+            permissions: [],
+            role: { id: "staff", name: "Staff" },
+          },
+        }) satisfies BanneretEnrolmentView,
+    );
+    const configLayer = ServerConfig.layerTest(process.cwd(), dir);
+    const services = layer.pipe(
+      Layer.provideMerge(
+        Layer.succeed(BanneretEnrolment, {
+          ...BanneretEnrolment.defaultValue(),
+          status: () => view,
+          list: Effect.map(view, (current) => [current]),
+        }),
+      ),
+      Layer.provideMerge(configLayer),
+    );
+    yield* Effect.gen(function* () {
+      yield* Workspaces.put({
+        workspaces: [
+          {
+            id: "company",
+            kind: "enterprise",
+            name: "Company",
+            projectKeys: [],
+            relay: { origin, displayName: "Company" },
+            updatedAt: "2026-12-02T00:00:00Z",
+          },
+        ],
+      });
+      yield* saveDesignations("company", { main: ThreadId.make("company-main"), projects: {} });
+      const features = yield* Features;
+      yield* Effect.all(
+        [
+          features.set({ workspaceId: null, feature: "pause", enabled: false }),
+          features.set({ workspaceId: "company", feature: "orchestrators", enabled: false }),
+        ],
+        { concurrency: "unbounded" },
+      );
+    }).pipe(Effect.provide(services));
+
+    yield* Effect.gen(function* () {
+      const features = yield* Features;
+      expect(yield* features.enabled("pause")).toBe(false);
+      expect(yield* features.enabled("pause", origin)).toBe(true);
+      expect(yield* features.enabled("orchestrators")).toBe(true);
+      expect(yield* features.enabled("orchestrators", origin)).toBe(false);
+      expect(yield* leaseHandlers["memory.targets"]()).toEqual([]);
+      memberId = "member-2";
+      expect(yield* features.enabled("orchestrators", origin)).toBe(true);
+      expect(yield* leaseHandlers["memory.targets"]()).toEqual(["company-main"]);
+      const visible = yield* Stream.runHead(features.watch);
+      expect(visible).toMatchObject({
+        _tag: "Some",
+        value: { choices: [{ workspaceId: null, feature: "pause", enabled: false }] },
+      });
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each([
+  '[{"workspaceId":null,"memberId":null,"feature":"pause","enabled":false}',
+  '[{"workspaceId":null,"memberId":null,"feature":"pause","enabled":false},{"feature":"unknown"}]',
+])("recovers from damaged choices on restart (%s)", (damaged) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const services = layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: dir + "/pause.sqlite" })),
+      Layer.provideMerge(Layer.mock(ThreadManagementService)({})),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+      yield* (yield* makePause()).change({ kind: "pause" });
+      yield* (yield* Features).set({ workspaceId: null, feature: "pause", enabled: false });
+    }).pipe(Effect.provide(services));
+
+    const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+      Effect.provide(ServerConfig.layerTest(process.cwd(), dir)),
+    );
+    const folder = stateDir + "/banneret";
+    yield* fs.writeFileString(folder + "/features.json", damaged);
+
+    yield* Effect.gen(function* () {
+      const features = yield* Features;
+      expect(yield* features.enabled("pause")).toBe(true);
+      expect(yield* Stream.runHead(features.watch)).toMatchObject({
+        value: { choices: [], problem: expect.stringContaining("Damaged feature settings") },
+      });
+      const backups = (yield* fs.readDirectory(folder)).filter((file) =>
+        file.startsWith("features.json.unreadable-"),
+      );
+      expect(backups).toHaveLength(1);
+      expect(yield* fs.readFileString(folder + "/" + backups[0])).toBe(damaged);
+      expect(yield* Workspaces.list()).toMatchObject({ workspaces: [] });
+      const pause = yield* makePause();
+      expect(yield* pause.change({ kind: "resumeLocal" })).toMatchObject({ paused: false });
+      yield* features.set({ workspaceId: null, feature: "orchestrators", enabled: false });
+      expect(yield* Stream.runHead(features.watch)).toMatchObject({
+        value: { choices: [{ workspaceId: null, feature: "orchestrators", enabled: false }] },
+      });
+      expect(yield* Stream.runHead(features.watch)).not.toHaveProperty("value.problem");
+    }).pipe(Effect.provide(services));
+
+    expect(
+      yield* Effect.flatMap(Features, (features) => features.enabled("orchestrators")).pipe(
+        Effect.provide(services),
+      ),
+    ).toBe(false);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

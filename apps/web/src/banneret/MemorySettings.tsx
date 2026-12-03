@@ -1,4 +1,3 @@
-import { PauseSetting } from "./Pause";
 import { AgentWakeSetting } from "./chat/AgentSettings";
 import { useSearchableSetting } from "../components/settings/settingsSearch";
 import { MemoryImportSetting } from "./MemoryTransfer";
@@ -155,11 +154,6 @@ export function MemorySettings() {
     return null;
   return (
     <>
-      <SettingsSection id="automatic-work" title="Automatic work">
-        {connectedEnvironments.map(({ environmentId, label }) => (
-          <PauseSetting key={environmentId} id={environmentId} label={label} />
-        ))}
-      </SettingsSection>
       <AgentWakeSetting />
       <SettingsSection {...setting("memory")}>
         <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />

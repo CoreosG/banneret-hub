@@ -1,3 +1,4 @@
+import * as FeatureSettings from "../Features.ts";
 import { vi } from "vite-plus/test";
 import * as ReviewCheckout from "../chat/ReviewCheckout.ts";
 import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
@@ -594,6 +595,12 @@ describe("agent toolkit listing", () => {
         main: ThreadId.make("scratch-main"),
         projects: {},
       }).pipe(Effect.provide(local));
+      const featureLayer = FeatureSettings.layer.pipe(
+        Layer.provide(local),
+        Layer.provide(enrolmentStub),
+      );
+      const featureServices = yield* Layer.build(featureLayer);
+      const features = yield* FeatureSettings.Features.pipe(Effect.provideContext(featureServices));
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
@@ -611,6 +618,7 @@ describe("agent toolkit listing", () => {
             resolve: (token) => Effect.succeed(scopes.get(token)),
           }),
         ),
+        Layer.provide(Layer.succeedContext(featureServices)),
         Layer.provide(Layer.mergeAll(enrolmentStub, feedStub)),
         Layer.provide(Layer.succeed(IssueService.IssueService, issueService(newTracker()))),
         Layer.provide(local),
@@ -629,6 +637,7 @@ describe("agent toolkit listing", () => {
         },
       ).pipe(Layer.build);
       return {
+        setFeature: features.set,
         readOrchestrators: FileSystem.FileSystem.use((fs) =>
           Effect.flatMap(Workspaces.workspacesFilePath, (file) =>
             fs.readFileString(file.replace(/workspaces\.json$/, "orchestrators.json")),
@@ -1839,7 +1848,11 @@ describe("agent toolkit listing", () => {
       Effect.gen(function* () {
         // The thread's session starts before the Hub has read the relay's capabilities.
         relayTools = null;
-        const { setMemory, setSoloSkills } = yield* serveAgents({ relistEvery: "20 millis" });
+        const { setFeature, setMemory, setSoloSkills } = yield* serveAgents({
+          relistEvery: "20 millis",
+        });
+        const session = yield* mcpSessions;
+        const personal = yield* session("scratch-solo");
         yield* setMemory(true);
         const httpClient = yield* HttpClient.HttpClient;
         const post = (method: string, params: object) =>
@@ -1930,6 +1943,23 @@ describe("agent toolkit listing", () => {
           "notifications/tools/list_changed",
         );
         expect(yield* toolNames).not.toContain("banneret_memory_search");
+        for (const [workspaceId, feature] of [
+          ["ent-company", "orchestrators"],
+          ["ent-company", "pause"],
+          [null, "pause"],
+          [null, "orchestrators"],
+        ] as const) {
+          for (const enabled of [false, true]) {
+            yield* setFeature({ workspaceId, feature, enabled });
+            expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+              "notifications/tools/list_changed",
+            );
+            if (feature === "orchestrators") {
+              const names = workspaceId === null ? yield* personal.tools : yield* toolNames;
+              expect(names.includes("banneret_orchestrator")).toBe(enabled);
+            }
+          }
+        }
         // So does the Solo skills switch, which no relay input shows.
         yield* setSoloSkills(false);
         expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(

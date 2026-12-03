@@ -23,6 +23,7 @@ import {
   rowBadge,
 } from "./chats.logic";
 import { chatsHref } from "./chatLinks";
+import { useFeature } from "../featuresStore";
 import { ChatIcon, CountPill, pinShortcut } from "./chatParts";
 import { conversationTitle, offersConversation } from "./client";
 import { relayOffline, useChatActions, useChatList } from "./useChats";
@@ -56,7 +57,8 @@ export function ChannelRows({
   const flags = enterprise.feed.chatFlags ?? [];
   const login = enterprise.enrolment.me?.login;
   const chats = list.value?.filter((c) => offersConversation(c, flags));
-  const pins = pinnedChats(chats ?? []);
+  const pinsEnabled = useFeature(enterprise.environmentId, enterprise.workspace.id, "pinnedChats");
+  const pins = pinsEnabled ? pinnedChats(chats ?? []) : [];
   const unread = allChatsCount(chats ?? []);
   const offline = relayOffline(enterprise);
   const tabs = useTabsStore((s) => s.tabs);

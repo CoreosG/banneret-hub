@@ -214,7 +214,6 @@ export function useWorkspaceFileOperations({
 
   return {
     canWrite,
-    dropDirectory,
     dropIndicator:
       dropDirectory === null ? null : (
         <div
@@ -324,7 +323,8 @@ export function useWorkspaceFileOperations({
     },
 
     /** Handlers for the panel element: OS files dropped on a row upload into that folder. */
-    dropHandlers: {
+    dropProps: {
+      "data-banneret-drop-target": dropDirectory === null ? undefined : "true",
       onDragOver: (event: DragEvent<HTMLElement>) => {
         if (!canWrite || !event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();

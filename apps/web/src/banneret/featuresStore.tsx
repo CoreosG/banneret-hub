@@ -1,0 +1,155 @@
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
+import type { BanneretFeature, BanneretFeatureChoice, EnvironmentId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { create } from "zustand";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import { useEnrolmentStore } from "./enrolmentStore";
+import { effectiveWorkspaceId } from "./workspaces.logic";
+import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+
+const watch = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "banneret:features:watch",
+  tag: "server.banneretFeaturesWatch",
+});
+
+export const setFeatureCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:features:set",
+  tag: "server.banneretFeaturesSet",
+});
+
+export const useFeatureChoices = create<
+  Record<string, ReadonlyArray<BanneretFeatureChoice> | undefined>
+>(() => ({}));
+
+export const useFeatureProblems = create<Record<string, string | undefined>>(() => ({}));
+
+export async function saveFeature(environmentId: EnvironmentId, input: BanneretFeatureChoice) {
+  const result = await runAtomCommand(appAtomRegistry, setFeatureCommand, { environmentId, input });
+  return result._tag === "Success";
+}
+
+function enabled(
+  choices: ReadonlyArray<BanneretFeatureChoice> | undefined,
+  workspaceId: string | null,
+  feature: BanneretFeature,
+) {
+  return (
+    choices?.find((choice) => choice.workspaceId === workspaceId && choice.feature === feature)
+      ?.enabled ?? true
+  );
+}
+
+export function featureForPage(href: string) {
+  const path = href.split(/[?#]/, 1)[0];
+  return path === "/today" ? "today" : path === "/team" ? "teamOffice" : null;
+}
+
+export function useFeaturePages() {
+  const machine = usePrimaryEnvironmentId();
+  const choices = useFeatureChoices((state) => (machine ? state[machine] : undefined));
+  return (href: string, workspaceId: string | null) => {
+    const feature = featureForPage(href);
+    return feature === null || enabled(choices, workspaceId, feature);
+  };
+}
+
+export function readFeature(
+  environmentId: EnvironmentId,
+  workspaceId: string | null,
+  feature: BanneretFeature,
+) {
+  return enabled(useFeatureChoices.getState()[environmentId], workspaceId, feature);
+}
+
+export function readRelayFeature(
+  environmentId: EnvironmentId,
+  relayOrigin: string,
+  feature: BanneretFeature,
+) {
+  const workspaceId = useEnrolmentStore
+    .getState()
+    .views[environmentId]?.find((view) => view.relayOrigin === relayOrigin)?.workspaceId;
+  return workspaceId === undefined || readFeature(environmentId, workspaceId, feature);
+}
+
+export function useFeature(
+  environmentId: EnvironmentId | null | undefined,
+  workspaceId: string | null,
+  feature: BanneretFeature,
+) {
+  return useFeatureChoices((state) =>
+    enabled(environmentId ? state[environmentId] : undefined, workspaceId, feature),
+  );
+}
+
+export function useActiveWorkspaceId() {
+  const workspaces = useWorkspaces();
+  const activeId = useWorkspacesStore((state) => state.activeId);
+  return effectiveWorkspaceId(activeId, workspaces);
+}
+
+export function useActiveFeature(feature: BanneretFeature) {
+  const machine = usePrimaryEnvironmentId();
+  return useFeature(machine, useActiveWorkspaceId(), feature);
+}
+
+function FeatureFollower({ id }: { id: EnvironmentId }) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shares this machine's server subscription with the fork's entry points
+  useEffect(
+    () =>
+      appAtomRegistry.subscribe(
+        watch({ environmentId: id, input: {} }),
+        (result) => {
+          if (AsyncResult.isSuccess(result)) {
+            useFeatureChoices.setState({ [id]: result.value.choices });
+            useFeatureProblems.setState({ [id]: result.value.problem });
+          }
+        },
+        { immediate: true },
+      ),
+    [id],
+  );
+  return null;
+}
+
+function FeaturePageFallback() {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
+  const environmentId = usePrimaryEnvironmentId();
+  const workspaceId = useActiveWorkspaceId();
+  const choices = useFeatureChoices((state) => (environmentId ? state[environmentId] : undefined));
+  const feature = featureForPage(pathname);
+  const available = feature && choices ? enabled(choices, workspaceId, feature) : undefined;
+  const previous = useRef<{ key: string; available: boolean } | null>(null);
+  const key = JSON.stringify([environmentId, workspaceId, pathname]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leave a page invalidated while it was open, including under Settings
+  useEffect(() => {
+    if (pathname.startsWith("/settings") || pathname === "/usage") return;
+    if (previous.current?.key === key && previous.current.available && available === false) {
+      void navigate({ to: "/", replace: true });
+    }
+    previous.current = available === undefined ? null : { key, available };
+  }, [available, key, navigate, pathname]);
+  return null;
+}
+
+export function FeaturesHost() {
+  const connected = useConnectedEnvironmentIds();
+  return (
+    <>
+      {connected.map((id) => (
+        <FeatureFollower key={id} id={id} />
+      ))}
+      <FeaturePageFallback />
+    </>
+  );
+}

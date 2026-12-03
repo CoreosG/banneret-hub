@@ -1,5 +1,6 @@
 // Banneret Hub: keeps workspaces loaded from every connected environment, switches to the workspace
 // of a thread or draft opened from elsewhere, and hosts the workspace, Task and `/` search dialogs.
+import { FeaturesHost } from "./featuresStore";
 import { PauseHost } from "./Pause";
 import "./nativeSelect.css";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -119,6 +120,7 @@ export function WorkspacesHost() {
   useWorkspaceAutoSwitch();
   return (
     <>
+      <FeaturesHost />
       <PauseHost />
       <WorkspaceDialog />
       <TaskDialogHost />

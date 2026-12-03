@@ -1,3 +1,5 @@
+import { readPrimaryEnvironmentId } from "../../state/environments";
+import { featureForPage, readFeature } from "../featuresStore";
 // Banneret Hub: what a tab's clicks and menu do to the router and the tabs store.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
@@ -12,6 +14,12 @@ import { beginActivation, close, endActivation, useTabsStore } from "./tabsStore
 export async function activateTab(router: AnyRouter, tab: Tab) {
   if (tab.kind === "thread") {
     await router.navigate({ href: tab.href });
+    return;
+  }
+  const machine = readPrimaryEnvironmentId();
+  const feature = featureForPage(tab.href);
+  if (machine && feature && !readFeature(machine, tab.workspaceId, feature)) {
+    await router.navigate({ to: "/" });
     return;
   }
   beginActivation(tab);

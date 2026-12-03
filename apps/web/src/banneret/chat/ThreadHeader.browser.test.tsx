@@ -9,9 +9,10 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { MemoryStrip } from "../MemoryStrip";
 import { PauseHost, pauseKey, usePause } from "../Pause";
+import { useFeatureChoices } from "../featuresStore";
 import { useWorkspacesStore } from "../workspacesStore";
 import { useEnrolmentStore } from "../enrolmentStore";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
@@ -413,6 +414,31 @@ it("pauses new work from the menu and resumes it from the Paused chip", async ()
   await expect.element(title()).toHaveFocus();
 });
 
+it("hides and restores Pause in the thread title menu", async () => {
+  using storage = new DisposableStack();
+  storage.use(keepBrowserStorage());
+  storage.use(pauseScope());
+  const before = useFeatureChoices.getState();
+  storage.defer(() => useFeatureChoices.setState(before, true));
+  await using _screen = await open({ memory: "none", flags: [] });
+  await title().click();
+  await expect.element(item("Pause new work")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await act(() =>
+    useFeatureChoices.setState({
+      [environmentId]: [{ workspaceId: null, feature: "pause", enabled: false }],
+    }),
+  );
+  await title().click();
+  await expect.element(item("Find in thread")).toBeVisible();
+  await expect.element(item("Pause new work")).not.toBeInTheDocument();
+  await expect.element(item("Stop all…")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await act(() => useFeatureChoices.setState({ [environmentId]: [] }));
+  await title().click();
+  await expect.element(item("Pause new work")).toBeVisible();
+  await expect.element(item("Stop all…")).toBeVisible();
+});
 it("requires a workspace for Stop all and sends only the confirmed request", async () => {
   using _storage = keepBrowserStorage();
   using _scope = pauseScope();
@@ -625,6 +651,8 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
     await item(action).click();
     await expect.element(popup).toBeVisible();
     expectInside(popup.element(), windowRect(), action);
+    if (action === "Stop all…")
+      await expect.element(popup.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(title()).toHaveFocus();
     await title().click();

@@ -5,3 +5,4 @@ export * from "./banneretPorts.ts";
 export * from "./banneretWorkspaces.ts";
 export * from "./banneretRelay.ts";
 export * from "./banneretThreadMove.ts";
+export * from "./banneretFeatures.ts";

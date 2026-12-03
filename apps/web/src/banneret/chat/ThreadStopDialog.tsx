@@ -41,7 +41,7 @@ export function ThreadStopDialog({
               void changePause(
                 id,
                 { kind: "stopAll", ...(selected !== undefined && { relayOrigin: selected }) },
-                pauseKey(id, origin),
+                { noticeKey: pauseKey(id, origin) },
               )
       }
     >

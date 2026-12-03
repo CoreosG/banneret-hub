@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 import { workflowHandlers } from "../memory/workflowHandlers.ts";
 import { knowledgeConfigured } from "../memory/KbIndex.ts";
 import * as Path from "effect/Path";
@@ -8,7 +9,7 @@ import { levelHandlers } from "../plugins/levelHandlers.ts";
 import { pluginHandlers } from "../plugins/registry.ts";
 import { signInHandlers } from "../sources/signInHandlers.ts";
 import { readDesignations } from "../OrchestratorState.ts";
-import { PERSONAL_KEY } from "../OrchestratorScope.ts";
+import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
@@ -778,6 +779,11 @@ const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadI
 export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.sandboxHandoff]: Effect.fn("LeaseService.rpc.sandboxHandoff")(
     function* (input: { relayOrigin: string; taskId: string; requestId: string }) {
+      if (!(yield* featureEnabled("orchestrators", input.relayOrigin)))
+        return yield* new TaskLeaseError({
+          reason: "feature_unavailable",
+          detail: "Orchestrators are off in this workspace.",
+        });
       const feed = yield* BanneretRelayFeed;
       const view = yield* (yield* BanneretEnrolment.BanneretEnrolment).status(input.relayOrigin);
       const tools = offeredTools(
@@ -910,14 +916,18 @@ export const rpcHandlers = {
   "memory.targets": Effect.fn("BanneretMemory.targets")(
     function* () {
       // Memory belongs to company orchestrators; Personal has none.
-      const roles = Object.entries(yield* readDesignations)
-        .filter(([key]) => key !== PERSONAL_KEY)
-        .map(([, role]) => role);
-      return [
-        ...new Set(
-          roles.flatMap((r) => [...(r.main ? [r.main] : []), ...Object.values(r.projects)]),
-        ),
-      ];
+      const roles = yield* readDesignations;
+      const { workspaces } = yield* Workspaces.list();
+      const targets = new Set<ThreadId>();
+      for (const workspace of workspaces) {
+        const role = roles[workspace.id];
+        if (!role || workspace.deleted || workspace.kind !== "enterprise" || !workspace.relay)
+          continue;
+        if (!(yield* featureEnabled("orchestrators", workspace.relay.origin))) continue;
+        if (role.main) targets.add(role.main);
+        for (const threadId of Object.values(role.projects)) targets.add(threadId);
+      }
+      return [...targets];
     },
     Effect.mapError(
       () => new TaskLeaseError({ reason: "unavailable", detail: "Could not load orchestrators." }),
@@ -1050,7 +1060,7 @@ export const rpcHandlers = {
     // A company's claim only claims: no hand-off to an orchestrator chat follows it.
     if (owner) return yield* ProviderLeases.take(input, owner);
     const { handoff, ...result } = yield* (yield* LeaseService).take(input);
-    if (!handoff) return result;
+    if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return result;
     return yield* Orchestrator.sendTask(input, handoff).pipe(
       Effect.match({
         onSuccess: (thread) => ({

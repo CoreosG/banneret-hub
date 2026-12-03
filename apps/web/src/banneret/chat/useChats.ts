@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { create } from "zustand";
 
 import { toastManager } from "../../components/ui/toast";
+import { readRelayFeature } from "../featuresStore";
 import type { RelayTarget } from "../enrolmentStore";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { chatRpc, conversations, isAnnouncedRefusal, useChatRead } from "./client";
@@ -47,7 +48,14 @@ export function useChatActions(target: RelayTarget) {
     setBusy(new Set(running.current));
     let done = true;
     try {
-      for (const action of actions) await chatRpc.run(target, action);
+      for (const action of actions) {
+        if (
+          (action.kind === "pin" || action.kind === "unpin") &&
+          !readRelayFeature(target.environmentId, target.relayOrigin, "pinnedChats")
+        )
+          continue;
+        await chatRpc.run(target, action);
+      }
     } catch (error) {
       done = false;
       if (!isAnnouncedRefusal(error))

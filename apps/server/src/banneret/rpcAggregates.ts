@@ -10,6 +10,8 @@ export const rpcAggregates = {
   "banneretWorkspaces.list": "orchestration",
   "banneretWorkspaces.put": "orchestration",
   ...BANNERET_RELAY_RPC_AGGREGATES,
+  "server.banneretFeaturesWatch": "orchestration",
+  "server.banneretFeaturesSet": "orchestration",
   "banneretPause.status": "orchestration",
   "banneretPause.change": "orchestration",
   "server.banneretCompanyPause": "banneret-relay",

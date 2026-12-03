@@ -1,4 +1,5 @@
 export type BanneretSubscriptionTag =
+  | "server.banneretFeaturesWatch"
   | "banneretRelay.feed"
   | "leases.orchestratorChanges"
   | "plugins.approvals"
@@ -80,7 +81,7 @@ export const BANNERET_RELAY_WS_METHODS = {
 /** A relay refused, could not be reached, or the request does not fit the current state. */
 export class BanneretRelayError extends Schema.TaggedError<BanneretRelayError>()(
   "BanneretRelayError",
-  { message: Schema.String },
+  { message: Schema.String, code: Schema.optionalKey(Schema.String) },
 ) {}
 
 const RelayRpcError = Schema.Union([EnvironmentAuthorizationError, BanneretRelayError]);

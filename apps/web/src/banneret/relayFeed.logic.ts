@@ -182,6 +182,11 @@ export function deepLinkTarget(input: {
  * that is down when the Hub starts still shows the rows, with their last-known state).
  */
 export const offersSection = (
-  feed: { readonly sectionsKnown: boolean; readonly sections: ReadonlyArray<string> },
+  feed: {
+    readonly sectionsKnown: boolean;
+    readonly sections: ReadonlyArray<string>;
+    readonly disabledSections?: ReadonlyArray<string>;
+  },
   kind: string,
-) => !feed.sectionsKnown || feed.sections.includes(kind);
+) =>
+  !feed.disabledSections?.includes(kind) && (!feed.sectionsKnown || feed.sections.includes(kind));

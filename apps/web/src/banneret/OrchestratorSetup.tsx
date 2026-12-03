@@ -37,6 +37,7 @@ import { getCustomModelOptionsByInstance } from "../modelSelection";
 import { useChatRead, chatRpc } from "./chat/client";
 import { WakeOptions, wakeValue } from "./chat/AgentSettings";
 import { relayKey, useEnrolmentsRead, useEnrolmentView } from "./enrolmentStore";
+import { readFeature, useFeature } from "./featuresStore";
 import { memorySetting } from "./MemorySettings";
 import { resolveNewThreadModel } from "./newThreadModel";
 import { showModelSettings } from "./noModel";
@@ -70,11 +71,17 @@ const failureText = (cause: Cause.Cause<unknown>) => {
 
 /** Opens the card for a workspace: its setup while no main is set, its own setup after. */
 export function openSetupFor(scope: Scope) {
+  if (!readFeature(scope.target.environmentId, scope.workspaceId, "orchestrators")) return;
   openSetupCard({ kind: designationsOf(scope).main ? "edit" : "setup", scope });
 }
 
 export function OrchestratorSetupHost() {
   const card = useSetupCard((state) => state.card);
+  const enabled = useFeature(
+    card?.scope.target.environmentId,
+    card?.scope.workspaceId ?? null,
+    "orchestrators",
+  );
   const navigate = useNavigate();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the card to toasts raised from stores
   useEffect(() => {
@@ -84,7 +91,11 @@ export function OrchestratorSetupHost() {
     });
     return () => lendSetupOpener(null);
   }, []);
-  if (card === null) return null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- close an open setup when the owning workspace switches it off
+  useEffect(() => {
+    if (card !== null && !enabled) closeSetupCard();
+  }, [card, enabled]);
+  if (card === null || !enabled) return null;
   return (
     <SetupDialog
       key={`${card.kind}:${relayKey(card.scope.target)}`}

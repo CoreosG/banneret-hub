@@ -1,3 +1,4 @@
+import { useFeatureChoices } from "./featuresStore";
 import { WorkflowReview } from "./WorkflowReview";
 import { MemoryPreferences } from "./MemoryPreferences";
 import { MemoryRepo } from "./MemoryRepo";
@@ -23,6 +24,20 @@ const download = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 
 export function MemoryImportSetting({ environmentId }: { environmentId: EnvironmentId }) {
+  const choices = useFeatureChoices((state) => state[environmentId]);
+  const disabled = choices
+    ?.filter((choice) => choice.feature === "orchestrators" && !choice.enabled)
+    .map((choice) => choice.workspaceId)
+    .sort();
+  return (
+    <MemoryImportPicker
+      key={JSON.stringify([environmentId, disabled ?? []])}
+      environmentId={environmentId}
+    />
+  );
+}
+
+function MemoryImportPicker({ environmentId }: { environmentId: EnvironmentId }) {
   const [targets, setTargets] = useState<readonly ThreadId[]>();
   const [selected, setSelected] = useState<ThreadId>();
   const [error, setError] = useState("");

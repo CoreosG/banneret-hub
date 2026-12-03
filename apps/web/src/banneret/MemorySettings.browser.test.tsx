@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../test/render";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { MemoryImportSetting } from "./MemoryTransfer";
+import { useFeatureChoices } from "./featuresStore";
+import { act, render } from "../../test/render";
 import { MemorySettings } from "./MemorySettings";
 import "~/index.css";
 
@@ -28,8 +31,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     createEnvironmentRpcCommand: (
       ...args: Parameters<typeof original.createEnvironmentRpcCommand>
     ) =>
-      args[1].tag === "memory.setSetting"
-        ? { permissionAtom: () => Atom.make(true) }
+      ["memory.setSetting", "memory.targets"].includes(args[1].tag)
+        ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
         : original.createEnvironmentRpcCommand(...args),
     runAtomCommand: respond,
   };
@@ -52,11 +55,41 @@ it("changes only the selected environment and preserves its switch on a failed w
   await expect.element(remote).toBeChecked();
 });
 
-it("renders the rows that settings search jumps to", async () => {
+it("shows the Wake agents settings search target", async () => {
   respond.mockResolvedValue({ _tag: "Success", value: false });
   await using screen = await render(<MemorySettings />);
-  for (const id of ["automatic-work", "agent-wake"])
-    expect(document.getElementById(id)).not.toBeNull();
-  await expect.element(screen.getByRole("button", { name: "Stop all" }).first()).toBeVisible();
+  expect(document.getElementById("agent-wake")).not.toBeNull();
   await expect.element(screen.getByText("Who can wake your agents")).toBeVisible();
+});
+
+it("clears the open memory picker when Orchestrators is switched off", async () => {
+  const local = EnvironmentId.make("local");
+  const thread = ThreadId.make("company-orchestrator");
+  const prior = useFeatureChoices.getState();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => useFeatureChoices.setState(prior, true));
+  respond.mockImplementation(async (_registry, command) => ({
+    _tag: "Success",
+    value:
+      command.tag === "memory.targets"
+        ? useFeatureChoices.getState()[local]?.some((choice) => !choice.enabled)
+          ? []
+          : [thread]
+        : null,
+  }));
+  await using screen = await render(<MemoryImportSetting environmentId={local} />);
+  const open = screen.getByRole("button", { name: "Manage memory and workflow reviews" });
+  await open.click();
+  const picker = screen.getByRole("combobox", { name: "Memory for chat" });
+  await expect.element(picker).toHaveValue(thread);
+  await act(() =>
+    useFeatureChoices.setState({
+      [local]: [{ workspaceId: "company", feature: "orchestrators", enabled: false }],
+    }),
+  );
+  await expect.element(picker).not.toBeInTheDocument();
+  await open.click();
+  await expect
+    .element(screen.getByText("designate an orchestrator chat to manage notes."))
+    .toBeVisible();
 });

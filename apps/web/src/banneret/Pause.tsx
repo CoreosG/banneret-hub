@@ -10,6 +10,7 @@ import { SettingsRow } from "../components/settings/settingsLayout";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { useActiveWorkspaceId, useFeature } from "./featuresStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
@@ -21,7 +22,17 @@ const change = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:pause:change",
   tag: "banneretPause.change",
 });
-type Entry = { status?: PauseStatus; busy?: boolean; error?: string; stop?: PauseStatus["stop"] };
+const changeCompany = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:pause:company",
+  tag: "server.banneretCompanyPause",
+});
+type Entry = {
+  status?: PauseStatus;
+  busy?: boolean;
+  error?: string;
+  readError?: string;
+  stop?: PauseStatus["stop"];
+};
 export const usePause = create<Record<string, Entry>>(() => ({}));
 export const pauseKey = (id: EnvironmentId, origin?: string) =>
   origin === undefined ? id : `${id}\n${origin}`;
@@ -30,19 +41,39 @@ function update(key: string, patch: Entry) {
   usePause.setState((state) => ({ [key]: { ...state[key], ...patch } }));
 }
 
+async function refreshPause(id: EnvironmentId, origin: string | undefined, current = () => true) {
+  const key = pauseKey(id, origin);
+  const before = usePause.getState()[key];
+  if (before?.busy) return;
+  const result = await runAtomCommand(appAtomRegistry, read, {
+    environmentId: id,
+    input: origin === undefined ? {} : { relayOrigin: origin },
+  }).catch(() => null);
+  if (!current() || before !== usePause.getState()[key]) return;
+  update(
+    key,
+    result?._tag === "Success"
+      ? { status: result.value, readError: "" }
+      : { readError: "Could not read pause status." },
+  );
+}
+
 export async function changePause(
   id: EnvironmentId,
   input: PauseAction,
-  noticeKey = pauseKey(id, input.relayOrigin),
+  options?: { noticeKey?: string; refreshOrigin?: string | undefined },
 ) {
   const key = pauseKey(id, input.relayOrigin);
+  const noticeKey = options?.noticeKey ?? pauseKey(id, options?.refreshOrigin ?? input.relayOrigin);
   if (usePause.getState()[key]?.busy) return;
   update(key, { busy: true });
   update(noticeKey, { error: "", stop: undefined });
   try {
     const result = await runAtomCommand(appAtomRegistry, change, { environmentId: id, input });
     if (result._tag !== "Success") throw new Error();
-    update(key, { status: result.value });
+    update(key, { status: result.value, readError: "" });
+    if (input.kind === "resumeLocal" && options?.refreshOrigin)
+      await refreshPause(id, options.refreshOrigin);
     if (result.value.stop) update(noticeKey, { stop: result.value.stop });
   } catch {
     update(noticeKey, { error: "Could not change pause on this machine." });
@@ -50,6 +81,22 @@ export async function changePause(
     update(key, { busy: false });
   }
 }
+async function resumeCompanyPause(id: EnvironmentId, relayOrigin: string) {
+  const key = pauseKey(id, relayOrigin);
+  if (usePause.getState()[key]?.busy) return;
+  update(key, { busy: true, error: "" });
+  const result = await runAtomCommand(appAtomRegistry, changeCompany, {
+    environmentId: id,
+    input: { relayOrigin, paused: false },
+  }).catch(() => null);
+  update(
+    key,
+    result?._tag === "Success"
+      ? { status: result.value, busy: false }
+      : { error: "Could not resume company work.", busy: false },
+  );
+}
+
 const unsupportedPause = "This company's relay doesn't support pause yet";
 
 function useSelectedRelay() {
@@ -89,17 +136,21 @@ function resumeAction(status: PauseStatus | undefined, origin: string | undefine
 
 export function usePauseActions(id: EnvironmentId) {
   const origin = useSelectedRelay();
+  const workspaceId = useActiveWorkspaceId();
+  const allowed = useFeature(id, workspaceId, "pause");
+  const enabled = allowed && (workspaceId === null || origin !== undefined);
   const key = pauseKey(id, origin);
   const entry = usePause((state) => state[key]);
   const readable = useAtomValue(read.permissionAtom(id));
   const writable = useAtomValue(change.permissionAtom(id));
-  const status = readable ? entry?.status : undefined;
+  const status = enabled && readable ? entry?.status : undefined;
   const target = status?.targets?.find((company) => company.relayOrigin === origin);
   const resume = resumeAction(status, origin);
   const canChange = canChangePause(status, origin);
   return {
     key,
     origin,
+    enabled,
     status,
     paused: status?.paused === true,
     disabled: !writable || !!entry?.busy,
@@ -197,6 +248,27 @@ export function PauseBanner({
     </section>
   );
 }
+function usePauseStatus(id: EnvironmentId, selected: string | undefined, poll: boolean) {
+  const connected = useConnectedEnvironmentIds().includes(id);
+  const allowed = useAtomValue(read.permissionAtom(id));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
+  useEffect(() => {
+    if (!allowed || !connected) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      await refreshPause(id, selected, () => current);
+      if (current && poll) timer = setTimeout(() => void refresh(), 3000);
+    }
+    void refresh();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [id, allowed, connected, selected, poll]);
+  return allowed;
+}
+
 function MachineBanner({
   id,
   label,
@@ -207,36 +279,10 @@ function MachineBanner({
   selected?: string;
 }) {
   const key = pauseKey(id, selected);
-  const entry = usePause((s) => s[key]);
+  const entry = usePause((state) => state[key]);
   const hasPauseChip = usePauseChipCounts((counts) => Boolean(counts[key]));
-  const allowed = useAtomValue(read.permissionAtom(id));
+  const allowed = usePauseStatus(id, selected, true);
   const writable = useAtomValue(change.permissionAtom(id));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
-  useEffect(() => {
-    if (!allowed) return;
-    let current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      const before = usePause.getState()[key];
-      const result = await runAtomCommand(appAtomRegistry, read, {
-        environmentId: id,
-        input: selected === undefined ? {} : { relayOrigin: selected },
-      }).catch(() => null);
-      if (
-        current &&
-        !before?.busy &&
-        before === usePause.getState()[key] &&
-        result?._tag === "Success"
-      )
-        update(key, { status: result.value });
-      if (current) timer = setTimeout(() => void refresh(), 3000);
-    }
-    void refresh();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [id, allowed, key, selected]);
   const status = entry?.status;
   return (
     <>
@@ -247,7 +293,7 @@ function MachineBanner({
           {...(selected && { origin: selected })}
           label={label}
           disabled={!writable || !!entry?.busy}
-          onAction={(action) => void changePause(id, action)}
+          onAction={(action) => void changePause(id, action, { refreshOrigin: selected })}
         />
       )}
       {!!status?.discarded && (
@@ -280,11 +326,13 @@ export function PauseHost() {
   const ids = useConnectedEnvironmentIds();
   const machines = useEnvironmentIdentities();
   const selected = useSelectedRelay();
+  const workspaceId = useActiveWorkspaceId();
   return (
     <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--workspace-topbar-height)+0.25rem)] z-40 mx-auto grid max-w-2xl gap-2 md:[#root:has([data-banneret-tabs-frame=on])_&]:top-[calc(var(--workspace-topbar-height)*2+0.25rem)]">
       {ids.map((id) => (
-        <MachineBanner
+        <WorkspacePauseBanner
           key={pauseKey(id, selected)}
+          workspaceId={workspaceId}
           id={id}
           {...(selected && { selected })}
           label={machines.find((m) => m.environmentId === id)?.label ?? id}
@@ -293,15 +341,116 @@ export function PauseHost() {
     </div>
   );
 }
-/** "Pause new work" and "Stop all" for one machine, for places outside the paused banner. */
-export function PauseControls({
+function WorkspacePauseBanner(
+  props: Parameters<typeof MachineBanner>[0] & {
+    workspaceId: string | null;
+  },
+) {
+  const enabled = useFeature(props.id, props.workspaceId, "pause");
+  return enabled && (props.workspaceId === null || props.selected) ? (
+    <MachineBanner {...props} />
+  ) : null;
+}
+
+export function PauseRecovery({
   id,
+  origin,
+  showPersonalResume = true,
+}: {
+  id: EnvironmentId;
+  origin: string | undefined;
+  showPersonalResume?: boolean;
+}) {
+  const key = pauseKey(id, origin);
+  const entry = usePause((state) => state[key]);
+  const readable = usePauseStatus(id, origin, false);
+  const writable = useAtomValue(change.permissionAtom(id));
+  const canResumeCompany = useAtomValue(changeCompany.permissionAtom(id));
+  const resume = resumeAction(entry?.status, origin);
+  const connected = useConnectedEnvironmentIds().includes(id);
+  if (!readable) return null;
+  const company = entry?.status?.company;
+  const waiting = entry?.readError || entry?.status?.waiting;
+  return (
+    <>
+      {waiting && (
+        <SettingsRow
+          title="Automatic work status"
+          description={<span role="status">{waiting}</span>}
+          control={
+            <Button
+              variant="outline"
+              disabled={!connected || entry?.busy}
+              onClick={() => void refreshPause(id, origin)}
+            >
+              Retry status
+            </Button>
+          }
+        />
+      )}
+      {showPersonalResume && entry?.status?.paused && (
+        <SettingsRow
+          title="Automatic work is paused"
+          control={
+            <Button
+              variant="outline"
+              disabled={
+                !writable ||
+                !connected ||
+                entry.busy ||
+                (resume.kind !== "resumeLocal" && !canChangePause(entry.status, origin))
+              }
+              onClick={() => void changePause(id, resume, { refreshOrigin: origin })}
+            >
+              Resume
+            </Button>
+          }
+        />
+      )}
+      {company?.paused && (
+        <SettingsRow
+          title="Your company has paused automatic work"
+          control={
+            company.canChange && canResumeCompany ? (
+              <Button
+                variant="outline"
+                disabled={!connected || entry?.busy}
+                onClick={() => void resumeCompanyPause(id, company.relayOrigin)}
+              >
+                Resume company work
+              </Button>
+            ) : null
+          }
+        />
+      )}
+      {entry?.error && (
+        <p role="alert" className="px-3 text-sm text-destructive">
+          {entry.error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** "Pause new work" and "Stop all" for one machine, for places outside the paused banner. */
+export function PauseControls({ id, size }: Parameters<typeof EnabledPauseControls>[0]) {
+  const workspaceId = useActiveWorkspaceId();
+  const enabled = useFeature(id, workspaceId, "pause");
+  const selected = useSelectedRelay();
+  return enabled && (workspaceId === null || selected) ? (
+    <EnabledPauseControls id={id} size={size} origin={selected} />
+  ) : null;
+}
+
+function EnabledPauseControls({
+  id,
+  origin: selected,
   size = "default",
 }: {
   id: EnvironmentId;
-  size?: "xs" | "default";
+  size?: "xs" | "default" | undefined;
+  origin?: string | undefined;
 }) {
-  const selected = useSelectedRelay();
   const entry = usePause((s) => s[pauseKey(id, selected)]);
   const writable = useAtomValue(change.permissionAtom(id));
   // Stop all interrupts every running turn, so one click away from a chat asks first.
@@ -322,7 +471,11 @@ export function PauseControls({
         variant="outline"
         size={size}
         disabled={disabled || (!canChange && resume.kind !== "resumeLocal")}
-        onClick={() => void changePause(id, paused ? resume : { kind: "pause", ...scope })}
+        onClick={() =>
+          void changePause(id, paused ? resume : { kind: "pause", ...scope }, {
+            refreshOrigin: selected,
+          })
+        }
       >
         {paused ? "Resume" : "Pause new work"}
       </Button>
@@ -361,12 +514,23 @@ export function PauseControls({
     </div>
   );
 }
-export function PauseSetting({ id, label }: { id: EnvironmentId; label: string }) {
+export function PauseSetting({
+  id,
+  label,
+  origin,
+}: {
+  id: EnvironmentId;
+  label: string;
+  origin: string | undefined;
+}) {
   return (
-    <SettingsRow
-      title={label}
-      description="Pause new work lets running turns finish. Stop all also interrupts them."
-      control={<PauseControls id={id} />}
-    />
+    <>
+      <SettingsRow
+        title={label}
+        description="Pause new work lets running turns finish. Stop all also interrupts them."
+        control={<EnabledPauseControls id={id} origin={origin} />}
+      />
+      <PauseRecovery id={id} origin={origin} showPersonalResume={false} />
+    </>
   );
 }

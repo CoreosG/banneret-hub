@@ -247,7 +247,13 @@ forEachViewport("an ask and a hand-off never print a task's bare id", async (at)
       <HandoffCards
         id="h1"
         enterprise={
-          { target, environmentId, enrolment: { me: { id: "ana" } }, feed: {} } as EnterpriseFeed
+          {
+            target,
+            environmentId,
+            workspace: { id: "company" },
+            enrolment: { me: { id: "ana" } },
+            feed: {},
+          } as EnterpriseFeed
         }
       />
     </main>,
@@ -420,6 +426,7 @@ forEachViewport("a hand-off card says in plain words where it stands", async (at
   const enterprise = {
     target,
     environmentId,
+    workspace: { id: "company" },
     enrolment: { me: { id: "ana" } },
     feed: {},
   } as EnterpriseFeed;
@@ -490,7 +497,13 @@ it("says in plain words why the relay refused to accept or decline a hand-off", 
       <HandoffCards
         id="h1"
         enterprise={
-          { target, environmentId, enrolment: { me: { id: "ana" } }, feed: {} } as EnterpriseFeed
+          {
+            target,
+            environmentId,
+            workspace: { id: "company" },
+            enrolment: { me: { id: "ana" } },
+            feed: {},
+          } as EnterpriseFeed
         }
       />
     </>,
