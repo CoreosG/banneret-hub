@@ -601,7 +601,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           bound.id,
         );
 
-        yield* ProviderLogTest.trackDeletion(threadId, otherThreadId);
+        const assertLogsDeleted = yield* ProviderLogTest.trackDeletion(threadId, otherThreadId);
         if (deletion === "thread") {
           yield* orchestrator.dispatch({
             type: "thread.delete",
@@ -615,6 +615,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             force: true,
           });
         }
+        yield* assertLogsDeleted;
         yield* worker.drain();
         const remainingIds = (yield* tasks.list()).tasks.map((task) => task.id);
         assert.notInclude(remainingIds, bound.id);

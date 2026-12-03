@@ -455,7 +455,7 @@ async function enforceRetention(input: {
   const remove = async (file: (typeof files)[number]) => {
     if (input.activeFilePaths.has(file.filePath)) return false;
     try {
-      await NodeFS.promises.rm(file.filePath, { force: true });
+      NodeFS.rmSync(file.filePath, { force: true });
       totalBytes -= file.size;
       return true;
     } catch (cause) {
@@ -641,6 +641,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       filePath,
       maxBytes: resolved.maxBytes,
       maxFiles: resolved.maxFiles,
+      rotateFile: privacy.rotate(filePath, resolved.maxFiles),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -680,6 +681,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     filePrefix,
     providerLogPath,
     options.loadThreadIds,
+    Effect.suspend((): Effect.Effect<void> => flush(false, false)),
   );
 
   const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
@@ -749,7 +751,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 
     const write = Effect.fnUntraced(function* (event: unknown, threadId: ThreadId | null) {
       if (!shouldPersistProviderEvent(stream, event)) return;
-      const serializeEvent = privacy.wrapSerializer(encodeEvent);
+      const { serializeEvent, isCurrentPolicy } = privacy.wrapSerializer(encodeEvent);
       let payload = yield* serializeEvent(boundProviderEventForLogging(event));
       if (payload === undefined) return;
       // Escaping can expand strings beyond their input size.
@@ -763,7 +765,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const bytes = Buffer.byteLength(line);
       const threadSegment = threadId ?? "";
       const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        if (state.closed || privacy.isDeleted(threadSegment)) {
+        if (state.closed || privacy.isDeleted(threadSegment) || !isCurrentPolicy()) {
           return Effect.succeed([{ flush: false }, state] as const);
         }
         const pending = state.pending;

@@ -1,3 +1,4 @@
+import { ProviderLogCleanup } from "./banneret/safety/providerLogFiles.ts";
 import {
   CommandId,
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
@@ -695,6 +696,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         },
       }),
     );
+    yield* forkParked((yield* ProviderLogCleanup).runScrub);
     yield* Effect.logDebug("startup phase: complete");
     yield* flushCompileCache;
   }).pipe(

@@ -1,34 +1,67 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The old filename hash must match the original writer.
-import * as NodeCrypto from "node:crypto";
-import type { ThreadId } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+// @effect-diagnostics nodeBuiltinImport:off -- Serialize archive removal with the scrub's synchronous rename.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import type { OrchestrationV2StoredEvent, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
-  ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
-  toSafeThreadAttachmentSegment,
-} from "../../attachmentStore.ts";
-import {
   EventNdjsonLogDirectoryError,
   resolveThreadSegment,
   type StoreState,
 } from "../../provider/EventNdjsonLogger.ts";
+import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
-  LocalSecretPolicy,
-  REDACTED,
-  REDACTED_JSON,
-  redactSecretJson,
-  redactSecretText,
-} from "./localSecretPolicy.ts";
-import { builtInSecrets, type SecretScanner } from "./secretScan.ts";
+  mutateLogFile,
+  providerLogBasename,
+  replaceClosedLog,
+  scrubPolicy,
+  scrubProviderLogs,
+} from "./providerLogScrub.ts";
+import { builtInSecrets } from "./secretScan.ts";
+
+// Keep archive paths stable while the scrub reads them. Earlier numbered rotations
+// retain their order, with .1 the newest among those files.
+let nextArchive = 0;
+const archiveName = (active: string, now: number) => {
+  let archive: string;
+  do {
+    nextArchive = Math.max(now * 1_000, nextArchive + 1);
+    archive = active + ".0" + nextArchive;
+  } while (NodeFS.existsSync(archive));
+  return archive;
+};
+
+const removeLog = (file: string) => mutateLogFile(() => NodeFS.rmSync(file, { force: true }));
+
+const rotateProviderLog = Effect.fnUntraced(function* (file: string, maxFiles: number) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* mutateLogFile(() => {
+    const directory = NodePath.dirname(file);
+    const basename = NodePath.basename(file);
+    NodeFS.renameSync(file, archiveName(file, now));
+    const rank = (name: string) => {
+      const suffix = name.slice(basename.length + 1);
+      return suffix.startsWith("0") ? Number(suffix) : -Number(suffix);
+    };
+    const archives = NodeFS.readdirSync(directory)
+      .filter(
+        (name) => name.startsWith(basename + ".") && /^\d+$/.test(name.slice(basename.length + 1)),
+      )
+      .sort((a, b) => rank(b) - rank(a));
+    for (const name of archives.slice(maxFiles))
+      NodeFS.rmSync(NodePath.join(directory, name), { force: true });
+  });
+});
 
 const removeLogFiles = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
@@ -47,7 +80,7 @@ const removeLogFiles = Effect.fnUntraced(function* (
       name === filename ||
       (name.startsWith(filename + ".") && /^\d+$/.test(name.slice(filename.length + 1)))
     ) {
-      yield* fs.remove(path.join(directory, name), { force: true });
+      yield* removeLog(path.join(directory, name));
     }
   }
 });
@@ -70,19 +103,6 @@ export const threadIdsReader = Effect.map(SqlClient.SqlClient, (sql) =>
   ),
 );
 
-function legacyThreadSegment(threadId: string): string | null {
-  const segment = toSafeThreadAttachmentSegment(threadId);
-  if (!segment || threadId.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return segment;
-  const suffix = NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 16);
-  return segment + "-" + suffix;
-}
-
-function threadLogBasename(name: string, prefix: string): string | undefined {
-  if (!name.startsWith(prefix)) return;
-  const match = /^(.*)\.log(?:\.\d+)?$/s.exec(name.slice(prefix.length));
-  if (match && match[1] !== "_global") return prefix + match[1] + ".log";
-}
-
 const reconcileThreadLogs = Effect.fn("ProviderLogCleanup.reconcile")(function* (
   fs: FileSystem.FileSystem,
   path: Path.Path,
@@ -90,67 +110,23 @@ const reconcileThreadLogs = Effect.fn("ProviderLogCleanup.reconcile")(function* 
   prefix: string,
   readThreadIds: ReadThreadIds,
 ) {
+  const global = prefix + resolveThreadSegment(null) + ".log";
   const entries = (yield* fs.readDirectory(directory)).flatMap((name) => {
-    const basename = threadLogBasename(name, prefix);
+    const basename = providerLogBasename(name, prefix);
     return basename === undefined ? [] : [{ name, basename }];
   });
-  const legacyFiles = new Map<string, Set<string>>();
-  if (entries.length === 0) return legacyFiles;
-  const owners = new Map<string, string | null>();
-  for (const id of yield* readThreadIds) {
-    for (const segment of [resolveThreadSegment(id), legacyThreadSegment(id)]) {
-      if (!segment) continue;
-      const basename = prefix + segment + ".log";
-      owners.set(basename, owners.has(basename) && owners.get(basename) !== id ? null : id);
-    }
-  }
+  if (entries.length === 0) return;
+  const live = new Set(
+    (yield* readThreadIds).map((id) => prefix + resolveThreadSegment(id) + ".log"),
+  );
+  live.add(global);
 
   for (const { name, basename } of entries) {
-    const owner = owners.get(basename);
-    const filePath = path.join(directory, name);
-    const info = yield* fs.lstat(filePath);
-    if (info.type === "Directory") continue;
-    if (!owner || info.type !== "File") {
-      yield* fs.remove(filePath, { force: true });
-    } else if (basename !== prefix + resolveThreadSegment(owner) + ".log") {
-      const owned = legacyFiles.get(owner) ?? new Set<string>();
-      owned.add(basename);
-      legacyFiles.set(owner, owned);
+    const file = path.join(directory, name);
+    const info = yield* fs.lstat(file);
+    if (info.type !== "Directory" && (!live.has(basename) || info.type !== "File")) {
+      yield* fs.remove(file, { force: true });
     }
-  }
-  return legacyFiles;
-});
-
-function maskLine(line: string, scanners: readonly SecretScanner[]): string {
-  const header = /^\[[^\]]+\] (?:NTIVE|CANON|ORCH): /.exec(line)?.[0];
-  if (header) {
-    try {
-      line = header + (redactSecretJson(line.slice(header.length), scanners) ?? REDACTED_JSON);
-    } catch {
-      // A partial record can remain after an interrupted write.
-    }
-  }
-  return redactSecretText(line, scanners) ?? REDACTED;
-}
-
-const scrubFiles = Effect.fn("ProviderLogCleanup.scrub")(function* (
-  fs: FileSystem.FileSystem,
-  path: Path.Path,
-  directory: string,
-  prefix: string,
-  scanners: readonly SecretScanner[],
-  changed: Set<string>,
-) {
-  for (const name of yield* fs.readDirectory(directory)) {
-    const basename = threadLogBasename(name, prefix);
-    if (basename === undefined) continue;
-    const filePath = path.join(directory, name);
-    if ((yield* fs.lstat(filePath)).type !== "File") continue;
-    const original = yield* fs.readFileString(filePath);
-    const masked = original.replace(/[^\r\n]+/g, (line) => maskLine(line, scanners));
-    if (masked === original) continue;
-    if (name === basename) changed.add(basename);
-    yield* writeFileStringAtomically({ filePath, contents: masked });
   }
 });
 
@@ -168,14 +144,30 @@ function makeCleanup() {
         message: "Provider event logs could not be deleted because the log store is unavailable.",
       }),
     );
-  let scrubCurrentPolicy = Effect.void;
+  let requestScrub = Effect.void;
+  let runScrub = Effect.void;
   return {
-    register: (deleteThread: DeleteThread, scrub: Effect.Effect<void>) => {
+    onCommitted: Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
+      for (const { event } of events) {
+        if (event.type === "thread.deleted") {
+          yield* cleanup(event.threadId).pipe(
+            Effect.catch(() => Effect.logWarning("Could not delete provider event logs")),
+          );
+        }
+      }
+    }),
+    register: (
+      deleteThread: DeleteThread,
+      request: Effect.Effect<void>,
+      run: Effect.Effect<void>,
+    ) => {
       cleanup = deleteThread;
-      scrubCurrentPolicy = scrub;
+      requestScrub = request;
+      runScrub = run;
     },
     deleteThread: ((threadId) => cleanup(threadId)) satisfies DeleteThread,
-    scrubCurrentPolicy: Effect.suspend(() => scrubCurrentPolicy),
+    requestScrub: Effect.suspend(() => requestScrub),
+    runScrub: Effect.suspend(() => runScrub),
   };
 }
 
@@ -183,9 +175,11 @@ export class ProviderLogCleanup extends Context.Reference<ReturnType<typeof make
   "banneret/ProviderLogCleanup",
   {
     defaultValue: () => ({
+      onCommitted: () => Effect.void,
       register: () => {},
       deleteThread: () => Effect.void,
-      scrubCurrentPolicy: Effect.void,
+      requestScrub: Effect.void,
+      runScrub: Effect.void,
     }),
   },
 ) {
@@ -203,80 +197,87 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   prefix: string,
   threadLogPath: (directory: string, prefix: string, segment: string) => string,
   readThreadIds: ReadThreadIds | undefined,
+  flush: Effect.Effect<void>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const initializationError = (cause: unknown) =>
     new EventNdjsonLogDirectoryError({ directory, cause });
-  const legacyFiles = readThreadIds
-    ? yield* reconcileThreadLogs(fs, path, directory, prefix, readThreadIds).pipe(
-        Effect.mapError(initializationError),
-      )
-    : new Map<string, Set<string>>();
-  const secrets = yield* LocalSecretPolicy;
-  const deletedSegments = new Set<string>();
-
-  const versions = new Map<string, string>();
-  const scrub = Effect.fn("ProviderLogCleanup.scrubVersion")(function* (
-    kind: "built-in" | "company",
-    scanners: readonly SecretScanner[],
-    changed: Set<string>,
-  ) {
-    if (scanners.length === 0) return;
-    const version =
-      "1:" +
-      scanners
-        .map((scanner) => scanner.version)
-        .toSorted()
-        .join(",");
-    if (versions.get(kind) === version) return;
-    const filePath = path.join(directory, prefix + "scrub-" + kind);
-    const saved = yield* fs.readFileString(filePath).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(""),
-      ),
-    );
-    if (saved !== version) {
-      yield* scrubFiles(fs, path, directory, prefix, scanners, changed);
-      yield* writeFileStringAtomically({ filePath, contents: version });
-    }
-    versions.set(kind, version);
-  });
-  const companyScanners = () =>
-    (secrets.scanners() ?? []).filter((scanner) => scanner !== builtInSecrets);
   if (readThreadIds) {
-    yield* scrub("built-in", [builtInSecrets], new Set()).pipe(
-      Effect.mapError(initializationError),
-    );
-    yield* scrub("company", companyScanners(), new Set()).pipe(
+    yield* reconcileThreadLogs(fs, path, directory, prefix, readThreadIds).pipe(
       Effect.mapError(initializationError),
     );
   }
-  const scrubCurrentPolicy = readThreadIds
-    ? SynchronizedRef.updateEffect(stateRef, (state) =>
-        Effect.gen(function* () {
-          if (state.closed) return state;
-          const changed = new Set<string>();
-          yield* scrub("company", companyScanners(), changed).pipe(
-            Effect.catch(() => Effect.logWarning("Could not scrub provider event logs")),
-          );
-          if (changed.size === 0) return state;
-          const sinks = new Map(state.sinks);
-          for (const segment of sinks.keys()) {
-            if (changed.has(path.basename(threadLogPath(directory, prefix, segment)))) {
-              sinks.delete(segment);
-            }
+  const secrets = yield* LocalSecretPolicy;
+  const deletedSegments = new Set<string>();
+
+  type Policy = ReturnType<typeof scrubPolicy>;
+  const wake = yield* Queue.sliding<Policy>(1);
+  let requested: Policy | undefined;
+  const requestScrub = Effect.sync(() => {
+    const scanners = secrets.scanners();
+    if (requested && scanners === undefined) return;
+    const policy = scrubPolicy((scanners ?? []).filter((scanner) => scanner !== builtInSecrets));
+    if (requested?.version === policy.version) return;
+    requested = policy;
+    Queue.offerUnsafe(wake, policy);
+  });
+
+  const rotateActiveLogs = SynchronizedRef.modifyEffect(stateRef, (state) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const closed = [];
+        for (const name of yield* fs.readDirectory(directory)) {
+          const basename = providerLogBasename(name, prefix);
+          if (!basename) continue;
+          if (name !== basename) {
+            closed.push(name);
+            continue;
           }
-          return { ...state, sinks };
-        }),
-      ).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        Effect.uninterruptible,
-        Effect.asVoid,
-      )
-    : Effect.void;
+          const active = path.join(directory, name);
+          if ((yield* fs.lstat(active)).type !== "File") continue;
+          const archive = archiveName(active, now);
+          yield* fs.rename(active, archive);
+          closed.push(path.basename(archive));
+        }
+        return closed;
+      }).pipe(Effect.result);
+      return [result, { ...state, sinks: new Map() }] as const;
+    }),
+  ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
+
+  const runScrub = Effect.gen(function* () {
+    const policy = yield* Queue.take(wake);
+    const isCurrent = () => requested === policy;
+    yield* flush;
+    if (!isCurrent()) return;
+    let snapshot: readonly string[] | undefined;
+    while (isCurrent()) {
+      const completed = yield* Effect.gen(function* () {
+        snapshot ??= yield* rotateActiveLogs;
+        const result = yield* scrubProviderLogs(
+          directory,
+          prefix,
+          policy,
+          replaceClosedLog,
+          isCurrent,
+          snapshot,
+        );
+        return result.failed === 0;
+      }).pipe(
+        Effect.catch(() =>
+          Effect.logWarning("Could not run provider log scrub").pipe(Effect.as(false)),
+        ),
+      );
+      if (!isCurrent() || completed) return;
+      yield* Effect.sleep("30 seconds");
+    }
+  }).pipe(
+    Effect.forever,
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
 
   const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
     const filename = path.basename(threadLogPath(directory, prefix, segment));
@@ -289,11 +290,7 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
         const writtenSinceRetention = new Set(state.writtenSinceRetention);
         writtenSinceRetention.delete(segment);
 
-        const removed = yield* Effect.forEach(
-          [filename, ...(legacyFiles.get(segment) ?? [])],
-          (name) => removeLogFiles(fs, path, directory, name),
-          { discard: true },
-        ).pipe(Effect.result);
+        const removed = yield* removeLogFiles(fs, path, directory, filename).pipe(Effect.result);
         return [
           removed,
           {
@@ -310,19 +307,34 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
 
   const wrapSerializer = (serialize: (value: unknown) => Effect.Effect<string | undefined>) => {
     const scanners = secrets.scanners();
-    return (value: unknown) =>
-      serialize(value).pipe(
-        Effect.map((json) =>
-          json === undefined ? undefined : (redactSecretJson(json, scanners) ?? REDACTED_JSON),
+    return {
+      serializeEvent: (value: unknown) =>
+        serialize(value).pipe(
+          Effect.map((json) =>
+            json === undefined ? undefined : (redactSecretJson(json, scanners) ?? REDACTED_JSON),
+          ),
         ),
-      );
+      isCurrentPolicy: () => {
+        const current = secrets.scanners();
+        return current === undefined
+          ? scanners === undefined
+          : scanners?.length === current.length &&
+              scanners.every((scanner) => current.includes(scanner));
+      },
+    };
   };
 
   const cleanup = yield* ProviderLogCleanup;
-  cleanup.register(deleteThread, scrubCurrentPolicy);
+  cleanup.register(
+    deleteThread,
+    readThreadIds ? requestScrub : Effect.void,
+    readThreadIds ? requestScrub.pipe(Effect.andThen(runScrub)) : Effect.void,
+  );
   return {
     deleteThread,
     isDeleted: (segment: string) => deletedSegments.has(segment),
+    rotate: (file: string, maxFiles: number) =>
+      readThreadIds ? rotateProviderLog(file, maxFiles) : undefined,
     wrapSerializer,
   };
 });

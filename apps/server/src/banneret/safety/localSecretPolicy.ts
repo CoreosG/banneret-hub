@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import { builtInSecrets, type SecretScanner } from "./secretScan.ts";
+import { builtInSecrets, finishSecretScan, type SecretScanner } from "./secretScan.ts";
 
 type PolicyReader = () => SecretScanner | null | undefined;
 
@@ -31,11 +31,19 @@ export class LocalSecretPolicy extends Context.Reference<{
   });
 }
 
-// Keep untouched values (including schema values like DateTime) shared with the input.
 export function redactSecretFields(
   value: unknown,
   scanners: readonly SecretScanner[] | undefined,
 ): unknown {
+  return finishSecretScan(redactSecretFieldsSteps(value, scanners));
+}
+
+// Keep untouched values (including schema values like DateTime) shared with the input.
+function* redactSecretFieldsSteps(
+  value: unknown,
+  scanners: readonly SecretScanner[] | undefined,
+  shouldYield?: () => boolean,
+): Generator<void, unknown> {
   if (!scanners) return undefined;
   for (const scanner of scanners) {
     const strings: string[] = [];
@@ -49,7 +57,7 @@ export function redactSecretFields(
         }
     };
     collect(value);
-    const redacted = scanner.redactAll(strings);
+    const redacted = yield* scanner.redactAllSteps(strings, shouldYield);
     if (!redacted) return undefined;
     if (redacted.some((text, index) => text !== strings[index])) {
       let index = 0;
@@ -77,27 +85,46 @@ export function redactSecretFields(
   return value;
 }
 
-// Also check the wire form for patterns spanning keys and values.
 export function redactSecretJson(
   json: string,
   scanners: readonly SecretScanner[] | undefined,
 ): string | undefined {
+  return finishSecretScan(redactSecretJsonSteps(json, scanners));
+}
+
+// Also check the wire form for patterns spanning keys and values.
+export function* redactSecretJsonSteps(
+  json: string,
+  scanners: readonly SecretScanner[] | undefined,
+  shouldYield?: () => boolean,
+): Generator<void, string | undefined> {
   if (!scanners) return undefined;
   const decoded: unknown = JSON.parse(json);
-  const value = redactSecretFields(decoded, scanners);
+  const value = yield* redactSecretFieldsSteps(decoded, scanners, shouldYield);
   if (value === undefined) return undefined;
   const serialized = value === decoded ? json : JSON.stringify(value);
-  return scanners.some((scanner) => scanner.has(serialized)) ? undefined : serialized;
+  for (const scanner of scanners) {
+    if (yield* scanner.hasTextSteps(serialized, shouldYield)) return undefined;
+  }
+  return serialized;
 }
 
 export function redactSecretText(
   value: string,
   scanners: readonly SecretScanner[] | undefined,
 ): string | undefined {
+  return finishSecretScan(redactSecretTextSteps(value, scanners));
+}
+
+export function* redactSecretTextSteps(
+  value: string,
+  scanners: readonly SecretScanner[] | undefined,
+  shouldYield?: () => boolean,
+): Generator<void, string | undefined> {
   if (!scanners) return undefined;
   let safe = value;
   for (const scanner of scanners) {
-    const next = scanner.redactAll([safe])?.[0];
+    const [next] = (yield* scanner.redactAllSteps([safe], shouldYield)) ?? [];
     if (next === undefined) return undefined;
     safe = next;
   }

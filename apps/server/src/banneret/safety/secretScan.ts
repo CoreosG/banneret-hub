@@ -6,6 +6,13 @@ import patterns from "./patterns.json" with { type: "json" };
 
 const MAX_MATCH_RANGES = 4096;
 
+export function finishSecretScan<A>(scan: Generator<void, A>): A {
+  for (;;) {
+    const next = scan.next();
+    if (next.done) return next.value;
+  }
+}
+
 export function compileSecretPatterns(patterns: readonly ChatSecretPattern[]) {
   if (patterns.length > MAX_CHAT_SECRET_PATTERNS) throw new Error("Too many secret patterns.");
   const matchers = patterns.map(({ pattern, ignoreCase }) => {
@@ -24,12 +31,24 @@ export function compileSecretPatterns(patterns: readonly ChatSecretPattern[]) {
     return value !== null && typeof value === "object" && Object.values(value).some(has);
   }
 
-  function redactAll(values: readonly string[]): string[] | undefined {
+  function* hasTextSteps(value: string, shouldYield?: () => boolean) {
+    for (const pattern of matchers) {
+      if (shouldYield?.()) yield;
+      if (value !== "" && pattern.matcher(value).find()) return true;
+    }
+    return false;
+  }
+
+  function* redactAllSteps(
+    values: readonly string[],
+    shouldYield?: () => boolean,
+  ): Generator<void, string[] | undefined> {
     let remaining = MAX_MATCH_RANGES;
     const redacted: string[] = [];
     for (const value of values) {
       const ranges: Array<{ start: number; end: number }> = [];
       for (const pattern of matchers) {
+        if (shouldYield?.()) yield;
         const match = pattern.matcher(value);
         while (match.find()) {
           const start = match.start();
@@ -37,6 +56,7 @@ export function compileSecretPatterns(patterns: readonly ChatSecretPattern[]) {
           if (start === end || remaining === 0) return undefined;
           remaining--;
           ranges.push({ start, end });
+          if (shouldYield?.()) yield;
         }
       }
       ranges.sort((a, b) => a.start - b.start);
@@ -54,7 +74,13 @@ export function compileSecretPatterns(patterns: readonly ChatSecretPattern[]) {
   const version = NodeCrypto.createHash("sha256")
     .update(JSON.stringify(patterns.map(({ pattern, ignoreCase }) => [pattern, ignoreCase])))
     .digest("hex");
-  return { version, has, redactAll };
+  return {
+    version,
+    has,
+    hasTextSteps,
+    redactAllSteps,
+    redactAll: (values: readonly string[]) => finishSecretScan(redactAllSteps(values)),
+  };
 }
 
 export type SecretScanner = ReturnType<typeof compileSecretPatterns>;

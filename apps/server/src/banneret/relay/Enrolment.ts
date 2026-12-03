@@ -613,7 +613,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const locked = lock.withPermits(1);
   const capabilityReads = yield* Semaphore.make(1);
   const secretPolicy = makeSecretPolicy();
-  const { scrubCurrentPolicy } = yield* ProviderLogCleanup;
+  const { requestScrub } = yield* ProviderLogCleanup;
   const chatPolicy = makeChatPolicy();
   const policyFor = (from: Configured) =>
     chatPolicy.current(from.machineId, "id" in from.me ? from.me.id : undefined);
@@ -683,6 +683,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     current = next;
     onDisk = true;
     yield* notify;
+    yield* requestScrub;
   });
   const setSecret = (name: string, value: Uint8Array) =>
     beforeWrite(`set:${name}`).pipe(Effect.andThen(secrets.set(name, value)), Effect.orDie);
@@ -1231,6 +1232,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         if (!chatPolicy.advertise(from.machineId, me.id, capabilities.body, yield* nowMs()))
           etag = undefined;
         secretPolicy.advertise(from.machineId, capabilities.body);
+        yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
         unreachableSince = undefined;
@@ -1300,6 +1302,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         etag = usable && chatUsable ? reply.etag : undefined;
         if (!secretPolicy.pending(from.machineId) || reply.etag === `"${capabilitiesVersion}"`)
           secretPolicy.advertise(from.machineId, reply.body);
+        yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
       }),
     );
@@ -1328,7 +1331,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         readCapabilities(from),
         signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
       )
-      .pipe(Effect.tap(() => scrubCurrentPolicy));
+      .pipe(Effect.tap(() => requestScrub));
 
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
