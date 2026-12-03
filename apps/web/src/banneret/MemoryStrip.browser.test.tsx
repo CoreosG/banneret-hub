@@ -37,15 +37,22 @@ async function openPanel(ref: Parameters<typeof setMemoryPanel>[0]) {
 
 it("shows counts and storage disclosure only for an orchestrator", async () => {
   const environmentId = EnvironmentId.make("machine");
-  respond.mockClear();
-  respond.mockResolvedValueOnce({ _tag: "Success", value: null });
+  respond.mockReset().mockImplementation(async (_registry, { tag }, { input }) => ({
+    _tag: "Success",
+    value:
+      tag === "memory.summary" && input.threadId === "orchestrator"
+        ? { total: 7, proposed: 2, disputed: 1 }
+        : tag === "memory.list"
+          ? []
+          : null,
+  }));
   await using _ordinary = await render(
     <MemoryStrip environmentId={environmentId} threadId={ThreadId.make("ordinary")} />,
   );
-  await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() =>
+    expect(respond.mock.calls.some(([, { tag }]) => tag === "memory.summary")).toBe(true),
+  );
   expect(page.getByText(/unencrypted/).query()).toBeNull();
-  respond.mockResolvedValueOnce({ _tag: "Success", value: { total: 7, proposed: 2, disputed: 1 } });
-  respond.mockResolvedValueOnce({ _tag: "Success", value: [] });
   const ref = { environmentId, threadId: ThreadId.make("orchestrator") };
   await using _orchestrator = await render(<MemoryStrip {...ref} />);
   await openPanel(ref);

@@ -101,31 +101,29 @@ function ImportOffer({
       refresh(revision + 1);
     } catch {
       setError("Could not read the selected files.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   async function finish(importNotes: boolean) {
     setBusy(true);
     setError("");
-    try {
-      if (importNotes && !staged && source) {
-        const result = await runAtomCommand(appAtomRegistry, providerImport, {
-          environmentId,
-          input: { workspaceId, provider: source, files, batch },
-        });
-        if (result._tag !== "Success") {
-          setError("Could not save provider notes for review.");
-          return;
-        }
-        setStaged(true);
+    if (importNotes && !staged && source) {
+      const result = await runAtomCommand(appAtomRegistry, providerImport, {
+        environmentId,
+        input: { workspaceId, provider: source, files, batch },
+      }).catch(() => undefined);
+      if (result?._tag !== "Success") {
+        setError("Could not save provider notes for review.");
+        setBusy(false);
+        return;
       }
-      if (await enable()) close();
-      else setError("Could not save Banneret-only mode.");
-    } finally {
-      setBusy(false);
+      setStaged(true);
     }
+    const saved = await enable();
+    setBusy(false);
+    if (saved) close();
+    else setError("Could not save Banneret-only mode.");
   }
 
   return (
@@ -268,23 +266,20 @@ function ModeRow({
   async function save(next: MemoryMode) {
     setSaving(true);
     setError("");
-    try {
-      const result = await runAtomCommand(appAtomRegistry, write, {
-        environmentId,
-        input: { workspaceId, mode: next },
-      });
-      if (result._tag !== "Success") {
-        setError("Could not save memory mode.");
-        return false;
-      }
-      setSavedLayered(next === "layered");
-      useMemoryModeRevision.setState((current) => ({
-        [environmentId]: (current[environmentId] ?? 0) + 1,
-      }));
-      return true;
-    } finally {
-      setSaving(false);
+    const result = await runAtomCommand(appAtomRegistry, write, {
+      environmentId,
+      input: { workspaceId, mode: next },
+    }).catch(() => undefined);
+    setSaving(false);
+    if (result?._tag !== "Success") {
+      setError("Could not save memory mode.");
+      return false;
     }
+    setSavedLayered(next === "layered");
+    useMemoryModeRevision.setState((current) => ({
+      [environmentId]: (current[environmentId] ?? 0) + 1,
+    }));
+    return true;
   }
 
   return (
