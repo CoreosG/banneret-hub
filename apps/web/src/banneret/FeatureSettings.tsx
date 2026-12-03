@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
 import {
   banneretFeatureDependencies,
+  banneretTaskFeatures,
   banneretFeatureEnabled,
   type BanneretFeature,
   type BanneretFeatureChoice,
@@ -88,6 +89,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
     const section = companySections[key];
     if (
       section !== undefined &&
+      !(key === "boards" && feed.elsewhere?.tasks?.owner === "external") &&
       (!origin || (feed.sectionsKnown && !feed.sections.includes(section)))
     )
       return !origin
@@ -122,13 +124,16 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         return feed.sectionsKnown && !feed.chatFlags?.includes("pins")
           ? "This relay does not offer chat pins."
           : null;
-      case "tasksAndLeases":
-        if (!enabled("providerIntegrations")) return "Requires Provider integrations.";
-        if (feed.elsewhere?.tasks?.owner === "external" && !enabled("plugins"))
-          return "Requires Plugins.";
-        return origin && feed.sectionsKnown && feed.elsewhere?.tasks?.owner === "off"
-          ? "This workspace has no task source."
-          : null;
+      case "boards":
+      case "tasksAndLeases": {
+        const owner = feed.elsewhere?.tasks?.owner;
+        if (origin && feed.sectionsKnown && owner === "off")
+          return "This workspace has no task source.";
+        const required = banneretTaskFeatures(key === "boards" ? "boards" : "lease", owner).find(
+          (feature) => feature !== key && !enabled(feature),
+        );
+        return required ? `Requires ${labels.get(required)}.` : null;
+      }
       case "memory":
         return workspace === undefined && !enabled("orchestrators")
           ? "Requires Orchestrators in Personal."

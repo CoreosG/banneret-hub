@@ -59,8 +59,8 @@ company workspaces. The app theme applies to the whole page. The underlying choi
 | Memory | Private notes, memory review, reminders and copies are unavailable. The agent-access opt-in and saved notes remain. Personal review requires Orchestrators. Skills can still be browsed when Skills is on. |
 | Agent setup sync | The row is disabled until setup sync is available. |
 | Tasks and leases | Task panels and claim actions are hidden. The service refuses new task operations and leaves existing claims to the tracker. Separate Boards and Maps choices control those pages and background snapshot reads. |
-| Asks | Ask creation, consent actions and automatic delivery wait. Review requests also require Asks. Team chat can continue to carry ordinary messages. |
-| Provider integrations | Company source sign-ins and calls are suspended. A task source adapted through a plugin also requires Plugins. |
+| Asks | Ask creation, consent actions and new automatic answer turns stop. Review requests also require Asks. The local answer monitor continues to enforce token, time and expiry limits on recorded runs. |
+| Provider integrations | Hub-managed company source sign-ins and new provider calls stop, including posting review results or chat messages to the tracker. Calls already dispatched may finish. An external task source also requires Plugins. |
 | More | Team chat, workspace tabs, thread transfer, worktree housekeeping, company search, Ports and file transfer are unavailable together. Their individual choices return when More is on. |
 
 Finer switches are collapsed on entry. The Workspace selector stays visible. Boards and Maps are grouped
@@ -78,8 +78,22 @@ hide Today and Team even while the relay's capabilities are loading.
 
 The Manage memory picker resets when an Orchestrators choice changes. It offers only company
 designations whose workspace has Orchestrators on. Local and peer MCP thread lists omit the project
-orchestrator marker for disabled workspaces. Connected MCP clients receive a tools-list change
-notification when a workspace feature choice changes, including in Personal.
+orchestrator marker for disabled workspaces. The built-in MCP endpoint notifies clients listening
+for tool-list changes when a workspace choice changes, including in Personal and named Solo
+workspaces. A plugin proxy notifies its listening connections when their effective offerings change.
+It checks the source capability at discovery, resource access, tool dispatch and approval replay.
+
+Needs you pages and Today filter items by their source switches, including cached pages and agent
+reads. The combined relay count is hidden while a source is off, and chat notifications follow the
+source of the message. Held chat deliveries retain their source, identity and expiry and are checked
+again before dispatch. The ten-second Team chat reconciliation runs only while Team chat is on.
+The local answer monitor runs separately.
+
+File transfer resolves the destination's workspace before signing a transfer URL and checks ownership
+and availability again when the URL is used. Ports and worktree disk usage summarize the whole
+machine and require the corresponding choice to be on in Personal and in the machine's workspaces.
+External board listing requires Boards, Provider integrations and Plugins. External claim operations
+require Tasks and leases, Provider integrations and Plugins.
 
 The Pause row in Settings shows why admission is waiting and offers a status retry. It reads
 status again on reconnect and refreshes the selected company's status after a local resume.

@@ -143,11 +143,12 @@ export function useLeaseCheck(
     const changed = previousRevision.current !== revision;
     previousRevision.current = revision;
     if (featureOn && changed && revision !== undefined) refreshBoardLease();
-  }, [revision]);
+  }, [featureOn, revision]);
   const deadline = takeoverEnabled ? entry?.status?.takeover?.deadline : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads the tracker when a posted notice reaches its deadline
   useEffect(() => {
-    if (!featureOn || !enabled || !deadline || on === null || tracker === null || host === null) return;
+    if (!featureOn || !enabled || !deadline || on === null || tracker === null || host === null)
+      return;
     const at = Date.parse(deadline);
     if (!Number.isFinite(at)) return;
     let timer: ReturnType<typeof setTimeout>;

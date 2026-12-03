@@ -109,10 +109,13 @@ const toolkitLevels = Layer.unwrap(
           yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
         );
         if (!caller?.thread) return false;
-        const origin = yield* relays
-          .workspaceRelay(caller.thread.threadId)
-          .pipe(Effect.orElseSucceed(() => undefined));
-        const available = yield* toolsFeatureEnabled(target, origin ?? undefined).pipe(
+        const scope = yield* relays.workspaceScope(caller.thread.threadId).pipe(Effect.exit);
+        if (scope._tag === "Failure" && (method === "tools/call" || method === "resources/read"))
+          return yield* new McpSchema.InvalidParams({
+            message: "Cannot check workspace features.",
+          });
+        const { origin, workspaceId } = scope._tag === "Success" ? scope.value : {};
+        const available = yield* toolsFeatureEnabled(target, origin, workspaceId).pipe(
           Effect.provideService(Features, features),
         );
         if (!available && method === "tools/call")

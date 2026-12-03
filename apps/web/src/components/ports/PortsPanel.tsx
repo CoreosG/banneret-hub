@@ -101,16 +101,17 @@ function PortsPanelContent(props: {
   const [manualPort, setManualPort] = useState("");
   const [busyPort, setBusyPort] = useState<number | null>(null);
 
-  const refresh = async () => {
+  const refresh = () => {
     setRefreshing(true);
-    try {
-      setListing(await listListeningPorts(environmentId, workspaceId));
-      setListError(null);
-    } catch (error) {
-      setListError(thrownErrorMessage(error, m) ?? String(error));
-    } finally {
-      setRefreshing(false);
-    }
+    return listListeningPorts(environmentId, workspaceId)
+      .then(
+        (next) => {
+          setListing(next);
+          setListError(null);
+        },
+        (error: unknown) => setListError(thrownErrorMessage(error, m) ?? String(error)),
+      )
+      .finally(() => setRefreshing(false));
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the environment's listening ports while the panel is visible
@@ -151,14 +152,12 @@ function PortsPanelContent(props: {
     const existing = forwardOf(port);
     if (existing) return existing;
     setBusyPort(port);
-    try {
-      return await forwardPort(environmentId, port);
-    } catch (error) {
-      reportError(`Could not forward port ${port}`, error);
-      return null;
-    } finally {
-      setBusyPort(null);
-    }
+    return forwardPort(environmentId, port)
+      .catch((error: unknown) => {
+        reportError(`Could not forward port ${port}`, error);
+        return null;
+      })
+      .finally(() => setBusyPort(null));
   };
 
   const openInBrowser = async (port: number) => {

@@ -1,4 +1,5 @@
 // Client-supplied worktrees count only under managed folders or when Git lists them for the project.
+import type { OrchestrationProjectShell } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -41,6 +42,9 @@ export class KnownWorkspaces extends Context.Service<
   {
     /** Takes a symlink-resolved path. */
     readonly contains: (realPath: string) => Effect.Effect<boolean>;
+    readonly projectsForPath: (
+      realPath: string,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, UnknownWorkspaceError>;
     /** Fails unless `cwd` exists and resolves inside a known workspace. */
     readonly assertContains: (cwd: string) => Effect.Effect<void, UnknownWorkspaceError>;
   }
@@ -68,77 +72,97 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const contains: KnownWorkspaces["Service"]["contains"] = Effect.fn("KnownWorkspaces.contains")(
-    function* (realPath) {
-      const within = (root: string | null) => root !== null && isWithinRoot(path, realPath, root);
-      const worktreeSettings = yield* settings.getSettings.pipe(
-        Effect.orElseSucceed(() => ({ worktreesDirectory: "", previousWorktreesDirectories: [] })),
-      );
-      const home = yield* HostProcess.HomeDirectory;
-      const managedDirectories = managedWorktreesDirectories(
-        worktreeSettings,
-        config.worktreesDir,
-        path,
-        home,
-      );
-      const managed = (yield* Effect.forEach(managedDirectories, resolveRoot)).filter(
-        (root) => root !== null,
-      );
-      if (managed.some(within)) return true;
+  const managedDirectories = Effect.gen(function* () {
+    const worktreeSettings = yield* settings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ worktreesDirectory: "", previousWorktreesDirectories: [] })),
+    );
+    return managedWorktreesDirectories(
+      worktreeSettings,
+      config.worktreesDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+  });
 
-      const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
-      for (const project of projects) {
-        if (within(yield* resolveRoot(project.workspaceRoot))) return true;
-      }
-      // After every project folder: most tracked folders sit inside one and need no lookup.
-      for (const project of projects) {
-        for (const folder of project.trackedFolders ?? []) {
-          if (within(yield* resolveRoot(folder.path))) return true;
+  const projectsForPath = Effect.fn("KnownWorkspaces.projectsForPath")(function* (
+    realPath: string,
+    stopAfterMatch = false,
+  ) {
+    const within = (root: string | null) => root !== null && isWithinRoot(path, realPath, root);
+    const projects = yield* projectStore
+      .listShells()
+      .pipe(Effect.mapError((cause) => new UnknownWorkspaceError({ cwd: realPath, cause })));
+    const matches = new Set<OrchestrationProjectShell>();
+    for (const project of projects) {
+      const roots = [
+        project.workspaceRoot,
+        ...(project.trackedFolders ?? []).map((folder) => folder.path),
+      ];
+      for (const root of roots) {
+        if (within(yield* resolveRoot(root))) {
+          if (stopAfterMatch) return [project];
+          matches.add(project);
         }
       }
-
-      const threads = yield* sql<{ readonly worktreePath: string; readonly projectId: string }>`
+    }
+    const managed = yield* managedDirectories;
+    const threads = yield* sql<{ readonly worktreePath: string; readonly projectId: string }>`
         SELECT DISTINCT
           json_extract(payload_json, '$.worktreePath') AS "worktreePath",
           project_id AS "projectId"
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
       `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.orElseSucceed(() => []),
-      );
-      const projectWorktrees = new Map<string, ReadonlyArray<string>>();
-      const isProjectWorktree = Effect.fnUntraced(function* (
-        projectId: string,
-        worktreePath: string,
-      ) {
-        const project = projects.find((candidate) => candidate.id === projectId);
-        if (project === undefined) return false;
-        let listed = projectWorktrees.get(projectId);
-        if (listed === undefined) {
-          listed = yield* git.listWorktreePaths(project.workspaceRoot).pipe(
-            Effect.flatMap((paths) => Effect.forEach(paths, resolveRoot)),
-            Effect.map((paths) => paths.filter((listedPath) => listedPath !== null)),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          );
-          projectWorktrees.set(projectId, listed);
-        }
-        const real = yield* resolveRoot(worktreePath);
-        return real !== null && listed.includes(real);
-      });
-      for (const { worktreePath, projectId } of threads) {
-        // Relative paths use server cwd; managed paths still need resolution to reject symlinks elsewhere.
-        if (!path.isAbsolute(worktreePath)) continue;
-        if (!within(yield* resolveRoot(worktreePath))) continue;
-        const lexical = path.resolve(worktreePath);
-        if (managedDirectories.some((directory) => isWithinRoot(path, lexical, directory))) {
-          return true;
-        }
-        if (yield* isProjectWorktree(projectId, worktreePath)) return true;
+      NodeSqliteClient.readOnly,
+      Effect.mapError((cause) => new UnknownWorkspaceError({ cwd: realPath, cause })),
+    );
+    const projectWorktrees = new Map<string, ReadonlyArray<string>>();
+    const isProjectWorktree = Effect.fnUntraced(function* (
+      projectId: string,
+      worktreePath: string,
+    ) {
+      const project = projects.find((candidate) => candidate.id === projectId);
+      if (project === undefined) return false;
+      let listed = projectWorktrees.get(projectId);
+      if (listed === undefined) {
+        listed = yield* git.listWorktreePaths(project.workspaceRoot).pipe(
+          Effect.flatMap((paths) => Effect.forEach(paths, resolveRoot)),
+          Effect.map((paths) => paths.filter((listedPath) => listedPath !== null)),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        );
+        projectWorktrees.set(projectId, listed);
       }
-      return false;
-    },
-  );
+      const real = yield* resolveRoot(worktreePath);
+      return real !== null && listed.includes(real);
+    });
+    for (const { worktreePath, projectId } of threads) {
+      // Relative paths use server cwd; managed paths still need resolution to reject symlinks elsewhere.
+      if (!path.isAbsolute(worktreePath)) continue;
+      if (!within(yield* resolveRoot(worktreePath))) continue;
+      const lexical = path.resolve(worktreePath);
+      const project = projects.find((candidate) => candidate.id === projectId);
+      if (
+        project &&
+        (managed.some((directory) => isWithinRoot(path, lexical, directory)) ||
+          (yield* isProjectWorktree(projectId, worktreePath)))
+      ) {
+        if (stopAfterMatch) return [project];
+        matches.add(project);
+      }
+    }
+    return [...matches];
+  });
+
+  const contains = Effect.fn("KnownWorkspaces.contains")(function* (realPath: string) {
+    for (const directory of yield* managedDirectories) {
+      const root = yield* resolveRoot(directory);
+      if (root && isWithinRoot(path, realPath, root)) return true;
+    }
+    return yield* projectsForPath(realPath, true).pipe(
+      Effect.map((projects) => projects.length > 0),
+      Effect.orElseSucceed(() => false),
+    );
+  });
 
   const assertContains: KnownWorkspaces["Service"]["assertContains"] = Effect.fn(
     "KnownWorkspaces.assertContains",
@@ -150,7 +174,7 @@ export const make = Effect.gen(function* () {
     if (!(yield* contains(realCwd))) return yield* new UnknownWorkspaceError({ cwd });
   });
 
-  return KnownWorkspaces.of({ contains, assertContains });
+  return KnownWorkspaces.of({ contains, assertContains, projectsForPath });
 });
 
 export const layer = Layer.effect(KnownWorkspaces, make);

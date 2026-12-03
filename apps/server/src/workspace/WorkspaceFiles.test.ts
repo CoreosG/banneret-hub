@@ -12,6 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import { EnvironmentId, ProjectId, type OrchestrationProjectShell } from "@t3tools/contracts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as Workspaces from "../banneret/Workspaces.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -25,21 +28,47 @@ import * as WorkspaceFiles from "./WorkspaceFiles.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
 let transfersOn = true;
+let companyTransfersOn = true;
+let companyRoot: string | undefined;
+const env = EnvironmentId.make("file-tests");
+const disabledWorkspace = "company-checkout";
 const layerServices = Layer.empty.pipe(
   Layer.provideMerge(
     Layer.succeed(Features, {
       ...Features.defaultValue(),
-      enabled: (feature) => Effect.sync(() => feature !== "workspaceFileTransfer" || transfersOn),
+      enabled: (feature, _origin, workspaceId) =>
+        Effect.sync(
+          () =>
+            feature !== "workspaceFileTransfer" ||
+            (workspaceId === disabledWorkspace ? companyTransfersOn : transfersOn),
+        ),
     }),
   ),
   Layer.provideMerge(
     WorkspaceFileSystem.layer.pipe(
-      Layer.provide(
-        Layer.mock(KnownWorkspaces.KnownWorkspaces)({ assertContains: () => Effect.void }),
-      ),
       Layer.provide(WorkspacePaths.layer),
       Layer.provide(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
     ),
+  ),
+  Layer.provideMerge(
+    Layer.mock(KnownWorkspaces.KnownWorkspaces)({
+      assertContains: () => Effect.void,
+      projectsForPath: (realPath) =>
+        Effect.sync(() =>
+          companyRoot !== undefined &&
+          (realPath === companyRoot || realPath.startsWith(companyRoot + NodePath.sep))
+            ? [
+                {
+                  id: ProjectId.make("company-project"),
+                  workspaceRoot: companyRoot,
+                } as OrchestrationProjectShell,
+              ]
+            : [],
+        ),
+    }),
+  ),
+  Layer.provideMerge(
+    Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(env) }),
   ),
   Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
@@ -51,6 +80,25 @@ const layerServices = Layer.empty.pipe(
 
 // The RPC handlers run behind a test route, so URLs are signed and verified with the same key.
 const layerRpcRoute = HttpRouter.add(
+  "POST",
+  "/test-workspaces",
+  Effect.gen(function* () {
+    yield* Workspaces.put({
+      workspaces: [
+        {
+          id: disabledWorkspace,
+          name: "Company checkout",
+          kind: "solo",
+          projectKeys: [`path:${env}:${companyRoot}`],
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    return HttpServerResponse.empty();
+  }),
+);
+
+const layerFileRpcRoute = HttpRouter.add(
   "POST",
   "/test-rpc/*",
   Effect.gen(function* () {
@@ -79,6 +127,7 @@ const layerRpcRoute = HttpRouter.add(
 const app = HttpRouter.toWebHandler(
   Layer.mergeAll(
     layerRpcRoute,
+    layerFileRpcRoute,
     WorkspaceFiles.layerUploadRoute,
     WorkspaceFiles.layerDownloadRoute,
   ).pipe(Layer.provideMerge(layerServices)),
@@ -166,6 +215,38 @@ it("pauses file transfer calls and signed URLs without deleting the files", asyn
     transfersOn = true;
   }
   expect(await (await app.handler(new Request(url))).text()).toBe("keep this");
+});
+
+it("rejects signing and redeeming uploads to a disabled workspace while Personal stays on", async () => {
+  companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "company-")));
+  const registered = await app.handler(new Request(base + "/test-workspaces", { method: "POST" }));
+  expect(registered.status).toBe(204);
+  const input = {
+    relativePath: "blocked.txt",
+    cwd: companyRoot,
+    overwrite: false,
+    sizeBytes: 3,
+  };
+  const signed = await rpc("workspaceFiles.createUploadUrl", input);
+  expect(signed.ok).toBe(true);
+  try {
+    companyTransfersOn = false;
+    for (const workspaceId of [undefined, null, "other"]) {
+      expect(await rpc("workspaceFiles.createUploadUrl", { ...input, workspaceId })).toEqual({
+        ok: false,
+        failure: "feature_unavailable",
+      });
+    }
+    const denied = await app.handler(
+      new Request(base + signed.result!.relativeUrl, { method: "POST", body: "abc" }),
+    );
+    expect(denied.status).toBe(403);
+    expect(NodeFS.existsSync(NodePath.join(companyRoot, input.relativePath))).toBe(false);
+    expect((await rpc("workspaceFiles.createUploadUrl", { ...input, cwd })).ok).toBe(true);
+  } finally {
+    companyTransfersOn = true;
+    companyRoot = undefined;
+  }
 });
 
 describe("WorkspaceFiles", () => {

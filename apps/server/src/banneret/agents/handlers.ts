@@ -628,6 +628,16 @@ const make = Effect.gen(function* () {
           return yield* invalid("Only the turn answering this question can post an answer.");
         const { relay } = yield* requireRelay;
         const reviewing = run.threadId === reviewThreadId(relay.relayOrigin, askId);
+        const requireReviewFeatures = Effect.gen(function* () {
+          if (
+            !(yield* featureEnabled("reviewRequests", relay.relayOrigin)) ||
+            !(yield* featureEnabled("providerIntegrations", relay.relayOrigin))
+          )
+            return yield* invalid(
+              "feature_unavailable: Review requests or Provider integrations are off.",
+            );
+        });
+        if (reviewing) yield* requireReviewFeatures;
         let reviewCaps: { maxTokens: number; maxSeconds: number } | undefined;
         if (reviewing) {
           if (Option.isNone(pauseDatabase)) return yield* invalid("Cannot verify the review run.");
@@ -648,6 +658,7 @@ const make = Effect.gen(function* () {
         const receipt = yield* runReceipt(threads, run, handle).pipe(
           Effect.mapError(() => invalid("Cannot read this turn's usage.")),
         );
+        if (review) yield* requireReviewFeatures;
         const reviewed = review?.pr;
         const headMoved =
           reviewed &&
@@ -664,6 +675,7 @@ const make = Effect.gen(function* () {
         const reason = headMoved
           ? "head_moved"
           : capReached(receipt, reviewCaps ?? (yield* client.policy));
+        if (review) yield* requireReviewFeatures;
         const result = yield* client.write(
           "POST",
           "asks/" + askId + "/answer",

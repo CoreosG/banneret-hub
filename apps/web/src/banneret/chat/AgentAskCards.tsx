@@ -229,6 +229,9 @@ function TaskReviewsContent({
     [card.task.id, card.prs.map((p) => p.number).join(","), revision].join(":"),
   );
   const feed = useEnvironmentFeed(target);
+  const trackerActions =
+    useRelayFeature(target.environmentId, target.relayOrigin, "providerIntegrations") &&
+    feed.chatFlags?.includes("promote") === true;
   const cards = [card, ...allBoardCards(feed.board?.value)];
   if (reviews.error) return <small role="alert">{reviews.error}</small>;
   return reviews.value?.map((ask) => (
@@ -239,7 +242,9 @@ function TaskReviewsContent({
       taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
       viewer={owner}
       startReview={() => chatRpc.run(target, { kind: "startReview", id: ask.id })}
-      postReview={() => chatRpc.run(target, { kind: "postReview", id: ask.id })}
+      postReview={
+        trackerActions ? () => chatRpc.run(target, { kind: "postReview", id: ask.id }) : undefined
+      }
     />
   ));
 }

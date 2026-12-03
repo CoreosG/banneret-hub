@@ -1,4 +1,8 @@
-import { type BanneretFeature } from "@t3tools/contracts";
+import {
+  banneretNeedSourceFeatures,
+  banneretNeedVisible,
+  type BanneretFeature,
+} from "@t3tools/contracts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -669,6 +673,7 @@ export const reconcileHandoffsWhileEnabled = (
   enabled: Effect.Effect<boolean>,
   changes: Stream.Stream<void>,
   reconcile: Effect.Effect<void>,
+  interval: "5 seconds" | "10 seconds" = "5 seconds",
 ) =>
   changes.pipe(
     Stream.mapEffect(() => enabled),
@@ -676,7 +681,7 @@ export const reconcileHandoffsWhileEnabled = (
     Stream.switchMap((on) =>
       on
         ? Stream.fromEffect(
-            Effect.sleep("5 seconds").pipe(
+            Effect.sleep(interval).pipe(
               Effect.andThen(
                 // Let an admitted reconciliation finish its relay writes before switching workers.
                 Effect.flatMap(enabled, (stillOn) =>
@@ -829,15 +834,38 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     graveyard: graveyardRead,
     team: teamRead,
   });
+  const needSources = Effect.forEach(banneretNeedSourceFeatures, (key) =>
+    Effect.map(enabled(key), (on) => [key, on] as const),
+  ).pipe(Effect.map((choices) => new Map<BanneretFeature, boolean>(choices)));
+  const visibleNeeds = Effect.fn("BanneretRelayFeed.visibleNeeds")(function* (
+    value: BanneretFeedNeedsPage,
+  ) {
+    const sources = yield* needSources;
+    return {
+      ...value,
+      items: value.items.filter((item) =>
+        banneretNeedVisible(item, (key) => sources.get(key) === true),
+      ),
+    };
+  });
   const visibleSnapshot = Effect.gen(function* () {
     const current = snapshot();
+    const trackerActions =
+      (yield* enabled("reviewRequests")) && (yield* enabled("providerIntegrations"));
     return {
       ...current,
+      ...(current.chatFlags &&
+        !trackerActions && {
+          chatFlags: current.chatFlags.filter((flag) => flag !== "promote"),
+        }),
       board: (yield* enabled("boards")) ? current.board : null,
       map: (yield* enabled("maps")) ? current.map : null,
       feed: (yield* enabled("feed")) ? current.feed : null,
       graveyard: (yield* enabled("feed")) ? current.graveyard : null,
-      needsCount: (yield* enabled("needsYou")) ? current.needsCount : null,
+      needsCount:
+        (yield* enabled("needsYou")) && [...(yield* needSources).values()].every(Boolean)
+          ? current.needsCount
+          : null,
     };
   });
   const publishSnapshot = Effect.flatMap(visibleSnapshot, (state) =>
@@ -936,16 +964,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const { health, ...summary } = value;
     const needsEnabled = yield* enabled("needsYou");
     const healthEnabled = yield* enabled("health");
-    const asksEnabled = yield* enabled("asks");
-    const tasksEnabled = yield* enabled("tasksAndLeases");
-    const visibleNeed = (item: BanneretFeedNeedsPage["items"][number]) =>
-      (item.kind !== "health" || healthEnabled) &&
-      (!["chat_ask", "agent_ask"].includes(item.kind) || asksEnabled) &&
-      (item.kind !== "lease" || tasksEnabled);
     return {
       ...summary,
       needsYou: needsEnabled
-        ? { ...value.needsYou, items: value.needsYou.items.filter(visibleNeed) }
+        ? { ...value.needsYou, ...(yield* visibleNeeds(value.needsYou)) }
         : { state: "off", items: [], nextCursor: null, notMeasured: [] },
       ...(healthEnabled && health !== undefined && { health }),
     };
@@ -986,17 +1008,22 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     if (!(yield* enabled("needsYou"))) return FEATURE_UNAVAILABLE;
     const query = cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`;
     const outcome = yield* read(`/relay/v1/needs?limit=50${query}`, reshapeNeeds);
+    if (!(yield* enabled("needsYou"))) return FEATURE_UNAVAILABLE;
     if (outcome.ok) {
       if (cursor === undefined && stillJoined(outcome.key)) {
         needsFirst = { value: outcome.value, fetchedAt: outcome.fetchedAt };
       }
-      return { joined: true, value: outcome.value, fetchedAt: outcome.fetchedAt };
+      return {
+        joined: true,
+        value: yield* visibleNeeds(outcome.value),
+        fetchedAt: outcome.fetchedAt,
+      };
     }
     if (!outcome.joined) return NOT_JOINED;
     const cached = cursor === undefined ? needsFirst : null;
     return {
       joined: true,
-      value: cached?.value ?? null,
+      value: cached ? yield* visibleNeeds(cached.value) : null,
       fetchedAt: cached?.fetchedAt ?? null,
       ...withProblem(),
     };
@@ -1139,8 +1166,28 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         if (!(yield* enabled("teamChat"))) return;
         if (agents && chatFlags.includes("agent_asks") && (yield* enabled("asks")))
           yield* agents.changed(enrolment);
-        if (sections.includes("chat") && typeof data?.seq === "number" && isChatNotice(data.notice))
-          yield* PubSub.publish(changes, { ...(yield* visibleSnapshot), chatNotice: data.notice });
+        if (
+          sections.includes("chat") &&
+          typeof data?.seq === "number" &&
+          isChatNotice(data.notice)
+        ) {
+          const message = fields(fields(data.change)?.message);
+          const ask = fields(message?.ask);
+          const sources = yield* needSources;
+          const allowed = banneretNeedVisible(
+            {
+              kind: message?.kind === "ask" ? "chat_ask" : "mention",
+              handoffId: text(fields(message?.detail)?.handoffId, 128),
+              ask: typeof ask?.kind === "string" ? { kind: ask.kind } : undefined,
+            },
+            (feature) => sources.get(feature) === true,
+          );
+          if (allowed)
+            yield* PubSub.publish(changes, {
+              ...(yield* visibleSnapshot),
+              chatNotice: data.notice,
+            });
+        }
         yield* syncChat(key, typeof data?.seq === "number" && data.change ? data.seq : undefined);
         return;
       case "needs.changed": {
@@ -1836,9 +1883,20 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     { bufferSize: 64, strategy: "sliding" },
   );
 
+  const reconciliationChanges = Stream.merge(
+    features.changes,
+    Stream.fromEffectRepeat(Effect.flatten(enrolment.nextChange)),
+  );
   if (agents)
     yield* Effect.forkIn(
-      Effect.forever(Effect.sleep("10 seconds").pipe(Effect.andThen(syncAgents))),
+      reconcileHandoffsWhileEnabled(
+        Effect.gen(function* () {
+          return joinedOf(yield* enrolment.status) !== null && (yield* enabled("teamChat"));
+        }),
+        reconciliationChanges,
+        syncAgents,
+        "10 seconds",
+      ),
       layerScope,
     );
   if (handoffs)
@@ -1850,7 +1908,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           (yield* enabled("asks"))
         );
       }),
-      Stream.merge(features.changes, Stream.fromEffectRepeat(Effect.flatten(enrolment.nextChange))),
+      reconciliationChanges,
       Effect.suspend(() =>
         joined && chatFlags.includes("handoffs")
           ? handoffs.reconcile(enrolment, readTask)
@@ -1872,6 +1930,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       if (action.kind !== "roles" && !(yield* enabled("teamChat"))) return CHAT_FEATURE_UNAVAILABLE;
       const required = chatFeatures[action.kind];
       if (required && !(yield* enabled(required))) return CHAT_FEATURE_UNAVAILABLE;
+      if (
+        (action.kind === "postReview" || action.kind === "promote") &&
+        !(yield* enabled("providerIntegrations"))
+      )
+        return CHAT_FEATURE_UNAVAILABLE;
       if (
         (action.kind === "acceptHandoff" || action.kind === "advanceHandoff") &&
         !(yield* features.enabled("orchestrators", enrolment.origin))

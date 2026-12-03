@@ -1,11 +1,13 @@
 import { featureEnabled } from "./Features.ts";
 import {
+  ChatDelivery,
   CommandId,
   MessageId,
   type OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -28,6 +30,19 @@ const dispatch = gate.withPermits(1);
 export const chatDeliveryKey = (origin: string, handle: string, id: string, dm: boolean) =>
   (dm ? "chat-dm:" : "chat-") + [origin, handle, id].map(encodeURIComponent).join(":");
 
+const HeldDelivery = Schema.fromJsonString(
+  Schema.Struct({
+    id: Schema.String,
+    handle: Schema.String,
+    reason: ChatDelivery.fields.reason,
+    feature: Schema.Literals(["teamChat", "asks", "reviewRequests"]),
+    expiresAt: Schema.Finite,
+  }),
+);
+type HeldDelivery = typeof HeldDelivery.Type;
+const encodeDelivery = Schema.encodeSync(HeldDelivery);
+const decodeDelivery = Schema.decodeUnknownOption(HeldDelivery);
+
 type Admission = { kind: "running" } | { kind: "paused" } | { kind: "waiting"; reason: string };
 
 class WorkflowPauseHold extends Schema.TaggedError<
@@ -47,13 +62,17 @@ export const makePauseStore = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* sql`CREATE TABLE IF NOT EXISTS banneret_held (
       id TEXT NOT NULL UNIQUE, thread TEXT NOT NULL, project TEXT NOT NULL,
-      body TEXT NOT NULL, owner INTEGER NOT NULL, origin TEXT, discarded INTEGER NOT NULL DEFAULT 0
+      body TEXT NOT NULL, owner INTEGER NOT NULL, origin TEXT, discarded INTEGER NOT NULL DEFAULT 0, delivery TEXT
     )`;
         const columns = yield* sql<{ name: string }>`PRAGMA table_info(banneret_held)`;
         // A row saved before origin tracking has no safe destination.
         if (!columns.some(({ name }) => name === "origin")) {
           yield* sql`ALTER TABLE banneret_held ADD COLUMN origin TEXT`;
           yield* sql`ALTER TABLE banneret_held ADD COLUMN discarded INTEGER NOT NULL DEFAULT 0`;
+        }
+        if (!columns.some(({ name }) => name === "delivery")) {
+          yield* sql`ALTER TABLE banneret_held ADD COLUMN delivery TEXT`;
+          yield* sql`UPDATE banneret_held SET discarded=1, body='' WHERE delivery IS NULL`;
         }
       }),
     )
@@ -151,9 +170,10 @@ export const makePauseStore = Effect.gen(function* () {
     body: string,
     owner: boolean,
     origin: string,
+    delivery: HeldDelivery,
   ) =>
-    sql`INSERT OR IGNORE INTO banneret_held (id, thread, project, body, owner, origin)
-        VALUES (${id},${thread},${project},${body},${Number(owner)},${origin})`.pipe(
+    sql`INSERT OR IGNORE INTO banneret_held (id, thread, project, body, owner, origin, delivery)
+        VALUES (${id},${thread},${project},${body},${Number(owner)},${origin},${encodeDelivery(delivery)})`.pipe(
       Effect.asVoid,
       Effect.orDie,
     );
@@ -170,10 +190,31 @@ export const makePauseStore = Effect.gen(function* () {
       body: string;
       owner: number;
       origin: string | null;
+      delivery: string | null;
     }>`SELECT * FROM banneret_held WHERE discarded=0 ORDER BY rowid`.pipe(Effect.orDie);
     const deferred = new Set<string>();
     for (const row of rows) {
-      if (row.origin && !(yield* featureEnabled("teamChat", row.origin))) continue;
+      const delivery = decodeDelivery(row.delivery);
+      const discard = sql`UPDATE banneret_held SET discarded=1, body='' WHERE id=${row.id}`.pipe(
+        Effect.orDie,
+      );
+      const origin = row.origin;
+      if (
+        origin === null ||
+        delivery._tag === "None" ||
+        row.id !==
+          chatDeliveryKey(
+            origin,
+            delivery.value.handle,
+            delivery.value.id,
+            delivery.value.reason === "dm",
+          ) ||
+        delivery.value.expiresAt <= (yield* Clock.currentTimeMillis)
+      ) {
+        yield* discard;
+        continue;
+      }
+      if (!(yield* featureEnabled(delivery.value.feature, origin))) continue;
       const commandId = CommandId.make(row.id);
       const threadId = ThreadId.make(row.thread);
       const target = yield* threads.getThreadShell(threadId);
@@ -183,12 +224,8 @@ export const makePauseStore = Effect.gen(function* () {
         !target.archivedAt &&
         !(yield* threads.hasReceipt(commandId))
       ) {
-        if (row.origin === null || destination === undefined) continue;
-        const origin = row.origin;
+        if (destination === undefined) continue;
         const resolve = destination(threadId).pipe(Effect.orElseSucceed(() => undefined));
-        const discard = sql`UPDATE banneret_held SET discarded=1, body='' WHERE id=${row.id}`.pipe(
-          Effect.orDie,
-        );
         const current = yield* resolve;
         if (target.projectId !== row.project || (current !== undefined && current !== origin)) {
           yield* discard;
@@ -207,6 +244,11 @@ export const makePauseStore = Effect.gen(function* () {
           else yield* discard;
           continue;
         }
+        if (delivery.value.expiresAt <= (yield* Clock.currentTimeMillis)) {
+          yield* discard;
+          continue;
+        }
+        if (!(yield* featureEnabled(delivery.value.feature, origin))) continue;
         yield* threads.sendToThread({
           threadId,
           projectId: ProjectId.make(row.project),

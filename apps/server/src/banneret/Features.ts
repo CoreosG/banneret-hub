@@ -16,6 +16,9 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { ownerOf, ownersByKey } from "./relay/Facts.ts";
+import { KnownWorkspaces } from "../workspace/KnownWorkspaces.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ServerConfig } from "../config.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -55,18 +58,37 @@ export const featureEnabled = (
   localWorkspaceId?: string,
 ) => Effect.flatMap(Features, (service) => service.enabled(feature, origin, localWorkspaceId));
 
-export const featureForWorkspace = Effect.fn("BanneretFeatures.forWorkspace")(function* (
+export const featureForDirectory = Effect.fn("BanneretFeatures.forDirectory")(function* (
   feature: BanneretFeature,
-  workspaceId?: string | null,
+  realPath: string,
 ) {
-  if (!workspaceId) return yield* featureEnabled(feature);
-  const { workspaces } = yield* Workspaces.list();
-  const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
-  return (
-    workspace !== undefined &&
-    (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
-  );
+  const projects = yield* (yield* KnownWorkspaces).projectsForPath(realPath);
+  const owners = ownersByKey(yield* Workspaces.readForMemory);
+  const environment = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+  const matches = new Set(projects.map((project) => ownerOf(owners, project, environment)));
+  const [owner] = matches;
+  if (matches.size > 1 || owner === null) return { enabled: false, workspaceId: null };
+  return {
+    enabled: yield* featureEnabled(feature, owner?.relay?.origin, owner?.id),
+    workspaceId: owner?.id ?? null,
+  };
 });
+
+export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
+  function* (feature: "portsPanel" | "worktreeHousekeeping") {
+    if (!(yield* featureEnabled(feature))) return false;
+    const workspaces = yield* Workspaces.readForMemory;
+    for (const workspace of workspaces) {
+      if (
+        !workspace.deleted &&
+        !(yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
+      )
+        return false;
+    }
+    return true;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 export const unavailableMessage = "feature_unavailable: This feature is off in this workspace.";
 

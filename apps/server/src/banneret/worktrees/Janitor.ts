@@ -1,4 +1,4 @@
-import { Features, featureForWorkspace } from "../Features.ts";
+import { Features, machineFeatureEnabled } from "../Features.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { ownerOf, ownersByKey } from "../relay/Facts.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
@@ -784,8 +784,8 @@ export const rpcHandlers = {
     readonly fingerprint: string;
     readonly action: KeptWorktreeAction;
   }) => Effect.flatMap(WorktreeJanitor, (janitor) => janitor.resolve(input)),
-  [BANNERET_WORKTREES_WS_METHODS.disk]: ({ workspaceId }: { workspaceId?: string | null }) =>
-    Effect.flatMap(featureForWorkspace("worktreeHousekeeping", workspaceId), (on) =>
+  [BANNERET_WORKTREES_WS_METHODS.disk]: () =>
+    Effect.flatMap(machineFeatureEnabled("worktreeHousekeeping"), (on) =>
       on
         ? Effect.flatMap(WorktreeJanitor, (janitor) => janitor.disk)
         : Effect.fail(

@@ -3,6 +3,8 @@
 // the feed. Rows and pages share it, so the feed stays followed while either is shown.
 import {
   banneretFeatureForSection,
+  banneretNeedSourceFeatures,
+  banneretNeedVisible,
   type BanneretEnrolmentView,
   type BanneretWorkspace,
   type EnvironmentId,
@@ -84,18 +86,25 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
     ...(outside ? ["group_dms"] : []),
     ...(!featureOn("pinnedChats") ? ["pins"] : []),
     ...(!featureOn("asks") ? ["agent_asks"] : []),
-    ...(!featureOn("reviewRequests") ? ["reviews", "promote"] : []),
+    ...(!featureOn("reviewRequests") ? ["reviews"] : []),
+    ...(!featureOn("reviewRequests") || !featureOn("providerIntegrations") ? ["promote"] : []),
     ...(!featureOn("handoffs") ? ["handoffs"] : []),
     ...(!featureOn("tasksAndLeases") ? ["task_links"] : []),
   ];
   const needsYou = featureOn("needsYou");
   const health = featureOn("health") && can("hub.health");
-  const asks = featureOn("asks");
   const teamChat = featureOn("teamChat");
-  const visibleNeeds = (item: { kind: string }) =>
-    (item.kind !== "health" || health) &&
-    (!["chat_ask", "agent_ask"].includes(item.kind) || asks) &&
-    (!["mention", "agent_message"].includes(item.kind) || teamChat);
+  const sourceOn: typeof featureOn = (feature) =>
+    feature === "health" ? health : featureOn(feature);
+  const today = feed.today && {
+    ...feed.today,
+    needsYou: needsYou
+      ? {
+          ...feed.today.needsYou,
+          items: feed.today.needsYou.items.filter((item) => banneretNeedVisible(item, sourceOn)),
+        }
+      : { state: "off", items: [], nextCursor: null, notMeasured: [] },
+  };
   return target === null || workspace === null || enrolment === null
     ? null
     : {
@@ -105,6 +114,7 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
         enrolment,
         feed: {
           ...feed,
+          today,
           chatFlags: teamChat
             ? feed.chatFlags?.filter((flag) => !hiddenChatFlags.includes(flag))
             : [],
@@ -116,8 +126,11 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
           map: featureOn("maps") ? feed.map : null,
           activity: featureOn("feed") ? feed.activity : null,
           graveyard: featureOn("feed") ? feed.graveyard : null,
-          needsCount: needsYou ? feed.needsCount : null,
-          needs: needsYou ? (feed.needs?.filter(visibleNeeds) ?? null) : null,
+          needsCount:
+            needsYou && banneretNeedSourceFeatures.every(sourceOn) ? feed.needsCount : null,
+          needs: needsYou
+            ? (feed.needs?.filter((item) => banneretNeedVisible(item, sourceOn)) ?? null)
+            : null,
         },
       };
 }

@@ -12,6 +12,7 @@ import { McpServer } from "effect/ai";
 
 import { ServerConfig } from "../../config.ts";
 import { idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
+import { Features } from "../Features.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
 import { levelHandlers } from "../plugins/levelHandlers.ts";
 import { pluginSource, setLevel } from "../plugins/levels.ts";
@@ -88,6 +89,92 @@ const companyServer = Effect.gen(function* () {
 const hub = makeHub(McpServer.McpServer);
 
 describe("company sources in a thread", () => {
+  it.live(
+    "refuses disabled source operations, including held approvals, and refreshes discovery",
+    () => {
+      const threadId = ThreadId.make("thread-feature-switches");
+      return inThread(
+        threadId,
+        Effect.gen(function* () {
+          const company = yield* companyServer;
+          company.state.tools = [
+            ...TOOLS,
+            { name: "fixture_chat_post" },
+            read("fixture_search_query"),
+          ];
+          const t = yield* hub({ threadId, url: company.url });
+          const named = external("fixture-gw");
+          yield* t.publish(
+            { tasks: named, skills: named, chat: named, search: named },
+            {
+              ...t.source,
+              provides: [...t.source.provides, "chat", "search"],
+            },
+          );
+          const features = yield* Features;
+          const set = (
+            feature: "teamChat" | "skills" | "knowledgeSearch" | "tasksAndLeases" | "boards",
+            enabled: boolean,
+          ) => features.set({ workspaceId: "ent-fixture", feature, enabled });
+          expect(yield* t.names).toEqual(
+            expect.arrayContaining([
+              "fixture_chat_post",
+              "fixture_skills_get",
+              "fixture_search_query",
+              "fixture_tasks_list_boards",
+            ]),
+          );
+          const response = yield* t.subscribe;
+          const notice = yield* response.stream.pipe(
+            Stream.decodeText,
+            Stream.splitLines,
+            Stream.filter((line) => line.includes("notifications/tools/list_changed")),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          const approvals = yield* approvalMachine(environmentId);
+          const held = yield* t.call("fixture_chat_post").pipe(Effect.forkChild);
+          const next = yield* approvals.updates.pipe(
+            Stream.mapEffect(() => approvals.list()),
+            Stream.filter((rows) => rows.length > 0),
+            Stream.runHead,
+            Effect.flatMap(Effect.fromOption),
+          );
+          yield* set("teamChat", false);
+          expect(yield* Fiber.join(notice)).toMatchObject({ _tag: "Some" });
+          yield* approvals.decide(next[0]!.id, "once", "Member A", "");
+          expect((yield* Fiber.join(held)).text).toContain("feature_unavailable");
+          expect((yield* t.call("fixture_chat_post")).text).toContain("feature_unavailable");
+
+          yield* set("skills", false);
+          yield* set("knowledgeSearch", false);
+          expect((yield* t.call("fixture_skills_get")).text).toContain("feature_unavailable");
+          expect((yield* t.call("fixture_search_query")).text).toContain("feature_unavailable");
+          expect((yield* t.rpc("resources/read", { uri: "skill://fixture/" })).text).toContain(
+            "feature_unavailable",
+          );
+          const visible = yield* t.names;
+          for (const name of [
+            "fixture_chat_post",
+            "fixture_skills_list",
+            "fixture_skills_get",
+            "fixture_search_query",
+          ])
+            expect(visible).not.toContain(name);
+          expect(company.state.calls.filter((call) => call.method === "tools/call")).toEqual([]);
+
+          yield* set("tasksAndLeases", false);
+          expect(yield* t.names).toContain("fixture_tasks_list_boards");
+          expect((yield* t.call("fixture_tasks_list_tasks")).text).toContain("feature_unavailable");
+          yield* set("boards", false);
+          expect((yield* t.call("fixture_tasks_list_boards")).text).toContain(
+            "feature_unavailable",
+          );
+        }),
+      );
+    },
+  );
+
   it.live("adds co-<source> for both CLIs and applies owners, levels and approvals", () => {
     const threadId = ThreadId.make("thread-offer");
     return inThread(

@@ -49,6 +49,7 @@ import {
   type BanneretEnrolmentView,
   type BanneretFeedState,
   type BanneretWorkspace,
+  CommandId,
   EnvironmentId,
   EventId,
   GuestShareId,
@@ -564,11 +565,13 @@ describe("agent toolkit listing", () => {
             );
         return {
           tools: rpc("tools/list", {}).pipe(
-            Effect.map((body) =>
-              (body.result!.tools as ReadonlyArray<{ name: string }>)
+            Effect.map((body) => {
+              if (!body.result)
+                throw new Error(`tools/list for ${token}: ${JSON.stringify(body.error ?? body)}`);
+              return (body.result.tools as ReadonlyArray<{ name: string }>)
                 .map((tool) => tool.name)
-                .sort(),
-            ),
+                .sort();
+            }),
           ),
           prompts: rpc("prompts/list", {}).pipe(
             Effect.map((body) => (body.result?.prompts ?? []) as ReadonlyArray<{ name: string }>),
@@ -1976,6 +1979,23 @@ describe("agent toolkit listing", () => {
           expect((yield* solo.call("banneret_kb_search", { query: "amber" })).error).toBeDefined();
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("uses a named Solo workspace's feature choice for tools and resources", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { setFeature } = yield* serveAgents({});
+        const session = yield* mcpSessions;
+        const solo = yield* session("solo");
+        const personal = yield* session("scratch-solo");
+        expect(yield* solo.tools).toContain("banneret_skills_list");
+        yield* setFeature({ workspaceId: "solo-personal", feature: "skills", enabled: false });
+        expect(yield* solo.tools).not.toContain("banneret_skills_list");
+        expect(yield* personal.tools).toContain("banneret_skills_list");
+        expect(yield* solo.resources).not.toContain("skill://how-to-write-a-skill/");
+        expect((yield* solo.readSkill("how-to-write-a-skill")).error).toBeDefined();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.live("tells a listening session to list again once the relay's tools arrive", () =>
@@ -3823,6 +3843,28 @@ describe("agent lease tools against the fake relay", () => {
                   threads.getThreadRecords(COMPANY_THREAD, kinds, options),
               },
             );
+            const featureDefaults = FeatureSettings.Features.defaultValue();
+            for (const disabled of ["reviewRequests", "providerIntegrations"] as const) {
+              const blocked = yield* recordChat(
+                device,
+                call("banneret_agent_answer", { text: "No findings.", verdict: "clean" }).pipe(
+                  answering,
+                  Effect.provideService(FeatureSettings.Features, {
+                    ...featureDefaults,
+                    enabled: (key, origin) =>
+                      key === disabled
+                        ? Effect.succeed(false)
+                        : featureDefaults.enabled(key, origin),
+                  }),
+                  Effect.catchCause((cause) => Effect.succeed(Cause.squash(cause))),
+                ),
+              );
+              expect(blocked.result).toMatchObject({
+                message: expect.stringContaining("feature_unavailable"),
+              });
+              expect(blocked.calls).toEqual([]);
+              expect(currentHead).not.toHaveBeenCalled();
+            }
             const recorded = yield* recordChat(
               device,
               call("banneret_agent_answer", { text: "No findings.", verdict: "clean" }).pipe(
@@ -3845,6 +3887,90 @@ describe("agent lease tools against the fake relay", () => {
         ),
       { chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
     ),
+  );
+
+  it.live.each(["asks", "teamChat"] as const)(
+    "interrupts a recorded answer at its cap after %s is turned off",
+    (feature) =>
+      withFake(
+        (fake, relay) =>
+          onHub(
+            newTracker(),
+            Effect.gen(function* () {
+              const { device, ask } = yield* askIntoInbox(fake, relay);
+              const { threads } = yield* answerThreads;
+              const recorded = yield* Deferred.make<void>();
+              const interrupted = yield* Deferred.make<RunId | undefined>();
+              let enabled = true;
+              let inputTokens = 0;
+              const defaults = FeatureSettings.Features.defaultValue();
+              const monitored = {
+                ...threads,
+                interruptThread: (input) =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(interrupted, input.runId);
+                    return { type: "no_active_run" as const };
+                  }),
+                getThreadRecords: ((id, kinds, options) =>
+                  threads.getThreadRecords(id, kinds, options).pipe(
+                    Effect.map((records) =>
+                      (kinds as ReadonlyArray<string>).includes("providerTurns")
+                        ? {
+                            ...records,
+                            providerTurns: [{ turnTokenUsage: { inputTokens } }],
+                          }
+                        : records,
+                    ),
+                    Effect.tap(() =>
+                      (kinds as ReadonlyArray<string>).includes("providerTurns")
+                        ? Deferred.succeed(recorded, undefined)
+                        : Effect.void,
+                    ),
+                  )) as typeof threads.getThreadRecords,
+              } satisfies typeof threads;
+              yield* Effect.gen(function* () {
+                const saved = yield* makeAnswerRuns;
+                const { run } = yield* monitored.sendToThread({
+                  threadId: COMPANY_THREAD,
+                  projectId: ProjectId.make("project-company"),
+                  commandId: CommandId.make("answer-running"),
+                  messageId: MessageId.make("answer-running"),
+                  text: "Working on the answer",
+                  attachments: [],
+                  mode: "queue",
+                  createdBy: "agent",
+                  creationSource: "server",
+                });
+                yield* saved.remember(
+                  device,
+                  ask,
+                  handleId(COMPANY_THREAD),
+                  "2999-01-01T00:00:00Z",
+                  run,
+                  ProjectId.make("project-company"),
+                  { maxTokens: 10, maxSeconds: 900 },
+                );
+                yield* makeDeliveries;
+                yield* Deferred.await(recorded);
+                expect(yield* Deferred.isDone(interrupted)).toBe(false);
+                enabled = false;
+                inputTokens = 10;
+                expect(yield* Deferred.await(interrupted)).toBe(run.id);
+                expect(yield* askStates(device)).toMatchObject({ [ask]: "open" });
+              }).pipe(
+                Effect.provideService(ThreadManagementService.ThreadManagementService, monitored),
+                Effect.provideService(FeatureSettings.Features, {
+                  ...defaults,
+                  enabled: (key, origin) =>
+                    !enabled && (key === feature || (feature === "teamChat" && key === "asks"))
+                      ? Effect.succeed(false)
+                      : defaults.enabled(key, origin),
+                }),
+              );
+            }),
+          ),
+        { chat: { agentAsks: { enabled: true } } },
+      ),
   );
 
   it.live("after a restart, ends only the asks whose recorded answer run is gone", () =>
