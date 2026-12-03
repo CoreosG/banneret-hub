@@ -96,9 +96,8 @@ export function useProviderUpdates() {
   });
 
   const updateAll = async ({ quiet = false, skipped }: ProviderUpdateOptions = {}) => {
-    const selected = withoutSkipped(machines, skipped ?? new Set());
     const runs = await Promise.all(
-      selected.flatMap(({ environmentId, label, candidates }) =>
+      withoutSkipped(machines, skipped).flatMap(({ environmentId, label, candidates }) =>
         candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
           environmentId,
           machineLabel: label,

@@ -20,7 +20,7 @@ export const countSelected = (rows: ReadonlyArray<UpdateEverythingRow>, skipped:
 
 export const withoutSkipped = <T extends { readonly environmentId: EnvironmentId }>(
   items: ReadonlyArray<T>,
-  skipped: SkippedMachines,
+  skipped: SkippedMachines = new Set(),
 ) => items.filter((item) => !skipped.has(item.environmentId));
 
 export const updateButtonLabel = (count: number) =>

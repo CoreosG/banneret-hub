@@ -7,11 +7,13 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import { installCli, isForegroundProcStat, isForegroundPs, offerCliInstall } from "./install.ts";
 
+vi.mock("../banneret/service/launcherNames.ts", () => import("../banneret/test/launcher.ts"));
 const VERSION = packageJson.version;
 
 /** A standalone runtime in a temp T3 home, started by the npm launcher from an npx cache. */

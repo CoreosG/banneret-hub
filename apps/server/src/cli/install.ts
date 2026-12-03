@@ -12,8 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { offerPathOnFirstRun } from "../banneret/service/firstRun.ts";
-import { offerPathSetup, terminalPrompt } from "../banneret/service/pathOffer.ts";
+import * as Launcher from "../banneret/service/installLauncher.ts";
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
@@ -55,9 +54,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
-    const script = windows
-      ? "irm https://github.com/CoreosG/banneret-hub/releases/latest/download/install.ps1 | iex"
-      : "curl -fsSL https://github.com/CoreosG/banneret-hub/releases/latest/download/install.sh | sh";
+    const script = Launcher.installScript(windows);
     return yield* new CliInstallError({
       reason: `Only the standalone t3 can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });
@@ -73,7 +70,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const binDir = path.resolve(
     environment.T3CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
   );
-  const name = windows ? "banneret.cmd" : "banneret";
+  const name = Launcher.name(windows);
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
@@ -159,7 +156,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       if ((windows || absolute) && same(entry)) return null;
       const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
       if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
-      for (const name of windows ? ["banneret.cmd", "banneret.exe"] : ["banneret"]) {
+      for (const name of Launcher.names(windows)) {
         const candidate = path.join(dir, name);
         if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
         if (windows) return candidate;
@@ -202,7 +199,7 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
   installed: Effect.Success<ReturnType<typeof installCli>>,
 ) {
   yield* Console.log(`Installed t3 ${packageJson.version} at ${installed.link}.`);
-  if (yield* offerPathSetup(installed, terminalPrompt(inTerminalForeground))) return;
+  if (yield* Launcher.offerPath(installed, inTerminalForeground)) return;
   if (installed.shadowedBy !== undefined) {
     return yield* Console.log(
       `Another t3 at ${installed.shadowedBy} runs first, so run ${installed.link} to use this one.`,
@@ -321,8 +318,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (input.args.some((arg) => SKIPPED_ARGUMENTS.has(arg.split("=")[0]!))) return true;
   const command = topLevelCommand(input.args);
   if (command === "install" || command === "uninstall") return true;
-  if (detectCliRunner(yield* resolveEntryPath) === null)
-    return yield* offerPathOnFirstRun(terminalPrompt(input.foreground));
+  if (detectCliRunner(yield* resolveEntryPath) === null) return yield* Launcher.firstRun(input);
   const runtime = yield* standaloneRuntime;
   if (Option.isNone(runtime)) return true;
   const { runtimeDir } = runtime.value;
@@ -330,13 +326,13 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   // Any t3 already installed means no prompt: ours (even when off PATH) or another on PATH.
   // Runners put their own cache's node_modules/.bin on PATH, so skip those.
   const windows = platform === "win32";
-  const names = windows ? ["banneret.cmd", "banneret.exe"] : ["banneret"];
+  const names = Launcher.names(windows);
   const launchers = yield* fs
     .readFileString(path.join(runtimeDir, "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
   const candidates = [
     ...launchers.split(/\r?\n/).filter((launcher) => path.isAbsolute(launcher)),
-    path.join(path.dirname(runtimeDir), "bin", windows ? "banneret.cmd" : "banneret"),
+    path.join(path.dirname(runtimeDir), "bin", Launcher.name(windows)),
     ...(environment.PATH ?? environment.Path ?? "")
       .split(windows ? ";" : ":")
       .filter(

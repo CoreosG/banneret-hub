@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type { UpdateEverythingRow } from "~/components/sidebar/updateEverything.logic";
 import { Checkbox as RowCheckbox } from "~/components/ui/checkbox";
 import {
@@ -8,6 +10,12 @@ import {
   useUpdateSelection,
 } from "./updateSelection";
 
+import { UpdateHubVersion } from "./UpdateHubVersion";
+
+export const hubVersion = (row: UpdateEverythingRow, version: string | null, app: ReactNode) => (
+  <UpdateHubVersion row={row} version={version} app={app} />
+);
+
 export interface Props {
   readonly selectable?: boolean;
   readonly onConfirm: (skipped: SkippedMachines) => void;
@@ -15,8 +23,9 @@ export interface Props {
 
 export function useSelection(
   rows: readonly UpdateEverythingRow[],
-  selectable: boolean,
+  selectable = false,
   onConfirm: Props["onConfirm"],
+  confirmLabel?: string,
 ) {
   const { skipped, toggle } = useUpdateSelection();
   const count = selectable ? countSelected(rows, skipped) : rows.length;
@@ -25,7 +34,7 @@ export function useSelection(
     skipped,
     toggle,
     selectable,
-    label: selectable ? updateButtonLabel(count) : null,
+    label: selectable ? updateButtonLabel(count) : confirmLabel,
     confirmButton: (disabled: boolean) => ({
       disabled: disabled || (selectable && count === 0),
       onClick: () => onConfirm(skipped),

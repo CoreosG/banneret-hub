@@ -18,9 +18,7 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
-import * as ServiceIdentity from "../banneret/service/identity.ts";
-import * as LoginItem from "../banneret/service/loginItem.ts";
-import { forgetStartAtSignIn } from "../banneret/service/startAtSignIn.ts";
+import * as Banneret from "../banneret/service/bootServiceHooks.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -61,9 +59,9 @@ export {
   serviceUnitProgramOf as bootServiceProgramOf,
 } from "./serviceProtocol.ts";
 
-const BOOT_SERVICE_NAME = ServiceIdentity.BOOT_SERVICE_NAME;
+const BOOT_SERVICE_NAME = Banneret.BOOT_SERVICE_NAME;
 export const BOOT_SERVICE_UNIT_FILE = `${BOOT_SERVICE_NAME}.service`;
-export const BOOT_SERVICE_LAUNCHD_LABEL = ServiceIdentity.BOOT_SERVICE_LAUNCHD_LABEL;
+export const BOOT_SERVICE_LAUNCHD_LABEL = Banneret.BOOT_SERVICE_LAUNCHD_LABEL;
 export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
@@ -109,7 +107,7 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
   // The user manager has no reliable network-online target; server networking retries itself.
   return [
     "[Unit]",
-    `Description=${ServiceIdentity.BOOT_SERVICE_DESCRIPTION}`,
+    `Description=${Banneret.BOOT_SERVICE_DESCRIPTION}`,
     "StartLimitIntervalSec=300",
     "StartLimitBurst=5",
     "",
@@ -168,7 +166,10 @@ export function renderBootServicePlist(
     `<dict>`,
     `  <key>Label</key>`,
     `  <string>${BOOT_SERVICE_LAUNCHD_LABEL}</string>`,
-    ...LoginItem.loginItemPlistLines(plan.baseDir, escapeXmlText),
+    ...Banneret.loginItemBundleLines(),
+    `  <key>ProgramArguments</key>`,
+    `  <array>`,
+    Banneret.loginItemArgument(plan.baseDir, escapeXmlText),
     ...plan.program.map((argument) => `    <string>${escapeXmlText(argument)}</string>`),
     `  </array>`,
     `  <key>EnvironmentVariables</key>`,
@@ -234,7 +235,7 @@ export function renderBootServiceTask(
   return [
     `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
     `  <RegistrationInfo>`,
-    `    <Description>${ServiceIdentity.BOOT_SERVICE_DESCRIPTION}</Description>`,
+    `    <Description>${Banneret.BOOT_SERVICE_DESCRIPTION}</Description>`,
     `  </RegistrationInfo>`,
     `  <Triggers>`,
     `    <LogonTrigger>`,
@@ -542,7 +543,7 @@ function schtasksManager(input: {
       ],
     },
     deactivate: [...stop, { step: "removing the scheduled task", run: input.steps.remove }],
-    finalize: [forgetStartAtSignIn(input.session.systemRoot)],
+    finalize: [Banneret.forgetStartAtSignIn(input.session.systemRoot)],
   };
 }
 
@@ -1476,7 +1477,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             }
           }
           const unit = manager.render(plan);
-          if (manager.kind === "launchd") yield* LoginItem.writeLoginItem(fs, path, input.baseDir);
+          if (manager.kind === "launchd") yield* Banneret.writeLoginItem(fs, path, input.baseDir);
           yield* writeDurably(
             unitPath,
             manager.kind === "schtasks" ? encodeServiceTask(unit) : unit,
@@ -1659,7 +1660,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         !(manager.kind === "systemd" && systemdUnsafeValue(planForUnit(unit))) &&
         normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(planForUnit(unit))) &&
         runtimeEntryExists &&
-        (yield* LoginItem.loginItemCurrent(fs, manager.kind, input.baseDir)) &&
+        (yield* Banneret.loginItemCurrent(fs, manager.kind, input.baseDir)) &&
         Option.isSome(runtimeSentinel) &&
         runtimeSentinel.value.trim() === input.cliVersion &&
         state?.activeVersion === input.cliVersion &&

@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { vi } from "vite-plus/test";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -31,6 +32,8 @@ import {
   resolveLauncherPath,
 } from "./pinnedRuntime.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+
+vi.mock("../banneret/service/launcherNames.ts", () => import("../banneret/test/launcher.ts"));
 
 const version = "1.2.3";
 const archiveName = `t3-${version}-linux-x64.tar.gz`;

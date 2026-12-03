@@ -7,8 +7,6 @@ import type * as Path from "effect/Path";
 
 import { loginItemPath } from "./loginItemPlist.ts";
 
-export { loginItemPlistLines } from "./loginItemPlist.ts";
-
 const LOGIN_ITEM_SCRIPT =
   '#!/bin/sh\n# macOS names the background item after this file.\nexec "$@"\n';
 

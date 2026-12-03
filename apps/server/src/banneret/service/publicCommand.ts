@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import { readPosixLauncherTarget } from "../../cloud/pinnedRuntime.ts";
 import { SERVICE_UNIT_ENV } from "../../cloud/serviceProtocol.ts";
 import { resolveBaseDir } from "../../os-jank.ts";
+import { launcherName, POSIX_LAUNCHER } from "./launcherNames.ts";
 
 const INSTALLED_RUNTIME = /[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)?$/;
 
@@ -29,7 +30,9 @@ const installedCommand = Effect.fn("banneret.publicCommand.installed")(function*
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const insideService = (environment[SERVICE_UNIT_ENV] ?? "") !== "";
-  const onPath = insideService ? null : yield* resolveCommandPath("banneret", { env: environment });
+  const onPath = insideService
+    ? null
+    : yield* resolveCommandPath(POSIX_LAUNCHER, { env: environment });
   if (onPath !== null) {
     // The command that runs first has to be this install's, not another one's.
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => file));
@@ -43,7 +46,7 @@ const installedCommand = Effect.fn("banneret.publicCommand.installed")(function*
   const link = path.join(
     environment.T3CODE_INSTALL_BIN_DIR?.trim() ||
       path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
-    (yield* HostProcess.Platform) === "win32" ? "banneret.cmd" : "banneret",
+    launcherName((yield* HostProcess.Platform) === "win32"),
   );
   return (yield* fs.exists(link).pipe(Effect.orElseSucceed(() => false)))
     ? Option.some({ offPath: Option.some(link) })
@@ -51,24 +54,26 @@ const installedCommand = Effect.fn("banneret.publicCommand.installed")(function*
 });
 
 /**
- * The command a hint names when this is an installed runtime, shaped by `render`: the installed
+ * The command a hint names when this is an installed runtime, shaped by `withArgs`: the installed
  * `banneret` on PATH is what `command` already says, one PATH lacks is named by its path (a
  * launcher, which a root hint needs no PATH for). None for any other runtime.
  */
 export const hostCommand = Effect.fn("banneret.publicCommand.hostCommand")(function* (
   entry: string,
-  subcommand: string,
   command: string,
   withArgs: (prefix: string) => string,
-  quote: (word: string) => string,
+  quote: (platform: NodeJS.Platform, word: string) => string,
 ) {
   const installed = yield* installedCommand(entry);
   if (Option.isNone(installed)) return Option.none<{ command: string; launcher: boolean }>();
   const link = installed.value.offPath;
   if (Option.isNone(link)) return Option.some({ command: withArgs(command), launcher: false });
-  const windows = (yield* HostProcess.Platform) === "win32";
+  const platform = yield* HostProcess.Platform;
+  const subcommand = command.slice(command.indexOf(" ") + 1);
   return Option.some({
-    command: withArgs(`${windows ? "& " : ""}${quote(link.value)} ${subcommand}`),
+    command: withArgs(
+      `${platform === "win32" ? "& " : ""}${quote(platform, link.value)} ${subcommand}`,
+    ),
     launcher: true,
   });
 });
@@ -88,7 +93,7 @@ const hintBaseDir = Effect.fn("banneret.publicCommand.hintBaseDir")(function* (
 });
 
 /** The arguments of a hint: the home it has to name, then the caller's. */
-export const hintArguments = Effect.fn("banneret.publicCommand.hintArguments")(function* (
+const hintArguments = Effect.fn("banneret.publicCommand.hintArguments")(function* (
   baseDir: Option.Option<string>,
   args: ReadonlyArray<string>,
 ) {
@@ -98,3 +103,13 @@ export const hintArguments = Effect.fn("banneret.publicCommand.hintArguments")(f
     ...args,
   ];
 });
+
+export const hostHint = <E, R>(
+  baseDir: Option.Option<string>,
+  args: ReadonlyArray<string>,
+  resolveCommand: (args: ReadonlyArray<string>) => Effect.Effect<{ command: string }, E, R>,
+) =>
+  hintArguments(baseDir, args).pipe(
+    Effect.flatMap(resolveCommand),
+    Effect.map(({ command }) => command),
+  );

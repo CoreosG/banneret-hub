@@ -9,6 +9,10 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteGroup,
 } from "../components/CommandPalette.logic";
+import {
+  useCommandPaletteThreadItems as useUpstreamThreadItems,
+  CommandPaletteThreadQueryContext,
+} from "../components/CommandPaletteThreadItems";
 import { useVisibleThreadShells } from "../state/entities";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 
@@ -47,13 +51,11 @@ function countOtherWorkspaceMatches(input: {
  * Narrows the palette's thread rows to the active workspace until the person widens them, and
  * offers that widening as the last row of a search. Widening lasts for this palette session.
  */
-export function useWorkspacePaletteThreads<
-  TThreads extends {
-    readonly threadItems: ReadonlyArray<CommandPaletteActionItem>;
-    readonly threadMessageItems: ReadonlyArray<CommandPaletteActionItem>;
-    readonly now: number;
-  },
->(threads: TThreads, query: string) {
+export { CommandPaletteThreadQueryContext };
+
+export function useCommandPaletteThreadItems(input: Parameters<typeof useUpstreamThreadItems>[0]) {
+  const threads = useUpstreamThreadItems(input);
+  const query = input.threadSearchQuery;
   const shells = useVisibleThreadShells();
   const scopedShells = useWorkspaceScopedThreads(shells);
   const [widened, setWidened] = useState(false);
