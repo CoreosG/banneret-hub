@@ -246,6 +246,7 @@ const neverGitHub = new Proxy({} as LeaseServiceShape, {
   get: () => () => Effect.die("A company's task reached Banneret's GitHub leases."),
 });
 const handoffDependencies = Layer.mergeAll(
+  Layer.mock(OrchestratorV2)({}),
   Layer.mock(ManagedProjectFolders)({
     namedProjectsRoot: "/unused",
     isScratchProject: () => Effect.succeed(true),
@@ -478,7 +479,6 @@ describe("take and release against a company's tracker", () => {
           return parts.at(-1)?.result;
         }).pipe(
           Effect.provide(HandlersLayer.layer(AgentHandlers.layer)),
-          Effect.provide(Layer.mock(OrchestratorV2)({})),
           Effect.provideService(McpInvocationContext, agent),
           Effect.provideService(IssueService, IssueService.of({} as IssueService["Service"])),
           Effect.provideService(ThreadIssueService, threadLinks(threadId, links).issues),
