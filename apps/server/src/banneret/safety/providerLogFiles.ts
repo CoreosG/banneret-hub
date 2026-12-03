@@ -14,7 +14,10 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { EventNdjsonLogDirectoryError, type StoreState } from "../../provider/EventNdjsonLogger.ts";
+import {
+  EventNdjsonLogDirectoryError,
+  type PendingRecord,
+} from "../../provider/EventNdjsonLogger.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
   mutateLogFile,
@@ -192,13 +195,41 @@ export const layerPrivacy = Layer.merge(ProviderLogCleanup.layer, LocalSecretPol
 export const deleteProviderLogs = (threadId: Parameters<DeleteThread>[0]) =>
   Effect.flatMap(ProviderLogCleanup, (cleanup) => cleanup.deleteThread(threadId));
 
-export const make = Effect.fnUntraced(function* (
-  stateRef: SynchronizedRef.SynchronizedRef<StoreState>,
+type Flush = (timerFired: boolean, close: boolean) => Effect.Effect<void>;
+type SerializeEvent = (value: unknown) => Effect.Effect<string | undefined>;
+
+interface LogPrivacy {
+  readonly deleteThread: DeleteThread;
+  readonly register: (flush: Flush) => void;
+  readonly providerLogPath: typeof providerLogPath;
+  readonly rotate: (file: string, maxFiles: number) => Effect.Effect<void, Error> | undefined;
+  readonly writer: (
+    threadId: ThreadId | null,
+    serialize: SerializeEvent,
+  ) => {
+    readonly segment: string;
+    readonly serialize: SerializeEvent;
+    readonly isBlocked: () => boolean;
+  };
+}
+
+interface LogBuffers {
+  readonly pending: readonly PendingRecord[];
+  readonly pendingBytes: number;
+  readonly sinks: ReadonlyMap<string, unknown>;
+  readonly writtenSinceRetention: ReadonlySet<string>;
+}
+
+export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
+  stateRef: SynchronizedRef.SynchronizedRef<State>,
   directory: string,
   prefix: string,
   { privacy }: { readonly privacy?: Options },
-  flush: () => Effect.Effect<void>,
-) {
+): Effect.fn.Return<
+  LogPrivacy | undefined,
+  EventNdjsonLogDirectoryError,
+  FileSystem.FileSystem | Path.Path
+> {
   if (!privacy) return;
   const { loadThreadIds: readThreadIds } = privacy;
   const fs = yield* FileSystem.FileSystem;
@@ -249,10 +280,10 @@ export const make = Effect.fnUntraced(function* (
     }),
   ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
 
-  const runScrub = Effect.gen(function* () {
+  const runScrub = Effect.fnUntraced(function* (flush: Flush) {
     const policy = yield* Queue.take(wake);
     const isCurrent = () => requested === policy;
-    yield* flush();
+    yield* flush(false, false);
     if (!isCurrent()) return;
     let snapshot: readonly string[] | undefined;
     while (isCurrent()) {
@@ -275,11 +306,7 @@ export const make = Effect.fnUntraced(function* (
       if (!isCurrent() || completed) return;
       yield* Effect.sleep("30 seconds");
     }
-  }).pipe(
-    Effect.forever,
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-  );
+  });
 
   const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
     const filename = path.basename(providerLogPath(directory, prefix, segment));
@@ -333,16 +360,45 @@ export const make = Effect.fnUntraced(function* (
   };
 
   const cleanup = yield* ProviderLogCleanup;
-  cleanup.register(
-    deleteThread,
-    readThreadIds ? requestScrub : Effect.void,
-    readThreadIds ? requestScrub.pipe(Effect.andThen(runScrub)) : Effect.void,
-  );
   return {
     deleteThread,
+    register: (flush) => {
+      const scrub = runScrub(flush).pipe(
+        Effect.forever,
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      cleanup.register(
+        deleteThread,
+        readThreadIds ? requestScrub : Effect.void,
+        readThreadIds ? requestScrub.pipe(Effect.andThen(scrub)) : Effect.void,
+      );
+    },
     providerLogPath,
     rotate: (file: string, maxFiles: number) =>
       readThreadIds ? rotateProviderLog(file, maxFiles) : undefined,
     writer,
   };
 });
+
+export const prepareEvent = (
+  privacy: LogPrivacy | undefined,
+  serializeEvent: SerializeEvent,
+  resolveThreadSegment: (threadId: ThreadId | null) => string,
+  flush: Flush,
+) => {
+  privacy?.register(flush);
+  return (threadId: ThreadId | null) => {
+    const writer = privacy?.writer(threadId, serializeEvent);
+    return writer
+      ? {
+          serializeEvent: writer.serialize,
+          resolveThreadSegment: () => writer.segment,
+          isBlocked: writer.isBlocked,
+        }
+      : { serializeEvent, resolveThreadSegment, isBlocked: () => false };
+  };
+};
+
+export const deleteThreadOf = (privacy: LogPrivacy | undefined): DeleteThread =>
+  privacy?.deleteThread ?? (() => Effect.void);

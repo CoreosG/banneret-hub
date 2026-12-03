@@ -1,5 +1,4 @@
 import type { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import type { CodexAppServerClient } from "effect-codex-app-server/client";
 import * as Effect from "effect/Effect";
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 
@@ -52,7 +51,7 @@ export function allowsLearnedRules(
   return receipt?.sessionId === session && receipt.mode === "layered";
 }
 
-const plan = Effect.fn("MemoryMode.launch")(function* (target: Target) {
+export const plan = Effect.fn("MemoryMode.launch")(function* (target: Target) {
   if (!resolve) return { switches: undefined, record: Effect.void };
   const choice = yield* resolve(target);
   const switches = choice === "banneret_only" ? memoryLaunchSwitch(target.driver) : undefined;
@@ -114,66 +113,3 @@ export const claudeMemoryLaunch = Effect.fn("MemoryMode.claude")(function* (
     },
   };
 });
-
-type CodexClient = Pick<CodexAppServerClient["Service"], "request" | "raw">;
-type Config = Record<string, string | number | boolean>;
-
-type CodexResumeParams = Record<string, unknown> & { memoryThread?: ThreadId | null };
-
-const withConfig = <T extends Record<string, unknown>>(params: T, config: Config): T =>
-  Object.keys(config).length
-    ? {
-        ...params,
-        config: { ...(typeof params.config === "object" ? params.config : {}), ...config },
-      }
-    : params;
-
-export function codexMemoryRequests(
-  client: CodexClient,
-  input: { providerSessionId: ProviderSessionId },
-  instanceId: ProviderInstanceId,
-) {
-  const withMode = Effect.fnUntraced(function* <A, E, R>(
-    threadId: ThreadId | null | undefined,
-    request: (config: Config) => Effect.Effect<A, E, R>,
-  ) {
-    if (threadId == null) return yield* request({});
-    const { switches, record } = yield* plan({
-      threadId,
-      instanceId,
-      sessionId: input.providerSessionId,
-      driver: "codex",
-    });
-    const config = Object.fromEntries(
-      (switches ?? []).flatMap((entry) =>
-        entry.kind === "setting" ? [[entry.key, entry.value] as const] : [],
-      ),
-    );
-    return yield* request(config).pipe(Effect.tap(() => record));
-  });
-
-  // thread/resume can reattach to a live native thread in the shared app-server.
-  const loaded = new Set<string>();
-  const remember = (nativeId: string) => Effect.sync(() => loaded.add(nativeId));
-  return {
-    close: (nativeId: string) => loaded.delete(nativeId),
-    start: (thread: ThreadId, params: Parameters<typeof client.request<"thread/start">>[1]) =>
-      withMode(thread, (config) => client.request("thread/start", withConfig(params, config))).pipe(
-        Effect.tap(({ thread }) => remember(thread.id)),
-      ),
-    fork: (thread: ThreadId, params: Parameters<typeof client.request<"thread/fork">>[1]) =>
-      withMode(thread, (config) => client.request("thread/fork", withConfig(params, config))).pipe(
-        Effect.tap(({ thread }) => remember(thread.id)),
-      ),
-    resume: (
-      fallback: ThreadId | undefined,
-      { memoryThread = fallback, ...params }: CodexResumeParams & { threadId: string },
-    ) =>
-      Effect.suspend(() => {
-        if (loaded.has(params.threadId)) return client.raw.request("thread/resume", params);
-        return withMode(memoryThread, (config) =>
-          client.raw.request("thread/resume", withConfig(params, config)),
-        ).pipe(Effect.tap(() => remember(params.threadId)));
-      }),
-  };
-}

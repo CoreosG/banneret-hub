@@ -15,7 +15,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { AppSidebarLayout } from "../banneret/WorkspaceSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
@@ -64,7 +64,6 @@ import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 import { BanneretDialogs } from "../banneret/BanneretDialogs";
-import { TabsFrame } from "../banneret/tabs/TabsFrame";
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -222,7 +221,7 @@ function RootRouteBranch() {
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
-        <TabsFrame />
+        <Outlet />
       </AppSidebarLayout>
     </CommandPalette>
   );

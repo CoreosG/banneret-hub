@@ -31,7 +31,7 @@ export function useCommandPaletteShowPortsItem(input: {
       title: "Show ports",
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useRightPanelStore.getState().open(panelRef, "ports");
+        useRightPanelStore.getState().openBanneretPanel(panelRef, { id: "ports", kind: "ports" });
       },
     };
   }

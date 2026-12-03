@@ -653,4 +653,4 @@ export function useHeldProviderSend(
   };
 }
 
-export { syncComposerPromptForSubmit } from "./composerSubmitPrompt";
+export { promptSync } from "./composerSubmitPrompt";

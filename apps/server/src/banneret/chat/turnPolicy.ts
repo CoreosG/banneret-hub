@@ -10,7 +10,7 @@ import { inlineIndexDrivers, promptReminders } from "../memory/promptHook.ts";
 import { answeringAsk } from "./AnswerTurn.ts";
 
 /** A resumed turn already carries its reminders. */
-export const turnReminders = (turn: {
+const turnReminders = (turn: {
   readonly resume?: boolean;
   readonly run: { readonly threadId: ThreadId; readonly id: RunId };
   readonly message: { readonly messageId: MessageId };
@@ -21,7 +21,7 @@ export const turnReminders = (turn: {
 
 const deliveredInline = new Map<string, { signature: string; message: MessageId }>();
 
-export function withInlineMemoryIndex(
+function withInlineMemoryIndex(
   turn: Pick<ProviderAdapterV2TurnInput, "providerThread" | "message">,
   context: NonNullable<ProviderAdapterV2TurnInput["appContext"]>,
 ) {
@@ -116,4 +116,15 @@ export const usesOwnerAnswerPolicy = Effect.fn("Chat.usesOwnerAnswerPolicy")(fun
 ) {
   const grant = grants.get(grantKey(thread, message));
   return !!grant?.ownerMode && grant.expires > (yield* Clock.currentTimeMillis);
+});
+
+export const prepareTurn = Effect.fnUntraced(function* (
+  input: Parameters<typeof turnReminders>[0] &
+    Pick<ProviderAdapterV2TurnInput, "providerThread" | "message" | "runtimePolicy">,
+  appContext: NonNullable<ProviderAdapterV2TurnInput["appContext"]>[number][],
+) {
+  appContext.push(...(yield* turnReminders(input)));
+  const message = withInlineMemoryIndex(input, appContext);
+  const policy = yield* answerPolicyForTurn(input.run.threadId, input.message, input.runtimePolicy);
+  return { ...policy, ...(message === input.message ? {} : { message }) };
 });

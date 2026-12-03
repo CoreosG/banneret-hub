@@ -2321,14 +2321,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       options?: { readonly afterDictation?: boolean },
     ) => void
   >(() => {});
+  const syncPrompt = loadingSend.promptSync(composerEditorRef, promptRef, onPromptChange);
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean },
   ) => {
-    if (!options?.afterDictation)
-      loadingSend.syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
+    syncPrompt.beforeSubmit(options);
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       if (heldSend.blockedByDictation(speechInput.preparing, dictationDisabled)) return false;
@@ -2591,8 +2591,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : null;
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
-    if (key === "Enter" && !event.isComposing && event.keyCode !== 229)
-      loadingSend.syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
+    syncPrompt.beforeCommand(key, event);
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;

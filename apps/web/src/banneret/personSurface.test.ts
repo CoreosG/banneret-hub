@@ -74,9 +74,9 @@ it("opens one person at a time as the Team page does, and closing leaves no tab"
   store.closeAllSurfaces(ref);
   const ada = personSurface(where, { id: "p_ada", name: "Ada Example" });
   const bo = personSurface(where, { id: "p_bo", name: "Bo Example" });
-  store.openTask(ref, ada);
+  store.openBanneretPanel(ref, ada);
   store.closeAllSurfaces(ref);
-  store.openTask(ref, bo);
+  store.openBanneretPanel(ref, bo);
   const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
   expect(state).toMatchObject({ isOpen: true, activeSurfaceId: bo.id });
   expect(state.surfaces).toEqual([bo]);

@@ -1,5 +1,8 @@
 import "~/index.css";
 
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { FileMetadataThreadContext } from "~/hooks/FileMetadataThreadProvider";
+import { selectActiveRightPanel, useRightPanelStore } from "~/rightPanelStore";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -68,11 +71,18 @@ function Tabs(props: Partial<RightPanelTabsProps>) {
 describe("Ports in the right panel", () => {
   it("the add-tab menu lists Ports and opens it", async () => {
     state.forwards = [];
-    const onAddPorts = vi.fn();
-    await using _screen = await render(<Tabs onAddPorts={onAddPorts} />);
+    const ref = { environmentId: EnvironmentId.make("ports"), threadId: ThreadId.make("menu") };
+    const store = useRightPanelStore.getState();
+    store.removeThread(ref);
+    using _cleanup = { [Symbol.dispose]: () => store.removeThread(ref) };
+    await using _screen = await render(
+      <FileMetadataThreadContext value={ref}>
+        <Tabs />
+      </FileMetadataThreadContext>,
+    );
     await userEvent.click(page.getByRole("button", { name: "Add panel surface" }));
     await userEvent.click(page.getByRole("menuitem", { name: /Ports/ }));
-    expect(onAddPorts).toHaveBeenCalledTimes(1);
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, ref)).toBe("ports");
   });
 
   it("offers no Ports entry where the host gives no way to open it", async () => {
@@ -85,7 +95,7 @@ describe("Ports in the right panel", () => {
 
   it("the Ports tab shows how many forwards are active", async () => {
     state.forwards = [{ remotePort: 3000 }, { remotePort: 5173 }];
-    await using _screen = await render(<Tabs onAddPorts={noop} />);
+    await using _screen = await render(<Tabs />);
     await expect.element(page.getByTestId("ports-forward-count").first()).toHaveTextContent("2");
   });
 });

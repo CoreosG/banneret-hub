@@ -1,10 +1,10 @@
+import { codexMemoryRequests } from "./codex.ts";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import type { CodexAppServerClient } from "effect-codex-app-server/client";
 import * as Effect from "effect/Effect";
 import {
   claudeMemoryLaunch,
-  codexMemoryRequests,
   installMemoryMode,
   allowsLearnedRules,
   memoryLaunchSwitch,
@@ -77,7 +77,7 @@ it.effect(
       const config = { "memories.use_memories": true, "unrelated.setting": true };
       yield* memory.start(thread, { config });
       yield* memory.start(otherThread, { config });
-      yield* memory.resume(undefined, { threadId: "native", memoryThread: thread, config });
+      yield* memory.resume("native", { memoryThread: thread, config });
       yield* memory.fork(thread, { threadId: "native", config });
       expect(requests.map(({ method, args }) => [method, args.config])).toEqual([
         [
@@ -101,10 +101,10 @@ it.effect(
         reason: null,
       });
       expect(observedMemoryMode(otherThread, instance)?.mode).toBe("layered");
-      yield* memory.resume(undefined, { threadId: "test-2", memoryThread: thread, config });
+      yield* memory.resume("test-2", { memoryThread: thread, config });
       expect(requests.at(-1)?.args.config).toEqual(config);
       memory.close("test-2");
-      yield* memory.resume(undefined, { threadId: "test-2", memoryThread: thread, config });
+      yield* memory.resume("test-2", { memoryThread: thread, config });
       expect(requests.at(-1)?.args.config).toMatchObject({ "memories.use_memories": false });
     }),
 );
