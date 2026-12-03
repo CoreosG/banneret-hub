@@ -506,6 +506,7 @@ function gateProviderCatalog(stack: DisposableStack) {
 it.each([
   { source: "typing", connection: "loading" },
   { source: "programmatic DOM replacement", connection: "loading" },
+  { source: "replacing a file chip", connection: "loading" },
   { source: "programmatic DOM replacement", connection: "ready" },
   { source: "paste", connection: "ready" },
   { source: "IME", connection: "ready" },
@@ -574,7 +575,17 @@ async function sendNewNoProjectDraft({
         cancelable: true,
       }),
     );
-  if (source === "programmatic DOM replacement") {
+  if (source === "replacing a file chip") {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+    await act(() => {
+      element.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect.element(composer.getByText("notes.txt", { exact: true })).toBeVisible();
+  }
+  if (source === "programmatic DOM replacement" || source === "replacing a file chip") {
     // Keep the edit and Return in the same task so the mutation observer has not synced the draft.
     await act(() => {
       element.textContent = prompt;
@@ -617,6 +628,7 @@ async function sendNewNoProjectDraft({
   const [{ threadId, projectId, initialMessage, title, modelSelection }] = launch.mock.calls[0]!;
   expect(projectId).toBe(PROJECT_ID);
   expect(initialMessage?.text).toBe(prompt);
+  if (source === "replacing a file chip") expect(initialMessage?.attachments ?? []).toEqual([]);
   if (!threadId || !initialMessage?.messageId) throw new Error("Missing first message identity");
 
   const fixture = threadWithHistory(threadId, 1, modelSelection);
@@ -1083,67 +1095,92 @@ it("shows the minimap again when the approval resolves and its history row remai
   await vi.waitFor(() => expect(getComputedStyle(rail.element()).visibility).toBe("visible"));
 });
 
-it("keeps a late approval update above the next turn's message", async () => {
-  using _storage = keepBrowserStorage();
-  const thread = threadWithHistory("ApprovalOrder", 2);
-  const oldRun = thread.runs[0]!;
-  const source = threadWithQuestion("ApprovalOrder", "Allow pwd?");
-  const item = source.items.at(-1);
-  const request = source.runtimeRequests?.[0];
-  if (item?.type !== "user_input_request" || !request) throw new Error("Missing request fixture");
-  const approval = {
-    ...item,
-    runId: oldRun.id,
-    ordinal: 2,
-    type: "approval_request" as const,
-    requestId: request.id,
-    requestKind: "command" as const,
-    status: "waiting" as const,
-    prompt: "Allow pwd?",
-  };
-  using _environment = installFakeEnvironment([
-    {
-      ...thread,
-      items: [
-        ...thread.items.slice(0, 2),
-        approval,
-        ...thread.items.slice(2).map((next) => ({
-          ...next,
-          ordinal: next.ordinal + 1,
-        })),
-      ],
-      runtimeRequests: [
-        {
-          ...request,
-          kind: "command",
-          responseCapability: {
-            type: "live",
-            providerSessionId: ProviderSessionId.make("approval-order"),
+it.each(["message", "notification"] as const)(
+  "keeps a late approval above the next turn's %s",
+  async (boundary) => {
+    using _storage = keepBrowserStorage();
+    const thread = threadWithHistory("ApprovalOrder", 2);
+    const oldRun = thread.runs[0]!;
+    const source = threadWithQuestion("ApprovalOrder", "Allow pwd?");
+    const item = source.items.at(-1);
+    const request = source.runtimeRequests?.[0];
+    if (item?.type !== "user_input_request" || !request) throw new Error("Missing request fixture");
+    const approval = {
+      ...item,
+      runId: oldRun.id,
+      ordinal: 2,
+      type: "approval_request" as const,
+      requestId: request.id,
+      requestKind: "command" as const,
+      status: "waiting" as const,
+      prompt: "Allow pwd?",
+    };
+    const nextPrompt = thread.items[2];
+    if (nextPrompt?.type !== "user_message") throw new Error("Missing next prompt fixture");
+    const notification = {
+      ...nextPrompt,
+      type: "notification" as const,
+      ordinal: 1,
+      source: { kind: "background_task" as const },
+      outcome: "completed" as const,
+      summary: "Background task finished",
+    };
+    using _environment = installFakeEnvironment([
+      {
+        ...thread,
+        items:
+          boundary === "notification"
+            ? [thread.items[0]!, notification, approval]
+            : [
+                ...thread.items.slice(0, 2),
+                approval,
+                ...thread.items.slice(2).map((next) => ({
+                  ...next,
+                  ordinal: next.ordinal + 1,
+                })),
+              ],
+        runtimeRequests: [
+          {
+            ...request,
+            kind: "command",
+            responseCapability: {
+              type: "live",
+              providerSessionId: ProviderSessionId.make("approval-order"),
+            },
           },
-        },
-      ],
-    },
-  ]);
-  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
-  const card = page.getByRole("group", { name: "Command approval" });
-  const nextMessage = page.getByText("ApprovalOrder: question 1", { exact: true });
-  const expectOrder = () =>
-    expect(
-      card.element().compareDocumentPosition(nextMessage.element()) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  await vi.waitFor(expectOrder);
-  // A replayed update can arrive at the tail while the runtime request still shows as pending.
-  await emitThreadEvent(thread.id, {
-    type: "turn-item.updated",
-    payload: {
-      ...approval,
-      status: "completed",
-      ordinal: 5,
-      prompt: "Allow pwd after review?",
-      updatedAt: DateTime.makeUnsafe("2026-03-17T19:13:28.000Z"),
-    },
-  });
-  await vi.waitFor(() => expect(card.element().textContent).toContain("Allow pwd after review?"));
-  await vi.waitFor(expectOrder);
-});
+        ],
+      },
+    ]);
+    await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+    const card = page.getByRole("group", { name: "Command approval" });
+    const nextTurn = page.getByText(
+      boundary === "notification" ? notification.summary : "ApprovalOrder: question 1",
+      { exact: true },
+    );
+    const expectOrder = () =>
+      expect(
+        card.element().compareDocumentPosition(nextTurn.element()) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await vi.waitFor(() => {
+      const firstPrompt = page.getByText("ApprovalOrder: question 0", { exact: true }).element();
+      expect(
+        firstPrompt.compareDocumentPosition(card.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expectOrder();
+    });
+    // A replayed update can arrive at the tail while the runtime request still shows as pending.
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: {
+        ...approval,
+        status: "completed",
+        ordinal: 5,
+        prompt: "Allow pwd after review?",
+        updatedAt: DateTime.makeUnsafe("2026-03-17T19:13:28.000Z"),
+      },
+    });
+    await vi.waitFor(() => expect(card.element().textContent).toContain("Allow pwd after review?"));
+    await vi.waitFor(expectOrder);
+  },
+);

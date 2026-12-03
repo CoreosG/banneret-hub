@@ -80,6 +80,7 @@ function Composer({
     form,
     {
       submissionTarget: "provider-turn",
+      attachmentDraftTarget: DraftId.make(draft),
       noProviderAvailable: catalogPending,
       sendDisabledReason: null,
       attachmentBlockReason: null,

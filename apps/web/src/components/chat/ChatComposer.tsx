@@ -2043,6 +2043,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const heldSend = loadingSend.useHeldProviderSend(props, sendReadiness.access, composerFormRef, {
     submissionTarget,
+    attachmentDraftTarget,
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
@@ -3518,7 +3519,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .filter((requestId) => !heldRequestIds.has(requestId)),
         prompt: promptRef.current,
         images: composerImagesRef.current,
-        files: composerFilesRef.current,
+        files: getComposerDraft(attachmentDraftTarget)?.files ?? [],
         terminalContexts: composerTerminalContextsRef.current,
         previewAnnotations: composerPreviewAnnotations,
         reviewComments: composerReviewComments,
@@ -3573,7 +3574,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertComposerTextAtEndStable,
       promptRef,
       composerImagesRef,
-      composerFilesRef,
+      attachmentDraftTarget,
+      getComposerDraft,
       composerTerminalContextsRef,
       composerPreviewAnnotations,
       composerReviewComments,

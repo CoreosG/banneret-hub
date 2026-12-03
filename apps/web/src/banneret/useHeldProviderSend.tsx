@@ -135,6 +135,7 @@ type Submission = Omit<
   Parameters<typeof isComposerSubmissionBlocked>[0],
   "environmentUnavailable"
 > & {
+  readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly pendingAction: {
     readonly questionIndex: number;
     readonly isLastQuestion: boolean;
@@ -250,7 +251,24 @@ export function useHeldProviderSend(
     return null;
   };
 
-  const readContext = () => props.composerRef.current?.getSendContext();
+  const readContext = () => {
+    const context = props.composerRef.current?.getSendContext();
+    if (!context) return;
+    // The submit handler can reconcile chips before React commits the updated draft.
+    const { getComposerDraft } = useComposerDraftStore.getState();
+    const draft = getComposerDraft(target);
+    const attachments = getComposerDraft(submission.attachmentDraftTarget);
+    return {
+      ...context,
+      images: attachments?.images ?? [],
+      files: attachments?.files ?? [],
+      terminalContexts: draft?.terminalContexts ?? [],
+      previewAnnotations: draft?.previewAnnotations ?? [],
+      reviewComments: draft?.reviewComments ?? [],
+      threadContexts: attachments?.threadContexts ?? [],
+      environmentContexts: draft?.environmentContexts ?? [],
+    };
+  };
   const fingerprint = (context: SendContext, trackResolvedModel: boolean) => {
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(target);

@@ -4,17 +4,19 @@ import type { TimelineEntry } from "~/session-logic";
 export function keepApprovalsInTheirTurns(
   entries: ReadonlyArray<TimelineEntry>,
   startsResponse: (entry: TimelineEntry) => boolean,
+  responseBoundaryRunId: (entry: TimelineEntry) => RunId | null,
 ): ReadonlyArray<TimelineEntry> {
   const nextTurnByRun = new Map<RunId, number>();
   const approvalsByBoundary = new Map<number, TimelineEntry[]>();
   const moved = new Set<number>();
   let currentRun: RunId | null = null;
   for (const [index, entry] of entries.entries()) {
-    if (entry.kind === "message" && startsResponse(entry)) {
-      if (currentRun != null && currentRun !== entry.message.runId) {
+    if (startsResponse(entry)) {
+      const nextRun = responseBoundaryRunId(entry);
+      if (currentRun !== null && currentRun !== nextRun) {
         nextTurnByRun.set(currentRun, index);
       }
-      currentRun = entry.message.runId ?? null;
+      currentRun = nextRun;
     }
     if (entry.kind !== "work" || entry.entry.itemType !== "approval_request") continue;
     const runId = entry.entry.runId;

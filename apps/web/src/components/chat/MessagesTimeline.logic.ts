@@ -1540,7 +1540,11 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = keepApprovalsInTheirTurns(input.timelineEntries, timelineEntryStartsResponse);
+  const entries = keepApprovalsInTheirTurns(
+    input.timelineEntries,
+    timelineEntryStartsResponse,
+    responseBoundaryRunId,
+  );
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
