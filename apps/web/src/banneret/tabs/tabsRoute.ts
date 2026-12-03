@@ -1,3 +1,5 @@
+import { readPrimaryEnvironmentId } from "../../state/environments";
+import { readActiveWorkspaceId, readFeature } from "../featuresStore";
 // Banneret Hub: what the router shows, as a tab target, and the router subscription that feeds the
 // tabs store. Reads current state on each resolved navigation or workspace switch; nothing polls.
 import type { AnyRouter } from "@tanstack/react-router";
@@ -104,7 +106,12 @@ export function syncTabsWithRoute(router: AnyRouter) {
   if (target === "modal") return;
   shownTarget = target;
   // With Workspaces tabs the chats tabs stay exactly as they were left.
-  if (useWorkspaceTabsStore.getState().mode === "chats") observeRoute(target);
+  const environment = readPrimaryEnvironmentId();
+  if (
+    useWorkspaceTabsStore.getState().mode === "chats" ||
+    (environment && !readFeature(environment, readActiveWorkspaceId(), "workspaceTabs"))
+  )
+    observeRoute(target);
 }
 
 /**

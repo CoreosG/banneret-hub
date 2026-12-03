@@ -1,4 +1,4 @@
-import type { ListedTool, levelFor } from "./levels.ts";
+import type { ListedTool } from "./levels.ts";
 import type { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
@@ -33,17 +33,11 @@ const decodeCatalog = Schema.decodeUnknownOption(
   }),
 );
 
-export const skillReply = Effect.fn("SoloPlugins.skills")(function* (
+export const skillReply = Effect.fn("SoloPlugins.skills")(function* <E, R>(
   request: Request,
   plugin: { endpoint: string; token: string; manifest: { toolPrefix?: string | undefined } },
   thread: { threadId: ThreadId; providerInstanceId: ProviderInstanceId },
-  permission: (
-    tool: ListedTool,
-  ) => Effect.Effect<
-    string | undefined,
-    Effect.Error<ReturnType<typeof levelFor>>,
-    Effect.Services<ReturnType<typeof levelFor>>
-  >,
+  permission: (tool: ListedTool) => Effect.Effect<string | undefined, E, R>,
 ) {
   const envelope = decodeCall(
     yield* Effect.promise(() =>

@@ -933,8 +933,44 @@ export const layer = layerWith({}).pipe(
   Layer.provide(Layer.mergeAll(CommentEdits.layer, LeaseTracker.layer)),
 );
 
+const requireTasks = Effect.fn("LeaseService.requireTasks")(function* (origin: string) {
+  if (!(yield* featureEnabled("tasksAndLeases", origin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Tasks and leases are off in this workspace.",
+    });
+  if (!(yield* featureEnabled("providerIntegrations", origin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Provider integrations are off in this workspace.",
+    });
+});
+
+export const requireTakeover = Effect.fn("LeaseService.requireTakeover")(function* (
+  origin: string,
+) {
+  yield* requireTasks(origin);
+  if (!(yield* featureEnabled("leaseTakeover", origin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Task takeovers are off in this workspace.",
+    });
+});
+
+const requireProviderTasks = Effect.fn("LeaseService.requireProviderTasks")(function* (
+  origin: string,
+) {
+  if (!(yield* featureEnabled("plugins", origin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "This task source is off in this workspace.",
+    });
+});
+
 export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: TaskLeaseRef) {
+  yield* requireTasks(input.relayOrigin);
   const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner) yield* requireProviderTasks(input.relayOrigin);
   return owner
     ? yield* ProviderLeases.check(input, owner)
     : yield* (yield* LeaseService).check(input);
@@ -942,7 +978,9 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
 
 export const takeTask = Effect.fn("LeaseService.takeTask")(
   function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false) {
+    yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) yield* requireProviderTasks(input.relayOrigin);
     if (owner) return yield* ProviderLeases.take(input, owner, threadId);
     const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person);
     if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
@@ -956,7 +994,9 @@ export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
   expectedAgent?: string,
   threadId?: ThreadId,
 ) {
+  yield* requireTasks(input.relayOrigin);
   const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner) yield* requireProviderTasks(input.relayOrigin);
   if (owner && expectedAgent)
     return yield* new TaskLeaseError({
       reason: "refused",
@@ -968,6 +1008,12 @@ export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
 });
 
 /** Handlers for the lease RPCs, spread into the WebSocket handler group. */
+const memoryRpcError = (error: { message: string; code?: string }) =>
+  new TaskLeaseError({
+    reason: error.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+    detail: error.message,
+  });
+
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
   if (!access.orchestrator) return yield* unavailable();
@@ -995,6 +1041,12 @@ const takeoverPause = Effect.fn("LeaseService.takeoverPause")(function* () {
 export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.sandboxHandoff]: Effect.fn("LeaseService.rpc.sandboxHandoff")(
     function* (input: { relayOrigin: string; taskId: string; requestId: string }) {
+      yield* requireTasks(input.relayOrigin);
+      if (!(yield* featureEnabled("sharedMachines", input.relayOrigin)))
+        return yield* new TaskLeaseError({
+          reason: "feature_unavailable",
+          detail: "Shared machines are off in this workspace.",
+        });
       if (!(yield* featureEnabled("orchestrators", input.relayOrigin)))
         return yield* new TaskLeaseError({
           reason: "feature_unavailable",
@@ -1048,100 +1100,97 @@ export const rpcHandlers = {
   "memory.workflowNeeds": (
     input: Parameters<(typeof workflowHandlers)["memory.workflowNeeds"]>[0],
   ) => workflowHandlers["memory.workflowNeeds"](input),
-  "memory.repoSetting": Effect.fn("BanneretMemory.repoSetting")(
-    function* ({ threadId }: { threadId: ThreadId }) {
-      const access = yield* reviewAccess(threadId);
-      return { ...(yield* access.open((s) => s.repo.setting())), enterprise: access.enterprise };
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.setRepo": Effect.fn("BanneretMemory.setRepo")(
-    function* ({
-      threadId,
-      url,
-      projects,
-    }: {
-      threadId: ThreadId;
-      url: string;
-      projects: boolean;
-    }) {
-      const access = yield* reviewAccess(threadId);
-      yield* access.open((s) => s.repo.setting());
-      return yield* Effect.promise(async () => {
-        try {
-          await access.repo.configure(url, projects);
-          return url ? "Git copy enabled." : "Git copy disabled.";
-        } catch (e) {
-          return e instanceof Error ? e.message : "Could not configure Git copy.";
-        }
+  "memory.repoSetting": Effect.fn("BanneretMemory.repoSetting")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    return { ...(yield* access.open((s) => s.repo.setting())), enterprise: access.enterprise };
+  }, Effect.mapError(memoryRpcError)),
+  "memory.setRepo": Effect.fn("BanneretMemory.setRepo")(function* ({
+    threadId,
+    url,
+    projects,
+  }: {
+    threadId: ThreadId;
+    url: string;
+    projects: boolean;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    yield* access.open((s) => s.repo.setting());
+    return yield* Effect.promise(async () => {
+      try {
+        await access.repo.configure(url, projects);
+        return url ? "Git copy enabled." : "Git copy disabled.";
+      } catch (e) {
+        return e instanceof Error ? e.message : "Could not configure Git copy.";
+      }
+    });
+  }, Effect.mapError(memoryRpcError)),
+  "memory.sync": Effect.fn("BanneretMemory.sync")(function* ({ threadId }: { threadId: ThreadId }) {
+    const access = yield* reviewAccess(threadId);
+    yield* access.open((s) => s.repo.setting());
+    return yield* Effect.promise(access.repo.sync);
+  }, Effect.mapError(memoryRpcError)),
+  "memory.preferences": Effect.fn("BanneretMemory.preferences")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    return yield* (yield* reviewAccess(threadId)).open((s) => ({
+      folders: s.folders(),
+      nudges: s.nudges(threadId),
+      watcher: {
+        enabled: !!s.reminders(threadId).setting(),
+        generator: "",
+        model: "",
+        ...s.reminders(threadId).setting(),
+        muted: s.reminders(threadId).muted(),
+      },
+    }));
+  }, Effect.mapError(memoryRpcError)),
+  "memory.configure": Effect.fn("BanneretMemory.configure")(function* ({
+    threadId,
+    folders,
+    watcher,
+    nudges,
+  }: {
+    threadId: ThreadId;
+    watcher?: import("@t3tools/contracts").MemoryPreferencesInput["watcher"];
+    folders: readonly string[];
+    nudges: boolean;
+  }) {
+    const path = yield* Path.Path;
+    if (folders.some((f) => !path.isAbsolute(f)))
+      return yield* new TaskLeaseError({
+        reason: "failed",
+        detail: "Choose absolute knowledge folder paths.",
       });
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.sync": Effect.fn("BanneretMemory.sync")(
-    function* ({ threadId }: { threadId: ThreadId }) {
-      const access = yield* reviewAccess(threadId);
-      yield* access.open((s) => s.repo.setting());
-      return yield* Effect.promise(access.repo.sync);
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.preferences": Effect.fn("BanneretMemory.preferences")(
-    function* ({ threadId }: { threadId: ThreadId }) {
-      return yield* (yield* reviewAccess(threadId)).open((s) => ({
-        folders: s.folders(),
-        nudges: s.nudges(threadId),
-        watcher: {
-          enabled: !!s.reminders(threadId).setting(),
-          generator: "",
-          model: "",
-          ...s.reminders(threadId).setting(),
-          muted: s.reminders(threadId).muted(),
-        },
-      }));
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.configure": Effect.fn("BanneretMemory.configure")(
-    function* ({
-      threadId,
-      folders,
-      watcher,
-      nudges,
-    }: {
-      threadId: ThreadId;
-      watcher?: import("@t3tools/contracts").MemoryPreferencesInput["watcher"];
-      folders: readonly string[];
-      nudges: boolean;
-    }) {
-      const path = yield* Path.Path;
-      if (folders.some((f) => !path.isAbsolute(f)))
-        return yield* new TaskLeaseError({
-          reason: "failed",
-          detail: "Choose absolute knowledge folder paths.",
-        });
-      yield* (yield* reviewAccess(threadId)).open((s) => {
-        s.configure(threadId, folders, nudges);
-        if (watcher) {
-          const r = s.reminders(threadId);
-          if (watcher.enabled && (!watcher.generator || !watcher.model.trim()))
-            throw new Error("Choose a generator and model.");
-          r.configure(watcher.generator, watcher.model, watcher.enabled);
-          for (const k of r.muted()) if (!watcher.muted.includes(k)) r.mute(k, false);
-          for (const k of watcher.muted) r.mute(k, true);
-        }
-      });
-      knowledgeConfigured();
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
+    yield* (yield* reviewAccess(threadId)).open((s) => {
+      s.configure(threadId, folders, nudges);
+      if (watcher) {
+        const r = s.reminders(threadId);
+        if (watcher.enabled && (!watcher.generator || !watcher.model.trim()))
+          throw new Error("Choose a generator and model.");
+        r.configure(watcher.generator, watcher.model, watcher.enabled);
+        for (const k of r.muted()) if (!watcher.muted.includes(k)) r.mute(k, false);
+        for (const k of watcher.muted) r.mute(k, true);
+      }
+    });
+    knowledgeConfigured();
+  }, Effect.mapError(memoryRpcError)),
   "memory.targets": Effect.fn("BanneretMemory.targets")(
     function* () {
       const roles = yield* readDesignations;
       const { workspaces } = yield* Workspaces.list();
       const targets = new Set<ThreadId>();
       const personal = roles[PERSONAL_KEY];
-      if (personal && (yield* featureEnabled("orchestrators"))) {
+      if (
+        personal &&
+        (yield* featureEnabled("orchestrators")) &&
+        (yield* featureEnabled("memory"))
+      ) {
         if (personal.main) targets.add(personal.main);
         for (const threadId of Object.values(personal.projects)) targets.add(threadId);
       }
@@ -1149,7 +1198,11 @@ export const rpcHandlers = {
         const role = roles[workspace.id];
         if (!role || workspace.deleted || workspace.kind !== "enterprise" || !workspace.relay)
           continue;
-        if (!(yield* featureEnabled("orchestrators", workspace.relay.origin))) continue;
+        if (
+          !(yield* featureEnabled("orchestrators", workspace.relay.origin)) ||
+          !(yield* featureEnabled("memory", workspace.relay.origin))
+        )
+          continue;
         if (role.main) targets.add(role.main);
         for (const threadId of Object.values(role.projects)) targets.add(threadId);
       }
@@ -1159,113 +1212,115 @@ export const rpcHandlers = {
       () => new TaskLeaseError({ reason: "unavailable", detail: "Could not load orchestrators." }),
     ),
   ),
-  "memory.confirmImport": Effect.fn("BanneretMemory.confirmImport")(
-    function* ({
+  "memory.confirmImport": Effect.fn("BanneretMemory.confirmImport")(function* ({
+    threadId,
+    batch,
+    notes,
+  }: {
+    threadId: ThreadId;
+    batch: string;
+    notes: readonly { key: string; version: string }[];
+  }) {
+    const access = yield* reviewAccess(threadId);
+    return yield* access.open((s) => s.confirmImport(batch, notes));
+  }, Effect.mapError(memoryRpcError)),
+  "memory.importFile": Effect.fn("BanneretMemory.importFile")(function* ({
+    threadId,
+    name,
+    content,
+    batch,
+  }: {
+    threadId: ThreadId;
+    name: string;
+    content: string;
+    batch: string;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    return yield* access.open((s) => s.importFile(name, content, batch));
+  }, Effect.mapError(memoryRpcError)),
+  "memory.exportFiles": Effect.fn("BanneretMemory.exportFiles")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    return yield* access.open((s) => s.exportFiles());
+  }, Effect.mapError(memoryRpcError)),
+  "memory.skills": Effect.fn("BanneretMemory.skills")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    const { skills, access } = yield* skillCatalog(
       threadId,
-      batch,
-      notes,
-    }: {
-      threadId: ThreadId;
-      batch: string;
-      notes: readonly { key: string; version: string }[];
-    }) {
-      const access = yield* reviewAccess(threadId);
-      return yield* access.open((s) => s.confirmImport(batch, notes));
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.importFile": Effect.fn("BanneretMemory.importFile")(
-    function* ({
+      yield* (yield* ServerEnvironment).getEnvironmentId,
+    );
+    if (!access.orchestrator) return yield* unavailable();
+    return Array.from(skills.values(), describeSkill);
+  }, Effect.mapError(memoryRpcError)),
+  "memory.list": Effect.fn("BanneretMemory.list")(function* ({
+    threadId,
+    pendingOnly,
+  }: {
+    threadId: ThreadId;
+    pendingOnly: boolean;
+  }) {
+    const access = yield* memoryAccess(
       threadId,
-      name,
-      content,
-      batch,
-    }: {
-      threadId: ThreadId;
-      name: string;
-      content: string;
-      batch: string;
-    }) {
-      const access = yield* reviewAccess(threadId);
-      return yield* access.open((s) => s.importFile(name, content, batch));
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.exportFiles": Effect.fn("BanneretMemory.exportFiles")(
-    function* ({ threadId }: { threadId: ThreadId }) {
-      const access = yield* reviewAccess(threadId);
-      return yield* access.open((s) => s.exportFiles());
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.skills": Effect.fn("BanneretMemory.skills")(
-    function* ({ threadId }: { threadId: ThreadId }) {
-      const { skills, access } = yield* skillCatalog(
-        threadId,
-        yield* (yield* ServerEnvironment).getEnvironmentId,
-      );
-      if (!access.orchestrator) return yield* unavailable();
-      return Array.from(skills.values(), describeSkill);
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.list": Effect.fn("BanneretMemory.list")(
-    function* ({ threadId, pendingOnly }: { threadId: ThreadId; pendingOnly: boolean }) {
-      const access = yield* memoryAccess(
-        threadId,
-        yield* (yield* ServerEnvironment).getEnvironmentId,
-      );
-      return yield* access.open((s) => {
-        if (access.orchestrator) return s.list(pendingOnly, access.main);
-        const keys = s.correctionKeys(threadId);
-        return s.list(true).filter((n) => keys.has(n.key));
-      });
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
-  "memory.review": Effect.fn("BanneretMemory.review")(
-    function* ({ threadId, key, version, action }: typeof memoryReviewInput.Type) {
-      const access = yield* memoryAccess(
-        threadId,
-        yield* (yield* ServerEnvironment).getEnvironmentId,
-      );
-      return yield* access.open((s) =>
-        s.reviewInChat(key, version, action, threadId, access.orchestrator, access.main),
-      );
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
+      yield* (yield* ServerEnvironment).getEnvironmentId,
+    );
+    return yield* access.open((s) => {
+      if (access.orchestrator) return s.list(pendingOnly, access.main);
+      const keys = s.correctionKeys(threadId);
+      return s.list(true).filter((n) => keys.has(n.key));
+    });
+  }, Effect.mapError(memoryRpcError)),
+  "memory.review": Effect.fn("BanneretMemory.review")(function* ({
+    threadId,
+    key,
+    version,
+    action,
+  }: typeof memoryReviewInput.Type) {
+    const access = yield* memoryAccess(
+      threadId,
+      yield* (yield* ServerEnvironment).getEnvironmentId,
+    );
+    return yield* access.open((s) =>
+      s.reviewInChat(key, version, action, threadId, access.orchestrator, access.main),
+    );
+  }, Effect.mapError(memoryRpcError)),
   ...levelHandlers,
   ...pluginHandlers,
   "memory.switchNotice": switchNotice,
   ...signInHandlers,
-  "memory.summary": Effect.fn("BanneretMemory.summary")(
-    function* ({ threadId }: { threadId: ThreadId }) {
-      const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
-      const access = yield* memoryAccess(threadId, environmentId);
-      return yield* access.open((store) => {
-        if (access.orchestrator) {
-          const watcher = store.reminders(threadId);
-          return {
-            ...store.counts(access.main),
-            main: access.main,
-            ...(watcher.setting()
-              ? {
-                  reminders: {
-                    ...watcher.status(),
-                    latest: watcher.latest(),
-                    contradictions: store.openConflicts(threadId),
-                  },
-                }
-              : {}),
-          };
-        }
-        const proposed = store.correctionKeys(threadId).size;
-        return proposed ? { cardsOnly: true, total: proposed, proposed, disputed: 0 } : null;
-      });
-    },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
-  ),
+  "memory.summary": Effect.fn("BanneretMemory.summary")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const access = yield* memoryAccess(threadId, environmentId);
+    return yield* access.open((store) => {
+      if (access.orchestrator) {
+        const watcher = store.reminders(threadId);
+        return {
+          ...store.counts(access.main),
+          main: access.main,
+          ...(watcher.setting()
+            ? {
+                reminders: {
+                  ...watcher.status(),
+                  latest: watcher.latest(),
+                  contradictions: store.openConflicts(threadId),
+                },
+              }
+            : {}),
+        };
+      }
+      const proposed = store.correctionKeys(threadId).size;
+      return proposed ? { cardsOnly: true, total: proposed, proposed, disputed: 0 } : null;
+    });
+  }, Effect.mapError(memoryRpcError)),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
     Orchestrator.selection(input),
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
@@ -1285,6 +1340,7 @@ export const rpcHandlers = {
     input: TaskLeaseTakeInput,
   ) {
     if (input.takeover) {
+      yield* requireTakeover(input.relayOrigin);
       const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
       const relay = yield* checkTakeover(input.relayOrigin);
       const refused = new TaskLeaseError({
@@ -1307,7 +1363,9 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,
   ) {
+    yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) yield* requireProviderTasks(input.relayOrigin);
     return owner
       ? yield* ProviderLeases.noRepair(owner)
       : yield* (yield* LeaseService).finish(input);
@@ -1315,7 +1373,9 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.withdraw]: Effect.fn("LeaseService.rpc.withdraw")(function* (
     input: TaskLeaseRef,
   ) {
+    yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) yield* requireProviderTasks(input.relayOrigin);
     return owner
       ? yield* ProviderLeases.noRepair(owner)
       : yield* (yield* LeaseService).withdraw(input);

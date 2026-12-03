@@ -1,6 +1,29 @@
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
+import type { ElsewhereOwner } from "./banneretCapabilityOwners.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
+
+const secondaryFeatures = [
+  "boards",
+  "maps",
+  "needsYou",
+  "feed",
+  "teamChat",
+  "handoffs",
+  "reviewRequests",
+  "sharedMachines",
+  "skills",
+  "knowledgeSearch",
+  "plugins",
+  "workspaceTabs",
+  "threadTransfer",
+  "worktreeHousekeeping",
+  "companySearch",
+  "portsPanel",
+  "workspaceFileTransfer",
+  "health",
+  "usageDisplay",
+] as const;
 
 export const BanneretFeature = Schema.Literals([
   "orchestrators",
@@ -9,8 +32,111 @@ export const BanneretFeature = Schema.Literals([
   "today",
   "pinnedChats",
   "teamOffice",
+  "memory",
+  "agentSetupSync",
+  "tasksAndLeases",
+  "asks",
+  "providerIntegrations",
+  "more",
+  ...secondaryFeatures,
 ]);
 export type BanneretFeature = typeof BanneretFeature.Type;
+
+const moreKeys: ReadonlySet<BanneretFeature> = new Set([
+  "teamChat",
+  "workspaceTabs",
+  "threadTransfer",
+  "worktreeHousekeeping",
+  "companySearch",
+  "portsPanel",
+  "workspaceFileTransfer",
+]);
+
+export const banneretFeatureDependencies: Partial<
+  Readonly<Record<BanneretFeature, ReadonlyArray<BanneretFeature>>>
+> = {
+  pinnedChats: ["teamChat"],
+  asks: ["teamChat"],
+  handoffs: ["teamChat", "tasksAndLeases"],
+  reviewRequests: ["asks"],
+};
+
+export function banneretFeatureEnabled(
+  feature: BanneretFeature,
+  choice: (key: BanneretFeature) => boolean | undefined,
+): boolean {
+  return (
+    feature !== "agentSetupSync" &&
+    (choice(feature) ?? true) &&
+    (!moreKeys.has(feature) || (choice("more") ?? true)) &&
+    (banneretFeatureDependencies[feature]?.every((dependency) =>
+      banneretFeatureEnabled(dependency, choice),
+    ) ??
+      true)
+  );
+}
+
+export const banneretFeatureForSection: Readonly<Record<string, BanneretFeature | undefined>> = {
+  today: "today",
+  needs: "needsYou",
+  board: "boards",
+  map: "maps",
+  feed: "feed",
+  team: "teamOffice",
+  chat: "teamChat",
+  pool: "sharedMachines",
+  pool_manage: "sharedMachines",
+  health: "health",
+  usage: "usageDisplay",
+};
+
+export function banneretTaskFeatures(
+  operation: "boards" | "lease",
+  owner: ElsewhereOwner["owner"] | undefined,
+): readonly BanneretFeature[] {
+  return operation === "boards"
+    ? owner === "external"
+      ? ["boards", "providerIntegrations", "plugins"]
+      : ["boards"]
+    : owner === "external"
+      ? ["tasksAndLeases", "providerIntegrations", "plugins"]
+      : ["tasksAndLeases", "providerIntegrations"];
+}
+
+export const banneretNeedSourceFeatures = [
+  "health",
+  "teamChat",
+  "asks",
+  "reviewRequests",
+  "handoffs",
+  "tasksAndLeases",
+  "providerIntegrations",
+] as const satisfies readonly BanneretFeature[];
+
+export function banneretNeedVisible(
+  item: {
+    readonly kind: string;
+    readonly handoffId?: string | undefined;
+    readonly ask?: { readonly kind: string } | undefined;
+    readonly chatRead?: unknown;
+  },
+  enabled: (feature: BanneretFeature) => boolean,
+): boolean {
+  if (item.chatRead && !enabled("teamChat")) return false;
+  if (item.kind === "health") return enabled("health");
+  if (item.handoffId || item.kind.startsWith("handoff")) return enabled("handoffs");
+  if (item.kind === "review_request" || item.ask?.kind === "review")
+    return enabled("reviewRequests");
+  if (item.ask || item.kind === "chat_ask" || item.kind === "agent_ask") return enabled("asks");
+  if (item.kind.startsWith("lease")) return enabled("tasksAndLeases");
+  if (["pr_approval", "waiting_for_approver", "pull_request", "promotion"].includes(item.kind))
+    return enabled("providerIntegrations");
+  if (item.kind === "agent_inbox")
+    return enabled("teamChat") && enabled("asks") && enabled("reviewRequests");
+  if (item.kind.startsWith("chat_") || ["mention", "agent_message"].includes(item.kind))
+    return enabled("teamChat");
+  return true;
+}
 
 export const BanneretFeatureChoice = Schema.Struct({
   workspaceId: Schema.NullOr(Schema.String),

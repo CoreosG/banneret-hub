@@ -1,3 +1,4 @@
+import { useActiveFeature } from "../featuresStore";
 // Banneret Hub: Settings → Appearance → "Tabs show": a tab per chat, or per Banneret workspace.
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { useSearchableSetting } from "../../components/settings/settingsSearch";
@@ -17,6 +18,7 @@ const LABELS: Record<TabsMode, string> = { chats: "Chats", workspaces: "Workspac
 export function TabsShowSetting() {
   const searchableSetting = useSearchableSetting();
   const mode = useWorkspaceTabsStore((state) => state.mode);
+  if (!useActiveFeature("workspaceTabs")) return null;
   return (
     <SettingsRow
       {...searchableSetting("tabs-show")}

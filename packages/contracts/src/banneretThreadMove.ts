@@ -41,7 +41,7 @@ export type ThreadMoveResult = typeof ThreadMoveResult.Type;
 
 export class BanneretThreadMoveError extends Schema.TaggedError<BanneretThreadMoveError>()(
   "BanneretThreadMoveError",
-  { message: Schema.String },
+  { message: Schema.String, code: Schema.optionalKey(Schema.Literal("feature_unavailable")) },
 ) {}
 
 const error = Schema.Union([BanneretThreadMoveError, EnvironmentAuthorizationError]);

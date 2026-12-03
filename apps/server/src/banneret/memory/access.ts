@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { Features, featureEnabled } from "../Features.ts";
 import { readPlugins } from "../plugins/registry.ts";
 // @effect-diagnostics nodeBuiltinImport:off - hashes a private store name.
 import * as NodeCrypto from "node:crypto";
@@ -20,6 +22,8 @@ import { allowsPersonalRepo } from "./gitCopy.ts";
 import { isMemoryFileError } from "./files.ts";
 import { withNotes } from "./store.ts";
 
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+
 const storeName = (workspace: string | null, login: string | null) =>
   NodeCrypto.createHash("sha256")
     .update(JSON.stringify([workspace, login]))
@@ -30,9 +34,15 @@ export const unavailable = () =>
     code: "capability_denied",
     message: "Private memory is unavailable for this thread.",
   });
+const featureOff = () =>
+  new OrchestratorMcpFailure({
+    code: "feature_unavailable",
+    message: "This feature is off in this workspace.",
+  });
+
 const hasPluginCapability = (
   owner: { kind: string; id: string } | undefined,
-  capability: "memory" | "skills" = "memory",
+  capability: "memory" | "skills" | "search" = "memory",
 ) =>
   owner?.kind === "solo"
     ? readPlugins(owner.id).pipe(
@@ -68,8 +78,15 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   capability: "memory" | "skills" | "search",
 ) {
   const owner = yield* ownerOfThread(threadId, environment);
+  if (
+    !(yield* featureEnabled(
+      capability === "search" ? "knowledgeSearch" : capability,
+      owner?.relay?.origin,
+      owner?.id,
+    ))
+  )
+    return false;
   if (owner?.kind === "enterprise") return !(yield* relayElsewhere(owner))?.[capability];
-  if (capability === "search") return true;
   if (yield* hasPluginCapability(owner, capability)) return false;
   return capability !== "skills" || (yield* soloSkillsEnabled);
 });
@@ -88,15 +105,30 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
   function* (
     threadId: ThreadId,
     environment: EnvironmentId,
-    capability: "memory" | "skills" = "memory",
+    capability: "memory" | "skills" | "search" = "memory",
   ) {
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
     if (thread.linkOrigin || thread.guestShare || thread.deletedAt || thread.archivedAt)
       return yield* unavailable();
     const workspace = yield* threadWorkspace(threadId, thread.projectId, environment);
-    if (!workspace || (yield* hasPluginCapability(workspace.owner, capability)))
-      return yield* unavailable();
+    if (!workspace) return yield* unavailable();
     const { owner, orchestrator } = workspace;
+    const features = yield* Features;
+    const origin = owner?.relay?.origin;
+    const available = Effect.gen(function* () {
+      return (
+        (yield* features.enabled(
+          capability === "search" ? "knowledgeSearch" : capability,
+          origin,
+          owner?.id,
+        )) &&
+        (capability !== "memory" ||
+          owner !== undefined ||
+          (yield* features.enabled("orchestrators")))
+      );
+    });
+    if (!(yield* available)) return yield* featureOff();
+    if (yield* hasPluginCapability(owner, capability)) return yield* unavailable();
     let login: string | null = null;
     if (owner?.relay) {
       const status = yield* (yield* BanneretEnrolment).status(owner.relay.origin);
@@ -110,7 +142,6 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const fs = yield* FileSystem.FileSystem;
     const file = path.join(dir, hash + ".sqlite");
     const enrolment = yield* BanneretEnrolment;
-    const origin = owner?.relay?.origin;
     const clock = yield* Clock.Clock;
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const repo = repoCommands({
@@ -121,7 +152,9 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       workspace: hash,
       projectFolder: storeName(workspace.projectKey ?? thread.projectId, null),
       enterprise: owner?.kind === "enterprise",
+      enabled: () => run(available),
       allowed: async () => {
+        if (!(await run(available))) return false;
         if (owner?.kind !== "enterprise") return true;
         if (!origin || !login) return false;
         return run(
@@ -138,6 +171,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     });
     const open = Effect.fn("BanneretMemory.open")(
       function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher") {
+        if (!(yield* available)) return yield* featureOff();
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         const now = yield* Clock.currentTimeMillis;
         return yield* Effect.try({
@@ -147,7 +181,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
               thread.projectId,
               now,
               run,
-              mode === "watcher" ? undefined : repo.schedule,
+              mode === "watcher" || capability !== "memory" ? undefined : repo.schedule,
               mode !== "watcher",
             ),
           catch: (error) =>
@@ -172,5 +206,5 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       enterprise: owner?.kind === "enterprise",
     };
   },
-  Effect.mapError(() => unavailable()),
+  Effect.mapError((error) => (isMcpFailure(error) ? error : unavailable())),
 );

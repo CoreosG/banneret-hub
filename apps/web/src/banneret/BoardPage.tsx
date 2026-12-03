@@ -1,3 +1,4 @@
+import { useWorkspaceFeatures } from "./featuresStore";
 // Banneret Hub: the boards of an Enterprise workspace, drawn from the relay's snapshot `boards` index
 // and one `board.<id>` file per board. The relay computes columns, statuses and leases; this page only
 // draws them. A switcher picks the board, filters narrow it, and both live in the URL. A card opens its
@@ -143,7 +144,7 @@ function BoardCard(props: {
   readonly me: string;
   /** Reviewing the person's expired or incomplete claims: the card shows its lease buttons. */
   readonly review: boolean;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { card } = props;
   const entry = useLeaseEntry(props.target, card.task.id);
@@ -225,7 +226,7 @@ function BoardCard(props: {
             </span>
           )
         }
-        onOpen={() => props.onOpen(card.task)}
+        onOpen={props.onOpen && (() => props.onOpen?.(card.task))}
       />
       <BoardCardMenu
         leases={props.claimActions}
@@ -318,7 +319,7 @@ function BoardColumn(props: {
   readonly claimActions: boolean;
   readonly me: string;
   readonly review: boolean;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { column } = props;
   const hint = columnHint(column.id);
@@ -535,6 +536,11 @@ function leaseDuration(seconds: number) {
 
 export function BoardPage() {
   const enterprise = useEnterpriseFeed();
+  const featureOn = useWorkspaceFeatures(
+    enterprise?.environmentId,
+    enterprise?.workspace.id ?? null,
+  );
+  const tasksEnabled = featureOn("tasksAndLeases");
   const enrolment = enterprise?.enrolment ?? null;
   const openTask = useOpenTask(enterprise?.target ?? null);
   const [rawSearch, setSearch] = useUrlSearch();
@@ -573,11 +579,17 @@ export function BoardPage() {
   const entries = read?.value?.boards ?? [];
   const active = pickBoard(entries, search.board, rememberedBoard(workspace.id));
   const board = active?.board ?? null;
-  const leases = read?.leases === true;
+  const leases = tasksEnabled && read?.leases === true;
   const owner = feed.elsewhere?.tasks;
-  const claimActions = owner
-    ? owner.owner === "external" && owner.leases !== "unsupported"
-    : leases;
+  const claimActions =
+    tasksEnabled &&
+    featureOn("providerIntegrations") &&
+    (owner
+      ? featureOn("providerIntegrations") &&
+        featureOn("plugins") &&
+        owner.owner === "external" &&
+        owner.leases !== "unsupported"
+      : leases);
   const me = enrolment?.me?.login.trim() ?? "";
   const canFilter = leases && me !== "";
   const view: MineView | null =
@@ -769,7 +781,7 @@ export function BoardPage() {
                       claimActions={claimActions}
                       me={me}
                       review={review}
-                      onOpen={openTask}
+                      onOpen={tasksEnabled ? openTask : undefined}
                     />
                   ))}
                 </div>

@@ -19,9 +19,11 @@ export const WORKSPACE_FILES_DOWNLOAD_ROUTE_PREFIX = "/api/workspace-files/downl
 export const WORKSPACE_FILES_URL_TTL_MS = 10 * 60_000;
 const WORKSPACE_FILES_UPLOAD_MAX_BYTES = 16 * 1024 ** 3;
 
+const workspace = { workspaceId: Schema.optionalKey(Schema.NullOr(Schema.String)) };
 const WorkspaceRelativePath = Schema.NonEmptyString.check(Schema.isMaxLength(1024));
 
 export const WorkspaceFilesMoveInput = Schema.Struct({
+  ...workspace,
   cwd: TrimmedNonEmptyString,
   fromPath: WorkspaceRelativePath,
   toPath: WorkspaceRelativePath,
@@ -29,6 +31,7 @@ export const WorkspaceFilesMoveInput = Schema.Struct({
 export type WorkspaceFilesMoveInput = typeof WorkspaceFilesMoveInput.Type;
 
 export const WorkspaceFilesPathInput = Schema.Struct({
+  ...workspace,
   cwd: TrimmedNonEmptyString,
   relativePath: WorkspaceRelativePath,
 });
@@ -40,6 +43,7 @@ export const WorkspaceFilesPathResult = Schema.Struct({
 export type WorkspaceFilesPathResult = typeof WorkspaceFilesPathResult.Type;
 
 export const WorkspaceFilesCreateUploadUrlInput = Schema.Struct({
+  ...workspace,
   cwd: TrimmedNonEmptyString,
   relativePath: WorkspaceRelativePath,
   sizeBytes: NonNegativeInt.check(Schema.isLessThanOrEqualTo(WORKSPACE_FILES_UPLOAD_MAX_BYTES)),
@@ -50,6 +54,7 @@ export type WorkspaceFilesCreateUploadUrlInput = typeof WorkspaceFilesCreateUplo
 
 /** `relativePath` may be empty to name the workspace root (downloads only). */
 export const WorkspaceFilesCreateDownloadUrlInput = Schema.Struct({
+  ...workspace,
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.String.check(Schema.isMaxLength(1024)),
 });
@@ -64,6 +69,7 @@ export type WorkspaceFilesSignedUrlResult = typeof WorkspaceFilesSignedUrlResult
 
 export const WorkspaceFilesFailure = Schema.Literals([
   "exists",
+  "feature_unavailable",
   "not_found",
   "outside_workspace",
   "invalid",

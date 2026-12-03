@@ -1,3 +1,4 @@
+import { useRelayFeature } from "./featuresStore";
 // Banneret Hub: the Task tab. The header and facts come from the board card, the relay's task read, or
 // the map item; take and release sit in the header when the board flags `leases`. The body is
 // upstream's issue thread when a project here is on the task's tracker, else one row that links out.
@@ -615,7 +616,13 @@ function TaskThread(props: {
   );
 }
 
-export function TaskPanel(props: {
+export function TaskPanel(props: Parameters<typeof TaskPanelContent>[0]) {
+  const surface = decodeTaskSurface(props.surface);
+  const on = useRelayFeature(surface?.environmentId, surface?.relayOrigin, "tasksAndLeases");
+  return on ? <TaskPanelContent {...props} /> : null;
+}
+
+function TaskPanelContent(props: {
   /** A saved surface may be malformed, so the panel decodes it before reading. */
   readonly surface: unknown;
   readonly threadRef: ScopedThreadRef | null;

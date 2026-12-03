@@ -15,7 +15,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
 import { useOrchestrators } from "./orchestratorStore";
 import { relayKey, useEnrolmentView } from "./enrolmentStore";
-import { useFeature } from "./featuresStore";
+import { useFeature, useThreadWorkspaceId } from "./featuresStore";
 import { type ReactNode, useEffect, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -71,7 +71,7 @@ export function MemoryStrip({
   renderTimeline,
   working,
 }: ScopedThreadRef & { renderTimeline?: (cards: ReactNode) => ReactNode; working?: boolean }) {
-  const allowed = useAtomValue(summary.permissionAtom(environmentId));
+  const permitted = useAtomValue(summary.permissionAtom(environmentId));
   const expanded = useMemoryPanel((state) =>
     Boolean(state[memoryThreadKey({ environmentId, threadId })]),
   );
@@ -87,7 +87,14 @@ export function MemoryStrip({
   );
   const origin = designation?.slice(prefix.length);
   const workspace = useEnrolmentView(environmentId, origin || null);
-  const orchestrators = useFeature(environmentId, workspace?.workspaceId ?? null, "orchestrators");
+  const workspaceId = useThreadWorkspaceId(
+    { environmentId, threadId },
+    workspace?.workspaceId ?? null,
+  );
+  const orchestrators = useFeature(environmentId, workspaceId, "orchestrators");
+  const memoryOn = useFeature(environmentId, workspaceId, "memory");
+  const skillsOn = useFeature(environmentId, workspaceId, "skills");
+  const allowed = permitted && memoryOn;
   const isDesignated = designation !== undefined;
   const [revision, refresh] = useState(0);
   const state = useChatRead(async () => {
@@ -122,7 +129,7 @@ export function MemoryStrip({
   const query = useMemoryCard(memoryCardQuery(ref));
   const catalog = useChatRead(
     async () => {
-      if (!visible || query !== "skills") return [];
+      if (!skillsOn || !visible || query !== "skills") return [];
       const result = await runAtomCommand(appAtomRegistry, skills, {
         environmentId,
         input: { threadId },
@@ -130,7 +137,7 @@ export function MemoryStrip({
       if (result._tag !== "Success") throw new Error("Could not load skills.");
       return result.value;
     },
-    [visible, query === "skills", revision, environmentId, threadId].join(":"),
+    [skillsOn, visible, query === "skills", revision, environmentId, threadId].join(":"),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish this mounted timeline's server authorization to its composer
   useEffect(() => {

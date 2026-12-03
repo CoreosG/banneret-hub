@@ -1,5 +1,5 @@
 import { LEASE_TAKEOVER_PATH, type TaskLeaseRef } from "@t3tools/contracts";
-import { featureEnabled } from "../Features.ts";
+import { featureEnabled, type FeatureService } from "../Features.ts";
 import { RelayMe, RelayPauseCapability } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
 // Banneret Hub: this environment's enrolments in company relays. One enrolment per relay origin, so
@@ -403,6 +403,7 @@ export interface RelayEnrolment {
   /** RelayFeed seam: the last heartbeat's `capabilitiesVersion`, the hint to reread capabilities. */
   readonly capabilitiesVersion: Effect.Effect<string | undefined>;
   /** RelayFeed seam: the board's tasks, so a heartbeat can name a thread's linked task. */
+  readonly installFeatureChoices?: (enabled: FeatureService["enabled"]) => Effect.Effect<void>;
   readonly setBoardTasks: (tasks: ReadonlyArray<BoardTaskEntry>) => Effect.Effect<void>;
   /** RelayFeed seam: the signed headers for one GET of the event stream, only while configured. */
   readonly signStream: (
@@ -597,6 +598,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let capabilitiesVersion: string | undefined;
   let pauseAdvertisement: { machineId: string; supported: boolean } | undefined;
   let boardTasks: ReadonlyArray<BoardTaskEntry> = [];
+  let allows: FeatureService["enabled"] = () => Effect.succeed(true);
   let backoffMs = 0;
   let lastMarkSaveMs = 0;
   // The counter saved by the previous run; signed calls wait until the clock has passed it.
@@ -1240,15 +1242,20 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
   // signedCall. A failed send only reschedules, so nothing waits on it.
   const heartbeat = Effect.fn("BanneretEnrolment.heartbeat")(function* (from: Configured) {
-    const tasks = boardTasks;
-    const collected = yield* facts.collect(from.relayOrigin, (links) =>
-      taskIdForLinks(tasks, links),
+    const tasks = (yield* allows("tasksAndLeases", from.relayOrigin)) ? boardTasks : [];
+    const shareUsage =
+      (yield* allows("usageDisplay", from.relayOrigin)) && from.sharing?.shareUsage !== false;
+    const collected = yield* facts.collect(
+      from.relayOrigin,
+      (links) => taskIdForLinks(tasks, links),
+      shareUsage,
     );
     const body = factsRequestBody(
       {
         ...machineFacts(environmentId, from.label, from.kind),
         ...(from.community && { share: "hidden" }),
         ...from.sharing,
+        ...(!shareUsage && { shareUsage: false }),
       },
       collected,
     );
@@ -1828,6 +1835,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
+    installFeatureChoices: (enabled) =>
+      Effect.sync(() => {
+        allows = enabled;
+      }),
     setBoardTasks: (tasks) =>
       Effect.sync(() => {
         boardTasks = tasks;
@@ -2042,10 +2053,21 @@ export const layer = layerWith({}).pipe(
 );
 
 /** Handlers for the `banneretRelay.*` RPCs, spread into the WebSocket handler group. */
+const requireSharedMachines = Effect.fn("BanneretEnrolment.sharedMachines")(function* (
+  origin: string,
+) {
+  if (!(yield* featureEnabled("sharedMachines", origin)))
+    return yield* new BanneretRelayError({
+      code: "feature_unavailable",
+      message: "Shared machines are off in this workspace.",
+    });
+});
+
 export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (input: {
   relayOrigin: string;
   action: typeof SandboxAction.Type;
 }) {
+  yield* requireSharedMachines(input.relayOrigin);
   const service = yield* BanneretEnrolment;
   const relay = yield* service.relay(input.relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
@@ -2055,6 +2077,7 @@ export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
 export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (input: {
   readonly relayOrigin: string;
 }) {
+  yield* requireSharedMachines(input.relayOrigin);
   const service = yield* BanneretEnrolment;
   const relay = yield* service.relay(input.relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
@@ -2106,6 +2129,7 @@ export const rpcHandlers = {
   ),
   [BANNERET_RELAY_WS_METHODS.poolFounder]: Effect.fn("BanneretEnrolment.poolFounder")(
     function* (input: { relayOrigin: string; action?: PoolFounderAction | undefined }) {
+      yield* requireSharedMachines(input.relayOrigin);
       const service = yield* BanneretEnrolment;
       const relay = yield* service.relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");
@@ -2115,6 +2139,7 @@ export const rpcHandlers = {
   [BANNERET_RELAY_WS_METHODS.sandbox]: sandboxBooking,
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(
     function* (input: { relayOrigin: string; hostId: string }) {
+      yield* requireSharedMachines(input.relayOrigin);
       const service = yield* BanneretEnrolment;
       const relay = yield* service.relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");

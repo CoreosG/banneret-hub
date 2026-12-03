@@ -44,7 +44,7 @@ export type WorktreeDiskUsage = typeof WorktreeDiskUsage.Type;
 
 export class BanneretWorktreeError extends Schema.TaggedError<BanneretWorktreeError>()(
   "BanneretWorktreeError",
-  { message: Schema.String },
+  { message: Schema.String, code: Schema.optionalKey(Schema.Literal("feature_unavailable")) },
 ) {}
 
 const error = Schema.Union([BanneretWorktreeError, EnvironmentAuthorizationError]);
@@ -65,7 +65,7 @@ export const banneretWorktreeRpcs = [
     error,
   }),
   Rpc.make(BANNERET_WORKTREES_WS_METHODS.disk, {
-    payload: Schema.Struct({}),
+    payload: Schema.Struct({ workspaceId: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
     success: WorktreeDiskUsage,
     error,
   }),

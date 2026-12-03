@@ -1,3 +1,4 @@
+import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: Settings → Worktrees shows what the worktrees on each connected machine use, so disk
 // use is found where cleanup is set, also in a Personal workspace that has no Machines dialog.
 import { Link } from "@tanstack/react-router";
@@ -9,6 +10,10 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { WorktreeDiskLine } from "./WorktreeDiskLine";
 
 export function WorktreeDiskSection() {
+  return useActiveFeature("worktreeHousekeeping") ? <WorktreeDiskSettings /> : null;
+}
+
+function WorktreeDiskSettings() {
   const setting = useSearchableSetting();
   const { connectedEnvironments } = useSettingsScope();
   const identities = useEnvironmentIdentities();

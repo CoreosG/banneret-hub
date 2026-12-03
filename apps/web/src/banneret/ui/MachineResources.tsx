@@ -1,3 +1,4 @@
+import { useRelayFeature } from "../featuresStore";
 import type { EnvironmentId, PoolResources, ResourceReport } from "@t3tools/contracts";
 import { useEffectEvent, useEffect, useState } from "react";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../../components/ui/tooltip";
@@ -34,6 +35,7 @@ export function useReading<T>(key: string | null, read: () => Promise<RelayOutco
 export function usePoolResources(target: RelayTarget | null, enabled: boolean) {
   const id = target?.environmentId,
     origin = target?.relayOrigin;
+  const available = useRelayFeature(id, origin, "sharedMachines");
   const viewer = useEnrolmentStore((s) =>
     id
       ? s.views[id]?.find((v) => v.state === "configured" && v.relayOrigin === origin)?.me?.login
@@ -41,7 +43,7 @@ export function usePoolResources(target: RelayTarget | null, enabled: boolean) {
   );
   const read = () => enrolmentRpc.pool({ environmentId: id!, relayOrigin: origin! });
   return useReading(
-    id && origin && viewer && enabled ? JSON.stringify([id, origin, viewer]) : null,
+    id && origin && viewer && available && enabled ? JSON.stringify([id, origin, viewer]) : null,
     read,
   );
 }
