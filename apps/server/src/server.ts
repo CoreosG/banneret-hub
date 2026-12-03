@@ -1,4 +1,3 @@
-import * as ProviderLogFiles from "./banneret/safety/providerLogFiles.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
@@ -75,7 +74,7 @@ import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
-import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
+import * as EventNdjsonLogger from "./banneret/safety/providerEventLoggerSetup.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
@@ -279,10 +278,8 @@ const layerProviderEventLoggers = Layer.effect(
   Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig.ServerConfig;
     const attribution = yield* ResourceAttribution.ResourceAttribution;
-    const loadThreadIds = yield* ProviderLogFiles.threadIdsReader;
     const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(providerEventLogPath, {
       attribution,
-      loadThreadIds,
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning(error.message, { error }).pipe(
@@ -295,7 +292,7 @@ const layerProviderEventLoggers = Layer.effect(
     yield* Effect.addFinalizer(() => store.close());
     return { native: store.logger("native"), canonical: store.logger("canonical") };
   }),
-).pipe(Layer.provide(SqlitePersistence.layerConfig));
+).pipe(EventNdjsonLogger.provideThreadIds);
 
 const layerPtyAdapter = NodePtyAdapter.layer;
 
@@ -1455,7 +1452,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(ProviderLogFiles.layerPrivacy));
+).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(EventNdjsonLogger.layerPrivacy));
 
 export const runServer = Layer.launch(
   // For the layers above whose spawner requirement is not met by one of them.

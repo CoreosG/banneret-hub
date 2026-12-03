@@ -35,7 +35,6 @@ import {
   serviceUnitLogPathOf,
 } from "./serviceProtocol.ts";
 
-vi.mock("../banneret/service/identity.ts", () => import("../banneret/service/test/identity.ts"));
 const leaseObserver = vi.hoisted(() => ({ contended: (_destination: string) => {} }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -1631,7 +1630,7 @@ process.disconnect();
 
       commands.length = 0;
       expect(yield* service.uninstall).toBe(true);
-      expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual([
+      expect(commands).toEqual([
         `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE`,
         `${SCHTASKS} /End /TN t3code-PC-theo`,
         `${SCHTASKS} /Delete /TN t3code-PC-theo /F`,

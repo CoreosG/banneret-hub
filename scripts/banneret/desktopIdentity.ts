@@ -1,7 +1,8 @@
 // Banneret Hub: the packaged desktop app's identity. build-desktop-artifact.ts keeps upstream's
-// values and passes the staged package.json through here before writing it. The app id and product
-// name stay edits there, because signing and the Windows artifact check read them.
+// values and passes the staged package.json through here before writing it.
 import { BRAND_NAME, OFFICIAL_NAME } from "./brand.mjs";
+
+export const DESKTOP_APP_ID: string = "com.coreosg.banneret-hub";
 
 const desktopProtocol = () => ({ name: BRAND_NAME, schemes: ["banneret", "banneret-dev"] });
 

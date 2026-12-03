@@ -8,13 +8,11 @@ import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { vi } from "vite-plus/test";
 
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
-vi.mock("../banneret/cliNames.ts", () => import("../banneret/test/cli.ts"));
 const environmentFor = (
   path: Path.Path,
   input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },

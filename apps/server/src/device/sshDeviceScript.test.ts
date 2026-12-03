@@ -7,11 +7,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { vi } from "vite-plus/test";
 import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
-vi.mock("../banneret/deviceHome.ts", () => ({ DEVICE_DATA_HOME: ".t3" }));
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
 const executable = async (file: string, body = "exit 0") => {

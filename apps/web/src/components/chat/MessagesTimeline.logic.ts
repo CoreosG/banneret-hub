@@ -1540,10 +1540,8 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = keepApprovalsInTheirTurns(
-    input.timelineEntries,
-    timelineEntryStartsResponse,
-    responseBoundaryRunId,
+  const entries = keepApprovalsInTheirTurns(input.timelineEntries, (entry) =>
+    timelineEntryStartsResponse(entry) ? responseBoundaryRunId(entry) : undefined,
   );
   let shown = entries;
   if (visibility === "zen") {

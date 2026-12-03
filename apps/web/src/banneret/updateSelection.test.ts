@@ -47,7 +47,7 @@ describe("update selection", () => {
       updateAll: async (options) => withoutSkipped(machines, options?.skipped),
     });
     const run = async (unticked?: Set<EnvironmentId>) => {
-      const { servers, providers } = select(unticked ? { unticked } : {});
+      const { servers, providers } = select(unticked);
       return {
         servers,
         providerMachines: providers.machines,

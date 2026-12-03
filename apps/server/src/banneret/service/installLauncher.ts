@@ -5,10 +5,10 @@ import { offerPathSetup, terminalPrompt } from "./pathOffer.ts";
 
 export { launcherName as name, launcherNames as names } from "./launcherNames.ts";
 
-const release = "https://github.com/CoreosG/banneret-hub/releases/latest/download";
+import { POSIX_INSTALLER_URL, WINDOWS_INSTALLER_URL } from "./installerUrls.ts";
 
 export const installScript = (windows: boolean) =>
-  windows ? `irm ${release}/install.ps1 | iex` : `curl -fsSL ${release}/install.sh | sh`;
+  windows ? `irm ${WINDOWS_INSTALLER_URL} | iex` : `curl -fsSL ${POSIX_INSTALLER_URL} | sh`;
 
 export const firstRun = <E, R>({ foreground }: { foreground: Effect.Effect<boolean, E, R> }) =>
   offerPathOnFirstRun(terminalPrompt(foreground));

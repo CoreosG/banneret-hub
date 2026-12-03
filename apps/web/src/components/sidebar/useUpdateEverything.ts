@@ -111,8 +111,16 @@ export function useUpdateEverything(
     machines,
     ...view,
     restarts,
-    run: async (options: UpdateSelection.RunOptions) => {
-      const { downloadLocal, installLocal, servers, providers } = select(options);
+    run: async ({
+      downloadLocal,
+      installLocal,
+      unticked,
+    }: {
+      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+      installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+      unticked?: UpdateSelection.SkippedMachines;
+    }) => {
+      const { servers, providers } = select(unticked);
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
         localFailures.push(`${title}: ${description}`);
