@@ -1073,7 +1073,7 @@ describe("Enterprise board", () => {
 const sourceCard = card("1", "Plan the release", "free");
 const sourceBoard = () =>
   ({
-    ...state(["board"], boardRead(boardOf([sourceCard]), { leases: false })),
+    ...state(["board", "pool"], boardRead(boardOf([sourceCard]), { leases: false })),
     elsewhere: {
       tasks: { owner: "external", source: "work-tracker", title: "Work tracker", prefix: "" },
     },
@@ -1115,6 +1115,9 @@ describe("Plugin-owned task on the Board", () => {
     });
     await emit(sourceBoard());
     await sourceActions().click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Launch a sandbox" }))
+      .not.toBeInTheDocument();
     await page.getByRole("menuitem", { name: "Take on Ada laptop" }).click();
     const dialog = page.getByTestId("lease-confirm-dialog");
     if (justClaim) await dialog.getByRole("checkbox", { name: "Just claim it" }).click();

@@ -94,7 +94,7 @@ function LeaseItems(props: {
 function SandboxMenuItem({ target, taskId }: { target: RelayTarget; taskId: string }) {
   const navigate = useNavigate();
   const feed = useEnvironmentFeed(target);
-  return feed.sections.includes("pool") ? (
+  return feed.sections.includes("pool") && !feed.elsewhere?.tasks ? (
     <MenuItem onClick={() => void navigate({ to: "/pool", search: { taskId } })}>
       Launch a sandbox
     </MenuItem>
