@@ -412,7 +412,7 @@ A relay that serves boards advertises the section `{kind:"board", version:2, fla
 (plus the flag `checked` when it applies the sign-off rule below). A Hub does not read a board unless capabilities
 carry the section. Boards are snapshot-only: the relay computes them, the Hub draws them. The flag `leases` also means
 the relay parses the lease protocol below. The flag `boards` means the snapshot head names the `boards` index and one
-`board.<id>` file per board. The flag `status_columns` enables explicitly configured project sources in either column mode.
+`board.<id>` file per board. The flag `status_columns` enables project metadata and project write actions in either column mode.
 
 **Several boards.** A company can have more than one board, for example one per team. The relay's config lists them;
 the Hub never discovers them. The head names:
@@ -433,9 +433,10 @@ protocol"). The relay has no write endpoint for them.
 **Project sources.** Valid source and mode pairs are `filter/dev`, `project/dev`, and `project/status`.
 The GitHub reader uses Projects read access. It only reads configured projects. Before publishing a head or file,
 the relay checks the viewer's access to the project, then to each item's repository. A draft has project access
-only. Publish the conversion target only if the viewer can see its repository. Build counts from those same
+only. Its reference identifies the visible project and item, with a project link or item URN. Publish the conversion target only if the viewer can see its repository. Build counts from those same
 visible cards. A viewer who loses access cannot fetch a previously scoped file by hash. Search uses the same
-viewer-scoped cards. A client ignores project sources without `status_columns`.
+viewer-scoped cards. Team room sessions and counts use the same card scope. Presence events include a seat only
+for viewers with access to its board. Without `status_columns`, clients draw the board as plain columns.
 
 A project board file adds `project {id, host, statusFieldId?, statusOptions[], conversionTarget?,
 takeStatus?, releaseStatus?}`. The options are ordered `{id, title, optionId?}` values. `id` is a board column

@@ -7517,7 +7517,7 @@ components:
           properties:
             kind:
               description: |
-                Where the cards come from. Open token; known values `filter` and `project`. The latter requires the `status_columns` flag.
+                Where the cards come from. Open token; known values `filter` and `project`. The `status_columns` flag enables project metadata and project write actions.
               allOf: [{ $ref: "#/components/schemas/OpenToken" }]
             url: { description: "A page that shows the source, when there is one.", type: string, format: uri }
         counts:
@@ -7706,7 +7706,7 @@ components:
         openedAt: { $ref: "#/components/schemas/Timestamp" }
         closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
     BoardTaskRef:
-      description: Where the task lives in its tracker; the fields of a Hub issue target.
+      description: Where the task lives in its tracker. Drafts use a project scope and item key.
       type: object
       additionalProperties: false
       required: [tracker, host, scope, key, url]
@@ -7715,7 +7715,7 @@ components:
         host: { description: "The tracker's host, always present; a client never assumes one.", $ref: "#/components/schemas/TrackerHost" }
         scope: { description: "The project path in the tracker. For GitHub, `owner/name`; a nested group is allowed where the tracker has them.", type: string, maxLength: 200 }
         key: { description: "For GitHub, the issue number as text.", type: string, maxLength: 100 }
-        url: { type: string, format: uri }
+        url: { description: "An issue URL, a link to the project, or a project item URN for a draft.", type: string, format: uri }
     BoardLease:
       description: |
         Present only on a held task; a task with no lease and no assignee is Free. `state` is an open string with known values

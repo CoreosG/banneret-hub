@@ -965,7 +965,7 @@ describe("BanneretRelayFeed task read", () => {
 });
 
 describe("snapshot reshaping", () => {
-  it("only reshapes project boards with the flag and keeps ordered project fields", () => {
+  it("keeps project boards in both modes and decodes project metadata with the flag", () => {
     const index = {
       boards: [
         {
@@ -979,7 +979,12 @@ describe("snapshot reshaping", () => {
       ],
     };
     const files = { "board.project": projectBoard };
-    expect(reshapeBoards(index, files)?.boards.map(({ id }) => id)).toEqual(["dev"]);
+    const plain = reshapeBoards(index, files)?.boards;
+    expect(plain?.map(({ id }) => id)).toEqual(["project", "dev"]);
+    expect(plain?.[0]?.board?.columns).toEqual(projectBoard.columns);
+    expect(plain?.[0]?.board?.cards[0]?.task).toEqual(projectBoard.cards[0]?.task);
+    expect(plain?.[0]?.board?.project).toBeUndefined();
+    expect(plain?.[0]?.board?.cards[0]?.projectItem).toBeUndefined();
     const entry = reshapeBoards(index, files, true)?.boards[0];
     expect(entry?.board?.project).toEqual(projectBoard.project);
     expect(entry?.board?.columns).toEqual(projectBoard.columns);

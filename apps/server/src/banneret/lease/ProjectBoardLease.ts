@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { makeSnapshotReader, reshapeBoards } from "../relay/Snapshot.ts";
@@ -42,8 +43,7 @@ export const readProjectItem = Effect.fn("ProjectBoardLease.readItem")(function*
   if (!relay || (yield* externalTasks(relayOrigin))) return yield* unavailable();
   const me = (yield* relay.status).me;
   const trackers = yield* Trackers;
-  const adapter = trackers("github")?.projects;
-  if (!me || !adapter) return yield* unavailable();
+  if (!me) return yield* unavailable();
   const advertised = yield* relay
     .signedGet("/relay/v1/capabilities")
     .pipe(Effect.mapError(unavailable));
@@ -73,12 +73,16 @@ export const readProjectItem = Effect.fn("ProjectBoardLease.readItem")(function*
     !card ||
     !item ||
     !isNamedHost(project.host) ||
-    card.task.ref.tracker !== "github" ||
     !same(card.task.ref.host, project.host)
   ) {
     return yield* unavailable();
   }
-  return { project, card, item, adapter, viewer: me.login, relayOrigin };
+  const tracker = Option.getOrUndefined(
+    Schema.decodeUnknownOption(IssueTrackerKind)(card.task.ref.tracker),
+  );
+  const adapter = tracker && trackers(tracker)?.projects;
+  if (!tracker || !adapter) return yield* unavailable();
+  return { project, card, item, adapter, tracker, viewer: me.login, relayOrigin };
 });
 
 type ProjectItem = Effect.Success<ReturnType<typeof readProjectItem>>;
@@ -94,7 +98,7 @@ const address = (context: ProjectItem, repository: string) => ({
 const issueRef = (context: ProjectItem): TaskLeaseRef => {
   const ref = context.card.task.ref;
   return {
-    tracker: IssueTrackerKind.make("github"),
+    tracker: context.tracker,
     host: ref.host,
     scope: ref.scope,
     key: ref.key,

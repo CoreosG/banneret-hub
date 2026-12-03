@@ -1945,22 +1945,37 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       readonly openedAt: number;
       readonly closedAt: number | null;
       readonly repository?: string;
+      readonly board?: string;
       readonly projectItem?: BanneretProjectItem;
     },
     index: number,
-  ) => ({
-    id: task.id,
-    title: task.title,
-    ref: {
-      tracker: "github",
-      host: "github.com",
-      scope: task.repository ?? "example-org/example-app",
-      key: task.projectItem?.draftId ?? String(index + 1),
-      url: `https://github.com/${task.repository ?? "example-org/example-app"}/issues/${index + 1}`,
-    },
-    openedAt: iso(task.openedAt),
-    closedAt: task.closedAt === null ? null : iso(task.closedAt),
-  });
+  ) => {
+    const project = boards.find(({ id }) => id === task.board)?.project;
+    const draft = project && task.projectItem?.draftId ? task.projectItem : undefined;
+    const repository = task.repository ?? "example-org/example-app";
+    return {
+      id: task.id,
+      title: task.title,
+      ref:
+        draft && project
+          ? {
+              tracker: "github",
+              host: project.host,
+              scope: project.id,
+              key: draft.id,
+              url: `urn:banneret:project:${encodeURIComponent(project.id)}:${encodeURIComponent(draft.id)}`,
+            }
+          : {
+              tracker: "github",
+              host: project?.host ?? "github.com",
+              scope: repository,
+              key: String(index + 1),
+              url: `https://${project?.host ?? "github.com"}/${repository}/issues/${index + 1}`,
+            },
+      openedAt: iso(task.openedAt),
+      closedAt: task.closedAt === null ? null : iso(task.closedAt),
+    };
+  };
   const prUrl = (number: number) => `https://github.com/example-org/example-app/pull/${number}`;
 
   const approvalTask = ({ taskId, projectKey }: ApprovalRequestInput) =>
@@ -2517,19 +2532,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const presence = new Map<string, TeamPresenceValues>();
   const meetings = new Map<string, string>();
+  const scopedPresence = (viewer: Person, personId: string): TeamPresenceValues => {
+    const { seatBoard, ...state } = presence.get(personId) ?? {};
+    return { ...state, ...(seatBoard && boardAllowed(viewer, seatBoard) && { seatBoard }) };
+  };
   const teamPeople = (viewer: Person) =>
     [...people.values()]
       .filter((p) => !p.removed && peopleAllowed(viewer, p.id))
       .sort((a, b) => a.login.localeCompare(b.login))
-      .map((p) => {
-        const { seatBoard, ...state } = presence.get(p.id) ?? {};
-        return {
-          ...account(p),
-          ...(p.displayName && { displayName: p.displayName }),
-          ...state,
-          ...(seatBoard && boardAllowed(viewer, seatBoard) && { seatBoard }),
-        };
-      });
+      .map((p) => ({
+        ...account(p),
+        ...(p.displayName && { displayName: p.displayName }),
+        ...scopedPresence(viewer, p.id),
+      }));
 
   const fixtureSessions: {
     board: string;
@@ -2553,10 +2568,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           const team = machine.teamStates.get(fact.sessionId);
           if (!team || (team.state === "stopped" && now - team.since >= 3600000)) return [];
           const stale = team.state !== "stopped" && now - heardAt > NOT_HEARD_FROM_MS;
-          const taskId = fact.taskId ?? taskForBranch(fact)?.id;
-          const board = boards.find((b) =>
-            boardTasks.some((t) => t.board === b.id && t.id === taskId),
-          )?.id;
+          const task = fact.taskId
+            ? boardTasks.find(({ id }) => id === fact.taskId)
+            : taskForBranch(fact);
+          if ((fact.taskId && !task) || (task && !taskAllowed(viewer, task))) return [];
+          const board = task?.board;
           const handle = [...handles.values()].find(
             (h) => h.view.machine.id === machine.id && h.threadRef === fact.threadId,
           );
@@ -2569,7 +2585,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 personId: machine.personId,
                 provider: fact.provider,
                 ...(handle && { handle: label(handle.view) }),
-                ...(board && taskId && { taskId }),
+                ...(task && { taskId: task.id }),
                 ...(fact.parentSessionId && { parentId: fact.parentSessionId }),
                 ...(machine.facts.share === "agents_and_name" && { machineId: machine.id }),
                 state: stale ? "not_heard_from" : team.state,
@@ -7267,14 +7283,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const board = roomPath?.[1];
       if (board && (!boardAllowed(caller.person, board) || !boards.some((b) => b.id === board)))
         throw new RelayError("not_found", "Unknown room.");
-      const broadcast = (event: string, data: unknown) => {
-        for (const stream of streams)
+      const broadcast = (event: string, data: (viewer: Person) => unknown) => {
+        for (const stream of streams) {
+          const viewer = people.get(stream.personId);
           if (
-            has(people.get(stream.personId)!, "hub.team") &&
-            peopleAllowed(people.get(stream.personId)!, caller.person.id) &&
-            (!board || boardAllowed(people.get(stream.personId)!, board))
+            viewer &&
+            !viewer.removed &&
+            has(viewer, "hub.team") &&
+            peopleAllowed(viewer, caller.person.id) &&
+            (!board || boardAllowed(viewer, board))
           )
-            stream.response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+            stream.response.write(`event: ${event}\ndata: ${JSON.stringify(data(viewer))}\n\n`);
+        }
       };
       if (method === "PUT" && route === "/team/me") {
         const id = caller.person.id;
@@ -7291,8 +7311,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           );
         const next = editPresence(current, needsClear ? { ...edit, seatBoard: null } : edit);
         presence.set(id, next);
-        broadcast("team.changed", { person: { id, ...next } });
-        return sendJson(response, 200, "TeamPresence", { id, ...next });
+        broadcast("team.changed", (viewer) => ({ person: { id, ...scopedPresence(viewer, id) } }));
+        return sendJson(response, 200, "TeamPresence", {
+          id,
+          ...scopedPresence(caller.person, id),
+        });
       }
       if (method === "PUT" && (route === "/team/office" || (board && !roomPath?.[2]))) {
         if (!has(caller.person, "relay.admin"))
@@ -7300,7 +7323,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const { meetingUrl } = parseJson(body, "TeamMeeting") as { meetingUrl: string | null };
         if (meetingUrl === null) meetings.delete(board ?? "");
         else meetings.set(board ?? "", meetingUrl);
-        broadcast("team.rooms_changed", {});
+        broadcast("team.rooms_changed", () => ({}));
         response.writeHead(204);
         response.end();
         return;
@@ -7884,6 +7907,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             throw new RelayError("malformed", "Project cards need project items.");
           const problem = spec.check("BoardProjectItem", projectItem);
           if (problem) throw new RelayError("malformed", problem);
+          if (
+            projectItem.draftId &&
+            (raw.repository !== undefined ||
+              raw.projectKey !== undefined ||
+              raw.taskUrl !== undefined ||
+              raw.askerUrls !== undefined)
+          )
+            throw new RelayError("malformed", "A project draft has only a project reference.");
           if (!projectItem.draftId && !repository)
             throw new RelayError("malformed", "A project issue needs a repository.");
           if (

@@ -495,6 +495,12 @@ it.skipIf(!!external)(
           projectItem: { id: "item_private", status: "done" },
         },
       ];
+      await expect(
+        client.control("/board/seed", {
+          boards,
+          tasks: [{ ...tasks[2], repository: target.repository }],
+        }),
+      ).rejects.toThrow("A project draft has only a project reference.");
       await client.control("/board/seed", { boards, tasks });
       const advertised = await call(viewer, "GET", "/relay/v1/capabilities");
       expect(advertised.body).toMatchObject({
@@ -528,6 +534,16 @@ it.skipIf(!!external)(
           { task: { id: "draft" }, kind: "draft", projectItem: projectBoard.cards[0]!.projectItem },
         ],
       });
+      const [draft] = (
+        file.body as { cards: Array<{ task: { id: string; ref: unknown } }> }
+      ).cards.filter(({ task }) => task.id === "draft");
+      expect(draft?.task.ref).toEqual({
+        tracker: "github",
+        host: "github.com",
+        scope: projectBoard.project.id,
+        key: "item_shortcut",
+        url: "urn:banneret:project:project_delivery:item_shortcut",
+      });
       expect((file.body as { project: object }).project).not.toHaveProperty("conversionTarget");
       expect((await read(owner, owners["board.delivery"]!)).body).toMatchObject({
         project: { conversionTarget: target },
@@ -536,6 +552,68 @@ it.skipIf(!!external)(
       expectError(await read(viewer, owners["board.delivery"]!), 404, "not_found");
       expectError(await call(viewer, "GET", "/relay/v1/tasks/restricted"), 404, "not_found");
       expectError(await call(viewer, "GET", "/relay/v1/tasks/private-item"), 404, "not_found");
+
+      const [activity] = (
+        readExample("facts-request.json") as {
+          activity: Array<Record<string, unknown>>;
+        }
+      ).activity;
+      const facts = factsFor(owner);
+      expect(
+        (
+          await call(owner, "POST", "/relay/v1/facts", {
+            ...facts,
+            machine: { ...facts.machine, share: "agents_only" },
+            activity: [
+              { ...activity, sessionId: "public_session", taskId: "open" },
+              { ...activity, sessionId: "restricted_session", taskId: "restricted" },
+            ],
+          })
+        ).status,
+      ).toBe(200);
+      const readRoom = async (machine: Enrolled) => {
+        const files = await head(machine);
+        return (await read(machine, files["team.room.delivery"]!)).body;
+      };
+      expect(await readRoom(owner)).toMatchObject({
+        sessions: expect.arrayContaining([expect.objectContaining({ taskId: "restricted" })]),
+      });
+      expect(await readRoom(viewer)).toMatchObject({
+        sessions: [expect.objectContaining({ id: "public_session", taskId: "open" })],
+      });
+      const team = await read(viewer, (await head(viewer)).team!);
+      expect(team.body).toMatchObject({
+        rooms: [
+          expect.objectContaining({
+            board: "delivery",
+            counts: {
+              working: 1,
+              waiting: 0,
+              idle: 0,
+              notHeardFrom: 0,
+              stopped: 0,
+            },
+          }),
+        ],
+      });
+
+      const reader = await openEvents(viewer);
+      try {
+        const reply = await call(owner, "PUT", "/relay/v1/team/me", {
+          presence: "focusing",
+          seatBoard: "private",
+        });
+        expect(reply.body).toMatchObject({ seatBoard: "private" });
+        const event = await nextEvent(reader);
+        expect(event.event).toBe("team.changed");
+        expect(event.data).toEqual({
+          person: { id: (reply.body as { id: string }).id, presence: "focusing" },
+        });
+        const directory = await read(viewer, (await head(viewer))["team.people"]!);
+        expect(JSON.stringify(directory.body)).not.toContain('"seatBoard":"private"');
+      } finally {
+        await reader.cancel();
+      }
 
       await client.control("/board/seed", {
         boards: [{ ...boards[0], viewers: [owner.login] }, boards[1]],

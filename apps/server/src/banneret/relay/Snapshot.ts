@@ -336,7 +336,10 @@ const card = (value: unknown, project = false): BanneretBoardCard | undefined =>
   const released = lastRelease(source?.lastRelease);
   return {
     task,
-    ...optional("projectItem", project ? Option.getOrUndefined(readProjectItem(source?.projectItem)) : undefined),
+    ...optional(
+      "projectItem",
+      project ? Option.getOrUndefined(readProjectItem(source?.projectItem)) : undefined,
+    ),
     kind,
     column,
     status,
@@ -402,8 +405,8 @@ export function reshapeBoards(
     const sourceKind = text(fields(entry?.source)?.kind, 32);
     if (id === undefined || !ID.test(id) || seen.has(id)) continue;
     if (title === undefined || mode === undefined || sourceKind === undefined) continue;
-    const project = sourceKind === "project";
-    if (project && (!statusColumns || (mode !== "dev" && mode !== "status"))) continue;
+    const project =
+      statusColumns && sourceKind === "project" && (mode === "dev" || mode === "status");
     seen.add(id);
     const url = text(fields(entry?.source)?.url, 2048);
     const key = boardFileKey(id);
