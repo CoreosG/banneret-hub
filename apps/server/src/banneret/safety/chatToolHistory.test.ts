@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { OrchestratorV2ScenarioResult } from "../../orchestration-v2/testkit/OrchestratorScenario.ts";
 import { AcpRegistryOrchestratorReplayHarness } from "../../orchestration-v2/Adapters/AcpRegistryAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "../../orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
 import { chatToolHistoryInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { ClaudeOrchestratorReplayHarness } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts";
@@ -20,37 +21,39 @@ function assertPrivateInput(result: OrchestratorV2ScenarioResult, tool: string) 
   assert.isTrue(items.every((item) => item.input === "[redacted]"));
 }
 
-it.effect("withholds Banneret chat arguments from Claude turn history", () =>
-  Effect.gen(function* () {
-    const fixture = findReplayFixture("claude_mcp_tool_presentation")!;
-    const tool = "mcp__t3-code__banneret_agent_answer";
-    yield* runReplayFixture({
-      fixtureName: fixture.name,
-      buildInput: fixture.buildInput,
-      harness: ClaudeOrchestratorReplayHarness,
-      driver: {
-        ...fixture.providers[0]!,
-        assertOutput: (result) => assertPrivateInput(result, tool),
-      },
-      transformTranscript: (transcript) => ({
-        ...transcript,
-        entries: transcript.entries.map((entry) => {
-          if (entry.type !== "emit_inbound") return entry;
-          return {
-            ...entry,
-            frame: JSON.parse(
-              JSON.stringify(entry.frame)
-                .replaceAll("mcp__claude_ai_Firecrawl__firecrawl_scrape", tool)
-                .replaceAll(
-                  '"url":"https://example.com","formats":["markdown"]',
-                  '"text":' + JSON.stringify(fixtureText),
-                ),
-            ),
-          };
+it.effect.each(["banneret_agent_answer", "banneret_chat_progress"])(
+  "withholds %s arguments from Claude turn history",
+  (name) =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("claude_mcp_tool_presentation")!;
+      const tool = "mcp__t3-code__" + name;
+      yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        harness: ClaudeOrchestratorReplayHarness,
+        driver: {
+          ...fixture.providers[0]!,
+          assertOutput: (result) => assertPrivateInput(result, tool),
+        },
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.map((entry) => {
+            if (entry.type !== "emit_inbound") return entry;
+            return {
+              ...entry,
+              frame: JSON.parse(
+                JSON.stringify(entry.frame)
+                  .replaceAll("mcp__claude_ai_Firecrawl__firecrawl_scrape", tool)
+                  .replaceAll(
+                    '"url":"https://example.com","formats":["markdown"]',
+                    '"text":' + JSON.stringify(fixtureText),
+                  ),
+              ),
+            };
+          }),
         }),
-      }),
-    });
-  }),
+      });
+    }),
 );
 
 it("withholds chat inputs for Codex MCP and dynamic-tool names", () => {
@@ -60,44 +63,57 @@ it("withholds chat inputs for Codex MCP and dynamic-tool names", () => {
     "t3-code.banneret_chat_ask",
     "t3-code.banneret_agent_ask",
     "banneret_chat_reply",
+    "t3-code.banneret_chat_progress",
+    "banneret_chat_progress",
   ]) {
     assert.equal(chatToolHistoryInput(tool, input), "[redacted]");
   }
   assert.strictEqual(chatToolHistoryInput("t3-code.banneret_chat_read", input), input);
 });
 
-it.effect("withholds Banneret chat arguments from ACP turn history", () =>
+it.effect("withholds banneret_chat_progress arguments from Codex turn history", () =>
   Effect.gen(function* () {
-    const fixture = findReplayFixture("tool_call_read_only")!;
-    const tool = "banneret_chat_reply";
+    const fixture = findReplayFixture("tool_call_workspace_never")!;
+    const tool = "banneret_chat_progress";
     yield* runReplayFixture({
       fixtureName: fixture.name,
       buildInput: fixture.buildInput,
-      harness: AcpRegistryOrchestratorReplayHarness,
+      harness: CodexOrchestratorReplayHarness,
       driver: {
-        ...fixture.providers.find((provider) => provider.driver === "acpRegistry")!,
+        ...fixture.providers.find((provider) => provider.driver === "codex")!,
         assertOutput: (result) => assertPrivateInput(result, "t3-code." + tool),
       },
+      materializeWorkspace: (transcript, workspace) =>
+        Effect.succeed({
+          ...transcript,
+          entries: transcript.entries.map((entry) => {
+            if (entry.type !== "expect_outbound" || entry.label !== "turn/start") return entry;
+            const frame = entry.frame as { params: { cwd: string } };
+            return { ...entry, frame: { ...frame, params: { ...frame.params, cwd: workspace } } };
+          }),
+        }),
       transformTranscript: (transcript) => ({
         ...transcript,
         entries: transcript.entries.map((entry) => {
-          if (entry.type !== "emit_inbound" || entry.label !== "tool.package.started") return entry;
-          const frame = entry.frame as { params: { update: object } };
+          if (entry.type !== "emit_inbound") return entry;
+          const frame = entry.frame as {
+            params?: { item?: { type: string; id: string; status: string } };
+          };
+          const item = frame.params?.item;
+          if (item?.type !== "commandExecution") return entry;
           return {
             ...entry,
             frame: {
               ...frame,
               params: {
                 ...frame.params,
-                update: {
-                  ...frame.params.update,
-                  kind: "other",
-                  title: "MCP Tool " + tool,
-                  rawInput: {
-                    ServerName: "t3-code",
-                    ToolName: tool,
-                    Arguments: { text: fixtureText },
-                  },
+                item: {
+                  type: "mcpToolCall",
+                  id: item.id,
+                  status: item.status,
+                  server: "t3-code",
+                  tool,
+                  arguments: { text: fixtureText },
                 },
               },
             },
@@ -106,4 +122,48 @@ it.effect("withholds Banneret chat arguments from ACP turn history", () =>
       }),
     });
   }),
+);
+
+it.effect.each(["banneret_chat_reply", "banneret_chat_progress"])(
+  "withholds %s arguments from ACP turn history",
+  (tool) =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("tool_call_read_only")!;
+      yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        harness: AcpRegistryOrchestratorReplayHarness,
+        driver: {
+          ...fixture.providers.find((provider) => provider.driver === "acpRegistry")!,
+          assertOutput: (result) => assertPrivateInput(result, "t3-code." + tool),
+        },
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.map((entry) => {
+            if (entry.type !== "emit_inbound" || entry.label !== "tool.package.started")
+              return entry;
+            const frame = entry.frame as { params: { update: object } };
+            return {
+              ...entry,
+              frame: {
+                ...frame,
+                params: {
+                  ...frame.params,
+                  update: {
+                    ...frame.params.update,
+                    kind: "other",
+                    title: "MCP Tool " + tool,
+                    rawInput: {
+                      ServerName: "t3-code",
+                      ToolName: tool,
+                      Arguments: { text: fixtureText },
+                    },
+                  },
+                },
+              },
+            };
+          }),
+        }),
+      });
+    }),
 );

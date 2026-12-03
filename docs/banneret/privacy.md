@@ -30,4 +30,8 @@ The Hub never records or shows human activity times or last-seen status. It show
 
 When Enterprise chat is enabled, posted messages and agent handle names leave the machine. A tool call can post thread content. The relay stores chat in plaintext. The operator and anyone with a backup and its key can read channels and DMs. Each person's read position is private and has no timestamp, and so are the chats they pinned and their order. Agents may read their owner's DMs with people only after the owner opts in. Every participant sees which owners have opted in.
 
+The Hub checks the serialized body immediately before sending a chat write, including on retry.
+If the relay's secret policy is pending or changes while the write is in flight, the Hub refuses
+the next send. Chat-write tool arguments are redacted in turn history.
+
 Message search applies the same read permissions as opening the conversation. Confirming Post to an issue copies the selected message to the issue under your own tracker login. People with access to that issue can read the comment.

@@ -49,12 +49,15 @@ export type RelaySigner =
       readonly counter: bigint;
     };
 
+const isRelayCallError = Schema.is(RelayCallError);
+
 export interface RelayRequest {
   readonly origin: string;
   readonly method: "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
   /** Path and query exactly as sent and signed. */
   readonly target: string;
   readonly body?: unknown;
+  readonly checkBody?: (body: Uint8Array) => RelayCallError | undefined;
   readonly signer?: RelaySigner;
   readonly relayLogin?: string;
   readonly ifNoneMatch?: string;
@@ -175,6 +178,8 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
       : (request.maxResponseBytes ?? MAX_RESPONSE_BYTES);
   const { response, bytes } = yield* Effect.tryPromise({
     try: async (signal) => {
+      const refusal = request.checkBody?.(bodyBytes);
+      if (refusal) throw refusal;
       const response = await fetch(`${request.origin}${request.target}`, {
         method: request.method,
         headers,
@@ -189,7 +194,8 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
         bytes: await readCapped(response, maxBytes),
       };
     },
-    catch: () => network("The relay could not be reached."),
+    catch: (error) =>
+      isRelayCallError(error) ? error : network("The relay could not be reached."),
   });
 
   if (response.status >= 300 && response.status < 400 && response.status !== 304) {

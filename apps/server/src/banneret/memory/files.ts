@@ -26,6 +26,23 @@ export const memoryScanUnavailable: MemoryScan = () => {
   });
 };
 
+export function safeMemoryPayload(payload: string | object, scan: MemoryScan) {
+  try {
+    if (typeof payload === "string") {
+      scan(payload);
+    } else {
+      scan(JSON.stringify(payload));
+      for (const value of Object.values(payload)) {
+        if (typeof value === "string") scan(value);
+      }
+    }
+    return true;
+  } catch (error) {
+    if (!isMemoryFileError(error)) throw error;
+    return false;
+  }
+}
+
 export function formatNote(row: Record<string, unknown>) {
   const {
     key,

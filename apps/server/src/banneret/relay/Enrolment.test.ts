@@ -13,12 +13,16 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   CHAT_SECRET_NOTICE,
+  CHAT_SECRET_PATTERNS_NOTICE,
   type BanneretBoard,
   type BanneretEnrolmentView,
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -388,6 +392,122 @@ describe("BanneretEnrolment", () => {
         yield* device.signedGet("/relay/v1/capabilities");
         expect(yield* send).toMatchObject({ ok: false, code: "secret_detected" });
         expect(relay.requests.some((r) => r.url === "/relay/v1/chat/messages")).toBe(false);
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live.each(["credential load", "counter retry"] as const)(
+    "refuses a chat write when the policy changes during %s",
+    (pauseAt) =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const base = yield* makeBaseDir;
+          const credentialsStarted = yield* Deferred.make<void>();
+          const resumeCredentials = yield* Deferred.make<void>();
+          const pauseCredentials = Context.Reference("test/PauseRelayCredentials", {
+            defaultValue: () => false,
+          });
+          const storeLayer = Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.gen(function* () {
+              const store = yield* ServerSecretStore.ServerSecretStore;
+              return {
+                ...store,
+                get: (name: string) =>
+                  Effect.gen(function* () {
+                    if ((yield* pauseCredentials) && name === Enrolment.tokenSecret(relay.origin)) {
+                      yield* Deferred.succeed(credentialsStarted, undefined);
+                      yield* Deferred.await(resumeCredentials);
+                    }
+                    return yield* store.get(name);
+                  }),
+              };
+            }),
+          ).pipe(Layer.provide(ServerSecretStore.layer));
+          yield* Effect.gen(function* () {
+            yield* join(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            yield* device.secretScanner;
+            const capabilities = yield* device.signedGet("/relay/v1/capabilities");
+            const changed = "chat-policy-changed";
+            const posts = "/relay/v1/chat/messages";
+            const retryStarted = Promise.withResolvers<void>();
+            const resumeRetry = Promise.withResolvers<{
+              status: number;
+              body: string;
+            }>();
+            let policyChanged = false;
+            relay.intercept = (request) => {
+              if (request.url === posts && pauseAt === "counter retry" && !policyChanged) {
+                retryStarted.resolve();
+                return resumeRetry.promise;
+              }
+              if (policyChanged && request.url === "/relay/v1/facts")
+                return { status: 200, body: JSON.stringify({ capabilitiesVersion: changed }) };
+              if (policyChanged && request.url === "/relay/v1/capabilities") {
+                if (pauseAt === "credential load") return { status: 503, body: "{}" };
+                return {
+                  status: 200,
+                  headers: { etag: JSON.stringify(changed) },
+                  body: JSON.stringify(capabilities.body),
+                };
+              }
+            };
+
+            const fixture = ["fixture", "0000"].join("-");
+            const write = yield* channelAction(device.signedChat, {
+              kind: "post",
+              id: "c_general",
+              text: fixture,
+              key: "chat-policy-race",
+            }).pipe(
+              Effect.provideService(pauseCredentials, pauseAt === "credential load"),
+              Effect.forkScoped,
+            );
+            if (pauseAt === "credential load") yield* Deferred.await(credentialsStarted);
+            else yield* Effect.promise(() => retryStarted.promise);
+
+            policyChanged = true;
+            yield* waitFor(device.capabilitiesVersion, (version) => version === changed);
+            if (pauseAt === "credential load") {
+              yield* Deferred.succeed(resumeCredentials, undefined);
+            } else {
+              yield* device.signedGet("/relay/v1/capabilities");
+              resumeRetry.resolve({
+                status: 401,
+                body: JSON.stringify({
+                  error: { code: "counter_reused", message: "Seen.", retryable: false },
+                }),
+              });
+            }
+            const result = yield* Fiber.join(write);
+            expect(relay.requests.filter((request) => request.url === posts)).toHaveLength(
+              pauseAt === "credential load" ? 0 : 1,
+            );
+            expect(result).toEqual({
+              ok: false,
+              code: "secret_patterns_unavailable",
+              message: CHAT_SECRET_PATTERNS_NOTICE,
+            });
+          }).pipe(Effect.provide(hubLayer(base, {}, "env-test-1", storeLayer)), Effect.scoped);
+        }),
+      ),
+  );
+
+  it.live("scans the serialized chat write", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        const fixture = ["xox", "b-", "FAKE".repeat(4)].join("");
+        const error = yield* device
+          .signedChat("POST", "messages", {
+            text: "Ordinary message",
+            toJSON: () => ({ conversationId: "c_general", text: fixture, key: "serialized" }),
+          })
+          .pipe(Effect.flip);
+        expect(relay.requests.some((r) => r.url === "/relay/v1/chat/messages")).toBe(false);
+        expect(error).toMatchObject({ code: "secret_detected", message: CHAT_SECRET_NOTICE });
       }).pipe(onFreshHub()),
     ),
   );

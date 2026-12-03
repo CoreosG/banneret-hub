@@ -1,7 +1,11 @@
 import type { ApprovalDecisionInput } from "@t3tools/contracts";
 import type { SecretScanner } from "../safety/secretScan.ts";
-import { chatWriteContent, makeSecretPolicy } from "./SecretPolicy.ts";
-import { LEASE_TAKEOVER_PATH, type TaskLeaseRef } from "@t3tools/contracts";
+import { makeSecretPolicy } from "./SecretPolicy.ts";
+import {
+  LEASE_TAKEOVER_PATH,
+  SECRET_PATTERNS_UNAVAILABLE,
+  type TaskLeaseRef,
+} from "@t3tools/contracts";
 import { featureEnabled, type FeatureService } from "../Features.ts";
 import {
   BanneretFeaturePolicy,
@@ -99,7 +103,7 @@ import {
   isRelayApiCall,
   notRelayApiError,
   RelayCallError,
-  secretRefusal,
+  type RelayRequest,
   type RelayReply,
   relayFetch,
 } from "./RelayClient.ts";
@@ -937,6 +941,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     ifNoneMatch?: string,
     body?: unknown,
     maxResponseBytes?: number,
+    checkBody?: RelayRequest["checkBody"],
   ) {
     const credentials = yield* loadCredentials.pipe(Effect.tapError(updateHealth));
     yield* awaitClock.pipe(Effect.tapError(updateHealth));
@@ -950,6 +955,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           nowMs: now,
           ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
           ...(body === undefined ? {} : { body }),
+          ...(checkBody === undefined ? {} : { checkBody }),
           ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
           signer: {
             kind: "device",
@@ -975,6 +981,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       return outcome.success;
     }
     const error = outcome.failure;
+    if (error.code === SECRET_PATTERNS_UNAVAILABLE) return yield* error;
     if (error.code === "token_revoked") {
       yield* whileStill(from, toRevoked(from, error.details));
     } else if (!(from.state === "approved" && error.code === "unauthenticated")) {
@@ -1768,7 +1775,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     revokeMachine,
     matchProjects: matchRepositories,
     nextChange: Effect.sync(() => Deferred.await(changeSignal)),
-    secretScanner: Effect.flatMap(configuredNow, scannerFor),
+    secretScanner: configuredNow.pipe(
+      Effect.flatMap(scannerFor),
+      Effect.map(({ scanner }) => scanner),
+    ),
     pauseSupport: configuredNow.pipe(
       Effect.flatMap((from) => {
         if (pauseAdvertisement?.machineId === from.machineId)
@@ -1794,19 +1804,18 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
               });
             target = path.replace(/\/members\/@me$/, "/members/" + encodeURIComponent(from.me.id));
           }
-          const content = namespace === "roles" ? [] : chatWriteContent(method, target, body);
-          if (content.length > 0) {
-            const scanner = yield* scannerFor(from);
-            if (scanner.has(content)) return yield* secretRefusal();
-            const latest = yield* configuredNow;
-            if (latest.machineId !== from.machineId) return yield* notConfigured;
-          }
+          const policy =
+            namespace !== "roles" && method !== "GET" && body !== undefined
+              ? yield* scannerFor(from)
+              : undefined;
           return yield* signedCall(
             from,
             method,
             (namespace === "roles" ? "/relay/v1/" : "/relay/v1/chat/") + target,
             undefined,
             body,
+            undefined,
+            policy?.checkBody,
           );
         }),
       ),

@@ -31,11 +31,13 @@ it.effect("discards the previous list when the relay advertises a different vers
         Effect.succeed(reply(document)),
       );
     policy.advertise(machine, capabilities(oldVersion));
-    expect((yield* choose(first)).has("test-marker")).toBe(true);
+    expect((yield* choose(first)).scanner.has("test-marker")).toBe(true);
     policy.advertise(machine, capabilities(newVersion));
     expect(yield* choose(first).pipe(Effect.flip)).toMatchObject({
       code: "secret_patterns_unavailable",
     });
-    expect((yield* choose({ version: newVersion, patterns: [] })).has("test-marker")).toBe(false);
+    expect((yield* choose({ version: newVersion, patterns: [] })).scanner.has("test-marker")).toBe(
+      false,
+    );
   }),
 );

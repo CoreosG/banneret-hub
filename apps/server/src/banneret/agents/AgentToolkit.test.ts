@@ -41,6 +41,7 @@ import {
   allBoardCards,
   BANNERET_AGENT_TOOLS,
   BANNERET_CHAT_TOOLS,
+  BANNERET_CHAT_WRITE_TOOLS,
   elsewhereOwners,
   toolCapability,
   type ElsewhereOwners,
@@ -68,6 +69,7 @@ import {
 import type * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -3133,7 +3135,7 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_agent_ask",
       "banneret_agent_answer",
       "banneret_handoff_offer",
-    ];
+    ] as const;
     const noChat = [
       "banneret_board",
       "banneret_needs",
@@ -3154,6 +3156,12 @@ describe("agent lease tools against the fake relay", () => {
       ...memoryNames,
     ];
     expect(Object.keys(AgentToolkit.tools).toSorted()).toEqual([...chat, ...noChat].toSorted());
+    expect(BANNERET_CHAT_TOOLS.toSorted()).toEqual(chat.toSorted());
+    expect(BANNERET_CHAT_WRITE_TOOLS.toSorted()).toEqual(
+      chat
+        .filter((name) => !Context.get(AgentToolkit.tools[name].annotations, Tool.Readonly))
+        .toSorted(),
+    );
   });
 
   it.live("banneret_chat_read reads a conversation and a thread as the agent", () =>

@@ -14,6 +14,10 @@ The first correction stays private as a candidate. After two separate messages, 
 | Proposed               | A fresh matching message adds its quote. Confirm or edit accepts the note. Dismiss hides the proposal until a fresh match. |
 | Search index in memory | A lookup rebuilds changed folders and checkouts. Restart clears the cache.                                                 |
 
+Memory reminders omit notes and provider rules whose content or source matches the active secret
+patterns. The Hub checks the assembled prompt before calling the reminder model and checks each
+reminder payload before sending it to the agent.
+
 ## Review my workflow
 
 In your main orchestrator chat, choose **Review my workflow** at the top or send that phrase. The command

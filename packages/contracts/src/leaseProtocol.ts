@@ -56,10 +56,12 @@ export type LeaseSystemReason = (typeof LEASE_SYSTEM_REASONS)[number];
  * The agent tools the Hub serves over MCP (docs/banneret/agents.md). A relay enables each one by naming it in
  * its capabilities `mcpTools`; the Hub keeps its own description and schema.
  */
-export const BANNERET_CHAT_TOOLS = [
+const BANNERET_CHAT_READ_TOOLS = [
   "banneret_chat_read",
   "banneret_chat_search",
   "banneret_chat_handles",
+] as const;
+export const BANNERET_CHAT_WRITE_TOOLS = [
   "banneret_chat_post",
   "banneret_chat_reply",
   "banneret_chat_progress",
@@ -68,6 +70,10 @@ export const BANNERET_CHAT_TOOLS = [
   "banneret_agent_ask",
   "banneret_agent_answer",
   "banneret_chat_inbox",
+] as const;
+export const BANNERET_CHAT_TOOLS = [
+  ...BANNERET_CHAT_READ_TOOLS,
+  ...BANNERET_CHAT_WRITE_TOOLS,
 ] as const;
 export const BANNERET_POOL_TOOLS = [
   "banneret_pool_status",

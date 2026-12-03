@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { builtInSecrets, compileSecretPatterns, type SecretScanner } from "../safety/secretScan.ts";
-import { type RelayReply, RelayCallError } from "./RelayClient.ts";
+import { type RelayReply, RelayCallError, secretRefusal } from "./RelayClient.ts";
 
 const decode = Schema.decodeUnknownOption(ChatSecretPatterns);
 const version = Schema.decodeUnknownOption(SecretPatternVersion);
@@ -50,6 +50,15 @@ type Policy =
 export function makeSecretPolicy() {
   let policy: Policy | undefined;
   let revision = 0;
+  const snapshot = (selected: Policy, scanner: SecretScanner) => ({
+    scanner,
+    checkBody(bytes: Uint8Array) {
+      if (selected !== policy) return unavailable();
+      const json = new TextDecoder().decode(bytes);
+      // Match the wire JSON and decoded values for patterns that depend on whitespace or anchors.
+      if (scanner.has(json) || scanner.has(JSON.parse(json))) return secretRefusal();
+    },
+  });
   const reads = Semaphore.makeUnsafe(1);
   return {
     revision: () => revision,
@@ -63,7 +72,8 @@ export function makeSecretPolicy() {
       if (Option.isNone(caps)) return invalidAdvertisement();
       const chat = caps.value.sections?.find((section) => section.kind === "chat");
       if (!chat?.flags?.includes(CHAT_SECRET_SCAN_FLAG)) {
-        policy = { machineId, kind: "built-in" };
+        if (policy?.machineId !== machineId || policy.kind !== "built-in")
+          policy = { machineId, kind: "built-in" };
         return;
       }
       const advertised = version(caps.value.chat?.secretPatternVersion);
@@ -88,7 +98,7 @@ export function makeSecretPolicy() {
       machineId: string,
       discover: Effect.Effect<RelayReply, RelayCallError>,
       fetchPatterns: Effect.Effect<RelayReply, RelayCallError>,
-    ): Effect.Effect<SecretScanner, RelayCallError> {
+    ): Effect.Effect<ReturnType<typeof snapshot>, RelayCallError> {
       return reads
         .withPermits(1)(
           Effect.gen(function* () {
@@ -100,8 +110,8 @@ export function makeSecretPolicy() {
               selected.kind === "pending"
             )
               return yield* unavailable();
-            if (selected.kind === "built-in") return builtInSecrets;
-            if (selected.scanner) return selected.scanner;
+            if (selected.kind === "built-in") return snapshot(selected, builtInSecrets);
+            if (selected.scanner) return snapshot(selected, selected.scanner);
             const reply = yield* fetchPatterns;
             const document = decode(reply.body);
             if (
@@ -115,50 +125,10 @@ export function makeSecretPolicy() {
               catch: unavailable,
             });
             selected.scanner = scanner;
-            return scanner;
+            return snapshot(selected, scanner);
           }),
         )
         .pipe(Effect.mapError(unavailable));
     },
   };
-}
-
-const chatContentFields: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
-  [/^POST messages$/, ["conversationId", "threadRootId", "text", "key", "taskRef", "card"]],
-  [/^PATCH messages\/[^/]+$/, ["text", "card"]],
-  [/^PUT messages\/[^/]+\/progress$/, ["text", "steps"]],
-  [
-    /^POST asks$/,
-    [
-      "threadRootId",
-      "question",
-      "context",
-      "doneWhen",
-      "key",
-      "taskRef",
-      "parentAskId",
-      "pr",
-      "choices",
-      "receipt",
-    ],
-  ],
-  [/^POST asks\/[^/]+\/answer$/, ["text", "choice", "reason", "receipt"]],
-  [/^POST asks\/[^/]+\/confirm$/, ["text"]],
-  [/^POST asks\/[^/]+\/decision$/, ["reason"]],
-  [/^POST conversations\/[^/]+\/requests$/, ["note"]],
-  [/^POST handoffs$/, ["taskId", "key", "branch", "headSha", "note", "receipt"]],
-  [/^POST handoffs\/[^/]+\/(?:decline|withdraw)$/, ["reason"]],
-  [/^POST handoffs\/[^/]+\/accept$/, ["receipt"]],
-];
-
-export function chatWriteContent(method: string, path: string, body: unknown) {
-  if (!body || typeof body !== "object") return [];
-  const fields = chatContentFields.find(([route]) => route.test(method + " " + path))?.[1];
-  const values = body as Record<string, unknown>;
-  const content = fields?.map((field) => values[field]) ?? [];
-  if (method === "POST" && path === "asks") {
-    const { to } = values;
-    if (to && typeof to === "object" && "person" in to) content.push(to.person);
-  }
-  return content.filter((value) => value != null && value !== "");
 }

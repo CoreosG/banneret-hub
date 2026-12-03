@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
-import { scanMemory } from "./files.ts";
+import { safeMemoryPayload, scanMemory } from "./files.ts";
 
 export async function providerRules(
   root: string,
@@ -38,7 +38,8 @@ export async function providerRules(
   const words = new Set(activity.toLowerCase().match(/[a-z0-9_-]{3,}/g));
   const matches = await Promise.all(
     paths.map(async (path) => {
-      if ((await NodeFSP.realpath(path).catch(() => "")) !== path) return [];
+      if (!safeMemoryPayload(path, scan) || (await NodeFSP.realpath(path).catch(() => "")) !== path)
+        return [];
       const file = await NodeFSP.open(
         path,
         NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
@@ -54,15 +55,12 @@ export async function providerRules(
           .flatMap((line, i) => {
             const text = line.trim();
             if (!text || text.length > 512) return [];
-            try {
-              scan(text);
-            } catch {
-              return [];
-            }
+            const rule = { path, source: path + ":" + (i + 1), text };
+            if (!safeMemoryPayload(rule, scan)) return [];
             const score = [...new Set(text.toLowerCase().match(/[a-z0-9_-]{3,}/g))].filter((w) =>
               words.has(w),
             ).length;
-            return score ? [{ source: path + ":" + (i + 1), text, score }] : [];
+            return score ? [{ rule, score }] : [];
           });
       } finally {
         await file.close();
@@ -73,5 +71,5 @@ export async function providerRules(
     .flat()
     .sort((a, b) => b.score - a.score)
     .slice(0, 12)
-    .map(({ text, source }) => ({ text, source }));
+    .map(({ rule }) => rule);
 }

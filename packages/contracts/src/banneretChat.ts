@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt } from "./baseSchemas.ts";
+import { BANNERET_CHAT_WRITE_TOOLS } from "./leaseProtocol.ts";
 import type { OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 
 export const ChatPerson = Schema.Struct({ id: Schema.String, login: Schema.String });
@@ -866,7 +867,7 @@ export type ChatPromotion = typeof ChatPromotion.Type;
 export const CHAT_SECRET_SCAN_FLAG = "secret_scan";
 export const SECRET_DETECTED = "secret_detected";
 export const CHAT_SECRET_NOTICE = "This message looks like it contains a secret. It was not sent.";
-const privateChatTool = /(?:^|[.:_ -])banneret_(?:agent_(?:answer|ask)|chat_(?:post|ask|reply))$/;
+const privateChatTool = new RegExp(`(?:^|[.:_ -])(?:${BANNERET_CHAT_WRITE_TOOLS.join("|")})$`);
 
 // Tool items can be projected before the Hub knows the destination's policy or sees complete input.
 export function chatToolHistoryInput(toolName: string | null, input: unknown): unknown {
