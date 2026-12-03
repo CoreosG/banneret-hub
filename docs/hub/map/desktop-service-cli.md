@@ -22,7 +22,7 @@ clients only.
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop app           | `apps/desktop/**`; fork files in `apps/desktop/src/banneret/` (`dataDir.ts`, `downloadSaveDialog.ts`)                                                             | Builds for Windows x64 (NSIS), Linux x64 (AppImage), macOS arm64 (dmg), all unsigned [.github/workflows/banneret-release.yml:172-243, 307-309] |
 | Saved connections     | `apps/desktop/src/banneret/connectionCatalogFile.ts`                                                                                                              | On macOS, a mode 0600 file instead of Electron safeStorage; other platforms keep upstream's store                                              |
-| Chromium keychain key | `apps/desktop/src/banneret/macMockKeychain.ts`                                                                                                                    | On macOS, starts Chromium with its mock keychain so no keychain item is read; one line in `main.ts`                                            |
+| Chromium keychain key | `apps/desktop/src/banneret/macChromiumSwitches.ts`                                                                                                                | On macOS, starts Chromium with its mock keychain so no keychain item is read; one line in `main.ts`                                            |
 | Desktop home check    | `apps/desktop/src/backend/DesktopHomeOwner.ts`                                                                                                                    | Reads the ownership lock before starting the bundled server                                                                                    |
 | Service attach        | `apps/desktop/src/banneret/` (`serviceAttach.ts`, `serviceWatch.ts`, `serviceAuth.ts`); web `apps/web/src/banneret/attachedServer.ts`, `BackgroundServiceRow.tsx` | Lets the desktop app use a server it did not start                                                                                             |
 | Service control       | `apps/server/src/banneret/service/` (`serviceControl.ts`, `pathOffer.ts`, `startAtSignIn.ts`)                                                                     | `service stop`, `start` and the stopped report; the PATH offer                                                                                 |
@@ -153,7 +153,7 @@ On macOS Chromium keeps a key in the keychain item "<app name> Safe Storage" and
 encrypted. The same ad hoc signing problem applies, and the catalog file does not cover it: the T3 Connect token
 store [apps/desktop/src/app/DesktopClerk.ts] encrypts with Electron safeStorage
 [@clerk/electron/storage, `resolveCipher`], which reads that item. The app adds the `use-mock-keychain` switch on
-macOS before Electron is ready [apps/desktop/src/banneret/macMockKeychain.ts], hooked in by one line in
+macOS before Electron is ready [apps/desktop/src/banneret/macChromiumSwitches.ts], hooked in by one line in
 [apps/desktop/src/main.ts]. Chromium then uses an in-memory fake keychain whose password is a constant
 ("mock_password"), so nothing reads the real keychain, and the key is the same on every start.
 
@@ -167,6 +167,12 @@ macOS before Electron is ready [apps/desktop/src/banneret/macMockKeychain.ts], h
   person runs it [apps/desktop/src/preview/BrowserImport/ChromiumKeys.ts, `readKeychainSecret`], and the passkey
   group is set only in a signed build with a provisioning profile.
 - **Turning the fuse on later** means choosing the key again: with the mock switch it would protect nothing.
+
+On macOS, the app disables Chromium's `SoftNavigationDetection` feature before Electron is ready. This
+prevents an invalid soft navigation timestamp from terminating the renderer during paint
+[apps/desktop/src/banneret/macChromiumSwitches.ts]. A renderer exit is handled in the desktop window;
+the application URL reloads with a bounded retry rate while the service keeps running
+[apps/desktop/src/window/DesktopWindow.ts, `render-process-gone`].
 
 While attached, the app checks the home every second [apps/desktop/src/banneret/serviceAttach.ts, `poll`]
 [apps/desktop/src/banneret/serviceWatch.ts, `WATCH_POLL_MS`]. The state is held in memory only: connected, or
