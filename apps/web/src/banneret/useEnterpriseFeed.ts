@@ -2,7 +2,10 @@
 // workspace's company. Each Enterprise workspace has its own relay, so switching workspaces switches
 // the feed. Rows and pages share it, so the feed stays followed while either is shown.
 import {
+  APPROVAL_REQUEST_NEEDS_KIND,
+  approvalRequestFeatures,
   banneretFeatureForSection,
+  type BanneretFeedNeedsItem,
   banneretNeedSourceFeatures,
   banneretNeedVisible,
   type BanneretEnrolmentView,
@@ -92,16 +95,19 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
     ...(!featureOn("tasksAndLeases") ? ["task_links"] : []),
   ];
   const needsYou = featureOn("needsYou");
+  const approvals = feed.approvalRequests === true && approvalRequestFeatures.every(featureOn);
   const health = featureOn("health") && can("hub.health");
   const teamChat = featureOn("teamChat");
   const sourceOn: typeof featureOn = (feature) =>
     feature === "health" ? health : featureOn(feature);
+  const visible = (item: BanneretFeedNeedsItem) =>
+    item.kind === APPROVAL_REQUEST_NEEDS_KIND ? approvals : banneretNeedVisible(item, sourceOn);
   const today = feed.today && {
     ...feed.today,
     needsYou: needsYou
       ? {
           ...feed.today.needsYou,
-          items: feed.today.needsYou.items.filter((item) => banneretNeedVisible(item, sourceOn)),
+          items: feed.today.needsYou.items.filter(visible),
         }
       : { state: "off", items: [], nextCursor: null, notMeasured: [] },
   };
@@ -115,6 +121,8 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
         feed: {
           ...feed,
           today,
+          approvalRequests: approvals,
+          heldApprovalNeeds: approvals && needsYou ? feed.heldApprovalNeeds : undefined,
           chatFlags: teamChat
             ? feed.chatFlags?.filter((flag) => !hiddenChatFlags.includes(flag))
             : [],
@@ -128,9 +136,17 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
           graveyard: featureOn("feed") ? feed.graveyard : null,
           needsCount:
             needsYou && banneretNeedSourceFeatures.every(sourceOn) ? feed.needsCount : null,
-          needs: needsYou
-            ? (feed.needs?.filter((item) => banneretNeedVisible(item, sourceOn)) ?? null)
-            : null,
+          needs: needsYou ? (feed.needs?.filter(visible) ?? null) : null,
         },
       };
+}
+
+export function withHeldApprovalNeeds(
+  items: ReadonlyArray<BanneretFeedNeedsItem>,
+  feed: EnvironmentFeed,
+): ReadonlyArray<BanneretFeedNeedsItem> {
+  const held = feed.heldApprovalNeeds;
+  if (!held?.length) return items;
+  const ids = new Set(items.map(({ id }) => id));
+  return [...items, ...held.filter(({ id }) => !ids.has(id))];
 }

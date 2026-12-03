@@ -160,6 +160,12 @@ export const banneretProjectBoardFeatures = [
   "providerIntegrations",
 ] as const satisfies readonly BanneretFeature[];
 
+export const approvalRequestFeatures = [
+  "asks",
+  "reviewRequests",
+  "providerIntegrations",
+] as const satisfies readonly BanneretFeature[];
+
 export const banneretNeedSourceFeatures = [
   "health",
   "teamChat",

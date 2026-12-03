@@ -155,6 +155,8 @@ export interface OlderPages<T> {
 }
 
 export interface EnvironmentFeed {
+  readonly approvalRequests?: boolean | undefined;
+  readonly heldApprovalNeeds?: ReadonlyArray<BanneretFeedNeedsItem> | undefined;
   readonly disabledSections?: ReadonlyArray<string>;
   readonly boardChannels?: Readonly<Record<string, string | null>> | undefined;
   readonly chatFlags?: readonly string[] | undefined;
@@ -323,6 +325,19 @@ async function refreshNeeds(target: RelayTarget) {
   });
 }
 
+export function holdApprovalNeed(target: RelayTarget, item: BanneretFeedNeedsItem) {
+  const held = useRelayFeedStore.getState().feeds[relayKey(target)]?.heldApprovalNeeds ?? [];
+  if (!held.some(({ id }) => id === item.id))
+    update(target, { heldApprovalNeeds: [...held, item] });
+}
+
+export async function refreshApprovalFeeds(target: RelayTarget, id?: string) {
+  await Promise.all([refreshToday(target), refreshNeeds(target)]);
+  const held = useRelayFeedStore.getState().feeds[relayKey(target)]?.heldApprovalNeeds;
+  if (id !== undefined && held)
+    update(target, { heldApprovalNeeds: held.filter((item) => item.id !== id) });
+}
+
 export async function loadMoreNeeds(target: RelayTarget) {
   if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
   const current = useRelayFeedStore.getState().feeds[relayKey(target)];
@@ -451,6 +466,8 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     joined: state.joined,
     live: state.live,
     liveSince: state.since,
+    approvalRequests: state.approvalRequests,
+    ...(!state.approvalRequests && { heldApprovalNeeds: undefined }),
     chatRevision: state.chatRevision,
     chatFlags: state.chatFlags,
     chatPinSuggestions: state.chatPinSuggestions,
@@ -507,6 +524,7 @@ export function watchFeed(target: RelayTarget): () => void {
       watchers.delete(relayKey(target));
       seenRevisions.delete(relayKey(target));
       update(target, {
+        heldApprovalNeeds: undefined,
         activityOlder: null,
         activityOlderProblem: null,
         graveyardOlder: null,

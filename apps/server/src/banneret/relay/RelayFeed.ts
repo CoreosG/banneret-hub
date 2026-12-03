@@ -1,8 +1,14 @@
 import {
+  APPROVAL_REQUESTS_FLAG,
+  APPROVAL_REQUEST_NEEDS_KIND,
+  approvalRequestFeatures,
+  type ApprovalRequestAction,
+  type ApprovalRequestResult,
   banneretNeedSourceFeatures,
   banneretNeedVisible,
   type BanneretFeature,
 } from "@t3tools/contracts";
+import { approvalRequests } from "./ApprovalRequests.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -147,6 +153,9 @@ interface RelayFeedInstance {
   readonly graveyardPage: (cursor: string) => Effect.Effect<BanneretGraveyardPageRead>;
   /** One task with its preview and sign-off; `notFound` when the relay does not know it. */
   readonly task: (taskId: string) => Effect.Effect<BanneretTaskRead>;
+  readonly approvalRequests: (
+    action: ApprovalRequestAction,
+  ) => Effect.Effect<ApprovalRequestResult>;
   readonly events: Stream.Stream<BanneretFeedState>;
   /** The capabilities `mcpTools`, as last read; null until capabilities have been read. */
   readonly mcpTools: Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -186,6 +195,10 @@ interface FeedService {
     cursor: string,
   ) => Effect.Effect<BanneretGraveyardPageRead>;
   readonly task: (relayOrigin: string, taskId: string) => Effect.Effect<BanneretTaskRead>;
+  readonly approvalRequests: (
+    relayOrigin: string,
+    action: ApprovalRequestAction,
+  ) => Effect.Effect<ApprovalRequestResult>;
   readonly events: (relayOrigin: string) => Stream.Stream<BanneretFeedState>;
   /** Server only, for the agent toolkit; null for a relay not joined or whose capabilities are unread. */
   readonly mcpTools: (relayOrigin: string) => Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -242,6 +255,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
     defaultValue: () => ({
       room: () => Effect.succeed(null),
       agents: () => Effect.succeed(null),
+      approvalRequests: () => Effect.succeed({ kind: "off" }),
       chat: () => Effect.succeed(chatUnavailable),
       today: () => Effect.succeed(NOT_JOINED),
       needs: () => Effect.succeed(NOT_JOINED),
@@ -755,6 +769,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // the document changed, even when the stream missed `capabilities.changed` or the read failed.
   let sectionsVersion: string | undefined;
   // Never reset, so a client can tell any two states apart.
+  let approvalRequestsOffered = false;
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;
   let boardChannels: Record<string, string | null> = {};
@@ -838,23 +853,35 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const needSources = Effect.forEach(banneretNeedSourceFeatures, (key) =>
     Effect.map(enabled(key), (on) => [key, on] as const),
   ).pipe(Effect.map((choices) => new Map<BanneretFeature, boolean>(choices)));
+  const approvalRequestsEnabled = Effect.gen(function* () {
+    return (
+      joined !== null &&
+      approvalRequestsOffered &&
+      (yield* Effect.forEach(approvalRequestFeatures, enabled)).every(Boolean)
+    );
+  });
   const visibleNeeds = Effect.fn("BanneretRelayFeed.visibleNeeds")(function* (
     value: BanneretFeedNeedsPage,
   ) {
     const sources = yield* needSources;
+    const approvals = yield* approvalRequestsEnabled;
     return {
       ...value,
       items: value.items.filter((item) =>
-        banneretNeedVisible(item, (key) => sources.get(key) === true),
+        item.kind === APPROVAL_REQUEST_NEEDS_KIND
+          ? approvals
+          : banneretNeedVisible(item, (key) => sources.get(key) === true),
       ),
     };
   });
   const visibleSnapshot = Effect.gen(function* () {
     const current = snapshot();
+    const approvals = yield* approvalRequestsEnabled;
     const trackerActions =
       (yield* enabled("reviewRequests")) && (yield* enabled("providerIntegrations"));
     return {
       ...current,
+      ...(approvals && { approvalRequests: true }),
       ...(current.chatFlags &&
         !trackerActions && {
           chatFlags: current.chatFlags.filter((flag) => flag !== "promote"),
@@ -864,7 +891,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       feed: (yield* enabled("feed")) ? current.feed : null,
       graveyard: (yield* enabled("feed")) ? current.graveyard : null,
       needsCount:
-        (yield* enabled("needsYou")) && [...(yield* needSources).values()].every(Boolean)
+        (yield* enabled("needsYou")) &&
+        (!approvalRequestsOffered || approvals) &&
+        [...(yield* needSources).values()].every(Boolean)
           ? current.needsCount
           : null,
     };
@@ -1052,6 +1081,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ),
           };
           sections = sectionKinds(advertised);
+          const offersApprovals =
+            sectionFlags(advertised, "needs")?.includes(APPROVAL_REQUESTS_FLAG) === true;
+          if (approvalRequestsOffered !== offersApprovals) needsCount = null;
+          approvalRequestsOffered = offersApprovals;
           // A hand-off moves a Banneret lease, so there is none when Banneret does not own tasks.
           chatFlags = (sectionFlags(advertised, "chat") ?? []).filter(
             (flag) => !(flag === "handoffs" && elsewhere?.tasks),
@@ -1821,6 +1854,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* enrolment.setBoardTasks([]);
         chatSeq = 0;
         chatFlags = [];
+        approvalRequestsOffered = false;
         chatPinSuggestions = undefined;
         joined = next;
         lastEventId = undefined;
@@ -2003,6 +2037,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
                         })
         : Effect.succeed(chatUnavailable);
     }),
+    approvalRequests: (action) => approvalRequests(enrolment, approvalRequestsEnabled, action),
     today: readToday,
     needs: readNeeds,
     agents: (cursor) =>
@@ -2136,6 +2171,10 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.chat(action) : Effect.succeed(chatUnavailable),
       ),
+    approvalRequests: (origin, action) =>
+      Effect.flatMap(feedFor(origin), (feed) =>
+        feed ? feed.approvalRequests(action) : Effect.succeed({ kind: "off" } as const),
+      ),
     today: (relayOrigin, since) => notJoined(relayOrigin, (feed) => feed.today(since)),
     needs: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.needs(cursor)),
     feedPage: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.feedPage(cursor)),
@@ -2189,6 +2228,13 @@ export const rpcHandlers = {
     ),
   [BANNERET_RELAY_FEED_WS_METHODS.chat]: (input: { relayOrigin: string; action: ChannelAction }) =>
     Effect.flatMap(BanneretRelayFeed, (feed) => feed.chat(input.relayOrigin, input.action)),
+  [BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]: (input: {
+    relayOrigin: string;
+    action: ApprovalRequestAction;
+  }) =>
+    Effect.flatMap(BanneretRelayFeed, (feed) =>
+      feed.approvalRequests(input.relayOrigin, input.action),
+    ),
   [BANNERET_RELAY_FEED_WS_METHODS.today]: (input: {
     readonly relayOrigin: string;
     readonly since?: string | undefined;
