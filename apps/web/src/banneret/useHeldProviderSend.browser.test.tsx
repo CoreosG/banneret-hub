@@ -5,10 +5,18 @@ import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, render } from "../../test/render";
-import { DraftId } from "../composerDraftStore";
+import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { NO_PROVIDER_MODEL_SELECTION } from "../providerInstances";
 import type { ChatComposerProps } from "../components/chat/ChatComposer";
+import {
+  addPreparingComposerImages,
+  joinPreparedImagesToDraft,
+  removePreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { toastManager } from "../components/ui/toast";
+import { appendInlineContextReference } from "../lib/composerContextReferences";
+import { imageContextReference } from "../lib/composerContextRecords";
+import { keepBrowserStorage } from "./test/browserStorage";
 import { useHeldProviderSend, type HeldComposerSnapshot } from "./useHeldProviderSend";
 
 vi.mock(import("../state/session"), async (importOriginal) => ({
@@ -32,7 +40,9 @@ function Composer({
   const composerRef = {
     current: {
       getSendContext: (): HeldComposerSnapshot["sendContext"] => ({
-        prompt: "Keep this draft.",
+        prompt:
+          useComposerDraftStore.getState().getComposerDraft(DraftId.make(draft))?.prompt ??
+          "Keep this draft.",
         answeringPendingUserInput: false,
         shownPendingApprovalIds: [],
         images: [],
@@ -98,6 +108,50 @@ function Composer({
     </form>
   );
 }
+
+it("includes an image that finishes preparing during a held send", async () => {
+  using _storage = keepBrowserStorage();
+  const target = DraftId.make("preparing-image");
+  const targetKey = composerTargetKey(target);
+  const drafts = useComposerDraftStore.getState();
+  const file = new File(["image"], "screenshot.png", { type: "image/png" });
+  const image = {
+    type: "image" as const,
+    id: "submitted-image",
+    name: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    previewUrl: URL.createObjectURL(file),
+    file,
+  };
+  const imageIds = new Set([image.id]);
+  const prompt = appendInlineContextReference("Keep this draft.", imageContextReference(image));
+  const submit = vi.fn<ChatComposerProps["onSend"]>((_, __, ___, ____, snapshot) => {
+    snapshot?.held.enterSend(null);
+  });
+  using _cleanup = {
+    [Symbol.dispose]() {
+      removePreparingComposerImages(targetKey, imageIds, { cancelSubmission: true });
+      drafts.clearComposerContent(target);
+      URL.revokeObjectURL(image.previewUrl);
+    },
+  };
+  addPreparingComposerImages(targetKey, [{ ...image, hidden: false }]);
+  await using screen = await render(<Composer draft={target} catalogPending submit={submit} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+
+  joinPreparedImagesToDraft(() => drafts.addImages(target, [image]));
+  removePreparingComposerImages(targetKey, imageIds);
+  joinPreparedImagesToDraft(() => drafts.setPrompt(target, prompt));
+  await screen.rerender(<Composer draft={target} catalogPending={false} submit={submit} />);
+
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0]?.[4]).toMatchObject({
+    prompt,
+    sendContext: { images: [image], prompt },
+  });
+});
 
 it("expires a stalled send and ignores a late catalog", async () => {
   const submit = vi.fn();

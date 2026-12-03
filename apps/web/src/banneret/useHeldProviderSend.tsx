@@ -58,7 +58,7 @@ export type HeldComposerSnapshot = {
   readonly sendContext: SendContext;
   readonly held: HeldSendTarget;
 };
-type CapturedSnapshot = Omit<HeldComposerSnapshot, "held"> & {
+type CapturedSnapshot = Omit<HeldComposerSnapshot, "held" | "prompt"> & {
   readonly held: Omit<HeldSendTarget, "enterSend">;
 };
 type Reason = { readonly key: HeldComposerMessage } | { readonly detail: string };
@@ -68,6 +68,7 @@ type Hold = {
   readonly dispatchMode: ComposerDispatchMode;
   readonly intent: ComposerSubmissionIntent | undefined;
   readonly resume: boolean;
+  readonly waitForDraftImages: boolean;
   readonly trackResolvedModel: boolean;
   readonly chosenModel: ModelSelection | null;
   connected: boolean;
@@ -269,7 +270,11 @@ export function useHeldProviderSend(
       environmentContexts: draft?.environmentContexts ?? [],
     };
   };
-  const fingerprint = (context: SendContext, trackResolvedModel: boolean) => {
+  const fingerprint = (
+    context: SendContext,
+    trackResolvedModel: boolean,
+    waitForDraftImages: boolean,
+  ) => {
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(target);
     const draftThread = store.getDraftThread(target);
@@ -278,8 +283,8 @@ export function useHeldProviderSend(
       props.routeThreadRef,
       targetKey,
       submission.submissionTarget,
-      context.prompt,
-      context.images.map(({ id }) => id),
+      // The draft watcher guards edits to these fields while prepared images and their chips join.
+      waitForDraftImages ? null : [context.prompt, context.images.map(({ id }) => id)],
       context.files.map(({ id }) => id),
       context.terminalContexts,
       context.previewAnnotations,
@@ -292,7 +297,7 @@ export function useHeldProviderSend(
       props.multipleModelSelections,
       trackResolvedModel ? context.selectedModelSelection : null,
       draft?.activeProvider ?? null,
-      draft?.modelSelectionByProvider ?? null,
+      draft?.modelSelectionByProvider ?? {},
       draft?.modelSelectionExplicit ?? false,
       props.activeThreadModelSelection,
       props.activeProjectDefaultModelSelection,
@@ -336,7 +341,7 @@ export function useHeldProviderSend(
       hidden ||
       isComposerObscured(formRef.current) ||
       !context ||
-      fingerprint(context, hold.trackResolvedModel) !== hold.fingerprint
+      fingerprint(context, hold.trackResolvedModel, hold.waitForDraftImages) !== hold.fingerprint
     ) {
       finish(hold, cancelled("changed"));
       return;
@@ -375,7 +380,9 @@ export function useHeldProviderSend(
     const sending = { kind: "sending" } as const;
     if (!finish(hold, sending)) return;
     const { snapshot } = hold;
-    const original = snapshot.sendContext;
+    const original = hold.waitForDraftImages
+      ? { ...snapshot.sendContext, prompt: context.prompt, images: context.images }
+      : snapshot.sendContext;
     const resolved = context.selectedModelSelection;
     const useResolvedModel =
       !original.providerAvailable ||
@@ -409,6 +416,7 @@ export function useHeldProviderSend(
       hold.onDispatch();
       return props.onSend(undefined, hold.dispatchMode, hold.intent, undefined, {
         ...snapshot,
+        prompt: sendContext.prompt,
         sendContext,
         held: {
           ...snapshot.held,
@@ -554,7 +562,6 @@ export function useHeldProviderSend(
           : null;
       const trackResolvedModel = chosenModel === null && sendContext.providerAvailable;
       const snapshot: CapturedSnapshot = {
-        prompt,
         sendContext,
         held: {
           draftKey: targetKey,
@@ -571,15 +578,23 @@ export function useHeldProviderSend(
           finish(current.hold, next);
         }
       };
-      const finishWatching = watchComposerSendEdits(target);
-      const submittedFingerprint = fingerprint(sendContext, trackResolvedModel);
+      const waitForDraftImages = providerTurn && preparingImages;
+      const finishWatching = watchComposerSendEdits(
+        target,
+        waitForDraftImages
+          ? () => settle(cancelled(draftMoved() ? "targetChanged" : "changed"))
+          : undefined,
+      );
+      const submittedFingerprint = fingerprint(sendContext, trackResolvedModel, waitForDraftImages);
       const stopWatchingVisibility = watchComposerVisibility(form, () =>
         settle(cancelled("changed")),
       );
       const stopWatchingDraft = useComposerDraftStore.subscribe(() => {
         if (draftMoved()) {
           settle(cancelled("targetChanged"));
-        } else if (fingerprint(sendContext, trackResolvedModel) !== submittedFingerprint) {
+        } else if (
+          fingerprint(sendContext, trackResolvedModel, waitForDraftImages) !== submittedFingerprint
+        ) {
           settle(cancelled("changed"));
         }
       });
@@ -607,6 +622,7 @@ export function useHeldProviderSend(
           }),
         intent,
         resume,
+        waitForDraftImages,
         trackResolvedModel,
         chosenModel,
         connected: connection === null,

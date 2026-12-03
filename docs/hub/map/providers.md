@@ -78,7 +78,9 @@ the provider catalog loads, or the host checks permission to send. It names the 
 **Agent decision.** On submit, the composer reconciles pending editor input before capturing
 a held send, including removing attachments whose chips were deleted. Return confirms an active
 text composition without sending it. A held send captures the reconciled draft text and
-attachments, model choices, send settings, and target. Once ready, the composer submits once.
+attachments, model choices, send settings, and target. It waits for images already compressing
+when the person submits, then includes the finished images and their inline references. Once
+ready, the composer submits once.
 
 **Agent decision.** A held send with an explicit provider and model requires that exact provider
 instance and model in the catalog. If either is unavailable, the send fails with a notice naming
