@@ -1,3 +1,4 @@
+import { answerModeSentence } from "./answerMode";
 import { useRelayFeature } from "../featuresStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { Button } from "../../components/ui/button";
@@ -79,6 +80,9 @@ export function AskCard({
   if (ask.to.kind !== "agent") return null;
   const label = (id: string) => names.get(id) ?? id;
   const answer = ask.answer;
+  const findings = new Map(
+    answer?.findings?.map((finding) => [JSON.stringify([finding.severity, finding.text]), finding]),
+  );
   const ending = askEnding(ask);
   return (
     <section className="my-2 grid gap-2 rounded-md border bg-card p-3">
@@ -126,6 +130,12 @@ export function AskCard({
         Expires <time dateTime={ask.expiresAt}>{new Date(ask.expiresAt).toLocaleString()}</time>
       </small>
       {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
+      {ask.sameOwnerWarning && (
+        <p>The reviewer’s owner wrote this pull request or holds its task.</p>
+      )}
+      {ask.reviewRound !== undefined && ask.reviewRound > 0 && (
+        <small>Review round {ask.reviewRound}</small>
+      )}
       {ending && <Ending {...ending} />}
       {ask.kind === "review" &&
         ask.state === "open" &&
@@ -169,6 +179,16 @@ export function AskCard({
             </p>
           )}
           <p className="whitespace-pre-wrap">{answer.text}</p>
+          {findings.size > 0 && (
+            <ul className="grid gap-1">
+              {[...findings].map(([key, { text, severity }]) => (
+                <li key={key}>
+                  {severity && <strong>{severity} · </strong>}
+                  {text}
+                </li>
+              ))}
+            </ul>
+          )}
           {ask.receipts.map((r) => (
             <small key={r.handle} className="block">
               {label(r.handle)} ·{" "}
@@ -379,7 +399,8 @@ function WaitingAsksContent({
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const cards = allBoardCards(useEnvironmentFeed(target).board?.value);
+  const feed = useEnvironmentFeed(target);
+  const cards = allBoardCards(feed.board?.value);
 
   const data = useChatRead(async () => {
     const load = (state: "waiting_owner" | "draft") =>
@@ -467,8 +488,9 @@ function WaitingAsksContent({
             )}
           </p>
           <small>
-            Runs read only on your usage. Stops at {data.value!.policy.maxTokens.toLocaleString()}{" "}
-            tokens or {data.value!.policy.maxSeconds} seconds.
+            {answerModeSentence(data.value!.policy.effectiveAnswerMode)} Stops at{" "}
+            {data.value!.policy.maxTokens.toLocaleString()} tokens or{" "}
+            {data.value!.policy.maxSeconds} seconds.
           </small>
           <AskDecision
             key={ask.state}
@@ -477,7 +499,8 @@ function WaitingAsksContent({
             busy={busy}
             // An ask between your own agents waits only because of its chain, so no rule applies.
             canAlways={
-              data.value!.insiders.has(ask.from.owner.id) &&
+              (feed.chatFlags?.includes("chat_policy") ||
+                data.value!.insiders.has(ask.from.owner.id)) &&
               !(ask.to.kind === "agent" && ask.to.owner.id === ask.from.owner.id)
             }
           />

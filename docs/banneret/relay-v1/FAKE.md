@@ -302,3 +302,7 @@ For `POST /conformance/v1/board/seed`, set a board's `mode` to `dev` or `status`
 `viewers`. Only seeded projects appear. Set `projectItem` on each project task and `repository` on each
 issue. Repository grants use the same project keys as the rest of the fake. A draft belongs to its
 project, and the conversion repository is visible only to viewers with its repository grant.
+
+Use `chat.configurableLimits` to advertise `configurable_limits` with an effective values fixture. Use
+`chat.agentAsks.answerMode` with agent asks enabled to exercise the answer-mode flag and owner settings.
+These extension fields appear only in the enrolled capabilities response.

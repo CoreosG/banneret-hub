@@ -4,6 +4,7 @@ import {
   CHAT_PREFERENCES_UNAVAILABLE,
   callChannel,
   CHAT_SEARCH_TOO_LONG,
+  CHAT_POLICY_FLAG,
   CHAT_SECRET_NOTICE,
   SECRET_DETECTED,
   ChatSettings,
@@ -47,6 +48,7 @@ export function channelAction(
       code: "search_query_too_long",
     });
   return Effect.gen(function* () {
+    if (action.kind === "deletion" && !chatFlags.includes(CHAT_POLICY_FLAG)) return chatUnavailable;
     const policyEditable = chatFlags.includes(AGENT_ASK_POLICY_PATCH_FLAG);
     if (action.kind === "setDmSettings" && !policyEditable) {
       if (action.settings.agentAskPolicyEdit !== undefined)

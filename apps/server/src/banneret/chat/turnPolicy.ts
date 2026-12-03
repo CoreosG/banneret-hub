@@ -1,5 +1,6 @@
 import type { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { promptReminders } from "../memory/promptHook.ts";
@@ -34,3 +35,56 @@ export function answerPolicy(message: string, policy: ProviderAdapterV2RuntimePo
     },
   };
 }
+
+type AnswerGrant = {
+  expires: number;
+  allowed: Effect.Effect<boolean>;
+  ownerMode: boolean;
+};
+
+// Only a trusted answer dispatch can register a grant. A retry in the same process rechecks
+// the ceiling. After expiry, unenrolment or a restart the turn uses read-only supervision.
+const grants = new Map<string, AnswerGrant>();
+const grantKey = (thread: string, message: string) => JSON.stringify([thread, message]);
+
+export const registerAnswerGrant = Effect.fn("Chat.registerAnswerGrant")(function* (
+  thread: string,
+  message: string,
+  expiresAt: string,
+  allowed: Effect.Effect<boolean>,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  for (const [id, grant] of grants) if (grant.expires <= now) grants.delete(id);
+  const key = grantKey(thread, message);
+  const expires = Date.parse(expiresAt);
+  if (expires > now) grants.set(key, { expires, allowed, ownerMode: false });
+  else grants.delete(key);
+});
+
+export const answerPolicyForTurn = Effect.fn("Chat.answerPolicyForTurn")(function* (
+  thread: string,
+  message: { messageId: string; createdBy: string; creationSource: string },
+  policy: ProviderAdapterV2RuntimePolicy,
+) {
+  if (message.createdBy !== "agent" || message.creationSource !== "server")
+    return answerPolicy(message.messageId, policy);
+  const key = grantKey(thread, message.messageId);
+  const grant = grants.get(key);
+  if (grant) {
+    grant.ownerMode = false;
+    const valid = grant.expires > (yield* Clock.currentTimeMillis) && (yield* grant.allowed);
+    if (valid && grant === grants.get(key) && grant.expires > (yield* Clock.currentTimeMillis)) {
+      grant.ownerMode = true;
+      return { answerTurn: false as const };
+    }
+  }
+  return answerPolicy(message.messageId, policy);
+});
+
+export const usesOwnerAnswerPolicy = Effect.fn("Chat.usesOwnerAnswerPolicy")(function* (
+  thread: string,
+  message: string,
+) {
+  const grant = grants.get(grantKey(thread, message));
+  return !!grant?.ownerMode && grant.expires > (yield* Clock.currentTimeMillis);
+});

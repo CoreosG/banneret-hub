@@ -1,3 +1,4 @@
+import { registerAnswerGrant } from "./turnPolicy.ts";
 import { featureEnabled } from "../Features.ts";
 import {
   ChatDelivery,
@@ -163,7 +164,10 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
   relay: RelayEnrolment,
   t: OrchestrationV2ThreadShell,
   ask: ChatAsk,
-  delivery: { readonly id: string; readonly text: string },
+  delivery: Pick<ChatDelivery, "id" | "answerMode"> & {
+    readonly text: string;
+    readonly manual?: true;
+  },
 ) {
   if (
     ask.to.kind !== "agent" ||
@@ -192,6 +196,28 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
   }
   if (!(yield* featureEnabled(ask.kind === "review" ? "reviewRequests" : "asks", relay.origin)))
     return false;
+  const companyAllowsOwner = relay.answerPolicyAllowsOwner;
+  if (
+    caps.effectiveAnswerMode?.mode === "owner_policy" &&
+    (delivery.manual ||
+      (delivery.answerMode?.mode === "owner_policy" && delivery.answerMode.source === "owner")) &&
+    companyAllowsOwner
+  ) {
+    const session = yield* relay.status;
+    const allowed = Effect.gen(function* () {
+      const current = yield* relay.status;
+      if (
+        !session.machineId ||
+        current.machineId !== session.machineId ||
+        current.me?.id !== session.me?.id ||
+        !(yield* companyAllowsOwner)
+      )
+        return false;
+      const settings = yield* answers.policy(relay);
+      return settings.effectiveAnswerMode?.mode === "owner_policy";
+    }).pipe(Effect.orElseSucceed(() => false));
+    yield* registerAnswerGrant(threadId, key, ask.expiresAt, allowed);
+  }
   const sent = yield* threads.sendToThread({
     threadId,
     projectId: t.projectId,
@@ -234,7 +260,7 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
     const turn = yield* (
       paused
         ? noAnswer(relay, ask, d.handleId, "paused")
-        : startAnswerTurn(services, relay, t, ask, { id: d.id, text: deliveryText(d) })
+        : startAnswerTurn(services, relay, t, ask, { ...d, text: deliveryText(d) })
     ).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not start an answer turn for an inbox question", cause).pipe(
@@ -338,7 +364,7 @@ export const makeDeliveries = Effect.gen(function* () {
       relay,
       t,
       ask,
-      { id: ask.id, text: reviewText(ask) },
+      { id: ask.id, text: reviewText(ask), manual: true },
     );
     if (!started) return yield* invalid("Could not start the review.");
     return reviewThreadId(relay.origin, ask.id);
@@ -465,7 +491,7 @@ export const makeDeliveries = Effect.gen(function* () {
               relay,
               t,
               ask,
-              { id: d.id, text: deliveryText(d) },
+              { ...d, text: deliveryText(d) },
             );
             // With no turn the ask has ended, and the relay has closed its delivery.
             if (started) yield* call("POST", path + "/consume", body);

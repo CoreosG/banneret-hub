@@ -207,6 +207,151 @@ const requestsDuring = (relay: Forwarder, windowMs = 500) =>
   });
 
 describe("BanneretEnrolment", () => {
+  it.live("keeps the built-in chat limit without a signed advertisement", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        expect(
+          yield* channelAction(device.signedChat, {
+            kind: "post",
+            id: "c_test",
+            text: "é".repeat(8193),
+            key: "default",
+          }),
+        ).toMatchObject({
+          code: "too_large",
+          message: "Shorten the chat text to 16384 bytes or less per field.",
+        });
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("uses signed chat limits for clients and agents and retains them on a bad refresh", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          const created = yield* device.signedChat("POST", "conversations", {
+            kind: "channel",
+            name: "test",
+            template: "general",
+          });
+          const channel = (created.body as { id: string }).id;
+          const post = (text: string, key: string) =>
+            channelAction(device.signedChat, { kind: "post", id: channel, text, key });
+          const signed = yield* device.signedGet("/relay/v1/capabilities");
+          const caps = signed.body as { chat: { maxTextBytes: number }; me: { machineId: string } };
+          expect(caps.chat.maxTextBytes).toBe(18000);
+          const credential = keyFromSeed(new Uint8Array(32).fill(25));
+          const caller = new RelayClient(fake.url);
+          const publicReply = yield* Effect.promise(() =>
+            caller.send(credential, "GET", "/relay/v1/capabilities", { unsigned: true }),
+          );
+          expect(publicReply.body).not.toHaveProperty("chat");
+          const signedRequest = relay.requests.findLast(
+            ({ url, headers }) => url === "/relay/v1/capabilities" && headers.authorization,
+          )!;
+          const invalidSignature = yield* Effect.promise(() =>
+            fetch(fake.url + "/relay/v1/capabilities", {
+              headers: {
+                Authorization: String(signedRequest.headers.authorization),
+                "X-Banneret-Device": caps.me.machineId,
+                "X-Banneret-Counter": String(signedRequest.headers["x-banneret-counter"]),
+                "X-Banneret-Sent-At": String(signedRequest.headers["x-banneret-sent-at"]),
+                "X-Banneret-Signature": "invalid",
+              },
+            }),
+          );
+          expect(invalidSignature.status).toBe(401);
+          const agent = chatClient(device, "test-thread", "fixture", caps.me.machineId);
+          yield* agent.identity;
+          const agentPost = (text: string, key: string) =>
+            agent.write("POST", "messages", { conversationId: channel, text, key });
+          expect(yield* post("é".repeat(8500), "client")).toMatchObject({ ok: true });
+          expect(yield* agentPost("é".repeat(8500), "agent")).toHaveProperty("id");
+          expect(yield* agentPost("ok", "agent").pipe(Effect.result)).toMatchObject({
+            _tag: "Success",
+          });
+          expect(yield* agentPost("ok", "next").pipe(Effect.flip)).toMatchObject({
+            message: "Too many agent posts. Wait before posting again.",
+          });
+
+          const tooLong = "é".repeat(9001);
+          const refusal = "Shorten the chat text to 18000 bytes or less per field.";
+          for (const invalid of [
+            { ...caps, chat: { ...caps.chat, maxTextBytes: 0 } },
+            { ...caps, me: { ...caps.me, machineId: "different" } },
+            {
+              ...caps,
+              expiresAt: "2000-01-01T00:00:00Z",
+              chat: { ...caps.chat, maxTextBytes: 20000 },
+            },
+          ]) {
+            relay.intercept = (request) =>
+              request.url === "/relay/v1/capabilities"
+                ? { status: 200, body: JSON.stringify(invalid) }
+                : undefined;
+            yield* device.signedGet("/relay/v1/capabilities");
+            expect(yield* post(tooLong, "long")).toMatchObject({
+              code: "too_large",
+              message: refusal,
+            });
+            expect(yield* agentPost(tooLong, "long").pipe(Effect.flip)).toMatchObject({
+              message: refusal,
+            });
+          }
+          expect(
+            yield* device
+              .signedChat("POST", "conversations", {
+                kind: "channel",
+                name: "many",
+                template: "general",
+                managers: [
+                  { id: "p_1", login: "one" },
+                  { id: "p_2", login: "two" },
+                ],
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ message: "Choose up to 1 additional channel manager." });
+
+          expect(yield* channelAction(device.signedChat, { kind: "dmSettings" })).toMatchObject({
+            ok: true,
+            value: { agentAsks: { effectiveAnswerMode: { mode: "read_only", source: "owner" } } },
+          });
+          yield* device.signedChat("PATCH", "me/settings", {
+            agentAskPolicyEdit: { kind: "limits", answerMode: "owner_policy" },
+          });
+          expect(yield* channelAction(device.signedChat, { kind: "dmSettings" })).toMatchObject({
+            ok: true,
+            value: {
+              agentAsks: { effectiveAnswerMode: { mode: "owner_policy", source: "owner" } },
+            },
+          });
+        }).pipe(onFreshHub({ healthIntervalMs: 30000 })),
+      {
+        chat: {
+          agentAsks: { enabled: true, answerMode: "owner_policy" },
+          configurableLimits: {
+            maxTextBytes: 18000,
+            maxChannels: 3,
+            maxManagers: 1,
+            maxChannelMembers: 4,
+            rate: {
+              postsPerMinute: 1,
+              postsPerHour: 2,
+              openAsks: 5,
+              hopCap: 4,
+              pairPerMinute: 20,
+              agentAsks: { sameQuestion: 3, declineCooloffSeconds: 3600 },
+            },
+          },
+        },
+      },
+    ),
+  );
+
   it.live("checks chat writes before relay traffic and gives agent tools the same refusal", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

@@ -1203,6 +1203,27 @@ paths:
         '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
+  /chat/messages/{id}/deletion:
+    get:
+      tags: [chat]
+      operationId: chatMessageDeletion
+      description: Requires chat_policy. Returns the moderation entry to a channel manager or relay administrator who can read the channel.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: The moderation entry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatDeletion' }
+        default: { $ref: '#/components/responses/Error' }
   /chat/messages/{id}:
     patch:
       tags:
@@ -1941,7 +1962,7 @@ paths:
         403 role_permission_missing for a new ask from an owner without agents.ask, and for a new ask to an agent whose
         owner lacks it. The second refusal adds details.targetHandle and details.targetOwner. 404 not_found when the caller, whoever started the chain, the person asked or the asked agent's owner may
         not see the taskRef or a question's pr, when the person asked may not see the home thread, or when a
-        retried ask is now hidden from the caller. 503 unavailable while the board cannot say. See README, Who may read task content. A review returns 403 review_same_owner when the reviewer's owner opened the pull request or holds a linked
+        retried ask is now hidden from the caller. 503 unavailable while the board cannot say. See README, Who may read task content. A review returns 403 review_same_owner when the relay refuses same-owner reviews and the reviewer's owner opened the pull request or holds a linked
         task, and 503 unavailable when the relay cannot tell.
       parameters:
       - $ref: '#/components/parameters/Device'
@@ -1971,7 +1992,7 @@ paths:
       operationId: answerAsk
       description: >-
         404 not_found for an ask that names work the caller may not see. A result for an ask to an agent, from an
-        owner without agents.ask, returns 403 role_permission_missing; none true needs no permission. A review verdict is checked again. It returns 403 review_same_owner, and ends the review as orphaned, when
+        owner without agents.ask, returns 403 role_permission_missing; none true needs no permission. A review verdict is checked again. When the relay refuses same-owner reviews, it returns 403 review_same_owner and ends the review as orphaned if
         the reviewer's owner now holds a linked task or opened the pull request. It returns 503 unavailable, and
         leaves the review active, when the relay cannot tell.
       parameters:
@@ -3875,6 +3896,7 @@ components:
         agents.dm:
           const: true
         agents.ask: {const: true}
+        agents.autoAccepted: { const: true }
         agents.wakeOthers:
           const: true
         hub.team:
@@ -4619,6 +4641,7 @@ components:
       - maxTokens
       - maxSeconds
       properties:
+        answerMode: { $ref: '#/components/schemas/ChatAnswerMode' }
         default:
           type: string
           enum:
@@ -4909,6 +4932,8 @@ components:
       - createdAt
       - expiresAt
       properties:
+        sameOwnerWarning: { type: boolean }
+        reviewRound: { type: integer, minimum: 0 }
         id:
           $ref: '#/components/schemas/Id'
         to:
@@ -4987,6 +5012,7 @@ components:
               - clean
               - findings
               - could_not_review
+            findings: { type: array, items: { $ref: '#/components/schemas/ChatReviewFinding' } }
             headSha:
               type: string
             by:
@@ -5111,6 +5137,14 @@ components:
           description: The task's title.
           type: string
           minLength: 1
+    ChatDeletion:
+      type: object
+      additionalProperties: false
+      required: [messageId, deletedBy, deletedAt]
+      properties:
+        messageId: { $ref: '#/components/schemas/Id' }
+        deletedBy: { $ref: '#/components/schemas/PersonRef' }
+        deletedAt: { $ref: '#/components/schemas/Timestamp' }
     ChatMessage:
       allOf:
         - if: { properties: { kind: { const: progress } } }
@@ -5159,7 +5193,7 @@ components:
           - system
         text:
           type: string
-          maxLength: 16384
+          maxLength: 1048576
         card:
           $ref: '#/components/schemas/ChatCard'
         systemEvent:
@@ -5302,6 +5336,13 @@ components:
       - state
       - expiresAt
       properties:
+        answerMode:
+          type: object
+          additionalProperties: false
+          required: [mode, source]
+          properties:
+            mode: { $ref: '#/components/schemas/ChatAnswerMode' }
+            source: { enum: [company, owner] }
         threadRef:
           type: string
         wakes:
@@ -5706,6 +5747,7 @@ components:
         minProperties: 2
         properties:
           kind: { const: limits }
+          answerMode: { $ref: '#/components/schemas/ChatAnswerMode' }
           maxTokens: { type: integer, minimum: 1 }
           maxSeconds: { type: integer, minimum: 1 }
           usageWindowBelowPercent:
@@ -5763,7 +5805,7 @@ components:
           $ref: '#/components/schemas/Id'
         text:
           type: string
-          maxLength: 16384
+          maxLength: 1048576
         card:
           $ref: '#/components/schemas/ChatCard'
         taskRef:
@@ -5780,7 +5822,7 @@ components:
       properties:
         text:
           type: string
-          maxLength: 16384
+          maxLength: 1048576
         card:
           $ref: '#/components/schemas/ChatCard'
         asHandle:
@@ -5795,7 +5837,7 @@ components:
       properties:
         text:
           type: string
-          maxLength: 16384
+          maxLength: 1048576
         state:
           type: string
           enum:
@@ -5939,6 +5981,7 @@ components:
             - clean
             - findings
             - could_not_review
+          findings: { type: array, items: { $ref: '#/components/schemas/ChatReviewFinding' } }
           headSha:
             description: The full commit SHA that was reviewed. The relay keeps it in lower case.
             type: string
@@ -6029,6 +6072,15 @@ components:
           minLength: 1
           description: An RE2 expression, matched anywhere in a text field.
         ignoreCase: { type: boolean }
+    ChatAnswerMode:
+      enum: [read_only, owner_policy]
+    ChatReviewFinding:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1 }
+        severity: { type: string, minLength: 1 }
     ChatLimits:
       type: object
       additionalProperties: false
@@ -6038,6 +6090,17 @@ components:
       - rate
       - retentionDays
       properties:
+        maxChannels: { type: integer, minimum: 1, maximum: 1000 }
+        maxManagers: { type: integer, minimum: 1, maximum: 499 }
+        maxChannelMembers: { type: integer, minimum: 1, maximum: 500 }
+        reviewPolicy:
+          type: object
+          additionalProperties: false
+          required: [severities]
+          properties:
+            sameOwner: { enum: [allow, warn, refuse] }
+            severities: { type: array, items: { type: string, minLength: 1 } }
+            maxRounds: { type: integer, minimum: 1 }
         secretPatternVersion: { $ref: '#/components/schemas/SecretPatternVersion' }
         pinSuggestions:
           description: >-
@@ -6119,6 +6182,8 @@ components:
               - defaultTimeoutSeconds
               - maxTimeoutSeconds
               properties:
+                answerMode: { $ref: '#/components/schemas/ChatAnswerMode' }
+                declineCooloff: { type: string, minLength: 1 }
                 pairOpen:
                   type: integer
                   minimum: 1
@@ -6246,7 +6311,7 @@ components:
                 Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
                 Agent work codes: agent_ask_off, agent_ask_paused, agent_ask_capped, agent_ask_depth, agent_ask_cycle,
-                agent_ask_circle, agent_ask_declined_recently, agent_ask_no_home, auto_accept_scope, review_same_owner,
+                agent_ask_circle, agent_ask_declined_recently, agent_ask_no_home, auto_accept_scope, review_same_owner, review_rounds_capped,
                 handoff_not_holder, handoff_cannot_take, ask_closed, handoff_closed, handoff_open,
                 handoff_key_reused.
                 agent_ask_off is 403: the target owner turned asks off. It refuses another owner's ask, including an
@@ -6614,7 +6679,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_answer_mode] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:

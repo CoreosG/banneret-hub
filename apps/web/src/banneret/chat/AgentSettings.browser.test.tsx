@@ -215,10 +215,14 @@ it("shows a failed save once, beside the control that failed", async () => {
 it("sends only the changed limit and the selected hand-off rule", async () => {
   settingsFeed();
   const stored = agentSettings();
+  const withAnswerMode = {
+    ...stored,
+    agentAsks: { ...stored.agentAsks, effectiveAnswerMode: { mode: "read_only", source: "owner" } },
+  };
   using rpc = vi
     .spyOn(chatRpc, "run")
     .mockImplementation(async (_, action) =>
-      action.kind === "handles" ? { items: [], nextCursor: null } : stored,
+      action.kind === "handles" ? { items: [], nextCursor: null } : withAnswerMode,
     );
   await using screen = await render(<AgentWakeSetting />);
   const tokens = screen.getByRole("spinbutton", { name: "Maximum tokens" });
@@ -228,6 +232,14 @@ it("sends only the changed limit and the selected hand-off rule", async () => {
   expect(rpc).toHaveBeenCalledWith(expect.anything(), {
     kind: "setDmSettings",
     settings: { agentAskPolicyEdit: { kind: "limits", maxTokens: 1200 } },
+  });
+  await expect.element(screen.getByText("Your settings require read-only answers.")).toBeVisible();
+  const answerMode = screen.getByRole("combobox", { name: "Answer permissions" });
+  await expect.element(answerMode).toBeEnabled();
+  await answerMode.selectOptions("owner_policy");
+  expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+    kind: "setDmSettings",
+    settings: { agentAskPolicyEdit: { kind: "limits", answerMode: "owner_policy" } },
   });
   const handoff = screen.getByRole("checkbox", { name: "member" });
   await expect.element(handoff).toBeEnabled();

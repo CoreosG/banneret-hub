@@ -1101,6 +1101,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           chatFlags = (sectionFlags(advertised, "chat") ?? []).filter(
             (flag) => !(flag === "handoffs" && elsewhere?.tasks),
           );
+          // The relay's inbox flag also advertises handles and queued deliveries.
+          if (chatFlags.includes("agent_inbox") && !chatFlags.includes("agents"))
+            chatFlags = [...chatFlags, "agents"];
           boardChannels = Object.fromEntries(
             list(hidden.has("chat") ? [] : fields(fields(reply.body)?.chat)?.boards, 50).flatMap(
               (entry): Array<[string, string | null]> => {

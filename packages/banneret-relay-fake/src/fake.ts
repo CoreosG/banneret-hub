@@ -1,3 +1,11 @@
+import {
+  CHAT_ANSWER_MODE_FLAG,
+  CHAT_LIMITS_FLAG,
+  CHAT_POLICY_FLAG,
+  type ChatAnswerMode,
+  type ChatReviewPolicy,
+  type ConfigurableChatLimits,
+} from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
 import { namedPermissions, templates, type RoleWrite } from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
@@ -74,6 +82,7 @@ import type {
   ChatNewAsk,
   ChatWriteProgress,
   ChatMember,
+  ChatPerson,
   ChatChange,
   ChatConversation,
   ChatCreate,
@@ -153,6 +162,7 @@ type ErrorCode =
   | "agent_ask_declined_recently"
   | "agent_ask_no_home"
   | "review_same_owner"
+  | "review_rounds_capped"
   | "handoff_not_holder"
   | "handoff_cannot_take"
   | "auto_accept_scope"
@@ -270,10 +280,13 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> 
     | {
         readonly enabled?: boolean;
         readonly agentAskPolicyPatch?: boolean;
+        readonly configurableLimits?: ConfigurableChatLimits;
+        readonly reviewPolicy?: ChatReviewPolicy;
         readonly secretScan?: { publishPatterns?: boolean; patterns: readonly ChatSecretPattern[] };
         readonly defaultChannels?: readonly string[];
         readonly agentAsks?: {
           enabled?: boolean;
+          answerMode?: ChatAnswerMode;
           pairOpen?: number;
           pairPerDay?: number;
           maxDepth?: number;
@@ -709,6 +722,7 @@ const STATUS: Record<ErrorCode, number> = {
   agent_ask_declined_recently: 403,
   agent_ask_no_home: 403,
   review_same_owner: 403,
+  review_rounds_capped: 403,
   handoff_not_holder: 403,
   handoff_cannot_take: 403,
   auto_accept_scope: 403,
@@ -1094,12 +1108,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ? chatEnabled && (name !== "banneret_chat_search" || options.search !== false)
       : true);
   const cfg = chatConfig?.agentAsks;
+  const limits = chatConfig?.configurableLimits;
+  const answerMode = agentAsksEnabled ? cfg?.answerMode : undefined;
+  const reviewPolicy = chatConfig?.reviewPolicy;
+  const maxText = limits?.maxTextBytes ?? 16384;
   const askLimits = {
+    ...(answerMode && { answerMode }),
     pairOpen: cfg?.pairOpen ?? 3,
     pairPerDay: cfg?.pairPerDay ?? 20,
     maxDepth: cfg?.maxDepth ?? 2,
-    sameQuestion: cfg?.sameQuestion ?? 3,
-    declineCooloffSeconds: cfg?.declineCooloffSeconds ?? 3600,
+    sameQuestion: limits?.rate.agentAsks.sameQuestion ?? cfg?.sameQuestion ?? 3,
+    declineCooloffSeconds:
+      limits?.rate.agentAsks.declineCooloffSeconds ?? cfg?.declineCooloffSeconds ?? 3600,
     defaultTimeoutSeconds: duration(cfg?.defaultTimeout ?? "4h") / 1000,
     maxTimeoutSeconds: Math.min(604800, duration(cfg?.maxTimeout ?? "7d") / 1000),
   };
@@ -1112,7 +1132,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const deliveryLifetime = duration(chatConfig?.deliveries?.expireAfter ?? "24h");
   const inboxLifetime = duration(chatConfig?.deliveries?.inboxExpireAfter ?? "7d");
   const maxPending = chatConfig?.requests?.maxPendingPerPerson ?? 5;
-  const maxMembers = chatConfig?.channels?.maxMembers ?? 200;
+  const maxMembers = limits?.maxChannelMembers ?? chatConfig?.channels?.maxMembers ?? 200;
   if (spec.check("ChatDefaultChannels", defaultNames))
     throw new Error("Invalid chat.defaultChannels.");
   const board = options.board ?? { staleSeconds: 21600, expirySeconds: 86400 };
@@ -1192,7 +1212,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const identityHeader = options.networkIdentityHeader;
 
   const roles = new Map(Object.entries(templates));
-  const { catalog: roleCatalog } = readExample("roles.json") as { catalog: unknown };
+  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<{ id: string }> };
+  const roleCatalog = catalog.filter(({ id }) => reviewPolicy || id !== "agents.autoAccepted");
   const roleOf = (p: Person) => roles.get(p.role)!;
   const has = (p: Person, key: string) => roleOf(p).permissions[key] === true;
   const roleRef = (p: Person) => ({ id: p.role, name: roles.get(p.role)?.name ?? p.role });
@@ -3096,7 +3117,44 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       : { kind: "person", ...account(people.get(id)!) };
   };
   const messages = new Map<string, ChatMessage>();
+  const reviewRound = (pr: NonNullable<ChatAsk["pr"]>, answering: boolean) => {
+    if (!reviewPolicy) return undefined;
+    const heads = new Set(
+      [...messages.values()].flatMap(({ ask }) => {
+        const other = ask?.pr;
+        return ask?.state === "answered" &&
+          other &&
+          other.tracker.toLowerCase() === pr.tracker.toLowerCase() &&
+          other.host.toLowerCase() === pr.host.toLowerCase() &&
+          other.repo.toLowerCase() === pr.repo.toLowerCase() &&
+          other.number === pr.number
+          ? [other.headSha.toLowerCase()]
+          : [];
+      }),
+    );
+    const seen = heads.has(pr.headSha.toLowerCase());
+    if (!seen && reviewPolicy.maxRounds !== undefined && heads.size >= reviewPolicy.maxRounds)
+      throw new RelayError(
+        "review_rounds_capped",
+        "The pull request has used all its review rounds.",
+      );
+    return heads.size + (answering && !seen ? 1 : 0);
+  };
+  const refusesSameOwner = !reviewPolicy || reviewPolicy.sameOwner === "refuse";
+  const moderation = new Map<string, { deletedBy: ChatPerson; deletedAt: string }>();
   const postKeys = new Map<string, string>();
+  const agentPostTimes = new Map<string, number[]>();
+  const takePost = (handle: string) => {
+    if (!limits) return;
+    const now = Date.now();
+    const hour = (agentPostTimes.get(handle) ?? []).filter((at) => at > now - 3600000);
+    if (
+      hour.length >= limits.rate.postsPerHour ||
+      hour.filter((at) => at > now - 60000).length >= limits.rate.postsPerMinute
+    )
+      throw new RelayError("rate_limited", "Too many agent posts. Wait before posting again.");
+    agentPostTimes.set(handle, [...hour, now]);
+  };
   /** When each live progress message was edited, to refuse the 11th edit in 10 seconds. */
   const progressEdits = new Map<string, number[]>();
   const cursors = new Map<string, number>();
@@ -4345,14 +4403,20 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   ...(secretScan?.publishPatterns && {
                     secretPatternVersion: secretPatterns.version,
                   }),
-                  maxTextBytes: 16384,
+                  ...(reviewPolicy && { reviewPolicy }),
+                  ...(limits && {
+                    maxChannels: limits.maxChannels,
+                    maxManagers: limits.maxManagers,
+                    maxChannelMembers: limits.maxChannelMembers,
+                  }),
+                  maxTextBytes: maxText,
                   editWindowSeconds: 0,
                   rate: {
-                    postsPerMinute: 10,
-                    postsPerHour: 120,
-                    openAsks: 5,
-                    hopCap: 4,
-                    pairPerMinute: 20,
+                    postsPerMinute: limits?.rate.postsPerMinute ?? 10,
+                    postsPerHour: limits?.rate.postsPerHour ?? 120,
+                    openAsks: limits?.rate.openAsks ?? 5,
+                    hopCap: limits?.rate.hopCap ?? 4,
+                    pairPerMinute: limits?.rate.pairPerMinute ?? 20,
                     agentAsks: askLimits,
                     handoffs: handoffLimits,
                   },
@@ -4373,6 +4437,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                     version: 1,
                     flags: [
                       ...(secretScan?.publishPatterns ? [CHAT_SECRET_SCAN_FLAG] : []),
+                      ...(limits ? [CHAT_LIMITS_FLAG] : []),
+                      ...(reviewPolicy ? [CHAT_POLICY_FLAG] : []),
+                      ...(answerMode ? [CHAT_ANSWER_MODE_FLAG] : []),
                       ...(options.search === false ? [] : ["search"]),
                       ...(options.promote === false ? [] : ["promote"]),
                       ...(taskLinksEnabled ? ["task_links"] : []),
@@ -5107,7 +5174,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       }
       const messageMentions = (text: string, card?: ChatMessage["card"]) => {
         if (
-          Buffer.byteLength(text) > 16384 ||
+          Buffer.byteLength(text) > maxText ||
           (card && Buffer.byteLength(JSON.stringify(card)) > 4096)
         )
           throw new RelayError("too_large", "Message is too large.");
@@ -5286,7 +5353,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               "none" in input ? input.reason : input.text,
               "choice" in input ? input.choice : undefined,
               input.receipt?.tools,
+              "findings" in input ? input.findings : undefined,
             );
+            const prose =
+              "none" in input
+                ? [input.reason]
+                : [input.text, input.choice, ...(input.findings ?? []).map(({ text }) => text)];
+            if (prose.some((value) => Buffer.byteLength(value ?? "") > maxText))
+              throw new RelayError("too_large", "Chat text is too large.");
             if ("none" in input)
               return send("ChatAsk", move({ state: "unanswered", reason: input.reason }));
             // Not for `none`, which gives no answer: the Hub must always be able to end an open ask.
@@ -5303,7 +5377,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   "The board was not read whole. Try again later.",
                 );
               const reviewer = people.get(target.owner.id)!;
-              if (isMaker(facts, reviewer)) {
+              if (refusesSameOwner && isMaker(facts, reviewer)) {
                 // The refusal keeps this change. The relay ends the review, so nobody decided it.
                 changeAsk(m, { state: "orphaned", reason: "review_same_owner", receipts });
                 throw new RelayError(
@@ -5320,7 +5394,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               if (!sameText(input.headSha, a.pr!.headSha) || headMoved(a, facts))
                 return send("ChatAsk", move({ state: "unanswered", reason: "head_moved" }));
             }
-            const { text, choice, verdict } = input;
+            const { text, choice, verdict, findings } = input;
+            if (
+              findings &&
+              (!reviewPolicy ||
+                a.kind !== "review" ||
+                verdict !== "findings" ||
+                findings.some(
+                  ({ text, severity }) =>
+                    !text.trim() ||
+                    (severity !== undefined && !reviewPolicy.severities.includes(severity)),
+                ))
+            )
+              throw new RelayError(
+                "malformed",
+                "Choose a severity allowed by company review settings.",
+              );
+            const round = a.kind === "review" && a.pr ? reviewRound(a.pr, true) : undefined;
             const headSha = input.headSha?.toLowerCase();
             if (!(text ?? choice)?.trim()) throw new RelayError("malformed", "Provide an answer.");
             if (choice && !a.choices.includes(choice))
@@ -5330,13 +5420,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ...(choice && { choice }),
               ...(verdict && { verdict }),
               ...(headSha && { headSha }),
+              ...(findings && { findings }),
               by: input.asHandle ?? decidedBy,
             };
             if (a.mode === "draft") {
               drafts.set(id, answer);
               return send("ChatAsk", move({ state: "draft", receipts }));
             }
-            return send("ChatAsk", move({ state: "answered", answer, receipts }));
+            return send(
+              "ChatAsk",
+              move({
+                state: "answered",
+                answer,
+                receipts,
+                ...(round !== undefined && { reviewRound: round }),
+              }),
+            );
           }
         }
       }
@@ -5591,7 +5690,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             provider: data.provider,
             reachable: true,
             paused: held(person.id),
-            wake: data.wake ?? existing?.view.wake ?? wakeDefaults.get(person.id) ?? "everyone",
+            wake:
+              data.wake ??
+              existing?.view.wake ??
+              wakeDefaults.get(person.id) ??
+              (reviewPolicy ? "owner" : "everyone"),
           };
           if ([...handles.values()].some((h) => h.view.id !== id && label(h.view) === label(view)))
             throw new RelayError("malformed", "That chat name is taken.");
@@ -5674,6 +5777,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return send("ChatDeliveries", { items, nextCursor: null });
         }
         const current = (row: ChatDelivery) => ({
+          ...(answerMode &&
+            row.reason === "ask" && {
+              answerMode: {
+                mode:
+                  answerMode === "read_only"
+                    ? "read_only"
+                    : (policyFor(person.id).answerMode ?? "read_only"),
+                source: answerMode === "read_only" ? "company" : "owner",
+              },
+            }),
           ...row,
           message: redact(messages.get(row.messageId)!, person.id),
         });
@@ -5758,6 +5871,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ask?.choices,
           ask?.receipt?.tools,
         );
+        if (
+          [
+            progress?.text,
+            ask?.question,
+            ask?.context,
+            ask?.doneWhen,
+            ...(ask?.choices ?? []),
+            ...(progress?.steps ?? []).flatMap(({ title, state }) => [title, state]),
+          ].some((value) => Buffer.byteLength(value ?? "") > maxText)
+        )
+          throw new RelayError("too_large", "Chat text is too large.");
         if (progress && Buffer.byteLength(JSON.stringify(progress.steps ?? [])) > 4096)
           throw new RelayError("too_large", "The progress steps are too large.");
         const found = messages.get(ask?.threadRootId ?? id);
@@ -5786,7 +5910,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (
             [...messages.values()].filter(
               (m) => m.author.kind === "agent" && m.author.id === h.id && m.ask && activeAsk(m.ask),
-            ).length >= 5
+            ).length >= (limits?.rate.openAsks ?? 5)
           )
             throw new RelayError("rate_limited", "Answer or cancel an open question first.");
           if (ask.to.kind === "person" && !has(person, "agents.ask"))
@@ -5965,6 +6089,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             );
           let auto = false;
           let ownAsk = false;
+          let round: number | undefined;
           if (target) {
             if (
               !rights(c, people.get(origin.id)!).reply ||
@@ -6042,7 +6167,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               )
                 throw new RelayError("not_found", "Unknown pull request.");
               if (facts.closed) reject("malformed");
-              if (isMaker(facts, to)) reject("review_same_owner");
+              if (refusesSameOwner && isMaker(facts, to)) reject("review_same_owner");
+              round = reviewRound(ask.pr!, false);
               if (
                 all.some(
                   (r) =>
@@ -6060,11 +6186,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 reject("agent_ask_capped");
             }
             const hops = agentHops.get(root!.id) ?? 0;
-            if (hops >= 4)
+            if (hops >= (limits?.rate.hopCap ?? 4))
               throw new RelayError("rate_limited", "Ask a person to continue this thread.");
             const pairKey = JSON.stringify([root!.id, ...[target.id, h.id].sort()]);
             const recent = (pairWrites.get(pairKey) ?? []).filter((t) => Date.now() - t < 60000);
-            if (recent.length >= 20)
+            if (recent.length >= (limits?.rate.pairPerMinute ?? 20))
               throw new RelayError("rate_limited", "Wait before asking this agent again.");
             // An ask is one hop and one pair write. Its answer and result are neither.
             pairWrites.set(pairKey, [...recent, Date.now()]);
@@ -6112,6 +6238,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             from,
             onBehalfOf: origin,
             kind,
+            ...(kind === "review" &&
+              reviewPolicy &&
+              ask.pr && {
+                ...(round !== undefined && { reviewRound: round }),
+                ...(reviewPolicy.sameOwner === "warn" &&
+                  isMaker(reviewFacts(ask.pr), to) && { sameOwnerWarning: true }),
+              }),
             to: target
               ? { kind: "agent", handle: target.id, owner: personRef(to) }
               : { kind: "person", person: personRef(to) },
@@ -6293,7 +6426,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const currentSettings = (): ChatSettings => ({
           agentAsks: policyFor(person.id),
           agentsPaused: paused.has(person.id),
-          agentWakeDefault: wakeDefaults.get(person.id) ?? "everyone",
+          agentWakeDefault: wakeDefaults.get(person.id) ?? (reviewPolicy ? "owner" : "everyone"),
           agentsReadMyDms: ownersAllowingDmReads.has(person.id),
         });
         const sourceOf = ({ from }: AgentAskRule) =>
@@ -6334,6 +6467,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (edit?.kind === "default") {
             policies.set(person.id, { ...policy, default: edit.value });
           } else if (edit?.kind === "limits") {
+            if (edit.answerMode !== undefined && !answerMode)
+              throw new RelayError(
+                "malformed",
+                "This relay does not support changing answer permissions.",
+              );
             const { kind: _kind, usageWindowBelowPercent, ...limits } = edit;
             const updated = { ...policy, ...limits };
             if (usageWindowBelowPercent === null) delete updated.usageWindowBelowPercent;
@@ -6535,7 +6673,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             });
             return send("ChatConversation", channelView(c, person));
           }
-          if (channels.size >= 500) throw new RelayError("malformed", "Channel limit reached.");
+          if ([...channels.values()].filter((c) => !c.dmKey).length >= (limits?.maxChannels ?? 500))
+            throw new RelayError("malformed", "The company has reached its channel limit.");
+          if ((input.managers?.length ?? 0) > (limits?.maxManagers ?? 199))
+            throw new RelayError("malformed", "There are too many channel managers.");
+          if (Buffer.byteLength(input.purpose ?? "") > maxText)
+            throw new RelayError("too_large", "The channel purpose is too large.");
           if ([...channels.values()].some((c) => c.name === input.name))
             throw new RelayError("malformed", "This channel name is taken.");
           const access = input.access ?? channelAccess(input.template);
@@ -7072,14 +7215,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             "forbidden",
             "This channel is mentions-only for agents. Ask your owner to mention you.",
           );
+        if (h) takePost(h.view.id);
         if (h && root && targets.length) {
           const hops = agentHops.get(root.id) ?? 0;
-          if (hops >= 4)
+          if (hops >= (limits?.rate.hopCap ?? 4))
             throw new RelayError("rate_limited", "Ask a person to continue this thread.");
           const keys = targets.map((t) => JSON.stringify([root.id, ...[t.id, h.view.id].sort()]));
           const now = Date.now();
           for (const key of keys)
-            if ((pairWrites.get(key) ?? []).filter((t) => now - t < 60000).length >= 20)
+            if (
+              (pairWrites.get(key) ?? []).filter((t) => now - t < 60000).length >=
+              (limits?.rate.pairPerMinute ?? 20)
+            )
               throw new RelayError("rate_limited", "Wait before mentioning this agent again.");
           for (const key of keys)
             pairWrites.set(key, [
@@ -7221,6 +7368,24 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ? send("ChatAsk", messages.get(question!.id)!.ask)
           : send("ChatMessage", redact(m, person.id));
       }
+      if (
+        resource === "messages" &&
+        id &&
+        action === "deletion" &&
+        method === "GET" &&
+        reviewPolicy
+      ) {
+        const message = messageFor(id);
+        const conversation = channelFor(message.conversationId);
+        const entry = moderation.get(id);
+        if (
+          !entry ||
+          reader ||
+          (!rights(conversation, person).manage && !has(person, "relay.admin"))
+        )
+          throw new RelayError("not_found", "There are no deletion details.");
+        return send("ChatDeletion", { messageId: id, ...entry });
+      }
       if (resource === "messages" && id && !action && (method === "PATCH" || method === "DELETE")) {
         const m = messageFor(id);
         const conversation = channelFor(m.conversationId);
@@ -7244,6 +7409,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             }
           : { ...base, text: "", mentions: [], deleted: true };
         if (!input) {
+          if (reviewPolicy && m.author.kind !== "system" && m.author.id !== person.id)
+            moderation.set(id, { deletedBy: personRef(person), deletedAt: iso(Date.now()) });
           reactions.delete(id);
           if (m.threadRootId) {
             const root = messages.get(m.threadRootId)!;

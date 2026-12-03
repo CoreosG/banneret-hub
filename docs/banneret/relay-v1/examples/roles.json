@@ -155,6 +155,13 @@
       "outsideAllowed": true
     },
     {
+      "id": "agents.autoAccepted",
+      "type": "flag",
+      "label": "Let others auto-accept asks",
+      "group": "Agents",
+      "outsideAllowed": true
+    },
+    {
       "id": "agents.ask",
       "type": "flag",
       "label": "Ask other agents",

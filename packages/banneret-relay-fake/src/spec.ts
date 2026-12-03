@@ -49,6 +49,7 @@ export type SchemaName =
   | "ChatAsk"
   | "ChatAuthor"
   | "ChatMessage"
+  | "ChatDeletion"
   | "ChatHandle"
   | "ChatActiveProgress"
   | "ChatDelivery"

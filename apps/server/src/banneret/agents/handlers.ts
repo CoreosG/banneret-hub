@@ -613,7 +613,7 @@ const make = Effect.gen(function* () {
         return { askId: result.id };
       }),
     ),
-    banneret_agent_answer: McpToolAccess.actsAsCaller(({ text, choice, verdict }) =>
+    banneret_agent_answer: McpToolAccess.actsAsCaller(({ text, choice, verdict, findings }) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagementService;
         const run = yield* activeRun(threads, (yield* requireRelay).thread.threadId).pipe(
@@ -676,7 +676,11 @@ const make = Effect.gen(function* () {
           ? { none: true, reason, receipt }
           : {
               ...(yield* client.maskAnswer(text, choice)),
-              ...(review && { verdict, headSha: review.pr?.headSha }),
+              ...(review && {
+                verdict,
+                headSha: review.pr?.headSha,
+                ...(findings && { findings }),
+              }),
               receipt,
             };
         const result = yield* client.write("POST", "asks/" + askId + "/answer", answer, handle);
