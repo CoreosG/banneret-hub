@@ -32,12 +32,20 @@ class PoolKit(unittest.TestCase):
     def test_seat_checks_the_current_host_file(self):
         local = self.config["limits"]
         policy = json.loads(json.dumps({"limits": local}))
-        each = policy["limits"]["workspaces"]["each"]
+        each = policy["limits"]["workspaceLimits"]["each"]
         each["disk"] = "61440M"
         self.assertEqual(checked_seat_policy(policy, local), policy)
         each["disk"] = "61441M"
         with self.assertRaisesRegex(ValueError, "disk"):
             checked_seat_policy(policy, local)
+
+    def test_seat_requires_both_switches_on(self):
+        local = self.config["limits"]
+        for host_switch, relay_switch in (("off", "on"), ("on", "off")):
+            with self.subTest(host=host_switch, relay=relay_switch):
+                policy = {"limits": dict(local, workspaces=relay_switch)}
+                with self.assertRaisesRegex(ValueError, "does not offer workspaces"):
+                    checked_seat_policy(policy, dict(local, workspaces=host_switch))
 
     def test_measurements(self):
         seat = dict(person="alice", uid=1234, project=1234)

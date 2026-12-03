@@ -11,7 +11,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { enrolmentRpc, type RelayTarget } from "./enrolmentStore";
 import { useEnterpriseFeed } from "./useEnterpriseFeed";
-import { ResourceBar, bytes, usePoolResources } from "./ui/MachineResources";
+import { ResourceBar, bytes, sandboxSlotsLabel, usePoolResources } from "./ui/MachineResources";
 import { PageHeader } from "./ui/PageHeader";
 
 import { SandboxControls } from "./SandboxControls";
@@ -51,12 +51,12 @@ function HostCard({
       <h2 className="font-semibold">{host.hostId}</h2>
       <p>
         {limits
-          ? `Capacity: ${limits.workspaces.max} workspaces, ${limits.sandbox_slots.small} small and ${limits.sandbox_slots.large} large sandbox slots`
+          ? `Capacity: ${host.workspaces === "on" ? `${limits.workspaceLimits.max} workspaces, ` : ""}${sandboxSlotsLabel(limits.sandbox_slots)} sandbox slots`
           : "Capacity unavailable"}
       </p>
       <p>
         {contention
-          ? `${contention.busy ? "Host busy" : "Host reporting"} · ${contention.freeSlots.small} small and ${contention.freeSlots.large} large sandbox slots free`
+          ? `${contention.busy ? "Host busy" : "Host reporting"} · ${sandboxSlotsLabel(contention.freeSlots)} sandbox slots free`
           : "No current host reading"}
       </p>
       {contention && (
@@ -91,7 +91,7 @@ function HostCard({
           Environments link from your desktop using the forwarded address and a fresh pairing code.
         </p>
       )}
-      {host.level === "staff" && !state && (
+      {host.workspaces === "on" && !state && (
         <Button
           disabled={!canRequest || pending || !host.reporting}
           onClick={async () => {

@@ -2,7 +2,8 @@
   "hosts": [
     {
       "hostId": "dev",
-      "level": "staff",
+      "workspaces": "on",
+      "showNames": "on",
       "contention": {
         "measuredAt": "2026-11-27T12:00:00Z",
         "notMeasured": null,
@@ -55,8 +56,9 @@
       "policy": {
         "limits": {
           "id": "dev",
-          "level": "staff",
-          "workspaces": {
+          "workspaces": "on",
+          "showNames": "on",
+          "workspaceLimits": {
             "max": 4,
             "each": {
               "cpu": 4,

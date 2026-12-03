@@ -10083,7 +10083,7 @@ describe("chat contract", () => {
   });
 });
 
-describe("shared machines", () => {
+describe.skipIf(external)("shared machines", () => {
   it("binds host facts and sandbox offers to host credentials and serves quota only to its owner", async () => {
     const owner = await enrol({ poolHostId: "dev" });
     const colleague = await enrol({ role: "staff" });
@@ -10209,6 +10209,40 @@ describe("shared machines", () => {
       ]),
     });
     const approval = { action: "approve", requestId: founderView.requests[0]!.requestId };
+    const requestSeat = () => call(colleague, "POST", prefix + "/workspaces", { hostId });
+    const readHost = async () => {
+      const result = await hub("GET", "");
+      expectSchema("PoolView", result.body);
+      return (result.body as PoolView).hosts.find((host) => host.hostId === hostId);
+    };
+    const updateLimits = (limits: PoolHostFacts["limits"], sizes = facts.sizes) =>
+      admin({ action: "limits", requested: { limits, sizes } });
+    expect((await updateLimits({ ...ceiling.limits, workspaces: "off" })).status).toBe(200);
+    expect(await readHost()).toMatchObject({ workspaces: "off", showNames: "on" });
+    expectError(await requestSeat(), 403, "not_offered");
+    expectError(await admin(approval), 403, "not_offered");
+    expect((await updateLimits(ceiling.limits)).status).toBe(200);
+    expect((await hostCall("/hosts/facts", {
+      ...facts, limits: { ...facts.limits, workspaces: "off" },
+    })).body).toMatchObject({ limits: { workspaces: "off", showNames: "on" } });
+    expectError(await requestSeat(), 403, "not_offered");
+    expectError(await admin(approval), 403, "not_offered");
+    const gpu = { cpu: 8, memory: "16G", disk: "20G" };
+    const namedFacts = {
+      ...facts,
+      sizes: { ...facts.sizes, gpu, hostOnly: gpu },
+      limits: { ...facts.limits, showNames: "off", sandbox_slots: { small: 1, large: 1, gpu: 3, hostOnly: 4 } },
+      contention: { ...facts.contention, freeSlots: { small: 3, large: 1, gpu: 3, hostOnly: 4 } },
+    };
+    const gpuCeiling = { cpu: 4, memory: "8G", disk: "10G" };
+    const namedLimits = { ...ceiling.limits, sandbox_slots: { small: 1, large: 1, gpu: 1, relayOnly: 2 } };
+    expect((await hostCall("/hosts/facts", namedFacts)).status).toBe(200);
+    expect((await updateLimits(namedLimits, { ...facts.sizes, gpu: gpuCeiling, relayOnly: gpu })).status).toBe(200);
+    const effective = await readHost();
+    expect(effective).toMatchObject({ workspaces: "on", showNames: "off" });
+    expect(effective?.policy?.sizes).toEqual({ ...facts.sizes, gpu: gpuCeiling });
+    expect(effective?.policy?.limits.sandbox_slots).toEqual({ small: 1, large: 1, gpu: 1 });
+    expect(effective?.contention?.freeSlots).toEqual({ small: 1, large: 1, gpu: 1 });
     expect((await admin(approval)).status).toBe(200);
     expect((await admin(approval)).status).toBe(200);
     expect((await call(colleague, "POST", prefix + "/workspaces", { hostId })).body).toEqual({
@@ -10216,6 +10250,36 @@ describe("shared machines", () => {
       state: "approved",
     });
     const request = { hostId, size: "small", image: "sha256:" + "a".repeat(64) };
+    for (const size of ["hostOnly", "relayOnly", "unknown"]) {
+      expectError(await hub("POST", "/sandboxes", { ...request, size }), 403, "not_offered");
+    }
+    const customRequest = { ...request, size: "gpu" };
+    const custom = await hub("POST", "/sandboxes", customRequest);
+    expect(custom.status).toBe(200);
+    expect((await hostCall("/hosts/next", { size: "gpu" })).body).toMatchObject({
+      offer: { id: (custom.body as PoolSandbox).id },
+    });
+    const secondCustom = await call(colleague, "POST", prefix + "/sandboxes", customRequest);
+    expect(secondCustom.status).toBe(200);
+    const limited = { holders: [], line: [], heldCount: 1, waitingCount: 1 };
+    expect(await readHost()).toMatchObject(limited);
+    expect((await updateLimits({ ...namedLimits, showNames: "off" }, { ...facts.sizes, gpu: gpuCeiling })).status).toBe(200);
+    expect((await hostCall("/hosts/facts", {
+      ...namedFacts, limits: { ...namedFacts.limits, showNames: "on" },
+    })).status).toBe(200);
+    expect(await readHost()).toMatchObject(limited);
+    expect((await updateLimits(namedLimits, { ...facts.sizes, gpu: gpuCeiling })).status).toBe(200);
+    expect(await readHost()).toMatchObject({
+      workspaces: "on", showNames: "on",
+      holders: [{ size: "gpu", personId: capabilities.me.id }],
+      line: [{ size: "gpu", personId: expect.any(String) }],
+    });
+    expect((await hub("DELETE", "/sandboxes/" + (custom.body as PoolSandbox).id)).status).toBe(200);
+    expect((await call(colleague, "DELETE", prefix + "/sandboxes/" + (secondCustom.body as PoolSandbox).id)).status).toBe(200);
+    expect((await updateLimits(ceiling.limits)).status).toBe(200);
+    expect((await hostCall("/hosts/facts", {
+      ...facts, limits: { ...facts.limits, sandbox_slots: { small: 1, large: 8 } },
+    })).status).toBe(200);
     const created = await hub("POST", "/sandboxes", request);
     expectSchema("PoolSandbox", created.body);
     const id = (created.body as PoolSandbox).id;

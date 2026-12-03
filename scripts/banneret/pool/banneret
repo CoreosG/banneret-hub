@@ -96,18 +96,18 @@ def main():
                     report = path.read_text() if path.exists() else ""
                 quotas.append(quota_rows(report, scale, warnings["quota_percent"]))
             facts = collect(root, config, warnings, seats, quotas, history, utc())
-            previous = json.loads(policy.read_text()) if policy.exists() else config
             directives = []
             if bookings:
-                slots = previous["limits"]["sandbox_slots"] if config.get("runner") else {"small":0,"large":0}
-                bookings.facts(facts, {s:min(n, config["limits"]["sandbox_slots"][s]) for s,n in slots.items()})
+                slots = config["limits"]["sandbox_slots"] if config.get("runner") else {}
+                bookings.facts(facts, {size: slots.get(size, 0) for size in config["sizes"]})
             try:
                 effective = post(state, "facts", facts, enrolled=True)
                 save(policy, effective)
                 directives = effective["directives"]
                 if bookings and config.get("runner"):
                     for size, free in facts["contention"]["freeSlots"].items():
-                        if free <= 0 or facts["contention"]["busy"]:
+                        if (free <= 0 or facts["contention"]["busy"]
+                                or effective["limits"]["sandbox_slots"].get(size, 0) <= 0):
                             continue
                         pull = post(state, "next", {"size":size}, enrolled=True)
                         directives = pull["directives"]

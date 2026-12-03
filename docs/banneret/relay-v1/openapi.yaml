@@ -535,6 +535,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PoolWorkspace'
+        '403':
+          description: The host does not offer seats (not_offered), or the caller is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /pool/sandboxes:
@@ -3147,27 +3153,20 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    PoolSizeName:
+      type: string
+      minLength: 1
     PoolSizes:
       type: object
-      additionalProperties: false
-      required: [small, large]
-      properties:
-        small:
-          type: object
-          additionalProperties: false
-          required: [cpu, memory, disk]
-          properties:
-            cpu: {type: integer, minimum: 0}
-            memory: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
-            disk: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
-        large:
-          type: object
-          additionalProperties: false
-          required: [cpu, memory, disk]
-          properties:
-            cpu: {type: integer, minimum: 0}
-            memory: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
-            disk: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
+      propertyNames: { $ref: '#/components/schemas/PoolSizeName' }
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        required: [cpu, memory, disk]
+        properties:
+          cpu: {type: integer, minimum: 0}
+          memory: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
+          disk: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
     PoolDirectives:
       type: array
       maxItems: 100
@@ -3346,19 +3345,22 @@ components:
         warnings: { $ref: "#/components/schemas/PoolWarnings" }
         limits: { $ref: "#/components/schemas/PoolHostLimits" }
         sizes: { $ref: "#/components/schemas/PoolSizes" }
+    PoolSwitch:
+      type: string
+      enum: ['on', 'off']
     PoolSlots:
       type: object
-      additionalProperties: false
-      required: [small, large]
-      properties: {small: {type: integer, minimum: 0}, large: {type: integer, minimum: 0}}
+      propertyNames: { $ref: '#/components/schemas/PoolSizeName' }
+      additionalProperties: {type: integer, minimum: 0}
     PoolHostLimits:
       type: object
       additionalProperties: false
-      required: [id, level, workspaces, sandbox_slots]
+      required: [id, workspaces, showNames, workspaceLimits, sandbox_slots]
       properties:
         id: {$ref: '#/components/schemas/Id'}
-        level: {type: string, enum: [staff, community]}
-        workspaces:
+        workspaces: { $ref: '#/components/schemas/PoolSwitch' }
+        showNames: { $ref: '#/components/schemas/PoolSwitch' }
+        workspaceLimits:
           type: object
           additionalProperties: false
           required: [max, each]
@@ -3615,12 +3617,13 @@ components:
           items:
             type: object
             additionalProperties: false
-            if: { properties: { level: { const: community } } }
+            if: { properties: { showNames: { const: 'off' } } }
             then: { properties: { holders: { maxItems: 0 }, line: { maxItems: 0 } } }
-            required: [hostId, level, reporting, contention, policy, holders, line, heldCount, waitingCount]
+            required: [hostId, workspaces, showNames, reporting, contention, policy, holders, line, heldCount, waitingCount]
             properties:
               hostId: {$ref: '#/components/schemas/Id'}
-              level: {type: string, enum: [staff, community]}
+              workspaces: { $ref: '#/components/schemas/PoolSwitch' }
+              showNames: { $ref: '#/components/schemas/PoolSwitch' }
               reporting: {type: boolean}
               policy: { anyOf: [{ $ref: '#/components/schemas/PoolLimitsPolicy', unevaluatedProperties: false }, { type: 'null' }] }
               contention: {anyOf: [{$ref: '#/components/schemas/HostContention'}, {type: 'null'}]}
@@ -3633,7 +3636,7 @@ components:
                   properties:
                     id: {$ref: '#/components/schemas/Id'}
                     personId: {$ref: '#/components/schemas/Id'}
-                    size: {type: string, enum: [small, large]}
+                    size: { $ref: '#/components/schemas/PoolSizeName' }
                     taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
               line:
                 type: array
@@ -3644,7 +3647,7 @@ components:
                   properties:
                     id: {$ref: '#/components/schemas/Id'}
                     personId: {$ref: '#/components/schemas/Id'}
-                    size: {type: string, enum: [small, large]}
+                    size: { $ref: '#/components/schemas/PoolSizeName' }
                     taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
               heldCount: {type: integer, minimum: 0}
               waitingCount: {type: integer, minimum: 0}
@@ -3676,7 +3679,7 @@ components:
       required: [hostId, size, image]
       properties:
         hostId: {$ref: '#/components/schemas/Id'}
-        size: {type: string, enum: [small, large]}
+        size: { $ref: '#/components/schemas/PoolSizeName' }
         image: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
         taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
     PoolHostFacts:
@@ -3704,7 +3707,7 @@ components:
       type: object
       additionalProperties: false
       required: [size]
-      properties: {size: {type: string, enum: [small, large]}}
+      properties: {size: { $ref: '#/components/schemas/PoolSizeName' }}
     PoolOffer:
       anyOf:
       - type: object

@@ -107,11 +107,11 @@ class Bookings:
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) or digest not in cfg["images"]:
             return
         if sum(j["size"] == size for j in self.jobs.values()) >= min(
-                policy["limits"]["sandbox_slots"][size], host["sandbox_slots"][size]):
+                policy["limits"]["sandbox_slots"].get(size, 0), host["sandbox_slots"].get(size, 0)):
             return
-        limits = policy["sizes"][size]
-        ceiling = self.config["sizes"][size]
-        if not 0 < limits["cpu"] <= ceiling["cpu"]:
+        limits = policy["sizes"].get(size)
+        ceiling = self.config["sizes"].get(size)
+        if not limits or not ceiling or not 0 < limits["cpu"] <= ceiling["cpu"]:
             return
         def capacity(value):
             if not re.fullmatch(r"[1-9][0-9]{0,8}[KMG]", value):
@@ -158,9 +158,9 @@ class Bookings:
         raise ValueError("No quarantined slot matches this sandbox and offer")
 
     def facts(self, facts, configured):
-        for size in ("small", "large"):
+        for size, slots in configured.items():
             count = sum(j["size"] == size for j in self.jobs.values())
-            facts["contention"]["freeSlots"][size] = max(0, configured[size]-count)
+            facts["contention"]["freeSlots"][size] = max(0, slots-count)
         facts["running"] = [j["id"] for j in self.jobs.values() if j["phase"]=="running"]
 
     def send(self, j, state, **extra):

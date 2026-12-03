@@ -32,6 +32,20 @@ const readmeVectors = NodeFS.readFileSync(`${specDirectory}README.md`, "utf8")
       : [];
   });
 
+it("accepts named pool sizes and requires both host switches", () => {
+  const size = { cpu: 4, memory: "8G", disk: "20G" };
+  expect(spec.check("PoolSizes", { gpu: size })).toBeNull();
+  expect(spec.check("PoolSlots", { gpu: 2 })).toBeNull();
+  expect(spec.check("PoolSlots", { gpu: -1 })).not.toBeNull();
+  expect(spec.check("PoolNextRequest", { size: "gpu" })).toBeNull();
+
+  const { limits } = readExample("pool-facts.json") as { limits: Record<string, unknown> };
+  expect(spec.check("PoolHostLimits", { ...limits, level: "staff" })).not.toBeNull();
+  expect(spec.check("PoolHostLimits", { ...limits, showNames: true })).not.toBeNull();
+  const { workspaces: _workspaces, ...withoutSwitch } = limits;
+  expect(spec.check("PoolHostLimits", withoutSwitch)).not.toBeNull();
+});
+
 describe("default company template pack", () => {
   const readTemplate = (name: string) =>
     JSON.parse(

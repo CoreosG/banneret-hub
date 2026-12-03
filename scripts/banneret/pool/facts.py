@@ -91,4 +91,4 @@ def collect(root, config, warnings, seats, quotas, history, measured_at, now=Non
                                 memAvailableBytes=int(available[1])*1024 if available else None,
                                 poolMemoryUsedBytes=used, poolMemoryLimitBytes=limit,
                                 notMeasured="missing_files" if missing else None,
-                                freeSlots=dict(small=0, large=0)))
+                                freeSlots=dict.fromkeys(config["sizes"], 0)))

@@ -1,14 +1,15 @@
 // Shared machine wire types. The canonical schemas live in relay-v1/openapi.yaml.
 
-export type PoolSlots = {
-  readonly small: number;
-  readonly large: number;
+export type PoolSlots = Readonly<Record<string, number>>;
+
+type PoolSwitches = {
+  readonly workspaces: "on" | "off";
+  readonly showNames: "on" | "off";
 };
 
-export type PoolHostLimits = {
+export type PoolHostLimits = PoolSwitches & {
   readonly id: string;
-  readonly level: "staff" | "community";
-  readonly workspaces: {
+  readonly workspaceLimits: {
     readonly max: number;
     readonly each: {
       readonly cpu: number;
@@ -43,18 +44,9 @@ export type PoolConfig = {
   readonly hosts: ReadonlyArray<PoolHostLimits>;
   readonly warnings: PoolWarnings;
   readonly sandboxes: {
-    readonly sizes: {
-      readonly small: {
-        readonly cpu: number;
-        readonly memory: string;
-        readonly disk: string;
-      };
-      readonly large: {
-        readonly cpu: number;
-        readonly memory: string;
-        readonly disk: string;
-      };
-    };
+    readonly sizes: Readonly<
+      Record<string, { readonly cpu: number; readonly memory: string; readonly disk: string }>
+    >;
     readonly time_limit: string;
     readonly idle_limit: string;
     readonly extend: string;
@@ -196,27 +188,28 @@ export type PoolLimitsPolicy = {
 export type PoolView = {
   readonly sandboxes: PoolConfig["sandboxes"] | null;
   readonly bookings: ReadonlyArray<{ readonly id: string; readonly hostId: string }>;
-  readonly hosts: ReadonlyArray<{
-    readonly hostId: string;
-    readonly level: "staff" | "community";
-    readonly policy: PoolLimitsPolicy | null;
-    readonly reporting: boolean;
-    readonly contention: HostContention | null;
-    readonly holders: ReadonlyArray<{
-      readonly id: string;
-      readonly personId: string;
-      readonly size: "small" | "large";
-      readonly taskId: string | null;
-    }>;
-    readonly line: ReadonlyArray<{
-      readonly id: string;
-      readonly personId: string;
-      readonly size: "small" | "large";
-      readonly taskId: string | null;
-    }>;
-    readonly heldCount: number;
-    readonly waitingCount: number;
-  }>;
+  readonly hosts: ReadonlyArray<
+    PoolSwitches & {
+      readonly hostId: string;
+      readonly policy: PoolLimitsPolicy | null;
+      readonly reporting: boolean;
+      readonly contention: HostContention | null;
+      readonly holders: ReadonlyArray<{
+        readonly id: string;
+        readonly personId: string;
+        readonly size: string;
+        readonly taskId: string | null;
+      }>;
+      readonly line: ReadonlyArray<{
+        readonly id: string;
+        readonly personId: string;
+        readonly size: string;
+        readonly taskId: string | null;
+      }>;
+      readonly heldCount: number;
+      readonly waitingCount: number;
+    }
+  >;
   readonly me: {
     readonly workspaces: ReadonlyArray<{
       readonly hostId: string;
@@ -232,7 +225,7 @@ export type PoolWorkspaceRequest = {
 
 export type PoolSandboxRequest = {
   readonly hostId: string;
-  readonly size: "small" | "large";
+  readonly size: string;
   readonly image: string;
   readonly taskId?: string | null;
 };
@@ -250,7 +243,7 @@ export type PoolHostFacts = {
 };
 
 export type PoolNextRequest = {
-  readonly size: "small" | "large";
+  readonly size: string;
 };
 
 export type PoolOffer = {

@@ -1,11 +1,18 @@
 import * as S from "effect/Schema";
 
+export const poolSizeName = S.String.check(S.isMinLength(1));
+export const poolSlots = S.Record(poolSizeName, S.Int.check(S.isGreaterThanOrEqualTo(0)));
+export const poolSwitches = {
+  workspaces: S.Literals(["on", "off"]),
+  showNames: S.Literals(["on", "off"]),
+};
+
 const size = S.Struct({ cpu: S.Number, memory: S.String, disk: S.String });
 export const PoolCeilings = S.Struct({
   limits: S.Struct({
     id: S.String,
-    level: S.Literals(["staff", "community"]),
-    workspaces: S.Struct({
+    ...poolSwitches,
+    workspaceLimits: S.Struct({
       max: S.Number,
       each: S.Struct({
         cpu: S.Number,
@@ -15,9 +22,9 @@ export const PoolCeilings = S.Struct({
         memory_max: S.String,
       }),
     }),
-    sandbox_slots: S.Struct({ small: S.Number, large: S.Number }),
+    sandbox_slots: poolSlots,
   }),
-  sizes: S.Struct({ small: size, large: size }),
+  sizes: S.Record(poolSizeName, size),
 });
 export type PoolCeilings = typeof PoolCeilings.Type;
 export const PoolFounderAction = S.Union([

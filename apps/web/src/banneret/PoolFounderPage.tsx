@@ -5,6 +5,7 @@ import {
   type PoolFounderView,
   type PoolCeilings,
 } from "@t3tools/contracts";
+import { Checkbox } from "../components/ui/checkbox";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -18,22 +19,26 @@ import { Section } from "./ui/Section";
 
 type Host = PoolFounderView["hosts"][number];
 type Submit = (action: PoolFounderAction) => void;
-function fields({ limits, sizes }: PoolCeilings) {
+function fields({ limits, sizes }: PoolCeilings): Record<string, string | number | boolean> {
   return {
-    "Workspace seats": limits.workspaces.max,
-    "CPUs per workspace": limits.workspaces.each.cpu,
-    "Memory floor": limits.workspaces.each.memory_floor,
-    "Memory maximum": limits.workspaces.each.memory_max,
-    "Disk per workspace": limits.workspaces.each.disk,
-    "Tasks per workspace": limits.workspaces.each.tasks,
-    "Small slots": limits.sandbox_slots.small,
-    "Large slots": limits.sandbox_slots.large,
-    "Small CPUs": sizes.small.cpu,
-    "Small memory": sizes.small.memory,
-    "Small disk": sizes.small.disk,
-    "Large CPUs": sizes.large.cpu,
-    "Large memory": sizes.large.memory,
-    "Large disk": sizes.large.disk,
+    "Offer workspaces": limits.workspaces === "on",
+    "Show sandbox names": limits.showNames === "on",
+    "Workspace seats": limits.workspaceLimits.max,
+    "CPUs per workspace": limits.workspaceLimits.each.cpu,
+    "Memory floor": limits.workspaceLimits.each.memory_floor,
+    "Memory maximum": limits.workspaceLimits.each.memory_max,
+    "Disk per workspace": limits.workspaceLimits.each.disk,
+    "Tasks per workspace": limits.workspaceLimits.each.tasks,
+    ...Object.fromEntries(
+      Object.entries(limits.sandbox_slots).map(([name, slots]) => [`Sandbox ${name} slots`, slots]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(sizes).flatMap(([name, size]) => [
+        [`Sandbox ${name} CPUs`, size.cpu],
+        [`Sandbox ${name} memory`, size.memory],
+        [`Sandbox ${name} disk`, size.disk],
+      ]),
+    ),
   };
 }
 
@@ -42,20 +47,22 @@ function Limits({ host, submit }: { host: Host; submit: Submit }) {
   const effective = host.effective && fields(host.effective);
   const requested = fields(host.requested);
   return (
-    <Section title={host.requested.limits.id + " · " + host.requested.limits.level}>
+    <Section title={host.requested.limits.id}>
       <form
         className="p-3"
         onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
-          const value = (name: keyof typeof requested) => String(data.get(name));
-          const number = (name: keyof typeof requested) => Number(value(name));
+          const value = (name: string) => String(data.get(name));
+          const number = (name: string) => Number(value(name));
           submit({
             action: "limits",
             requested: {
               limits: {
                 ...host.requested.limits,
-                workspaces: {
+                workspaces: data.has("Offer workspaces") ? "on" : "off",
+                showNames: data.has("Show sandbox names") ? "on" : "off",
+                workspaceLimits: {
                   max: number("Workspace seats"),
                   each: {
                     cpu: number("CPUs per workspace"),
@@ -65,20 +72,23 @@ function Limits({ host, submit }: { host: Host; submit: Submit }) {
                     tasks: number("Tasks per workspace"),
                   },
                 },
-                sandbox_slots: { small: number("Small slots"), large: number("Large slots") },
+                sandbox_slots: Object.fromEntries(
+                  Object.keys(host.requested.limits.sandbox_slots).map((name) => [
+                    name,
+                    number(`Sandbox ${name} slots`),
+                  ]),
+                ),
               },
-              sizes: {
-                small: {
-                  cpu: number("Small CPUs"),
-                  memory: value("Small memory"),
-                  disk: value("Small disk"),
-                },
-                large: {
-                  cpu: number("Large CPUs"),
-                  memory: value("Large memory"),
-                  disk: value("Large disk"),
-                },
-              },
+              sizes: Object.fromEntries(
+                Object.keys(host.requested.sizes).map((name) => [
+                  name,
+                  {
+                    cpu: number(`Sandbox ${name} CPUs`),
+                    memory: value(`Sandbox ${name} memory`),
+                    disk: value(`Sandbox ${name} disk`),
+                  },
+                ]),
+              ),
             },
           });
         }}
@@ -95,27 +105,42 @@ function Limits({ host, submit }: { host: Host; submit: Submit }) {
               </tr>
             </thead>
             <tbody>
-              {(Object.keys(requested) as (keyof typeof requested)[]).map((name) => {
-                const numeric = typeof requested[name] === "number";
+              {Object.entries(requested).map(([name, value]) => {
+                const numeric = typeof value === "number";
+                const label = (setting: typeof value | undefined) =>
+                  typeof setting === "boolean" ? (setting ? "On" : "Off") : setting;
                 return (
                   <tr key={name} className="border-t">
                     <th scope="row" className="p-1 font-normal">
                       {name}
                     </th>
-                    <td>{local?.[name] ?? "Pending"}</td>
-                    <td>{effective?.[name] ?? "Pending"}</td>
+                    <td>{label(local?.[name]) ?? (local ? "Unavailable" : "Pending")}</td>
+                    <td>{label(effective?.[name]) ?? (effective ? "Unavailable" : "Pending")}</td>
                     <td>
-                      <Input
-                        name={name}
-                        aria-label={name}
-                        type={numeric ? "number" : "text"}
-                        min={0}
-                        max={numeric && local ? Number(local[name]) : undefined}
-                        pattern={numeric ? undefined : "[1-9][0-9]{0,8}[KMG]"}
-                        required
-                        disabled={!local}
-                        defaultValue={requested[name]}
-                      />
+                      {typeof value === "boolean" ? (
+                        <Checkbox
+                          name={name}
+                          aria-label={name}
+                          defaultChecked={value}
+                          disabled={!local}
+                        />
+                      ) : (
+                        <Input
+                          name={name}
+                          aria-label={name}
+                          type={numeric ? "number" : "text"}
+                          min={0}
+                          max={
+                            numeric && typeof local?.[name] === "number"
+                              ? Number(local[name])
+                              : undefined
+                          }
+                          pattern={numeric ? undefined : "[1-9][0-9]{0,8}[KMG]"}
+                          required
+                          disabled={!local}
+                          defaultValue={value}
+                        />
+                      )}
                     </td>
                   </tr>
                 );
