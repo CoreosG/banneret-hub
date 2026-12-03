@@ -10,7 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { afterAll, expect, vi } from "vite-plus/test";
+import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
@@ -29,8 +29,6 @@ import {
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
 } from "./DesktopWslEnvironment.ts";
-
-vi.mock("../banneret/wslHome.ts", () => ({ WSL_DATA_HOME: ".t3" }));
 
 // The install script only fails the way this file cares about when a real shell
 // runs it, so find one that has the tools it needs: bash directly on Linux, and

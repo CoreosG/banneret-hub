@@ -176,6 +176,7 @@ export default mergeConfig(
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },
       setupFiles: [
+        "./src/banneret/test/upstreamFixtures.setup.ts",
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/managedServiceEnv.setup.ts",
       ],

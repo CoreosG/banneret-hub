@@ -6,17 +6,10 @@ import {
   withoutSkipped,
 } from "./updateSelection";
 
-import type { ReportLocalUpdateError } from "~/components/sidebar/useUpdateEverything";
-
 export { isAttachedPrimary } from "./attachedServer";
+export type { SkippedMachines } from "./updateSelection";
 
 type Machine = { readonly environmentId: EnvironmentId };
-
-export interface RunOptions {
-  readonly unticked?: SkippedMachines;
-  readonly downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-  readonly installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-}
 
 interface Providers<ProviderMachine, Result> {
   readonly machines: readonly ProviderMachine[];
@@ -27,8 +20,7 @@ export function forTargets<Server extends Machine, ProviderMachine extends Machi
   servers: readonly Server[],
   providers: Providers<ProviderMachine, Result>,
 ) {
-  return ({ unticked = new Set(), ...local }: RunOptions) => ({
-    ...local,
+  return (unticked: SkippedMachines = new Set()) => ({
     servers: withoutSkipped(servers, unticked),
     providers: {
       machines: withoutSkipped(providers.machines, unticked),

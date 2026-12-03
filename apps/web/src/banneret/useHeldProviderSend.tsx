@@ -636,3 +636,5 @@ export function useHeldProviderSend(
     },
   };
 }
+
+export { syncComposerPromptForSubmit } from "./composerSubmitPrompt";

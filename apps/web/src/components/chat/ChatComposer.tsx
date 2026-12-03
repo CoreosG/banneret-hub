@@ -1,4 +1,3 @@
-import { syncComposerPromptForSubmit } from "../../banneret/composerSubmitPrompt";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -2329,7 +2328,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options?: { readonly afterDictation?: boolean },
   ) => {
     if (!options?.afterDictation)
-      syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
+      loadingSend.syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       if (heldSend.blockedByDictation(speechInput.preparing, dictationDisabled)) return false;
@@ -2593,7 +2592,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
     if (key === "Enter" && !event.isComposing && event.keyCode !== 229)
-      syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
+      loadingSend.syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;

@@ -97,9 +97,9 @@ Dev web servers keep `t3code-dev://`.
 The packaged desktop app's names are set in one place. `scripts/build-desktop-artifact.ts` keeps
 upstream's values and hands the staged `package.json` to `brandStagePackage`
 (`scripts/banneret/desktopIdentity.ts`), which fails the build when a value it replaces has changed.
-The app id and product name are edits in the build script itself, because signing and the Windows
-artifact check read them. `identity-baseline.json` accepts the upstream values left there, and
-`desktopIdentity.test.ts` checks that none of them ships.
+The build reads the app id from the same identity module so the
+signing configuration and Windows artifact check use the packaged id. The product name stays in
+the build script, and `desktopIdentity.test.ts` checks the resulting package identity.
 
 Opting in to T3 Connect with the public settings in `.env.example` sends account and tunnel details to the T3 service.
 

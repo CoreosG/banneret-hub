@@ -4,7 +4,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
@@ -15,7 +14,6 @@ import {
   resolveServerInstallation,
 } from "./invocation.ts";
 
-vi.mock("../banneret/service/launcherNames.ts", () => import("../banneret/test/launcher.ts"));
 it.layer(NodeServices.layer)("root CLI commands", (it) => {
   const rootCommand = (input: {
     readonly node: string;

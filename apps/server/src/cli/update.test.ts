@@ -50,8 +50,6 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
     }),
 });
 
-vi.mock("../banneret/service/launcherNames.ts", () => import("../banneret/test/launcher.ts"));
-
 afterEach(() => vi.restoreAllMocks());
 
 it.effect("authenticates each release page until the requested channel is found", () =>
