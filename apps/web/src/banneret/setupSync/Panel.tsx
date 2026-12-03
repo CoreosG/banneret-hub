@@ -1,0 +1,694 @@
+import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
+import { CheckIcon, ClockIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  DialogViewport,
+  DialogPortal,
+  DialogBackdrop,
+} from "../../components/ui/dialog";
+import { useNowSecond } from "../../hooks/useNowSecond";
+import { Switch } from "../../components/ui/switch";
+import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
+
+type Action = SetupSyncInput["action"];
+type Change = SetupSyncView["outcomes"][number];
+type Conflict = SetupSyncView["conflicts"][number];
+type Skip = SetupSyncView["skips"][number];
+type Choice = Extract<Action, { kind: "resolve" }>["choice"];
+type DialogMode =
+  | { kind: "details" | "preview" }
+  | { kind: "conflict"; conflict: Conflict }
+  | { kind: "hook"; hook: Change; token: string }
+  | { kind: "proposal"; skip: Skip }
+  | { kind: "instructions"; notice: SetupSyncView["instructions"][number] };
+
+const providers = { claudeCode: "Claude Code", codex: "Codex" } as const;
+const statuses = {
+  pending: { icon: ClockIcon, label: "Pending", color: "text-info" },
+  syncing: { icon: RefreshCwIcon, label: "Syncing", color: "text-info" },
+  synced: { icon: CheckIcon, label: "Synced", color: "text-success" },
+  attention: { icon: TriangleAlertIcon, label: "Needs attention", color: "text-warning" },
+};
+const reasons = {
+  unsafe: "This setup contains values that cannot be copied safely.",
+  unsupported: "The target has no supported mapping.",
+  protected: "This path is linked, tracked, or managed.",
+  unreadable: "This setup could not be read.",
+  unguarded: "This machine cannot safely replace this file while other apps can edit it.",
+  changed: "Changed since preview",
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Required secret refusal wording for setup sync.
+  secret: "Contains something that looks like a secret — not synced",
+  format: "The file’s formatting could not be preserved.",
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Required refusal wording for mixed line endings.
+  mixedLineEndings: "Mixed line endings — not changed",
+  ownership: "The file’s owner and group could not be preserved.",
+};
+export { reasons };
+
+export function StatusButton({ view, onClick }: { view: SetupSyncView; onClick: () => void }) {
+  const { icon: Icon, label, color } = statuses[view.status];
+  const now = useNowSecond();
+  const remaining =
+    view.deadline === null ? null : Math.max(0, Math.ceil((view.deadline - now) / 1000));
+  const when =
+    remaining === null ? "" : ` · ${Math.floor(remaining / 60)} min ${remaining % 60} sec`;
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-label={`Sync details · ${label}`}
+      title={label + when}
+      onClick={onClick}
+    >
+      <Icon aria-hidden className={color} />
+    </Button>
+  );
+}
+
+function ItemDiff({ change, items }: { change: Change; items?: readonly string[] }) {
+  const action =
+    change.after.text === null ? "Remove" : change.before.text === null ? "Add" : "Edit";
+  return (
+    <section className="min-w-0 space-y-2 rounded-lg border p-3">
+      <h3 className="text-sm font-medium">
+        {providers[change.provider]} · {action} ·{" "}
+        {(items ?? [change.id]).map((id) => id.replace(":", " ")).join(", ")}
+      </h3>
+      <code className="block break-all text-xs text-muted-foreground">{change.after.path}</code>
+      {change.before.text !== null && (
+        <pre className="whitespace-pre-wrap break-all rounded bg-destructive/10 p-2 text-xs">
+          <span className="font-semibold">Before</span>
+          {"\n"}
+          {change.before.text}
+        </pre>
+      )}
+      {change.after.text !== null && (
+        <pre className="whitespace-pre-wrap break-all rounded bg-success/10 p-2 text-xs">
+          <span className="font-semibold">After</span>
+          {"\n"}
+          {change.after.text}
+        </pre>
+      )}
+    </section>
+  );
+}
+
+function FileDiffs({ changes }: { changes: readonly Change[] }) {
+  const files = new Map<string, Change[]>();
+  for (const change of changes) {
+    const group = files.get(change.after.path);
+    if (group) group.push(change);
+    else files.set(change.after.path, [change]);
+  }
+  return [...files].map(([path, changes]) => (
+    <ItemDiff key={path} change={changes[0]!} items={changes.map(({ id }) => id)} />
+  ));
+}
+
+function ConflictChoices({
+  conflict,
+  decide,
+}: {
+  conflict: Conflict;
+  decide: (choice: Choice) => void;
+}) {
+  const [choice, setChoice] = useState<Choice>("separate");
+  return (
+    <>
+      <DialogPanel>
+        <fieldset className="min-w-0 space-y-2">
+          <legend className="mb-2 text-sm text-muted-foreground">Version to keep</legend>
+          {(["claudeCode", "codex", "separate"] as const).map((provider) => (
+            <label key={provider} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
+              <input
+                type="radio"
+                name="setup-version"
+                value={provider}
+                checked={choice === provider}
+                onChange={() => setChoice(provider)}
+              />
+              <span className="min-w-0">
+                <strong>
+                  {provider === "separate" ? "Keep both versions separate" : providers[provider]}
+                </strong>
+                {provider !== "separate" && conflict.versions[provider].length === 0 && (
+                  <span className="block">Removed</span>
+                )}
+                {provider !== "separate" &&
+                  conflict.versions[provider].map((version) => (
+                    <span key={version.path} className="mt-1 block">
+                      <code className="block break-all text-xs text-muted-foreground">
+                        {version.path}
+                      </code>
+                      <span className="block whitespace-pre-wrap break-all text-xs">
+                        {version.text}
+                      </span>
+                    </span>
+                  ))}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </DialogPanel>
+      <DialogFooter>
+        <Button onClick={() => decide(choice)}>Continue</Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+const dialogTitle = {
+  first: "Preview agent setup sync",
+  automatic: "Preview agent setup changes",
+  confirm: "Review agent setup changes",
+  resolution: "Preview the chosen version",
+  undo: "Undo last sync?",
+  proposal: "Review agent proposal",
+};
+const primaryText = {
+  first: "Enable and apply",
+  automatic: "Apply now",
+  confirm: "Apply changes",
+  resolution: "Apply change",
+  undo: "Undo sync",
+  proposal: "Apply proposal",
+};
+
+export function SetupSyncPanel({
+  view,
+  machine,
+  project,
+  disabled,
+  initialDetails = false,
+  send,
+  fix,
+}: {
+  view: SetupSyncView;
+  machine: string;
+  project: string | null;
+  disabled: boolean;
+  initialDetails?: boolean;
+  send: (action: Action) => Promise<SetupSyncView | null>;
+  fix: (skip: Skip) => Promise<boolean>;
+}) {
+  const [mode, setMode] = useState<DialogMode | null>(initialDetails ? { kind: "details" } : null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [proposal, setProposal] = useState("");
+  const preview = view.preview;
+  const reviewingHook = mode?.kind === "hook" && mode.token === preview?.token;
+  const place = `${project ?? "Global setup"} · ${machine}`;
+  const manual = view.skips.filter((skip) => skip.source);
+  const details = () => setMode({ kind: "details" });
+  const title =
+    mode?.kind === "conflict"
+      ? "Choose which version to use"
+      : reviewingHook
+        ? mode.hook.id.startsWith("skill:")
+          ? "Approve synced skill?"
+          : "Approve synced hook?"
+        : mode?.kind === "preview" && preview
+          ? dialogTitle[preview.kind]
+          : mode?.kind === "instructions"
+            ? project
+              ? "Compare project instructions"
+              : "Review personal instructions proposal"
+            : mode?.kind === "proposal"
+              ? "Paste agent proposal"
+              : "Sync details";
+
+  async function act(action: Action, next?: DialogMode | null) {
+    setFailed(false);
+    setBusy(true);
+    const updated = await send(action).catch(() => null);
+    setBusy(false);
+    setFailed(updated === null);
+    if (updated && next !== undefined) {
+      setMode(
+        updated.hooks.length > 0 && !updated.preview?.changes.length && next?.kind === "preview"
+          ? { kind: "details" }
+          : next,
+      );
+    }
+  }
+
+  if (!view.supported)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Agent setup sync is not supported on Windows yet.
+      </p>
+    );
+
+  return (
+    <>
+      <header className="space-y-1 px-3 sm:px-4">
+        <h1 className="text-lg font-semibold">{project ?? "Agent setup sync"}</h1>
+        <p className="text-sm text-muted-foreground">
+          {project
+            ? `Project settings on ${machine}.`
+            : "Keep supported agent settings in sync on one machine."}
+        </p>
+      </header>
+      <SettingsSection title={project ? "Agent setup sync" : "Global setup"}>
+        <SettingsRow
+          title="Sync agent setup"
+          description={
+            project
+              ? "This switch is independent of global sync."
+              : "Applies to user-level setup. Manage each project separately."
+          }
+          control={
+            <div className="flex items-center gap-2">
+              {view.enabled && <StatusButton view={view} onClick={details} />}
+              <Switch
+                aria-label={project ? "Sync project agent setup" : "Sync global agent setup"}
+                checked={view.enabled}
+                disabled={disabled || busy}
+                onCheckedChange={(on) =>
+                  void act(
+                    on ? { kind: "preview" } : { kind: "disable" },
+                    on ? { kind: "preview" } : null,
+                  )
+                }
+              />
+            </div>
+          }
+        />
+        {disabled && (
+          <SettingsRow
+            title="Reference-only machine"
+            description="Sync is unavailable on this machine."
+          />
+        )}
+        <SettingsRow
+          title="Check instruction files"
+          control={
+            <Button
+              variant="outline"
+              disabled={disabled || busy}
+              onClick={() => void act({ kind: "status", includeInstructions: true })}
+            >
+              Refresh instructions
+            </Button>
+          }
+        />
+        {view.skips
+          .filter(({ id }) => id === "instructions")
+          .map((skip) => (
+            <p key={skip.provider} className="px-3 text-sm text-muted-foreground">
+              {reasons[skip.reason]}
+            </p>
+          ))}
+        {!disabled &&
+          view.instructions.map((notice) => (
+            <SettingsRow
+              key={notice.source.path}
+              title={project ? "Project instructions differ" : "Personal instructions proposal"}
+              description={providers[notice.provider]}
+              control={
+                <Button variant="outline" onClick={() => setMode({ kind: "instructions", notice })}>
+                  Compare instructions
+                </Button>
+              }
+            />
+          ))}
+        <SettingsRow
+          title="Wait after an edit"
+          description="Each new edit restarts the wait for this scope."
+          control={
+            <select
+              className="max-w-full rounded-md border bg-background p-1.5 text-sm"
+              aria-label="Wait after an edit"
+              value={view.batchMinutes}
+              disabled={disabled || busy}
+              onChange={(event) => void act({ kind: "batch", minutes: Number(event.target.value) })}
+            >
+              {[...new Set([1, 5, 10, 15, view.batchMinutes])]
+                .sort((a, b) => a - b)
+                .map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {minutes} {minutes === 1 ? "minute" : "minutes"}
+                  </option>
+                ))}
+            </select>
+          }
+        />
+      </SettingsSection>
+      <SettingsSection title="Provider adapters">
+        <SettingsRow
+          title="Claude Code"
+          description="Skills, commands, MCP servers and supported hook events"
+        />
+        <SettingsRow
+          title="Codex"
+          description="Skills, prompts, MCP servers and supported hook events"
+        />
+        <SettingsRow
+          title="Cursor"
+          control={
+            <a
+              className="text-sm underline"
+              href="https://github.com/CoreosG/banneret-hub/issues/320"
+              target="_blank"
+              rel="noreferrer"
+            >
+              No adapter
+            </a>
+          }
+        />
+      </SettingsSection>
+      {failed && mode === null && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not update agent setup. Refresh the preview and try again.
+        </p>
+      )}
+      <Dialog
+        open={mode !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            if (preview?.kind === "first") void act({ kind: "cancel", token: preview.token }, null);
+            else setMode(null);
+          }
+        }}
+      >
+        <DialogPortal>
+          <DialogBackdrop />
+          <DialogViewport>
+            <DialogPopup className="max-w-[580px]">
+              <DialogHeader>
+                <DialogTitle>{title}</DialogTitle>
+                <DialogDescription>{place}</DialogDescription>
+              </DialogHeader>
+              {failed && (
+                <p role="alert" className="px-6 text-sm text-destructive">
+                  Could not update agent setup. Refresh the preview and try again.
+                </p>
+              )}
+              {mode?.kind === "conflict" ? (
+                <ConflictChoices
+                  key={mode.conflict.id}
+                  conflict={mode.conflict}
+                  decide={(choice) =>
+                    void act(
+                      { kind: "resolve", id: mode.conflict.id, choice },
+                      { kind: choice === "separate" ? "details" : "preview" },
+                    )
+                  }
+                />
+              ) : mode?.kind === "instructions" ? (
+                <>
+                  <DialogPanel>
+                    <ItemDiff
+                      change={{
+                        id: "instructions",
+                        provider: mode.notice.provider,
+                        before: mode.notice.canonical,
+                        after: { ...mode.notice.source, path: mode.notice.canonical.path },
+                        approval: "confirm",
+                      }}
+                    />
+                    <p className="break-all text-sm">
+                      Provider instructions from {mode.notice.source.path}.
+                    </p>
+                    <p className="text-sm">
+                      Review the shared text before editing AGENTS.md yourself.
+                    </p>
+                  </DialogPanel>
+                  <DialogFooter>
+                    <Button onClick={() => setMode(null)}>Done</Button>
+                  </DialogFooter>
+                </>
+              ) : mode?.kind === "proposal" ? (
+                <>
+                  <DialogPanel>
+                    <label className="grid gap-2 text-sm">
+                      Agent proposal
+                      <textarea
+                        className="min-h-28 rounded-md border bg-background p-2 font-mono text-sm"
+                        value={proposal}
+                        onChange={(event) => setProposal(event.target.value)}
+                        maxLength={64 * 1024}
+                      />
+                    </label>
+                  </DialogPanel>
+                  <DialogFooter>
+                    <Button variant="ghost" onClick={details}>
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={busy || disabled}
+                      onClick={() => {
+                        const { id, provider } = mode.skip;
+                        void act({ kind: "localAdapter", id, provider }, { kind: "details" });
+                      }}
+                    >
+                      Try local adapter
+                    </Button>
+                    <Button
+                      disabled={busy || disabled || !proposal.trim()}
+                      onClick={() => {
+                        const { id, provider } = mode.skip;
+                        void act(
+                          { kind: "proposal", id, provider, proposal },
+                          { kind: id.startsWith("hook:") ? "details" : "preview" },
+                        );
+                      }}
+                    >
+                      Review proposal
+                    </Button>
+                  </DialogFooter>
+                </>
+              ) : reviewingHook && preview ? (
+                <>
+                  <DialogPanel>
+                    <FileDiffs changes={view.hooks.filter(({ id }) => id === mode.hook.id)} />
+                    <p className="text-sm">
+                      This change stays inactive until you approve it. A changed definition needs
+                      fresh approval.
+                    </p>
+                  </DialogPanel>
+                  <DialogFooter>
+                    <Button variant="ghost" onClick={details}>
+                      Cancel
+                    </Button>
+                    <Button
+                      disabled={busy || disabled}
+                      onClick={() =>
+                        void act(
+                          { kind: "approveHook", token: preview.token, id: mode.hook.id },
+                          { kind: "details" },
+                        )
+                      }
+                    >
+                      {mode.hook.id.startsWith("skill:") ? "Approve skill" : "Approve hook"}
+                    </Button>
+                  </DialogFooter>
+                </>
+              ) : mode?.kind === "preview" && preview ? (
+                <>
+                  <DialogPanel>
+                    {preview.kind === "automatic" && (
+                      <p className="text-sm font-medium">
+                        Applies after a 30-second preview. You can cancel before it applies.
+                      </p>
+                    )}
+                    <h3 className="text-sm font-medium">Files to change</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Local secrets stay with each provider.
+                    </p>
+                    <FileDiffs changes={preview.changes} />
+                    {preview.changes.length === 0 && (
+                      <p className="text-sm">This preview has no file changes.</p>
+                    )}
+                    {view.conflicts.map((conflict) => (
+                      <p key={conflict.id} className="text-sm">
+                        {conflict.id.replace(":", " ")} will stay separate until you choose a
+                        version.
+                      </p>
+                    ))}
+                    {view.skips.map((skip) => (
+                      <p key={skip.id + skip.provider} className="text-sm">
+                        {providers[skip.provider]} · {skip.id.replace(":", " ")} ·{" "}
+                        {skip.detail ?? reasons[skip.reason]}
+                      </p>
+                    ))}
+                    <p className="text-sm text-muted-foreground">
+                      Backups stay on this machine for 30 days.
+                    </p>
+                    {preview.kind === "first" && (
+                      <p className="text-sm">
+                        Later additions and edits can apply after a 30-second preview. Deletions and
+                        new or changed server commands and addresses need confirmation. New or
+                        changed hooks need approval.
+                      </p>
+                    )}
+                  </DialogPanel>
+                  <DialogFooter>
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(
+                          { kind: "cancel", token: preview.token },
+                          preview.kind === "first" ? null : { kind: "details" },
+                        )
+                      }
+                    >
+                      {preview.kind === "automatic" ? "Cancel sync" : "Cancel"}
+                    </Button>
+                    <Button
+                      disabled={
+                        busy ||
+                        disabled ||
+                        (preview.kind !== "first" && preview.changes.length === 0)
+                      }
+                      onClick={() =>
+                        void act({ kind: "apply", token: preview.token }, { kind: "details" })
+                      }
+                    >
+                      {primaryText[preview.kind]}
+                    </Button>
+                  </DialogFooter>
+                </>
+              ) : (
+                <>
+                  <DialogPanel>
+                    <p className="text-sm font-medium">{statuses[view.status].label}</p>
+                    {view.status === "pending" && (
+                      <p className="text-sm">Another edit restarts the wait.</p>
+                    )}
+                    {preview?.changes.length ? (
+                      <Button variant="outline" onClick={() => setMode({ kind: "preview" })}>
+                        Review changes
+                      </Button>
+                    ) : null}
+                    {view.outcomes.length > 0 && (
+                      <section className="space-y-2">
+                        <h3 className="text-sm font-semibold">Changes by provider</h3>
+                        <FileDiffs changes={view.outcomes} />
+                      </section>
+                    )}
+                    {view.conflicts.map((conflict) => (
+                      <SettingsRow
+                        key={conflict.id}
+                        title={conflict.id.replace(":", " ")}
+                        description="Claude Code and Codex have different versions."
+                        control={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setMode({ kind: "conflict", conflict })}
+                          >
+                            Compare
+                          </Button>
+                        }
+                      />
+                    ))}
+                    {preview &&
+                      [...new Map(view.hooks.map((hook) => [hook.id, hook])).values()].map(
+                        (hook) => (
+                          <SettingsRow
+                            key={hook.id + hook.provider}
+                            title={providers[hook.provider]}
+                            description={
+                              hook.id.startsWith("skill:")
+                                ? "Skill change awaits approval."
+                                : "Hook inactive until you approve it."
+                            }
+                            control={
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  setMode({ kind: "hook", hook, token: preview.token })
+                                }
+                              >
+                                {hook.id.startsWith("skill:") ? "Review skill" : "Review hook"}
+                              </Button>
+                            }
+                          />
+                        ),
+                      )}
+                    {manual.length > 0 && (
+                      <h3 className="text-sm font-semibold">
+                        {manual.length} {manual.length === 1 ? "item needs" : "items need"} manual
+                        adaptation
+                      </h3>
+                    )}
+                    {view.skips.map((skip) => (
+                      <SettingsRow
+                        key={skip.id + skip.provider + skip.reason}
+                        title={`${providers[skip.provider]} · ${skip.id.replace(":", " ")}${skip.server && skip.server !== "*" && skip.id.startsWith("permission:") ? ` · ${skip.server}` : ""}`}
+                        description={skip.detail ?? reasons[skip.reason]}
+                        control={
+                          skip.source && (
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  void fix(skip).then((opened) => {
+                                    if (opened) setMode(null);
+                                    else setFailed(true);
+                                  })
+                                }
+                              >
+                                Fix with agent
+                              </Button>
+                              {view.enabled && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setProposal("");
+                                    setMode({ kind: "proposal", skip });
+                                  }}
+                                >
+                                  Paste proposal
+                                </Button>
+                              )}
+                            </div>
+                          )
+                        }
+                      />
+                    ))}
+                  </DialogPanel>
+                  <DialogFooter>
+                    {view.enabled && !preview && (
+                      <Button
+                        variant="ghost"
+                        disabled={busy || disabled}
+                        onClick={() => void act({ kind: "syncNow" })}
+                      >
+                        Sync now
+                      </Button>
+                    )}
+                    {view.canUndo && (
+                      <Button
+                        variant="outline"
+                        disabled={busy || disabled}
+                        onClick={() => void act({ kind: "undo" }, { kind: "preview" })}
+                      >
+                        Undo last sync
+                      </Button>
+                    )}
+                    <Button onClick={() => setMode(null)}>Done</Button>
+                  </DialogFooter>
+                </>
+              )}
+            </DialogPopup>
+          </DialogViewport>
+        </DialogPortal>
+      </Dialog>
+    </>
+  );
+}

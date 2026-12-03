@@ -11,7 +11,10 @@ import { BANNERET_PORTS_WS_METHODS } from "./banneretPorts.ts";
 import { BANNERET_WORKSPACES_WS_METHODS } from "./banneretWorkspaces.ts";
 import { BANNERET_RELAY_RPC_SCOPES } from "./banneretRelay.ts";
 
+import { setupSyncMethod } from "./banneretSetupSync.ts";
+
 export const banneretRpcScopes = {
+  [setupSyncMethod]: AuthSettingsWriteScope,
   [WORKSPACE_FILES_WS_METHODS.move]: AuthFilesystemWriteScope,
   [WORKSPACE_FILES_WS_METHODS.delete]: AuthFilesystemWriteScope,
   [WORKSPACE_FILES_WS_METHODS.makeDirectory]: AuthFilesystemWriteScope,

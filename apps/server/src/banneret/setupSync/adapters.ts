@@ -1,0 +1,447 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
+import * as NodePath from "node:path";
+import { editServerTable, parseToml } from "./tomlEdit.ts";
+import { preserveTextStyle, stripBom } from "./textStyle.ts";
+import type { SecretScanner } from "../safety/secretScan.ts";
+import { scanMemory } from "../memory/files.ts";
+import type { Portable, Provider } from "./model.ts";
+
+type Fields = Record<string, unknown>;
+export type FileStamp = { hash: string; mtime: string; mode: number; uid: number; gid: number };
+export type SetupFile = {
+  path: string;
+  before: string | null;
+  after: string | null;
+  expected: FileStamp | null;
+  restore?: Pick<FileStamp, "mode" | "uid" | "gid">;
+};
+export type Refusal =
+  | "unsafe"
+  | "unsupported"
+  | "protected"
+  | "unreadable"
+  | "unguarded"
+  | "changed"
+  | "secret"
+  | "format"
+  | "mixedLineEndings"
+  | "ownership";
+export type Item =
+  | { value: Portable }
+  | { reason: Refusal; source?: string; server?: string; detail?: string };
+
+export interface SetupReader {
+  read(
+    path: string,
+    options?: { allowTracked?: boolean },
+  ): Promise<{ text: string; stamp: FileStamp } | null>;
+  list(path: string): Promise<readonly string[]>;
+}
+
+export interface SetupAdapter {
+  provider: Provider;
+  paths(
+    home: string,
+    project: string | null,
+  ): {
+    skills: string;
+    prompts: string | null;
+    servers: string;
+    hooks: string;
+  };
+  readMcp(text: string): { servers: Map<string, Item>; permissions: Map<string, Item> };
+  readHooks(text: string): Map<string, Item>;
+  renderPermission(text: string | null, value: Extract<Portable, { kind: "permission" }>): string;
+  renderServer(text: string | null, name: string, value: Portable | undefined): string | null;
+  renderHook(text: string | null, value: Portable): string;
+}
+
+function record(value: unknown): Fields {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Fields)
+    : {};
+}
+
+export const safeName = (name: string) =>
+  /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(name) && safeText(name);
+
+const credential =
+  /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]|\s)\s*["']?[^\s$]|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
+
+const opaqueToken =
+  /\b(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Z])(?=[A-Za-z0-9+_-]*[a-z])[A-Za-z0-9+_-]{36,}\b/;
+
+export function safeText(value: string) {
+  if (
+    value.length > 64 * 1024 ||
+    value.includes("\0") ||
+    credential.test(value) ||
+    opaqueToken.test(value)
+  )
+    return false;
+  try {
+    scanMemory(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function json(text: string) {
+  const value: unknown = JSON.parse(stripBom(text));
+  if (!value || Array.isArray(value) || typeof value !== "object") throw new Error("unreadable");
+  return record(value);
+}
+
+export function server(value: unknown, claude: boolean): Item {
+  const fields = record(value);
+  const known = claude
+    ? ["type", "url", "command", "args"]
+    : ["url", "command", "args", "disabled_tools"];
+  if (
+    Object.keys(fields).some((key) => !known.includes(key)) ||
+    (fields.disabled_tools !== undefined && !names(fields.disabled_tools))
+  )
+    return { reason: "unsafe" };
+
+  if (typeof fields.url === "string" && fields.command === undefined && fields.args === undefined) {
+    try {
+      const url = new URL(fields.url);
+      if (
+        (fields.type === undefined || fields.type === "http") &&
+        url.protocol === "https:" &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        !url.pathname.includes("%") &&
+        safeText(fields.url)
+      )
+        return { value: { kind: "server", endpoint: fields.url } };
+    } catch {
+      return { reason: "unsafe" };
+    }
+  }
+
+  const args: unknown = fields.args ?? [];
+  if (
+    (fields.type === undefined || fields.type === "stdio") &&
+    fields.url === undefined &&
+    typeof fields.command === "string" &&
+    /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(fields.command) &&
+    safeText(fields.command) &&
+    Array.isArray(args) &&
+    args.every(
+      (arg): arg is string =>
+        typeof arg === "string" &&
+        safeText(arg) &&
+        /^(?:-y|--yes|--stdio|@?[a-zA-Z][a-zA-Z0-9_-]*(?:\/[a-zA-Z][a-zA-Z0-9_.-]*)?@[0-9]+\.[0-9]+\.[0-9]+)$/.test(
+          arg,
+        ),
+    )
+  )
+    return { value: { kind: "server", command: fields.command, args } };
+
+  return { reason: "unsafe" };
+}
+
+export function hooks(text: string) {
+  const result = new Map<string, Item>();
+  for (const [event, value] of Object.entries(record(json(text).hooks))) {
+    if (!safeName(event)) continue;
+    const group = Array.isArray(value) && value.length === 1 ? record(value[0]) : {};
+    const handler =
+      Array.isArray(group.hooks) && group.hooks.length === 1 ? record(group.hooks[0]) : {};
+    const command = handler.command;
+    // A literal built-in has no script dependency or provider-specific input.
+    const literal =
+      Object.keys(group).length === 1 &&
+      Object.keys(handler).length === 2 &&
+      handler.type === "command" &&
+      typeof command === "string" &&
+      /^echo '[A-Za-z0-9 .,!?_-]{1,120}'$/.test(command) &&
+      safeText(command);
+    if (event === "SessionStart" && literal) {
+      result.set(event, { value: { kind: "hook", command, event } });
+    } else {
+      result.set(event, {
+        reason: "unsupported",
+        ...(literal ? { source: JSON.stringify({ event, command }) } : {}),
+      });
+    }
+  }
+  return result;
+}
+
+const literalName = (value: string) => safeName(value) && /^[a-zA-Z0-9_-]+$/.test(value);
+const names = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((name) => typeof name === "string" && literalName(name));
+const permissionName = (server: string, tool: string) => `mcp__${server}__${tool}`;
+
+export function mcpCandidates(selector: string, inventory: readonly string[]) {
+  const name = selector.slice("mcp__".length);
+  return inventory.filter((server) => name === server || name.startsWith(server + "__"));
+}
+
+export function readClaudePermissions(text: string, inventory: readonly string[]) {
+  const items = new Map<string, Item>();
+  const config = json(text);
+  const permissions = record(config.permissions);
+  if (config.permissions !== undefined && config.permissions !== permissions)
+    throw new Error("unsupported");
+  for (const [mode, rules] of Object.entries(permissions)) {
+    if (!safeName(mode)) continue;
+    if (!Array.isArray(rules)) {
+      items.set(mode, {
+        reason: "unsupported",
+        ...(mode === "deny" || mode === "ask" ? { server: "*" } : {}),
+      });
+      continue;
+    }
+    for (const [index, rule] of rules.entries()) {
+      const selector = typeof rule === "string" ? rule.trim().split("(")[0]!.trimEnd() : "";
+      const mcp = selector.startsWith("mcp__");
+      const candidates = mcp ? mcpCandidates(selector, inventory) : [];
+      const [server] = candidates;
+      const tool = server ? selector.slice(`mcp__${server}__`.length) : "";
+      const restriction = mode === "deny" || mode === "ask";
+      if (
+        mode === "deny" &&
+        candidates.length === 1 &&
+        server &&
+        exactMcpName(server) &&
+        exactMcpName(tool) &&
+        rule === permissionName(server, tool)
+      ) {
+        items.set(rule, { value: { kind: "permission", server, tool } });
+      } else {
+        const scopes = !restriction
+          ? []
+          : !(mcp ? /^mcp__[\w.-]+$/ : /^[a-zA-Z][\w-]*$/).test(selector)
+            ? ["*"]
+            : candidates;
+        for (const [offset, scope] of (scopes.length ? scopes : [undefined]).entries()) {
+          items.set(`${mode}-rule-${index + 1}${offset ? `-${offset + 1}` : ""}`, {
+            reason: "unsupported",
+            ...(scope
+              ? {
+                  server: scope,
+                  detail: "The server has a native restriction with no exact mapping.",
+                }
+              : {}),
+          });
+        }
+      }
+    }
+  }
+  return items;
+}
+
+// Both provider names must survive the MCP permission separator unchanged.
+const exactMcpName = (name: string) =>
+  literalName(name) && !name.includes("__") && !name.startsWith("_") && !name.endsWith("_");
+
+function readMcp(text: string, claude: boolean) {
+  const config = claude ? json(text) : record(parseToml(text));
+  const servers = new Map<string, Item>();
+  const permissions = new Map<string, Item>();
+  const inventory = config[claude ? "mcpServers" : "mcp_servers"];
+  if (inventory !== undefined && inventory !== record(inventory)) throw new Error("unsupported");
+  for (const [id, value] of Object.entries(record(inventory))) {
+    if (!safeName(id)) continue;
+    servers.set(id, server(value, claude));
+    if (claude) continue;
+    const fields = record(value);
+    for (const [key, rules] of Object.entries(fields)) {
+      if (key === "disabled_tools" && names(rules)) {
+        if (rules.length === 0) continue;
+        if (exactMcpName(id) && rules.every(exactMcpName)) {
+          for (const tool of rules) {
+            permissions.set(permissionName(id, tool), {
+              value: { kind: "permission", server: id, tool },
+            });
+          }
+          continue;
+        }
+      }
+      if (!["url", "command", "args"].includes(key))
+        permissions.set(`${id}#${key}`, { reason: "unsupported", server: id });
+    }
+  }
+  if (!claude) {
+    for (const key of [
+      "approval_policy",
+      "sandbox_mode",
+      "permissions",
+      "default_permissions",
+      "profiles",
+    ]) {
+      if (Object.hasOwn(config, key)) {
+        permissions.set(key, {
+          reason: "unsupported",
+          ...(key === "profiles" ? { server: "*" } : {}),
+        });
+      }
+    }
+  }
+  return { servers, permissions };
+}
+
+function renderPermission(
+  text: string | null,
+  value: Extract<Portable, { kind: "permission" }>,
+  claude: boolean,
+) {
+  if (claude) {
+    const config = text === null ? {} : json(text);
+    const permissions = record(config.permissions);
+    config.permissions = {
+      ...permissions,
+      deny: appendName(permissions.deny, permissionName(value.server, value.tool)),
+    };
+    return renderJson(text, config);
+  }
+  const config = record(parseToml(text ?? ""));
+  const server = record(record(config.mcp_servers)[value.server]);
+  // Creating a list could replace denials inherited from a lower Codex config layer.
+  if (!names(server.disabled_tools)) throw new Error("unsupported");
+  const previous = { ...server };
+  server.disabled_tools = appendName(server.disabled_tools, value.tool);
+  return editServerTable(text, value.server, previous, server, config);
+}
+
+function appendName(existing: unknown, name: string) {
+  if (existing !== undefined && !names(existing)) throw new Error("unsafe");
+  return [...new Set([...(existing ?? []), name])];
+}
+
+function renderServer(
+  text: string | null,
+  name: string,
+  value: Portable | undefined,
+  claude: boolean,
+) {
+  const field = claude ? "mcpServers" : "mcp_servers";
+  const config = text === null ? {} : claude ? json(text) : record(parseToml(text));
+  const servers = { ...record(config[field]) };
+  if (value?.kind === "server") {
+    servers[name] =
+      "endpoint" in value
+        ? { ...(claude ? { type: "http" } : {}), url: value.endpoint }
+        : { command: value.command, args: value.args };
+    const previous = record(record(config[field])[name]);
+    if (!claude && previous.disabled_tools !== undefined) {
+      record(servers[name]).disabled_tools = previous.disabled_tools;
+    }
+  } else {
+    delete servers[name];
+  }
+  const previous = record(config[field])[name];
+  if (!claude && Object.keys(servers).length === 0) delete config[field];
+  else config[field] = servers;
+  return claude
+    ? renderJson(text, config)
+    : editServerTable(
+        text,
+        name,
+        previous === undefined ? undefined : record(previous),
+        Object.hasOwn(servers, name) ? record(servers[name]) : undefined,
+        config,
+      );
+}
+
+export function documentHasSecret(
+  kind: Portable["kind"],
+  provider: Provider,
+  text: string | null,
+  secrets: Pick<SecretScanner, "has">,
+) {
+  if (text === null) return false;
+  if (secrets.has(text)) return true;
+  if (kind === "server" || kind === "permission" || kind === "hook") {
+    const toml = provider === "codex" && kind !== "hook";
+    return secrets.has(toml ? parseToml(text) : json(text));
+  }
+  return false;
+}
+
+export function portableDocument(kind: Portable["kind"], provider: Provider, text: string | null) {
+  if (text === null) return true;
+  if (!safeText(text)) return false;
+  if (kind === "server" || (kind === "permission" && provider === "codex")) {
+    const claude = provider === "claudeCode";
+    const field = claude ? "mcpServers" : "mcp_servers";
+    const config = claude ? json(text) : record(parseToml(text));
+    const entries = Object.entries(record(config[field]));
+    return (
+      Object.keys(config).every((key) => key === field) &&
+      entries.every(([name, value]) => safeName(name) && "value" in server(value, claude))
+    );
+  }
+  if (kind === "hook" || kind === "permission") {
+    const config = json(text);
+    return (
+      Object.keys(config).every(
+        (key) => key === "hooks" || (provider === "claudeCode" && key === "permissions"),
+      ) &&
+      Object.entries(record(config.permissions)).every(
+        ([mode, rules]) => ["deny", "allow", "ask"].includes(mode) && names(rules),
+      ) &&
+      [...hooks(text).values()].every((item) => "value" in item)
+    );
+  }
+  return true;
+}
+
+function renderJson(text: string | null, config: Fields) {
+  return preserveTextStyle(text, JSON.stringify(config, null, 2) + "\n");
+}
+
+function renderHook(text: string | null, value: Portable) {
+  if (value.kind !== "hook") throw new Error("unsupported");
+  const config = text === null ? {} : json(text);
+  config.hooks = {
+    ...record(config.hooks),
+    [value.event]: [{ hooks: [{ type: "command", command: value.command }] }],
+  };
+  return renderJson(text, config);
+}
+
+export const adapters: readonly SetupAdapter[] = [
+  {
+    provider: "claudeCode",
+    paths(home, project) {
+      const root = NodePath.join(project ?? home, ".claude");
+      return {
+        skills: NodePath.join(root, "skills"),
+        prompts: NodePath.join(root, "commands"),
+        servers: project
+          ? NodePath.join(project, ".mcp.json")
+          : NodePath.join(home, ".claude.json"),
+        hooks: NodePath.join(root, project ? "settings.local.json" : "settings.json"),
+      };
+    },
+    readMcp: (text) => readMcp(text, true),
+    readHooks: hooks,
+    renderPermission: (text, value) => renderPermission(text, value, true),
+    renderServer: (text, name, value) => renderServer(text, name, value, true),
+    renderHook,
+  },
+  {
+    provider: "codex",
+    paths(home, project) {
+      const root = NodePath.join(project ?? home, ".codex");
+      return {
+        skills: NodePath.join(project ?? home, ".agents", "skills"),
+        prompts: project ? null : NodePath.join(root, "prompts"),
+        servers: NodePath.join(root, "config.toml"),
+        hooks: NodePath.join(root, "hooks.json"),
+      };
+    },
+    readMcp: (text) => readMcp(text, false),
+    readHooks: hooks,
+    renderPermission: (text, value) => renderPermission(text, value, false),
+    renderServer: (text, name, value) => renderServer(text, name, value, false),
+    renderHook,
+  },
+];

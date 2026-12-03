@@ -1,6 +1,9 @@
 # PRD-MEM: Agent setup sync
 
-- **Status:** draft
+## Status
+
+Approved PRD · 2026-12-03. Partially built.
+
 - **Folds into:** [Skills and instructions](../map/skills-and-instructions.md),
   [machines and environments](../map/machines-and-environments.md), [providers](../map/providers.md),
   [plugins and capabilities](../map/plugins-and-capabilities.md), and [safety](../map/safety.md).
@@ -48,15 +51,19 @@ provider integration registry and hook translation are still proposed.
   first batch and every deletion. A later unambiguous addition or edit can apply automatically after its
   preview has been available to cancel for 30 seconds, subject to R6. Apply and undo must update each
   destination atomically, including conditional creation or removal. Each operation must check and change
-  the exact previewed destination and version as one guarded operation. An edit made between comparison
-  and replacement must survive. If the machine cannot enforce this, or the destination changes, leave that
-  file untouched and explain why. A changed destination needs a fresh preview.
+  the destination's content hash and modification time immediately before rename or unlink. If either
+  differs from the preview, leave the file untouched, show **Changed since preview**, and continue the
+  remaining files. A changed destination needs a fresh preview. The check and the final filesystem
+  operation have the small race window of a normal editor save. Setup sync supports Linux and macOS.
+  Windows displays that setup sync is unavailable.
 
   Before apply or undo replaces a file, save the operation, destination, before-and-after version
   hashes and sanitized recovery data to disk so they survive a crash. Keep undo data locally for 30 days.
-  On restart, compare any interrupted replacement with the versions recorded for it. Keep an undo entry for a
-  completed apply and mark a completed undo as restored. Treat an absent file as a version for creation
-  and removal. If the file matches neither recorded version, leave it alone and report the conflict.
+  On restart, compare any interrupted replacement with the versions recorded for it. This is the only
+  background provider read while sync is off, and it preserves undo for writes the person already started.
+  A clean off-state startup reads no provider files. Keep an undo entry for a completed apply and mark a
+  completed undo as restored. Treat an absent file as a version for creation and removal. If the file matches
+  neither recorded version, leave it alone and report the conflict.
   Any unfinished write requires a fresh preview. Undo previews the restoration against the version
   written by sync, including removal of a file it created. If that version has changed, show a conflict
   and leave the file alone. The watcher leaves restored or cancelled changes in place until a new edit
@@ -78,7 +85,8 @@ provider integration registry and hook translation are still proposed.
   when any of that content changes. Undo that restores executable content requires the same approval before
   it can run. If a provider cannot keep the changed hook inactive, wait for approval before writing the
   live change. Skip a hook whose behavior or executable content cannot be checked, or whose event has no
-  equivalent.
+  equivalent. Markdown files in provider setup directories follow the same approval rule for executable
+  or permission frontmatter, including sync, proposals and undo.
   Adding or changing an MCP server's executable command or endpoint needs explicit confirmation before
   it can become active. Translate native permission rules only when their effect can be established and
   the change cannot widen access. Report the rest. The provider's permission prompts and the machine's
@@ -143,8 +151,8 @@ provider integration registry and hook translation are still proposed.
 | Applying        | Show **Syncing**. Finish each guarded replacement before starting another. Keep completed writes undoable after a failure or interruption. Queue new edits for a later batch.                                                                     |
 | Needs attention | Show unresolved items and their reasons. Unaffected items can continue. A choice, approval or retry goes through a fresh preview if the destination has changed. Return to watching when unresolved items have been cleared.                      |
 
-Keep agreed versions, last-written hashes and undo data across restarts under R5. When an enabled scope starts
-again, reconcile interrupted writes first. Detect unsynced edits and start a fresh batch window for them.
+Keep agreed versions, last-written hashes and undo data across restarts under R5. Reconcile interrupted writes
+under R4 on startup. In an enabled scope, detect unsynced edits and start a fresh batch window for them.
 Recheck unresolved conflicts and previews before showing them again. Never resume a write from an old preview.
 
 ## Fit with existing decisions and requirements
@@ -213,8 +221,8 @@ Recheck unresolved conflicts and previews before showing them again. Never resum
    and **Apply**.
 6. Interrupt apply and undo during a replacement. The destination ends as one complete version. On restart,
    completed writes remain undoable, and incomplete writes require a fresh preview. Save from an editor
-   between comparison and replacement during apply and again during undo. The editor's complete version
-   survives and the app explains why the operation was skipped. Where a guarded replacement is unavailable,
+   after preview and before the final version check during apply and again during undo. The editor's full
+   version survives and the app reports the conflict. Where a guarded replacement is unavailable,
    the app leaves the file untouched and explains why. Turning the scope off before apply cancels the write.
    After 30 days the undo data has expired.
 7. Use distinct test credentials in a URL, a command argument and an unfamiliar nested field. Exercise
@@ -261,20 +269,44 @@ five minutes and can be changed. Undo data expires after 30 days, following #203
 isolation, tracked-file protection and approval before executable setup becomes active are fixed rules.
 Which providers are installed and the contents of their personal and project files are local configuration.
 
-## Settled points
+## Approved interaction
 
-- **Additions requested by the approver.** R8, R9 and R10 define the batch window, sync icon and agent
-  fallback. This draft carries their proposed wording for approval.
-- **Agent decision, pending approval.** Start both switches off and keep them independent. This follows
-  the per-machine opt-in rule and keeps project settings within their own scope.
-- **Agent decision, pending approval.** Confirm the first batch and all deletions. Give later unambiguous
-  additions and edits a 30-second cancellation window after preview. This keeps opt-in and removal explicit
-  and gives the person time to stop a routine edit.
-- **Agent decision, pending approval.** Start a fresh window for unsynced edits on restart. The app cannot
+- The workspace feature row links to the selected machine's dedicated settings page. The global and project
+  switches are independent and start off. Each project has a sidebar action, and every sync icon opens details
+  for its own scope.
+- The first preview shows each changed item and exact destination file under its provider. The default conflict
+  choice keeps both native versions separate and writes neither version.
+- Subsequent additions and edits have a 30-second cancellation window. Deletions and additions or changes to
+  server commands or addresses require confirmation. Hooks require separate approval before installation.
+- The batch window defaults to five minutes after the last edit. Sync now ends that wait. Status details show
+  the remaining time or the outcome for each provider. Untranslated items can open a draft for manual
+  adaptation on the target provider.
+- Claude Code and Codex are built-in adapters. Cursor is listed without an adapter until
+  [its follow-up](https://github.com/CoreosG/banneret-hub/issues/320).
+
+## Agent decisions
+
+- Require hook approval for every undo of a skill or its companions, a command, an agent, or a hook
+  file. A local hook can start using a file after sync writes it.
+- Resolve each MCP permission selector against the server names in both inventories. A restriction
+  covers every candidate. Activate a candidate only if its restriction can be preserved exactly.
+- Skip files with mixed line endings and report **Mixed line endings — not changed**. Leave the file
+  bytes intact because a single line-ending style cannot represent the existing file.
+- Start a fresh window for unsynced edits on restart. The app cannot
   know when an edit happened while it was off. Rebuild the preview from the current files.
-- **Agent decision, pending approval.** Confirm an MCP command or endpoint before activation, keep unsafe
-  permission mappings local, and give translation adapters no direct file access. This keeps the person
-  in control of which setup can run and which files it can affect.
+- Keep unsafe permission mappings local and give translation adapters
+  no direct file access. This keeps the person in control of which setup can run and which files it can affect.
+
+- Stage replacements beside their destination and sync the contents before the final check. This uses
+  the same small check-to-rename window as an editor save while keeping each replacement atomic.
+- Use the personal home directory's `AGENTS.md` and the registered checkout root's `AGENTS.md` as the
+  comparison targets. Until the canonical instruction workflow can classify shared and provider-only
+  text, show the differences for review and leave the editing to the person.
+
+- Read instruction files when the setup sync settings page opens or the person selects **Refresh
+  instructions**. This detects R11 differences with both scopes off without background polling.
+- Setup sync is not supported on mobile in v1. The native app has no setup review surface for
+  inspecting whole-file diffs and approving executable changes.
 
 ## Out of scope
 

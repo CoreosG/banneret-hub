@@ -13,7 +13,10 @@ import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
 import { banneretThreadMoveRpcs } from "./banneretThreadMove.ts";
 import { banneretFeatureRpcs } from "./banneretFeatures.ts";
 
+import { setupSyncRpc } from "./banneretSetupSync.ts";
+
 export const banneretRpcs = [
+  setupSyncRpc,
   WsWorkspaceFilesMoveRpc,
   WsWorkspaceFilesDeleteRpc,
   WsWorkspaceFilesMakeDirectoryRpc,

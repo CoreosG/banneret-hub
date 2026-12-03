@@ -72,6 +72,7 @@
     "proper-lockfile": "4.1.2",
     "re2js": "2.10.0",
     "saxes": "6.0.0",
+    "smol-toml": "1.9.1",
     "stream-chain": "^4.2.5",
     "stream-json": "3.7.0",
     "transcribe-cpp": "0.4.1",

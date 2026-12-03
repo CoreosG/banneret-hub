@@ -1,13 +1,21 @@
+import { KeyRoundIcon, RefreshCwIcon, Settings2Icon } from "lucide-react";
 import { groups, details } from "./featureRows";
 
 export const banneretCategoryLabels = {
   "/settings/accounts": "Accounts",
   "/settings/banneret": "Banneret",
+  "/settings/agent-setup-sync": "Agent setup sync",
+} as const;
+export const banneretSettingsIcons = {
+  "/settings/accounts": KeyRoundIcon,
+  "/settings/banneret": Settings2Icon,
+  "/settings/agent-setup-sync": RefreshCwIcon,
 } as const;
 export type BanneretSettingsPath = keyof typeof banneretCategoryLabels;
 export const banneretCategoryScopes = {
   "/settings/accounts": "environment-defaults",
   "/settings/banneret": null,
+  "/settings/agent-setup-sync": "environment-defaults",
 } as const;
 
 export const connectionSettingsPaths = [
@@ -16,9 +24,16 @@ export const connectionSettingsPaths = [
   "/settings/access",
   "/settings/secrets",
   "/settings/banneret",
+  "/settings/agent-setup-sync",
 ] as const;
 
 export const banneretSettings = [
+  {
+    id: "agent-setup-sync",
+    title: "Agent setup sync",
+    to: "/settings/agent-setup-sync",
+    scope: "environment-defaults",
+  },
   {
     id: "tabs-show",
     title: "Tabs show",

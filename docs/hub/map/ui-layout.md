@@ -57,7 +57,7 @@ company workspaces. The app theme applies to the whole page. The underlying choi
 | Pinned chats  | The pinned chat rows, pin suggestions, and pin actions are hidden. Ordinary chats and saved pins are retained.                                                                                     |
 
 | Memory | Private notes, memory review, reminders and copies are unavailable. The agent-access opt-in and saved notes remain. Personal review requires Orchestrators. Skills can still be browsed when Skills is on. |
-| Agent setup sync | The row is disabled until setup sync is available. |
+| Agent setup sync | The row links to [the selected machine’s setup sync settings](skills-and-instructions.md#agent-setup-sync). |
 | Tasks and leases | Task panels and claim actions are hidden. The service refuses new task operations and leaves existing claims to the tracker. Separate Boards and Maps choices control those pages and background snapshot reads. |
 | Asks | Ask creation, consent actions and new automatic answer turns stop. Review requests also require Asks. The local answer monitor continues to enforce token, time and expiry limits on recorded runs. |
 | Provider integrations | Hub-managed company source sign-ins and new provider calls stop, including posting review results or chat messages to the tracker. Calls already dispatched may finish. An external task source also requires Plugins. |

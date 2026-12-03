@@ -60,6 +60,7 @@ import { Route as ChatSettingsBetaRouteImport } from './routes/_chat.settings.be
 import { Route as ChatSettingsBanneretRouteImport } from './routes/_chat.settings.banneret'
 import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.settings.archived'
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
+import { Route as ChatSettingsAgentSetupSyncRouteImport } from './routes/_chat.settings.agent-setup-sync'
 import { Route as ChatSettingsAccountsRouteImport } from './routes/_chat.settings.accounts'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
@@ -327,6 +328,12 @@ const ChatSettingsAppearanceRoute = ChatSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsAgentSetupSyncRoute =
+  ChatSettingsAgentSetupSyncRouteImport.update({
+    id: '/agent-setup-sync',
+    path: '/agent-setup-sync',
+    getParentRoute: () => ChatSettingsRoute,
+  } as any)
 const ChatSettingsAccountsRoute = ChatSettingsAccountsRouteImport.update({
   id: '/accounts',
   path: '/accounts',
@@ -397,6 +404,7 @@ export interface FileRoutesByFullPath {
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/accounts': typeof ChatSettingsAccountsRoute
+  '/settings/agent-setup-sync': typeof ChatSettingsAgentSetupSyncRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/banneret': typeof ChatSettingsBanneretRoute
@@ -456,6 +464,7 @@ export interface FileRoutesByTo {
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/accounts': typeof ChatSettingsAccountsRoute
+  '/settings/agent-setup-sync': typeof ChatSettingsAgentSetupSyncRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/banneret': typeof ChatSettingsBanneretRoute
@@ -517,6 +526,7 @@ export interface FileRoutesById {
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
   '/_chat/settings/accounts': typeof ChatSettingsAccountsRoute
+  '/_chat/settings/agent-setup-sync': typeof ChatSettingsAgentSetupSyncRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/_chat/settings/archived': typeof ChatSettingsArchivedRoute
   '/_chat/settings/banneret': typeof ChatSettingsBanneretRoute
@@ -578,6 +588,7 @@ export interface FileRouteTypes {
     | '/settings/about'
     | '/settings/access'
     | '/settings/accounts'
+    | '/settings/agent-setup-sync'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/banneret'
@@ -637,6 +648,7 @@ export interface FileRouteTypes {
     | '/settings/about'
     | '/settings/access'
     | '/settings/accounts'
+    | '/settings/agent-setup-sync'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/banneret'
@@ -697,6 +709,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/about'
     | '/_chat/settings/access'
     | '/_chat/settings/accounts'
+    | '/_chat/settings/agent-setup-sync'
     | '/_chat/settings/appearance'
     | '/_chat/settings/archived'
     | '/_chat/settings/banneret'
@@ -1098,6 +1111,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAppearanceRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/agent-setup-sync': {
+      id: '/_chat/settings/agent-setup-sync'
+      path: '/agent-setup-sync'
+      fullPath: '/settings/agent-setup-sync'
+      preLoaderRoute: typeof ChatSettingsAgentSetupSyncRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/accounts': {
       id: '/_chat/settings/accounts'
       path: '/accounts'
@@ -1154,6 +1174,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsAboutRoute: typeof ChatSettingsAboutRoute
   ChatSettingsAccessRoute: typeof ChatSettingsAccessRoute
   ChatSettingsAccountsRoute: typeof ChatSettingsAccountsRoute
+  ChatSettingsAgentSetupSyncRoute: typeof ChatSettingsAgentSetupSyncRoute
   ChatSettingsAppearanceRoute: typeof ChatSettingsAppearanceRoute
   ChatSettingsArchivedRoute: typeof ChatSettingsArchivedRoute
   ChatSettingsBanneretRoute: typeof ChatSettingsBanneretRoute
@@ -1186,6 +1207,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsAboutRoute: ChatSettingsAboutRoute,
   ChatSettingsAccessRoute: ChatSettingsAccessRoute,
   ChatSettingsAccountsRoute: ChatSettingsAccountsRoute,
+  ChatSettingsAgentSetupSyncRoute: ChatSettingsAgentSetupSyncRoute,
   ChatSettingsAppearanceRoute: ChatSettingsAppearanceRoute,
   ChatSettingsArchivedRoute: ChatSettingsArchivedRoute,
   ChatSettingsBanneretRoute: ChatSettingsBanneretRoute,

@@ -1,5 +1,7 @@
 import { BANNERET_RELAY_RPC_AGGREGATES } from "@t3tools/contracts";
 
+import { setupSyncMethod } from "@t3tools/contracts";
+
 export const rpcAggregates = {
   "workspaceFiles.move": "workspace",
   "workspaceFiles.delete": "workspace",
@@ -12,6 +14,7 @@ export const rpcAggregates = {
   ...BANNERET_RELAY_RPC_AGGREGATES,
   "server.banneretFeaturesWatch": "orchestration",
   "server.banneretFeaturesSet": "orchestration",
+  [setupSyncMethod]: "orchestration",
   "banneretPause.status": "orchestration",
   "banneretPause.change": "orchestration",
   "server.banneretCompanyPause": "banneret-relay",

@@ -184,3 +184,95 @@ Known gap below.
 
 - [MEM-03 Layered skills with company locks](../decisions/MEM-03-layered-skills-with-company-locks.md)
 - [MEM-04 One instructions source, changed only on a machine that opts in](../decisions/MEM-04-one-instructions-source.md)
+
+### Agent setup sync
+
+**Settings → Agent setup sync** controls personal provider files on the selected machine. The workspace
+feature row links there. In the project sidebar, **Sync agent setup** opens the same controls for that
+checkout. Both scopes start off. Each choice belongs to the service on that machine. The server requires
+Settings write access for the setup sync endpoint and looks up the project path from the registered project ID. Agent setup sync is not supported on mobile
+in v1 because the native app has no setup diff and executable approval surface.
+
+| Provider    | Personal setup                                                                                              | Project setup                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Claude Code | `~/.claude/skills/`, `~/.claude/commands/`, `~/.claude/settings.json` hooks, `~/.claude.json` MCP inventory | `.claude/skills/`, `.claude/commands/`, `.claude/settings.local.json` hooks, `.mcp.json` |
+| Codex       | `~/.agents/skills/`, `~/.codex/prompts/`, `~/.codex/hooks.json`, `~/.codex/config.toml` MCP table           | `.agents/skills/`, `.codex/hooks.json`, `.codex/config.toml` MCP table                   |
+| Cursor      | No adapter                                                                                                  | No adapter                                                                               |
+
+The first preview lists each item, its provider, the destination file and its sanitized whole-file before and after text. Cancelling leaves the scope off. If the providers disagree, the review preselects **Keep both
+versions separate**. That choice leaves both files in place and keeps the item outside subsequent batches.
+The person may otherwise select a provider and confirm a second preview. Other items remain eligible.
+
+| State           | Entry and next action                                                                                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pending         | An eligible edit starts a five-minute wait in its scope. Another edit invalidates an open preview and restarts the wait. The wait can be configured. **Sync now** prepares the preview immediately. |
+| Syncing         | A later portable addition or edit has a 30-second preview. Apply at expiry or stop it with **Cancel sync**.                                                                                         |
+| Synced          | The scope is up to date. Sync's own outputs do not start a batch.                                                                                                                                   |
+| Needs attention | The scope has a conflict, skip, approval or confirmation. Deletions and server command or address changes require confirmation. Hooks have a separate approval for the reviewed definition.         |
+
+The icon opens details for its own scope. The service stores approved choices, observed hashes and backups
+under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service journals its sanitized
+file changes and every affected item. Each restored file is marked separately. Files skipped during undo
+remain eligible for a later retry within the 30-day retention period. A changed destination requires another
+preview. Turning off a scope stops polling its provider files and discards pending writes. Restart clears
+previews and starts a fresh wait for unsynced edits in enabled scopes. The only background provider read in an
+off scope is to reconcile an interrupted write and keep it undoable if it reached disk.
+
+The adapters carry bounded skill text and text companions, plain prompt text where both providers have a
+mapping, a narrow portable subset of MCP definitions, and literal `SessionStart` hooks. Secret-bearing and
+unfamiliar fields are skipped. The shared secret scanner uses the active policy to check free text.
+A match is reported without its contents, and the text stays out of previews, recovery data and agent drafts.
+MCP permission selectors are checked against both server inventories. A restriction applies to every
+matching server name or server and tool split. A candidate stays unapplied if its restriction cannot be
+preserved exactly.
+Edits keep the destination’s UTF-8 BOM, line-ending style and final newline. TOML edits also preserve comments
+and unrelated bytes. Undo restores the original bytes. A file with mixed line endings stays untouched
+and shows **Mixed line endings — not changed**. Unsupported layouts are skipped. A mixed
+document whose recovery would require saving unrecognized settings is ineligible for writes.
+Linked, tracked and managed paths are protected in both scopes. The journal pins its storage folder
+and rejects linked records and recovery destinations outside the provider’s declared paths.
+
+On Linux and macOS, the service stages writes in the destination directory and syncs the staged file.
+It rechecks the exact destination, its Git and management protections, its content hash, and its
+modification time, owner and group before committing. Replacements preserve mode, owner and group.
+If preservation fails, the file is skipped. Deletions use the same checks.
+New files are published exclusively. **Changed since preview** leaves that destination alone and other
+files can still apply. The final check and atomic commit have the same small race window as an editor
+save. Undo checks the version written by sync and never replaces an intervening edit. Each undo of
+a skill file, a companion file, a command or prompt, or a hook file requires hook approval. A local
+hook can start using a file after sync writes it. Sync and proposals also require separate approval
+for hook definitions and Markdown with executable or permission frontmatter.
+Windows displays that setup sync is unavailable.
+
+The adapters translate exact MCP tool denials for matching servers between Claude Code's
+`permissions.deny` and Codex's `disabled_tools`. For Codex, the destination must already declare a list
+to append to. Creating a list could replace denials from a lower configuration layer. Removing a synced
+denial would widen access, so the service does not propagate the removal or undo the addition.
+Other rules and provider-specific permission settings appear in the untranslated list. A server with a
+restriction that cannot be preserved stays with its original provider. If a restriction cannot be attributed
+with certainty, it blocks transfer of every server it could apply to.
+
+**Fix with agent** opens a read-only Plan draft on the target provider in the project or **No project**.
+The person can paste the agent's JSON into **Sync details → Paste proposal → Review proposal**. The server
+validates the item and derives its destination. The normal preview and guarded apply are required, and
+any proposed hook requires its own approval.
+
+**Compare instructions** shows safe native text alongside the personal or project `AGENTS.md`, even when
+setup sync is off. The comparison reads instruction files on settings open or explicit refresh. Both
+switches off leaves no setup polling active. Personal differences appear as proposals for review and project differences as
+read-only notices. Neither flow writes an instruction file or copies the text to a provider. The
+[canonical instructions PRD](../prd/PRD-MEM-canonical-instructions-and-shim.md) owns the broader personal
+merge and shim workflow.
+
+A local adapter can supplement a built-in target's translation. The operator registers the adapter in
+`<stateDir>/banneret/setup-adapters/<provider>.json` with `provider`, `capability: "setup-translation"`,
+`contractVersion: 1`, an array of exact `providerVersions`, and its `port`. **Try local adapter** sends the
+sanitized item to `POST /translate` on IPv4 loopback. The app accepts either a response containing a
+`proposal` JSON object or a refusal. It uses the same preview and apply path as an agent proposal.
+The adapter receives the scope kind without a path. Missing or incompatible registrations produce a
+reason without a write. Provider paths come from the built-in adapters.
+
+Sources: [setup sync engine](../../../apps/server/src/banneret/setupSync/engine.ts),
+[native files](../../../apps/server/src/banneret/setupSync/files.ts),
+[provider adapters](../../../apps/server/src/banneret/setupSync/adapters.ts),
+[local translation](../../../apps/server/src/banneret/setupSync/localAdapters.ts).

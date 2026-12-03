@@ -35,7 +35,6 @@ export const BanneretFeature = Schema.Literals([
   "pinnedChats",
   "teamOffice",
   "memory",
-  "agentSetupSync",
   "tasksAndLeases",
   "asks",
   "providerIntegrations",
@@ -118,7 +117,6 @@ export function banneretFeatureEnabled(
   choice: (key: BanneretFeature) => boolean | undefined,
 ): boolean {
   return (
-    feature !== "agentSetupSync" &&
     (choice(feature) ?? true) &&
     (banneretFeatureDependencies[feature]?.every((dependency) =>
       banneretFeatureEnabled(dependency, choice),
