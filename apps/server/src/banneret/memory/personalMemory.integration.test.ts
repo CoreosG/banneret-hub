@@ -59,6 +59,7 @@ const threadId = ThreadId.make("personal-main");
 const shell = liveThreadShell(threadId);
 const key = "release-checklist";
 const noteText = "Use a numbered release checklist.";
+const editedNoteText = "Use a numbered checklist for each release.";
 const message: OrchestrationV2ConversationMessage = {
   id: MessageId.make("release-request"),
   threadId,
@@ -326,6 +327,12 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
         expect(yield* workflow("run")).toMatchObject({
           report: { fired: 1, acknowledged: 1, topRule: key },
         });
+        yield* rpcHandlers["memory.review"]({
+          ...input,
+          key,
+          version: (yield* list)[0]!.version,
+          action: { kind: "edit", text: editedNoteText },
+        });
         expect(yield* rpcHandlers["memory.targets"]()).toEqual([threadId]);
         yield* (yield* Features.Features).set({
           workspaceId: null,
@@ -360,9 +367,17 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
           feature: "memory",
           enabled: true,
         });
-        expect(yield* list).toMatchObject([{ key, text: noteText, trust: "pinned" }]);
+        const persisted = yield* list;
+        expect(persisted).toMatchObject([{ key, text: editedNoteText, trust: "pinned" }]);
         expect(yield* summary).toMatchObject({ main: true, total: 1, proposed: 0, disputed: 0 });
         expect(yield* workflow("read")).toMatchObject({ report: { fired: 1, acknowledged: 1 } });
+        yield* rpcHandlers["memory.review"]({
+          ...input,
+          key,
+          version: persisted[0]!.version,
+          action: { kind: "remove" },
+        });
+        expect(yield* list).toEqual([]);
       }).pipe(Effect.provide(openProfile(baseDir, relayLookup))),
     );
 

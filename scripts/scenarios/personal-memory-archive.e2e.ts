@@ -9,6 +9,7 @@ import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const TITLE = "Personal orchestrator";
 const NOTE = "Keep the release checklist short.";
+const EDITED_NOTE = "Use a numbered release checklist.";
 const ACP_AGENT = String.raw`
 import { createInterface } from "node:readline";
 
@@ -78,7 +79,7 @@ declare global {
 }
 
 test(
-  "Personal Memory dismissal, tab close, archive, and Settings keep the app responsive",
+  "Personal memory can be edited and removed without a relay and keeps navigation responsive",
   WEB,
   async ({ t3, browser, screen }) => {
     const project = await t3.project("demo", { "memory-agent.mjs": ACP_AGENT });
@@ -162,17 +163,43 @@ test(
       const titleMenu = screen.getByRole("button", `Thread actions for ${TITLE}`);
       await expect(titleMenu).toBeVisible();
       const composer = screen.getByTestId("composer-editor");
-      await composer.focus();
-      await browser.keyboard.type("Propose a memory note");
-      await screen.getByRole("button", "Submit message").tap();
-      await expect(screen.getByText("Propose a memory note", { exact: true })).toBeVisible();
-      await screen.getByRole("button", "Approve once").tap();
+      const propose = async (prompt: string) => {
+        await composer.focus();
+        await browser.keyboard.type(prompt);
+        await screen.getByRole("button", "Submit message").tap();
+        await screen.getByRole("button", "Approve once").tap();
+      };
+      await propose("Propose a memory note");
       await expect(screen.getByText("Memory note proposed.")).toBeVisible();
 
-      await titleMenu.tap();
-      await screen.getByRole("menuitem", "Memory…").tap();
+      const openMemory = async () => {
+        await titleMenu.tap();
+        await screen.getByRole("menuitem", "Memory…").tap();
+      };
+      await openMemory();
       const memoryPanel = screen.getByRole("region", "Memory");
       const proposal = memoryPanel.getByText(NOTE, { exact: true });
+      await expect(proposal).toBeVisible();
+      await memoryPanel.getByRole("button", { name: "Confirm", exact: true }).tap();
+      await memoryPanel.getByRole("button", { name: "Edit", exact: true }).tap();
+      await memoryPanel.getByRole("textbox", "Note text").fill(EDITED_NOTE);
+      await memoryPanel.getByRole("button", { name: "Save", exact: true }).tap();
+      const edited = memoryPanel.getByText(EDITED_NOTE, { exact: true });
+      await expect(edited).toBeVisible();
+      const remove = memoryPanel.getByRole("button", { name: "Remove", exact: true });
+      const confirmation = screen.getByRole("alertdialog", "Remove this note?");
+      await remove.tap();
+      await expect(confirmation).toBeVisible();
+      await confirmation.getByRole("button", "Cancel").tap();
+      await expect(edited).toBeVisible();
+      await remove.tap();
+      await confirmation.getByRole("button", "Remove note").tap();
+      await expect(edited).toBeHidden();
+      await expect(screen.getByRole("button", { name: "Undo", exact: true })).toBeHidden();
+      await memoryPanel.getByRole("button", "Close Memory").tap();
+
+      await propose("Propose a memory note again");
+      await openMemory();
       await expect(proposal).toBeVisible();
       await memoryPanel.getByRole("button", { name: "Dismiss", exact: true }).tap();
       await screen.getByRole("button", "Dismiss proposal").tap();
