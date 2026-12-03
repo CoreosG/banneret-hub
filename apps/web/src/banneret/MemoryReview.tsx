@@ -9,6 +9,7 @@ import {
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
 import { countLabel } from "./countLabel";
+import { memoryNoteCountLabel } from "./memoryCounts";
 import type { MemoryReviewAction, MemoryReviewNote } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { Section } from "./ui/Section";
@@ -282,11 +283,7 @@ export function MemoryNotes({
               );
               return (
                 group.length > 0 && (
-                  <Section
-                    key={trust}
-                    title={trust[0]!.toUpperCase() + trust.slice(1)}
-                    count={group.length}
-                  >
+                  <Section key={trust} title={memoryNoteCountLabel(group.length, trust)}>
                     {group.map(row)}
                   </Section>
                 )

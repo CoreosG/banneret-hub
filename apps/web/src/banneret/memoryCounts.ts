@@ -1,5 +1,9 @@
 import { countLabel } from "./countLabel";
 
+export function memoryNoteCountLabel(count: number, status: string) {
+  return status === "confirmed" ? countLabel(count, "confirmed note") : `${count} ${status}`;
+}
+
 export function memoryCountsLabel({
   total,
   proposed,
@@ -11,9 +15,9 @@ export function memoryCountsLabel({
 }) {
   const confirmed = total - proposed - disputed;
   return [
-    confirmed > 0 && countLabel(confirmed, "confirmed note"),
-    proposed > 0 && `${proposed} proposed`,
-    disputed > 0 && `${disputed} disputed`,
+    memoryNoteCountLabel(confirmed, "confirmed"),
+    memoryNoteCountLabel(proposed, "proposed"),
+    disputed > 0 && memoryNoteCountLabel(disputed, "disputed"),
   ]
     .filter(Boolean)
     .join(" · ");

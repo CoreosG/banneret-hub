@@ -9,12 +9,22 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
+import { useStore } from "zustand";
 import { act, render, stubGlobal } from "../../../test/render";
 import { ChatCanvas } from "../../components/chat/ChatCanvas";
-import { createChatCanvasStore } from "../../components/chat/canvasStore";
+import {
+  createChatCanvasStore,
+  resolveChatCanvasModel,
+  selectCanvasMeasurements,
+  type ChatCanvasStore,
+} from "../../components/chat/canvasStore";
+import {
+  PanelLayoutControls,
+  WorkspaceTitlebarControls,
+} from "../../components/chat/PanelLayoutControls";
 import { ThreadDetailsCard } from "../../components/chat/ThreadDetailsCard";
 import { PopoverCreateHandle } from "../../components/ui/popover";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { ToastProvider, toastManager } from "../../components/ui/toast";
 import { MemoryStrip } from "../MemoryStrip";
 import { expectNoDragControls } from "../test/dragRegions";
@@ -155,6 +165,59 @@ const note = {
   version: "1",
 };
 
+function DetailsToggle({
+  canvas,
+  handle,
+}: {
+  canvas: ChatCanvasStore;
+  handle: ReturnType<typeof PopoverCreateHandle>;
+}) {
+  const inlineOpen = useRightPanelStore((state) =>
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, thread, "inline"),
+  );
+  const mode = useStore(
+    canvas,
+    (state) =>
+      resolveChatCanvasModel({
+        measurements: selectCanvasMeasurements(state, false),
+        detailsCardMeasurement: state.detailsCardMeasurement,
+        threadRef: thread,
+        preview: null,
+        detailsCardInlineOpen: inlineOpen,
+      }).detailsCardMode,
+  );
+  const open = useRightPanelStore((state) =>
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, thread, mode),
+  );
+  return (
+    <WorkspaceTitlebarControls
+      showMaximizeControl={false}
+      rightPanelOpen={false}
+      animationsActive={false}
+      maximized={false}
+      onToggleMaximized={() => {}}
+    >
+      <PanelLayoutControls
+        terminalAvailable={false}
+        terminalOpen={false}
+        terminalShortcutLabel={null}
+        threadPanelOpen={open}
+        threadPanelPresentation={mode}
+        threadPanelPopoverHandle={handle}
+        threadPanelShortcutLabel={null}
+        rightPanelAvailable={false}
+        rightPanelOpen={false}
+        rightPanelShortcutLabel={null}
+        onToggleTerminal={() => {}}
+        onToggleRightPanel={() => {}}
+        onToggleThreadPanel={() =>
+          useRightPanelStore.getState().setThreadPanelOpen(thread, mode, !open)
+        }
+      />
+    </WorkspaceTitlebarControls>
+  );
+}
+
 async function open({
   memory = "empty",
   level = "read_write",
@@ -271,9 +334,16 @@ async function open({
   );
   const view = (
     <div
-      ref={(element) => {
-        if (desktop) element?.classList.add("electron");
-      }}
+      ref={
+        desktop
+          ? () => {
+              const root = document.documentElement;
+              if (root.classList.contains("electron")) return;
+              root.classList.add("electron");
+              return () => root.classList.remove("electron");
+            }
+          : undefined
+      }
     >
       <div className="flex h-dvh" data-slot="sidebar-wrapper">
         {withPauseHost && <PauseHost />}
@@ -286,8 +356,10 @@ async function open({
                 ref={(element) => {
                   anchor.current = element;
                 }}
-                className="drag-region flex h-(--workspace-topbar-height) shrink-0 items-center px-4"
+                data-chat-header
+                className="drag-region relative flex h-(--workspace-topbar-height) shrink-0 items-center px-4"
               >
+                {desktop && <DetailsToggle canvas={canvas} handle={handle} />}
                 <ChatHeader
                   activeThreadEnvironmentId={environmentId}
                   activeThreadId={thread.threadId}
@@ -447,7 +519,7 @@ it("opens and closes the Personal main orchestrator's Memory while a notificatio
   await title().click();
   await expect.element(item("Wake settings…")).not.toBeInTheDocument();
   await item("Memory…").click();
-  await expect.element(memoryPanel().getByText("1 proposed")).toBeVisible();
+  await expect.element(memoryPanel().getByText("0 confirmed notes · 1 proposed")).toBeVisible();
   await expect.element(memoryPanel().getByText(note.text)).toBeVisible();
   await expect
     .element(memoryPanel().getByRole("button", { name: "Review my workflow" }))
@@ -460,12 +532,29 @@ it("opens and closes the Personal main orchestrator's Memory while a notificatio
   await expect.element(page.getByText("Main orchestrator ready")).toBeVisible();
 });
 
+async function clickHeaderControl(button: Element, point: "center" | "right" | "bottom") {
+  const bounds = button.getBoundingClientRect();
+  const x = point === "right" ? bounds.right - 2 : bounds.x + bounds.width / 2;
+  const y = point === "bottom" ? bounds.bottom - 2 : bounds.y + bounds.height / 2;
+  const hit = document.elementFromPoint(x, y);
+  expect(button.contains(hit), `${point} hits ${hit?.outerHTML.slice(0, 300)}`).toBe(true);
+  await commands.clickAt(x, y);
+}
+
+function expectMemoryHeaderAligned(panel: ReturnType<typeof memoryPanel>) {
+  const heading = panel.getByRole("heading", { name: "Memory" }).element();
+  const storage = panel.getByText("Stored unencrypted on this machine").element();
+  expect(
+    Math.abs(heading.getBoundingClientRect().left - storage.getBoundingClientRect().left),
+  ).toBeLessThan(1);
+}
+
 it.each([
   [1100, false],
   [1100, true],
   [1300, true],
 ] as const)(
-  "closes Memory by pointer at %i px with details open: %s",
+  "uses the Memory and Thread details controls by pointer at %i px with details open: %s",
   async (width, detailsOpen) => {
     using _storage = keepBrowserStorage();
     const before = useRightPanelStore.getState();
@@ -474,31 +563,43 @@ it.each([
     restore.defer(() => useRightPanelStore.setState(before, true));
     await page.viewport(width, 780);
     try {
+      before.setThreadPanelOpen(thread, "inline", false);
+      before.setThreadPanelOpen(thread, "popover", false);
       await using _screen = await open({ desktop: {} });
-      if (!detailsOpen) {
-        const toast = await act(() => toastManager.add({ title: "Changes saved", timeout: 0 }));
-        restore.defer(() => toastManager.close(toast));
-        await expect.element(page.getByText("Changes saved")).toBeVisible();
-      }
-      for (const point of ["center", "right"] as const) {
+      const details = page.getByText("Release thread details");
+      const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
+      const toast = await act(() =>
+        toastManager.add({ title: "Main orchestrator ready", timeout: 0 }),
+      );
+      restore.defer(() => toastManager.close(toast));
+      await expect.element(page.getByText("Main orchestrator ready")).toBeVisible();
+
+      const viewport = page.getByRole("region", { name: "Notifications" }).element();
+      const header = document.querySelector("[data-chat-header]")!;
+      await Promise.all(
+        viewport.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+      expect(viewport.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        header.getBoundingClientRect().bottom,
+      );
+
+      for (const point of ["center", "right", "bottom"] as const) {
         await choose("Memory…");
         if (detailsOpen) {
-          await act(() => {
-            before.setThreadPanelOpen(thread, "inline", true);
-            if (!document.querySelector('[data-thread-details-panel="inline"]')) {
-              before.setThreadPanelOpen(thread, "popover", true);
-            }
-          });
-          await expect.element(page.getByText("Release thread details")).toBeVisible();
+          await clickHeaderControl(toggle.element(), point);
+          await expect.element(details).toBeVisible();
         }
-        const close = memoryPanel().getByRole("button", { name: "Close Memory" }).element();
-        const bounds = close.getBoundingClientRect();
-        const x = point === "center" ? bounds.x + bounds.width / 2 : bounds.right - 2;
-        const y = bounds.y + bounds.height / 2;
-        const top = document.elementFromPoint(x, y);
-        expect(close.contains(top), `${point} hits ${top?.outerHTML.slice(0, 300)}`).toBe(true);
-        await commands.clickAt(x, y);
+        expectMemoryHeaderAligned(memoryPanel());
+        const close = memoryPanel().getByRole("button", { name: "Close Memory" });
+        await clickHeaderControl(close.element(), point);
         await expect.element(memoryPanel()).not.toBeInTheDocument();
+        if (detailsOpen) {
+          await act(() => {
+            before.setThreadPanelOpen(thread, "inline", false);
+            before.setThreadPanelOpen(thread, "popover", false);
+          });
+          await expect.element(details).not.toBeInTheDocument();
+        }
       }
     } finally {
       await page.viewport(...size);
@@ -521,15 +622,8 @@ it("keeps toast actions clickable and passes clicks through empty toast space", 
   );
   restore.defer(() => toastManager.close(id));
   const action = page.getByRole("button", { name: "Open changes" });
-  await expect.element(action).toBeVisible();
-  await vi.waitFor(() => {
-    const { x, y, width, height } = action.element().getBoundingClientRect();
-    expect(
-      action.element().contains(document.elementFromPoint(x + width / 2, y + height / 2)),
-    ).toBe(true);
-  });
-  const button = action.element().getBoundingClientRect();
-  await commands.clickAt(button.x + button.width / 2, button.y + button.height / 2);
+  // The entering toast moves between measuring its button and sending a coordinate click.
+  await action.click();
   expect(toastAction).toHaveBeenCalledOnce();
 
   const viewport = document.querySelector<HTMLElement>('[data-slot="toast-viewport"]')!;
@@ -894,6 +988,7 @@ for (const memory of ["empty", "populated"] as const) {
       .toBeVisible();
     await expect.element(page.getByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
     expectInside(memoryPanel().element(), windowRect(), "Memory");
+    expectMemoryHeaderAligned(memoryPanel());
     expectNoDragControls(memoryPanel().element());
     expectNoPageScroll();
     await at.screenshot();

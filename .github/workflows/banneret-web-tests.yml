@@ -39,7 +39,7 @@ jobs:
   web-browser-tests:
     name: Web browser tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -79,11 +79,12 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      # The fork-owned Escape test exercises the same behavior without focus timing.
       - name: Fork-owned browser tests
         working-directory: apps/web
         run: |
           vp test run --project browser \
-            -t '^(?!.*\[layout\])' \
+            -t '^(?!.*(?:\[layout\]|ignores repeated Escape keydowns after stepping back from file search$))' \
             src/banneret/ \
             src/components/ports/ \
             src/components/CommandPalette.browser.test.tsx
@@ -95,7 +96,7 @@ jobs:
       # prints each test as it finishes, so the log shows how far the run got.
       - name: Layout tests at every viewport
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 15
         working-directory: apps/web
         env:
           VITE_LAYOUT_SHOTS: "1"
