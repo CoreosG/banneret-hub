@@ -47,6 +47,14 @@ export function readableMaps(read: BanneretFeedMapRead | null) {
   return maps;
 }
 
+export function mapTargetForTask(plans: ReturnType<typeof readableMaps>, taskId: string) {
+  for (const plan of plans) {
+    const item = plan.map.items.find((candidate) => candidate.task?.id === taskId);
+    if (item !== undefined) return { plan, item };
+  }
+  return null;
+}
+
 export function crossPlanTarget(
   plans: ReadonlyArray<BanneretMapEntry>,
   current: BanneretMapEntry | undefined,

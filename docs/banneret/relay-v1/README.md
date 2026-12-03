@@ -398,6 +398,7 @@ What the files hold, and who sees what, is the same as the live calls:
 | boards | none (snapshot only) | board and repository scope |
 | `board.<id>` | none (snapshot only) | board and repository scope |
 | map | none (snapshot only) | board and repository scope |
+| maps, `map.<id>` | none (snapshot only) | board and repository scope |
 | feed | `GET /feed` | board and repository scope |
 | graveyard | `GET /graveyard` | board and repository scope |
 | team files | Team paging calls | people and board scope, hub.team |
@@ -685,8 +686,13 @@ ASCII letters, digits, underscores or hyphens and a title of 1–200 characters.
 - `{source: "knowledge", repo, path}` reads a path in any repository the relay can read.
 - `{source: "file", path}` reads an absolute local path.
 
-The path is 1–2,048 characters and the repository name is 1–200 characters. The snapshot index
-describes plans visible to the caller. Clients use the location as data and do not read it directly.
+The path is 1–2,048 characters and the repository name is 1–200 characters. Apply the same visibility
+rule to each index entry and its `map.<id>` file. A company member with access to all boards and no
+repository restriction sees every plan, including local files. Other callers see repository-backed
+plans only. A caller with access to all boards and explicit repository grants sees plans from those
+repositories. For other scoped callers, a repository is visible when it has a task the caller can
+read. Apply task scope to items and dependencies within visible plans. Clients use the location as
+data and do not read it directly.
 
 A local `restsOn` reference names an item in the current plan. A qualified reference
 `planId:itemId` names an item in another plan. An exact local item id takes precedence, including

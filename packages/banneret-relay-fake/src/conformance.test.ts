@@ -2733,6 +2733,100 @@ describe("map and the stage plan", () => {
     },
   );
 
+  it.skipIf(external)(
+    "publishes map metadata and files only for repositories in scope",
+    async () => {
+      const owner = await enrol();
+      const accountsRepo = "example-org/accounts";
+      const reportsRepo = "example-org/reports";
+      const projectKey = (repo: string) =>
+        "sha256:" +
+        NodeCrypto.createHash("sha256")
+          .update("github.com/" + repo)
+          .digest("hex");
+      const viewer = await enrol({ role: "staff", repoKeys: [projectKey(accountsRepo)] });
+      const accountsTask = id();
+      const reportsTask = id();
+      const taskFor = await seedBoard(owner, [
+        { id: accountsTask, projectKey: projectKey(accountsRepo) },
+        { id: reportsTask, projectKey: projectKey(reportsRepo) },
+      ]);
+      const accounts = {
+        id: "accounts",
+        title: "Accounts",
+        location: { source: "knowledge", repo: accountsRepo, path: "docs/plan.json" },
+      };
+      const reports = {
+        id: "reports",
+        title: "Private reports",
+        location: { source: "knowledge", repo: reportsRepo, path: "docs/private.json" },
+      };
+      const stage = { id: "s1", title: "Build", order: 10 };
+      await client.control("/map/seed", {
+        maps: [
+          {
+            ...accounts,
+            plan: {
+              ...base,
+              stages: [stage],
+              items: [
+                {
+                  id: "sign-in",
+                  stageId: stage.id,
+                  title: "Sign in",
+                  task: taskFor(accountsTask),
+                  restsOn: ["reports:shared"],
+                },
+              ],
+            },
+          },
+          {
+            ...reports,
+            plan: {
+              ...base,
+              stages: [stage],
+              items: [
+                {
+                  id: "dashboard",
+                  stageId: stage.id,
+                  title: "Dashboard",
+                  task: taskFor(reportsTask),
+                },
+                {
+                  id: "shared",
+                  stageId: stage.id,
+                  title: "Shared prerequisite",
+                  task: taskFor(accountsTask),
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const ownerFiles = await headFiles(owner);
+      expect(await readFile(owner, ownerFiles.maps!, "SnapshotMaps")).toEqual({
+        maps: [accounts, reports],
+      });
+      const files = await headFiles(viewer);
+      expect(await readFile(viewer, files.maps!, "SnapshotMaps")).toEqual({ maps: [accounts] });
+      expect(Object.keys(files).filter((key) => key.startsWith("map."))).toEqual(["map.accounts"]);
+      expect(await readFile(viewer, files["map.accounts"]!, "SnapshotMap")).toMatchObject({
+        state: "ok",
+        items: [{ id: "sign-in", restsOn: [], blockedBy: [] }],
+      });
+      expectError(
+        await call(
+          viewer,
+          "GET",
+          `/relay/v1/snapshot/files/${ownerFiles["map.reports"]!.slice(7)}`,
+        ),
+        404,
+        "not_found",
+      );
+    },
+  );
+
   it.skipIf(external)("publishes an empty multi-map index for setup", async () => {
     const machine = await enrol();
     await client.control("/map/seed", { maps: [] });

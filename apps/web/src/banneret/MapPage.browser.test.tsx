@@ -943,6 +943,7 @@ describe("Several build maps", () => {
     await using _screen = screen;
     await emit(multi(planEntries()));
     await expect.element(buildPicker()).toHaveAccessibleName("Build plan: Accounts");
+    await expect.element(buildPicker()).toHaveAccessibleDescription("OK");
     (buildPicker().element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     const search = page.getByRole("combobox", { name: "Search plans" });
@@ -1008,6 +1009,25 @@ describe("Several build maps", () => {
     await expect.element(page.getByText("Quick guide")).toBeVisible();
     expect(page.getByText(/Some tasks could not be read/).elements()).toHaveLength(0);
     expect(buildPicker().elements()).toHaveLength(0);
+  });
+
+  it("shows a partial read with no available cards without calling the plan empty", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openMap(stack);
+    await using _screen = screen;
+    const partial = planEntries().find(({ id }) => id === "help")!;
+    await emit(
+      multi([
+        {
+          ...partial,
+          map: { ...emptyPlan, state: "partial", notMeasured: partial.map!.notMeasured },
+        },
+      ]),
+    );
+    await expect
+      .element(page.getByText("Some tasks could not be read. The plan is still visible."))
+      .toBeVisible();
+    expect(page.getByText("This relay has no build plan yet.").elements()).toHaveLength(0);
   });
 
   it("restores the plan on return, falls back on removal and shows setup only for an empty index", async () => {

@@ -213,17 +213,23 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
   `rests_on`) [docs/banneret/enterprise.md:183-208], [apps/web/src/banneret/MapPage.tsx:362-374].
 - When the map section advertises `multi_map`, the Hub reads `maps` and `map.<id>` for each indexed plan.
   See [the snapshot and configuration contract](../../banneret/relay-v1/README.md#several-build-maps).
-  A relay without this flag uses the single `map` file.
+  A relay without this flag uses the single `map` file. The relay applies the same board and repository
+  scope to the index and per-plan files. Only members with access to all boards and no repository
+  restriction see local plans.
 - With two or more plans, the header shows a searchable build plan picker in relay order. Each option has an
-  accessible OK, Broken or Partial marker. A link naming a plan selects it. Otherwise the page uses the last
+  accessible OK, Broken or Partial marker, and the closed picker announces the selected plan's health.
+  A link naming a plan selects it. Otherwise the page uses the last
   plan picked in this workspace in this browser, then the first plan if the saved choice is missing.
 - A broken plan shows its diagnostic in place of its items. An unreadable snapshot file keeps its plan in
-  the picker with a notice. A partial plan keeps its items and explains what could not be read.
+  the picker with a notice. A partial plan keeps its available items and explains what could not be read,
+  including when it has no available items.
 - An empty index shows **Set up a plan**, with the schema, example and relay settings.
 - A cross-plan blocker appears as **Blocked by [item] · [plan]** on the item. In Neighbourhood, choosing that
   dependency opens the other plan centred on the prerequisite and remembers the plan for this workspace.
+- Each **Rests on** link in the Task panel opens the prerequisite in the first readable map that contains it,
+  even when the displayed task has no map item.
 - A relay without the map section shows "<company> does not offer a build map."; a valid empty plan shows "This
-  relay has no build plan yet." [apps/web/src/banneret/MapPage.tsx:351-357, 384-387].
+  relay has no build plan yet."
 
 ## Interactions
 

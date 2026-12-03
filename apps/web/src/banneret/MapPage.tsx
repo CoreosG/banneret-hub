@@ -438,16 +438,17 @@ export function MapPage() {
   } else if (map === null) {
     body = read?.problem === undefined && !feed.unreachable ? <QuietLine fact="Loading…" /> : null;
   } else if (!hasItems) {
-    // A broken plan is never shown as an empty one.
-    body =
-      mapNotMeasured(map) && (selected === undefined || map.state !== "partial") ? (
-        <NotMeasuredNote map={map} />
-      ) : (
+    if (!mapNotMeasured(map)) {
+      body = (
         <QuietLine
           fact="This relay has no build plan yet."
           hint="Its stages appear here once the company adds a stage plan."
         />
       );
+    } else {
+      body =
+        selected !== undefined && map.state === "partial" ? null : <NotMeasuredNote map={map} />;
+    }
   } else {
     const statuses = legendStatuses(map.counters.byStatus).filter(
       (status) => read?.checked === true || status !== "checked",

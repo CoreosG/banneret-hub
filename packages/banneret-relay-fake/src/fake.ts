@@ -2183,6 +2183,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       });
   };
 
+  const githubProjectKey = (repo: string) =>
+    `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repo.toLowerCase()}`).digest("hex")}`;
+
   // README, Map and the stage plan.
   const unblocked = (status: string, merged: boolean) =>
     status === "blocked" ? (merged ? "built" : "planned") : status;
@@ -2196,6 +2199,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         : multiplePlans.map(({ id, source }) => [id, source] as const),
     );
     if (sources.size === 0 && multiplePlans === null) return [];
+
+    const showAll = unrestricted(viewer);
+    const visiblePlans = multiplePlans?.filter(({ location }) => {
+      if (showAll) return true;
+      if (location.source === "file") return false;
+      const key = githubProjectKey(location.repo);
+      if (roleOf(viewer).permissions["scope.boards"] === "all" && viewer.repoKeys) {
+        return viewer.repoKeys.includes(key) || viewer.repoKeys.includes(location.repo);
+      }
+      return boardTasks.some(
+        (task) =>
+          (task.projectKey === key || task.projectKey === location.repo) &&
+          taskAllowed(viewer, task),
+      );
+    });
+    const visibleIds = new Set(visiblePlans?.map(({ id }) => id) ?? [""]);
 
     const graph = mapGraph(
       new Map([...sources].map(([id, source]) => [id, source.kind === "ok" ? source.plan : null])),
@@ -2213,12 +2232,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
     const findCard = (item: PlanItem): ReturnType<typeof cardView> | undefined =>
       item.task === undefined ? undefined : cards.get(refKey(item.task));
-    const showAll = unrestricted(viewer);
     const ownOf = (status: string) => ({
       status,
       statusWhy: STATUS_WHY[status] ?? STATUS_WHY.planned ?? "",
     });
     const resolve = resolveMapStatuses(graph.order, (planId, item) => {
+      if (!visibleIds.has(planId)) return undefined;
       const card = findCard(item);
       if (card !== undefined) {
         return card.status === "blocked"
@@ -2315,17 +2334,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       };
     };
     return [
-      ...(multiplePlans === null
+      ...(visiblePlans === undefined
         ? []
         : [
             [
               "maps",
               "SnapshotMaps",
-              { maps: multiplePlans.map(({ id, title, location }) => ({ id, title, location })) },
+              { maps: visiblePlans.map(({ id, title, location }) => ({ id, title, location })) },
             ] as const,
           ]),
-      ...[...sources].map(
-        ([id, source]) => [id ? `map.${id}` : "map", "SnapshotMap", fileFor(id, source)] as const,
+      ...[...sources].flatMap(([id, source]) =>
+        visibleIds.has(id)
+          ? [[id ? `map.${id}` : "map", "SnapshotMap", fileFor(id, source)] as const]
+          : [],
       ),
     ];
   };
@@ -2807,7 +2828,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     for (let index = 0; index < count; index += 1) {
       const name = `example-org/repo-${repositories.length + 1}`;
       repositories.push({
-        projectKey: `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${name}`).digest("hex")}`,
+        projectKey: githubProjectKey(name),
         name,
         url: `https://github.com/${name}`,
       });

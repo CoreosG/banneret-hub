@@ -1,5 +1,6 @@
 import type { BanneretMapEntry } from "@t3tools/contracts";
 import { AlertCircleIcon, CheckCircle2Icon, ChevronDownIcon, CircleDashedIcon } from "lucide-react";
+import { useId } from "react";
 
 import { Button } from "../components/ui/button";
 import {
@@ -12,30 +13,25 @@ import {
   ComboboxTrigger,
 } from "../components/ui/combobox";
 
-function PlanHealth({ plan }: { readonly plan: BanneretMapEntry }) {
-  if (plan.map === null || plan.map.state === "not_measured") {
-    return (
-      <AlertCircleIcon
-        role="img"
-        aria-label="Broken"
-        className="size-3.5 shrink-0 text-destructive"
-      />
-    );
-  }
-  if (plan.map.state === "partial" || plan.map.notMeasured.length > 0) {
-    return (
-      <CircleDashedIcon
-        role="img"
-        aria-label="Partial"
-        className="size-3.5 shrink-0 text-muted-foreground"
-      />
-    );
-  }
+function planHealth(plan: BanneretMapEntry) {
+  if (plan.map === null || plan.map.state === "not_measured") return "Broken";
+  if (plan.map.state === "partial" || plan.map.notMeasured.length > 0) return "Partial";
+  return "OK";
+}
+
+const HEALTH_ICONS = {
+  Broken: AlertCircleIcon,
+  Partial: CircleDashedIcon,
+  OK: CheckCircle2Icon,
+};
+
+function PlanHealth({ health }: { readonly health: ReturnType<typeof planHealth> }) {
+  const Icon = HEALTH_ICONS[health];
   return (
-    <CheckCircle2Icon
+    <Icon
       role="img"
-      aria-label="OK"
-      className="size-3.5 shrink-0 text-muted-foreground"
+      aria-label={health}
+      className={`size-3.5 shrink-0 ${health === "Broken" ? "text-destructive" : "text-muted-foreground"}`}
     />
   );
 }
@@ -45,6 +41,8 @@ export function BuildPlanPicker(props: {
   readonly selected: BanneretMapEntry;
   readonly onPick: (id: string) => void;
 }) {
+  const health = planHealth(props.selected);
+  const descriptionId = useId();
   return (
     <Combobox
       items={props.plans}
@@ -58,10 +56,14 @@ export function BuildPlanPicker(props: {
     >
       <ComboboxTrigger
         aria-label={`Build plan: ${props.selected.title}`}
+        aria-describedby={descriptionId}
         render={<Button variant="outline" size="sm" />}
         className="min-w-0 max-w-28 lg:max-w-56"
       >
-        <PlanHealth plan={props.selected} />
+        <PlanHealth health={health} />
+        <span id={descriptionId} hidden>
+          {health}
+        </span>
         <span className="min-w-0 truncate">{props.selected.title}</span>
         <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
       </ComboboxTrigger>
@@ -71,7 +73,7 @@ export function BuildPlanPicker(props: {
         <ComboboxList>
           {(plan: BanneretMapEntry) => (
             <ComboboxItem key={plan.id} value={plan}>
-              <PlanHealth plan={plan} />
+              <PlanHealth health={planHealth(plan)} />
               <span className="min-w-0 truncate">{plan.title}</span>
             </ComboboxItem>
           )}
