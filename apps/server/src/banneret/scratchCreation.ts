@@ -1,5 +1,8 @@
 import {
   AuthEnvironmentMaintainScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadLaunchInput,
@@ -14,6 +17,7 @@ import { ServerConfig } from "../config.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
@@ -75,6 +79,18 @@ export const authorizeScratchLaunch =
       return yield* launch.pipe(withScratchWorkspace(workspaceId));
     });
   };
+
+export const scratchWorkspaceForMcpLaunch = Effect.fn("Banneret.scratchWorkspaceForMcpLaunch")(
+  function* (
+    caller: { readonly id: ThreadId; readonly projectId: ProjectId } | undefined,
+    environmentId: EnvironmentId,
+    target: ProjectId,
+  ) {
+    if (!caller || !(yield* (yield* ManagedProjectFolders).isScratchProject(target)))
+      return undefined;
+    return (yield* threadWorkspace(caller.id, caller.projectId, environmentId))?.owner?.id;
+  },
+);
 
 export const makeScratchLaunch = Effect.fn("Banneret.makeScratchLaunch")(function* (
   session: Pick<AuthenticatedSession, "scopes">,

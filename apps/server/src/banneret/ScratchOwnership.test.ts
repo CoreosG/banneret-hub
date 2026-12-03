@@ -81,6 +81,29 @@ it.effect("partitions the input to agent counting and pagination by the caller's
   }).pipe(Effect.provide(testLayer)),
 );
 
+const event = (id: ThreadId, parentThreadId: ThreadId | null) => {
+  const shell = liveThreadShell(id);
+  return {
+    type: "thread.created" as const,
+    id: EventId.make(`event:${id}`),
+    threadId: id,
+    providerInstanceId: shell.providerInstanceId,
+    occurredAt: shell.createdAt,
+    payload: {
+      ...shell,
+      projectId: scratch,
+      snoozedUntil: null,
+      snoozedAt: null,
+      lastVisitedAt: null,
+      lineage: {
+        rootThreadId: companyThread,
+        parentThreadId,
+        relationshipToParent: parentThreadId ? ("fork" as const) : null,
+      },
+    },
+  };
+};
+
 it.effect("assigns promptless MCP creations and forks before their event is committed", () =>
   Effect.gen(function* () {
     yield* recordScratchOwner(companyThread, company.id);
@@ -92,28 +115,6 @@ it.effect("assigns promptless MCP creations and forks before their event is comm
       requestNamespace: "test",
       thread: { threadId: companyThread } as NonNullable<McpInvocationContext["Service"]["thread"]>,
       client: undefined,
-    };
-    const event = (id: ThreadId, parentThreadId: ThreadId | null) => {
-      const shell = liveThreadShell(id);
-      return {
-        type: "thread.created" as const,
-        id: EventId.make(`event:${id}`),
-        threadId: id,
-        providerInstanceId: shell.providerInstanceId,
-        occurredAt: shell.createdAt,
-        payload: {
-          ...shell,
-          projectId: scratch,
-          snoozedUntil: null,
-          snoozedAt: null,
-          lastVisitedAt: null,
-          lineage: {
-            rootThreadId: companyThread,
-            parentThreadId,
-            relationshipToParent: parentThreadId ? ("fork" as const) : null,
-          },
-        },
-      };
     };
     const child = ThreadId.make("mcp-child");
     const fork = ThreadId.make("new-fork");
@@ -170,7 +171,14 @@ it.effect(
           )(launch),
         ))._tag,
       ).toBe("Failure");
-      expect(yield* authorizeScratchLaunch(owner, input, empty, folders)(launch)).toBe("launched");
       expect(yield* readScratchOwners).toEqual({});
+      const beforeCreation = yield* makeScratchCreation;
+      yield* authorizeScratchLaunch(
+        owner,
+        input,
+        empty,
+        folders,
+      )(beforeCreation([event(companyThread, null)]));
+      expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
     }).pipe(Effect.provide(testLayer)),
 );
