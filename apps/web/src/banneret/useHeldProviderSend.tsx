@@ -3,7 +3,11 @@ import {
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ModelSelection,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { InfoIcon } from "lucide-react";
 import {
@@ -54,14 +58,18 @@ export type HeldComposerSnapshot = {
   readonly sendContext: SendContext;
   readonly held: HeldSendTarget;
 };
+type CapturedSnapshot = Omit<HeldComposerSnapshot, "held"> & {
+  readonly held: Omit<HeldSendTarget, "enterSend">;
+};
 type Reason = { readonly key: HeldComposerMessage } | { readonly detail: string };
 type Hold = {
   readonly fingerprint: string;
-  readonly snapshot: HeldComposerSnapshot;
+  readonly snapshot: CapturedSnapshot;
   readonly dispatchMode: ComposerDispatchMode;
   readonly intent: ComposerSubmissionIntent | undefined;
   readonly resume: boolean;
-  readonly modelWasAvailable: boolean;
+  readonly trackResolvedModel: boolean;
+  readonly chosenModel: ModelSelection | null;
   connected: boolean;
   readonly onDispatch: () => void;
   readonly stop: () => ReturnType<ReturnType<typeof watchComposerSendEdits>>;
@@ -80,22 +88,34 @@ const idle: State = { kind: "idle" };
 const cancelled = (key: HeldComposerMessage) => ({ kind: "cancelled", reason: { key } }) as const;
 
 export function useComposerSendReadiness(
-  props: Pick<ChatComposerProps, "environmentId" | "canOperateThread" | "environmentUnavailable">,
-  catalogPending: boolean,
+  props: Pick<
+    ChatComposerProps,
+    "environmentId" | "canOperateThread" | "environmentUnavailable" | "providerCatalogKnown"
+  >,
+  noProviderAvailable: boolean,
 ) {
+  const { environmentUnavailable } = props;
   const denied = useEnvironmentScopeDenied(props.environmentId, SEND_SCOPE);
   const access: Access = props.canOperateThread ? "granted" : denied ? "denied" : "pending";
+  const canHold =
+    access === "pending" ||
+    (environmentUnavailable === null
+      ? noProviderAvailable && !props.providerCatalogKnown
+      : connectionIsLoading(environmentUnavailable));
   return {
     access,
     canAttempt: access !== "denied",
-    reason(canHold: boolean, blockedReason: string | null) {
-      return access === "denied" ? heldComposerCopy().denied : canHold ? null : blockedReason;
+    visibility(canSubmit: boolean, blockedReason: string | null) {
+      const offerHold = canSubmit && canHold;
+      const visibleReason =
+        access === "denied" ? heldComposerCopy().denied : offerHold ? null : blockedReason;
+      return {
+        visibleReason,
+        isSendDisabled: visibleReason !== null,
+        showNoProvider: !offerHold && noProviderAvailable,
+        showEnvironmentUnavailable: !offerHold && environmentUnavailable !== null,
+      };
     },
-    canHold:
-      access === "pending" ||
-      (props.environmentUnavailable === null
-        ? catalogPending
-        : connectionIsLoading(props.environmentUnavailable)),
   };
 }
 
@@ -186,6 +206,9 @@ export function useHeldProviderSend(
   const transition = (next: State) => {
     state.current = next;
     setView(next);
+    if (next.kind === "cancelled" && "key" in next.reason && next.reason.key === "targetChanged") {
+      toastManager.add(stackedThreadToast({ type: "info", title: copy.targetChanged }));
+    }
   };
   const finish = (hold: Hold, next: Exclude<State, { kind: "holding" }>) => {
     if (state.current.kind !== "holding" || state.current.hold !== hold) return false;
@@ -228,7 +251,7 @@ export function useHeldProviderSend(
   };
 
   const readContext = () => props.composerRef.current?.getSendContext();
-  const fingerprint = (context: SendContext, modelWasAvailable: boolean) => {
+  const fingerprint = (context: SendContext, trackResolvedModel: boolean) => {
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(target);
     const draftThread = store.getDraftThread(target);
@@ -249,9 +272,10 @@ export function useHeldProviderSend(
       context.shownPendingApprovalIds,
       submission.pendingAction,
       props.multipleModelSelections,
-      modelWasAvailable ? context.selectedModelSelection : null,
+      trackResolvedModel ? context.selectedModelSelection : null,
       draft?.activeProvider ?? null,
       draft?.modelSelectionByProvider ?? null,
+      draft?.modelSelectionExplicit ?? false,
       props.activeThreadModelSelection,
       props.activeProjectDefaultModelSelection,
       props.runtimeMode,
@@ -271,7 +295,8 @@ export function useHeldProviderSend(
       state.current = idle;
       if (previous.kind !== "holding") return;
       previous.hold.stop();
-      toastManager.add(stackedThreadToast({ type: "info", title: heldComposerCopy().changed }));
+      const reason = previous.hold.snapshot.held.draftMoved() ? "targetChanged" : "changed";
+      toastManager.add(stackedThreadToast({ type: "info", title: heldComposerCopy()[reason] }));
     },
     [],
   );
@@ -282,56 +307,114 @@ export function useHeldProviderSend(
     const { hold } = current;
     const context = readContext();
     if (
+      hold.snapshot.held.draftMoved() ||
+      targetKey !== hold.snapshot.held.draftKey ||
+      scopedThreadKey(props.routeThreadRef) !== hold.snapshot.held.routeKey
+    ) {
+      finish(hold, cancelled("targetChanged"));
+      return;
+    }
+    if (
       hidden ||
       isComposerObscured(formRef.current) ||
       !context ||
-      fingerprint(context, hold.modelWasAvailable) !== hold.fingerprint
+      fingerprint(context, hold.trackResolvedModel) !== hold.fingerprint
     ) {
       finish(hold, cancelled("changed"));
       return;
     }
     const access = readAccess(props.environmentId);
     if (!connection) hold.connected = true;
+    const chosenModel = hold.chosenModel;
+    const modelUnavailable =
+      chosenModel !== null &&
+      !hold.resume &&
+      access === "granted" &&
+      connection === null &&
+      props.providerCatalogKnown &&
+      (context.selectedModelSelection.instanceId !== chosenModel.instanceId ||
+        !context.selectedProviderModels.some(
+          ({ slug, aliases }) =>
+            (slug === chosenModel.model || aliases?.includes(chosenModel.model)) &&
+            slug === context.selectedModelSelection.model,
+        ));
     const reason =
       connection && hold.connected
         ? { key: catalogPending ? ("providerFailure" as const) : ("disconnected" as const) }
-        : blockReason(access);
+        : modelUnavailable
+          ? { detail: copy.modelUnavailable.replace("{model}", () => chosenModel.model) }
+          : blockReason(access);
     if (reason) {
       finish(hold, { kind: "failed", reason });
       return;
     }
-    if (waitingFor(access) !== null || countPreparingComposerImages(targetKey) > 0) return;
-    if (!finish(hold, { kind: "sending" })) return;
-    // The catalog can resolve the model when there was no usable provider at submission.
-    const snapshot = hold.modelWasAvailable
-      ? hold.snapshot
-      : {
-          ...hold.snapshot,
-          sendContext: {
-            ...hold.snapshot.sendContext,
-            selectedModelSelection: context.selectedModelSelection,
-            selectedProvider: context.selectedProvider,
-            selectedModel: context.selectedModel,
-            selectedPromptEffort: context.selectedPromptEffort,
-            selectedProviderModels: context.selectedProviderModels,
-            providerAvailable: context.providerAvailable,
-          },
-        };
-    const dispatch = async () => {
+    if (
+      waitingFor(access) !== null ||
+      (chosenModel !== null && !hold.resume && !props.providerCatalogKnown) ||
+      countPreparingComposerImages(targetKey) > 0
+    )
+      return;
+    const sending = { kind: "sending" } as const;
+    if (!finish(hold, sending)) return;
+    const { snapshot } = hold;
+    const original = snapshot.sendContext;
+    const resolved = context.selectedModelSelection;
+    const useResolvedModel =
+      !original.providerAvailable ||
+      (chosenModel !== null &&
+        (original.selectedModelSelection.instanceId !== resolved.instanceId ||
+          original.selectedModelSelection.model !== resolved.model));
+    const sendContext = useResolvedModel
+      ? {
+          ...original,
+          selectedModelSelection: resolved,
+          selectedProvider: context.selectedProvider,
+          selectedModel: context.selectedModel,
+          selectedPromptEffort: context.selectedPromptEffort,
+          selectedProviderModels: context.selectedProviderModels,
+          providerAvailable: context.providerAvailable,
+        }
+      : original;
+    const cancelReplay = (reason: "changed" | "targetChanged") => {
+      if (state.current === sending) transition(cancelled(reason));
+      else toastManager.add(stackedThreadToast({ type: "info", title: copy[reason] }));
+    };
+    let enteredSend = false;
+    let moved = false;
+    const stopWatchingTarget = useComposerDraftStore.subscribe(() => {
+      if (moved || !snapshot.held.draftMoved()) return;
+      moved = true;
+      cancelReplay("targetChanged");
+    });
+    void (async () => {
       if (hold.resume) return props.onResume();
       hold.onDispatch();
-      return props.onSend(undefined, hold.dispatchMode, hold.intent, undefined, snapshot);
-    };
-    void dispatch().then(
-      () => {
-        if (state.current.kind === "sending") transition(idle);
-      },
-      () => {
-        if (state.current.kind === "sending") {
-          transition({ kind: "failed", reason: { key: "failed" } });
-        }
-      },
-    );
+      return props.onSend(undefined, hold.dispatchMode, hold.intent, undefined, {
+        ...snapshot,
+        sendContext,
+        held: {
+          ...snapshot.held,
+          draftMoved: () => moved || snapshot.held.draftMoved(),
+          enterSend: (reason) => {
+            enteredSend = true;
+            stopWatchingTarget();
+            if (reason && !moved) cancelReplay(reason);
+          },
+        },
+      });
+    })()
+      .finally(stopWatchingTarget)
+      .then(
+        () => {
+          if (!hold.resume && !enteredSend && !moved) cancelReplay("changed");
+          else if (state.current === sending) transition(idle);
+        },
+        () => {
+          if (state.current === sending) {
+            transition({ kind: "failed", reason: { key: "failed" } });
+          }
+        },
+      );
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconcile readiness and the committed composer with the pending external send
@@ -339,7 +422,9 @@ export function useHeldProviderSend(
 
   const wait = waitingFor(access);
   const banner: ComposerBannerStackItem | null =
-    view.kind === "idle" || view.kind === "sending"
+    view.kind === "idle" ||
+    view.kind === "sending" ||
+    (view.kind === "cancelled" && "key" in view.reason && view.reason.key === "targetChanged")
       ? null
       : {
           id: "held-provider-send",
@@ -400,7 +485,10 @@ export function useHeldProviderSend(
         return true;
       }
       const wait = waitingFor(access);
-      if (wait === null) return false;
+      if (wait === null) {
+        if (state.current.kind !== "idle") transition(idle);
+        return false;
+      }
       const sendContext = readContext();
       if (!sendContext) return true;
       const prompt = sendContext.prompt;
@@ -424,7 +512,30 @@ export function useHeldProviderSend(
         transition({ kind: "failed", reason: { detail: validation } });
         return true;
       }
-      const snapshot: HeldComposerSnapshot = {
+      const store = useComposerDraftStore.getState();
+      const draftThread = store.getDraftThread(target);
+      const draftMoved = () => {
+        if (!draftThread) return false;
+        const latest = useComposerDraftStore.getState().getDraftThread(target);
+        return (
+          latest !== null &&
+          (latest.environmentId !== draftThread.environmentId ||
+            latest.projectId !== draftThread.projectId ||
+            latest.threadId !== draftThread.threadId)
+        );
+      };
+      const explicitDraftModel =
+        draft?.modelSelectionExplicit === true && draft.activeProvider
+          ? draft.modelSelectionByProvider[draft.activeProvider]
+          : undefined;
+      const chosenModel =
+        providerTurn && sendContext.multipleModelSelections === null
+          ? (explicitDraftModel ??
+            (props.routeKind === "server" ? props.activeThreadModelSelection : null) ??
+            null)
+          : null;
+      const trackResolvedModel = chosenModel === null && sendContext.providerAvailable;
+      const snapshot: CapturedSnapshot = {
         prompt,
         sendContext,
         held: {
@@ -433,6 +544,7 @@ export function useHeldProviderSend(
           runtimeMode: props.runtimeMode,
           replyTo: draft?.replyTo ?? null,
           isVisible: () => !isComposerObscured(form),
+          draftMoved,
         },
       };
       const settle = (next: ReturnType<typeof cancelled> | { kind: "failed"; reason: Reason }) => {
@@ -442,12 +554,14 @@ export function useHeldProviderSend(
         }
       };
       const finishWatching = watchComposerSendEdits(target);
-      const submittedFingerprint = fingerprint(sendContext, sendContext.providerAvailable);
+      const submittedFingerprint = fingerprint(sendContext, trackResolvedModel);
       const stopWatchingVisibility = watchComposerVisibility(form, () =>
         settle(cancelled("changed")),
       );
       const stopWatchingDraft = useComposerDraftStore.subscribe(() => {
-        if (fingerprint(sendContext, sendContext.providerAvailable) !== submittedFingerprint) {
+        if (draftMoved()) {
+          settle(cancelled("targetChanged"));
+        } else if (fingerprint(sendContext, trackResolvedModel) !== submittedFingerprint) {
           settle(cancelled("changed"));
         }
       });
@@ -475,7 +589,8 @@ export function useHeldProviderSend(
           }),
         intent,
         resume,
-        modelWasAvailable: sendContext.providerAvailable,
+        trackResolvedModel,
+        chosenModel,
         connected: connection === null,
         onDispatch,
         stop: () => {
@@ -497,9 +612,6 @@ export function useHeldProviderSend(
           : gt("Sending is unavailable right now. Finish the current action, then send."),
       });
       return true;
-    },
-    acceptDirectSend() {
-      if (state.current.kind !== "idle") transition(idle);
     },
     banners(items: readonly ComposerBannerStackItem[]) {
       return banner ? [...items, banner] : items;

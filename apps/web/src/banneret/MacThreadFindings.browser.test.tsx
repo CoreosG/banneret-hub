@@ -10,8 +10,10 @@ import {
 import { Persistence } from "@t3tools/client-runtime/platform";
 import {
   AuthOrchestrationOperateScope,
+  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderInstanceId,
   ProviderSessionId,
   WS_METHODS,
   type CallApproval,
@@ -97,6 +99,48 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
 });
 
+const replayRouting = vi.hoisted(() => ({ refresh: null as (() => Promise<boolean>) | null }));
+
+vi.mock(import("~/components/chat/useDraftEnvironmentRouting"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useDraftEnvironmentRouting(input) {
+      const routing = actual.useDraftEnvironmentRouting(input);
+      return { ...routing, refreshBeforeSend: replayRouting.refresh ?? routing.refreshBeforeSend };
+    },
+  };
+});
+
+const sendingAccess = vi.hoisted(() => ({ pending: false, listeners: new Set<() => void>() }));
+
+vi.mock(import("~/state/session"), async (importOriginal) => {
+  const [actual, { useSyncExternalStore }] = await Promise.all([importOriginal(), import("react")]);
+  function subscribe(notify: () => void) {
+    sendingAccess.listeners.add(notify);
+    return () => sendingAccess.listeners.delete(notify);
+  }
+  return {
+    ...actual,
+    useEnvironmentScope(environmentId, scope) {
+      const granted = actual.useEnvironmentScope(environmentId, scope);
+      const pending = useSyncExternalStore(subscribe, () => sendingAccess.pending);
+      return granted && !(pending && scope === AuthOrchestrationOperateScope);
+    },
+    readEnvironmentScope(environmentId, scope) {
+      return (
+        !(sendingAccess.pending && scope === AuthOrchestrationOperateScope) &&
+        actual.readEnvironmentScope(environmentId, scope)
+      );
+    },
+  };
+});
+
+function setSendingAccessPending(pending: boolean) {
+  sendingAccess.pending = pending;
+  for (const listener of sendingAccess.listeners) listener();
+}
+
 const coldConnection = vi.hoisted(() => ({ active: false }));
 const connecting = vi.hoisted(() => ({ active: false, listeners: new Set<() => void>() }));
 
@@ -171,6 +215,7 @@ function openNoProjectDraft(
     readonly client: Deferred.Deferred<FakeClient>;
   },
   router?: ReturnType<typeof getRouter>,
+  draft?: { readonly id: DraftId; readonly prepare?: () => void },
 ) {
   const scratchProjectId = launch ? PROJECT_ID : ProjectId.make("old-scratch");
   stack.use(installFakeEnvironment(launch?.threads ?? []));
@@ -226,10 +271,11 @@ function openNoProjectDraft(
     }),
   );
   if (launch) return openRoute("/", launch.router);
-  const draftId = DraftId.make("saved-no-project-draft");
+  const draftId = draft?.id ?? DraftId.make("saved-no-project-draft");
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, scratchProjectId), draftId);
+  draft?.prepare?.();
   return openRoute(`/draft/${draftId}`, router);
 }
 
@@ -723,6 +769,119 @@ it.each(["edit", "model", "Settings"] as const)(
 );
 
 it.each([
+  { instanceId: "provider-a", model: "model-a" },
+  { instanceId: "codex", model: "retired-model" },
+])(
+  "keeps a held draft when $instanceId/$model is absent from the catalog",
+  async ({ instanceId, model }) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    const catalog = gateProviderCatalog(stack);
+    const launch = vi.fn(() => Effect.never);
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+    const draftId = DraftId.make(`held-model-${instanceId}`);
+    await using _app = await openNoProjectDraft(stack, undefined, undefined, {
+      id: draftId,
+      prepare() {
+        useComposerDraftStore
+          .getState()
+          .setModelSelection(
+            draftId,
+            { instanceId: ProviderInstanceId.make(instanceId), model },
+            { explicit: true },
+          );
+      },
+    });
+    const editor = page.getByTestId("composer-editor");
+    const prompt = "Send with my chosen model.";
+    await editor.fill(prompt);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+
+    catalog.ready();
+
+    await expect
+      .element(
+        page.getByRole("status").filter({
+          hasText: `${model} isn't available — choose a model to send`,
+        }),
+      )
+      .toBeVisible();
+    expect(launch).not.toHaveBeenCalled();
+    await expect.element(editor).toHaveTextContent(prompt);
+  },
+);
+
+function holdSendAccess(stack: DisposableStack, denied = false) {
+  const reply = Promise.withResolvers<void>();
+  stack.defer(reply.resolve);
+  const fetch = globalThis.fetch;
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const response = await fetch(input, init);
+    if (
+      new URL(input instanceof Request ? input.url : String(input), window.location.href)
+        .pathname !== "/api/auth/session"
+    ) {
+      return response;
+    }
+    await reply.promise;
+    if (!denied) return response;
+    const session = await response.json();
+    return Response.json({
+      ...session,
+      scopes: session.scopes.filter((scope: string) => scope !== AuthOrchestrationOperateScope),
+    });
+  });
+  stack.defer(() => spy.mockRestore());
+  return reply.resolve;
+}
+
+it("cancels a held draft when routing moves it after permission is granted", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  gateProviderCatalog(stack).ready();
+  const launch = vi.fn(() => Effect.never);
+  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  const draftId = DraftId.make("held-routing-draft");
+  const refresh = vi.fn(async () => {
+    useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+      projectRef: scopeProjectRef(EnvironmentId.make("destination"), PROJECT_ID),
+    });
+    return true;
+  });
+  replayRouting.refresh = refresh;
+  stack.defer(() => {
+    replayRouting.refresh = null;
+  });
+  await using _app = await openNoProjectDraft(stack, undefined, undefined, { id: draftId });
+  const editor = page.getByTestId("composer-editor");
+  const prompt = "Keep this on the original machine.";
+  await editor.fill(prompt);
+  await expect
+    .element(page.getByRole("button", { name: "Submit message", exact: true }))
+    .toBeEnabled();
+  await act(() => setSendingAccessPending(true));
+  stack.defer(() => setSendingAccessPending(false));
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByText("Checking permission to send…", { exact: true }))
+    .toBeVisible();
+  expect(refresh).not.toHaveBeenCalled();
+
+  await act(() => setSendingAccessPending(false));
+
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(useComposerDraftStore.getState().getDraftThread(draftId)?.environmentId).toBe(
+    "destination",
+  );
+  await expect
+    .element(page.getByText("Not sent — the target machine changed", { exact: true }))
+    .toBeVisible();
+  expect(launch).not.toHaveBeenCalled();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(prompt);
+});
+
+it.each([
   { access: "granted", submit: "Send button" },
   { access: "denied", submit: "Return" },
 ])(
@@ -731,27 +890,9 @@ it.each([
     using _storage = keepBrowserStorage();
     using stack = new DisposableStack();
     gateProviderCatalog(stack).ready();
-    const reply = Promise.withResolvers<void>();
-    stack.defer(reply.resolve);
+    let settleAccess!: () => void;
     await using _app = await openOrchestrator(stack, undefined, () => {
-      const fetch = globalThis.fetch;
-      const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-        const response = await fetch(input, init);
-        if (
-          new URL(input instanceof Request ? input.url : String(input), window.location.href)
-            .pathname !== "/api/auth/session"
-        ) {
-          return response;
-        }
-        await reply.promise;
-        if (access === "granted") return response;
-        const session = await response.json();
-        return Response.json({
-          ...session,
-          scopes: session.scopes.filter((scope: string) => scope !== AuthOrchestrationOperateScope),
-        });
-      });
-      stack.defer(() => spy.mockRestore());
+      settleAccess = holdSendAccess(stack, access === "denied");
     });
     const editor = page.getByTestId("composer-editor");
     const prompt = "Keep this pending message.";
@@ -770,7 +911,7 @@ it.each([
     expect(
       dispatchedCommands().filter((command) => command.type === "message.dispatch"),
     ).toHaveLength(0);
-    reply.resolve();
+    settleAccess();
     if (access === "denied") {
       await expect
         .element(page.getByText("This connection cannot change threads.", { exact: true }))

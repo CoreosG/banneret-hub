@@ -494,9 +494,8 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
-    const canOperate = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
     if (
-      !canOperate ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
@@ -504,7 +503,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
-      sendNotices.preflight(input, canOperate, clientSettingsHydrated, Boolean(directAnnotation));
+      sendNotices.preflight(input, clientSettingsHydrated, Boolean(directAnnotation));
       return;
     }
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {

@@ -8,6 +8,7 @@ import { fakeTimers, render } from "../../test/render";
 import { DraftId } from "../composerDraftStore";
 import { NO_PROVIDER_MODEL_SELECTION } from "../providerInstances";
 import type { ChatComposerProps } from "../components/chat/ChatComposer";
+import { toastManager } from "../components/ui/toast";
 import { useHeldProviderSend, type HeldComposerSnapshot } from "./useHeldProviderSend";
 
 vi.mock(import("../state/session"), async (importOriginal) => ({
@@ -119,6 +120,7 @@ it("expires a stalled send and ignores a late catalog", async () => {
 });
 
 it("drops a held send when the composer switches drafts, even with identical text", async () => {
+  using notice = vi.spyOn(toastManager, "add");
   const submit = vi.fn();
   await using screen = await render(<Composer draft="first" catalogPending submit={submit} />);
 
@@ -126,6 +128,8 @@ it("drops a held send when the composer switches drafts, even with identical tex
   await expect.element(screen.getByText("Waiting for providers…", { exact: true })).toBeVisible();
   await screen.rerender(<Composer draft="second" catalogPending={false} submit={submit} />);
 
-  await expect.element(screen.getByText(/^Not sent\./)).toBeVisible();
+  expect(notice).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Not sent — the target machine changed" }),
+  );
   expect(submit).not.toHaveBeenCalled();
 });

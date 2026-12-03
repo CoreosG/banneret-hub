@@ -25,6 +25,10 @@ const heldComposerEnglish = {
   providers: "Waiting for providers…",
   access: "Checking permission to send…",
   changed: "Not sent. You changed the message or left the composer.",
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the requested notice verbatim.
+  targetChanged: "Not sent — the target machine changed",
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the requested notice verbatim.
+  modelUnavailable: "{model} isn't available — choose a model to send",
   cancel: "Cancel",
   cancelled: "Send cancelled.",
   dismiss: "Dismiss send status",
@@ -41,8 +45,88 @@ const heldComposerEnglish = {
 
 export type HeldComposerMessage = keyof typeof heldComposerEnglish;
 
-const heldComposerTranslations: Readonly<Record<string, typeof heldComposerEnglish>> = {
+const heldComposerTranslations: Readonly<Record<string, Partial<typeof heldComposerEnglish>>> = {
+  de: {
+    targetChanged: "Nicht gesendet – der Zielrechner hat sich geändert",
+    modelUnavailable: "{model} ist nicht verfügbar – wähle ein Modell zum Senden",
+    providers: "Warte auf Anbieter …",
+    access: "Sendeberechtigung wird geprüft …",
+    changed: "Nicht gesendet. Du hast die Nachricht geändert oder das Eingabefeld verlassen.",
+    cancelled: "Senden abgebrochen.",
+    dismiss: "Sendestatus ausblenden",
+    providerFailure:
+      "Anbieter konnten nicht geladen werden. Sende erneut, sobald sie verfügbar sind.",
+    providerTimeout:
+      "Das Laden der Anbieter hat zu lange gedauert. Sende erneut, sobald sie verfügbar sind.",
+    accessTimeout: "Die Sendeberechtigung konnte nicht geprüft werden. Versuche es erneut.",
+    failed: "Nachricht nicht gesendet. Versuche es erneut.",
+    requiredAnswer: "Beantworte vor dem Senden die Pflichtfrage.",
+  },
+  es: {
+    targetChanged: "No se envió: cambió el equipo de destino",
+    modelUnavailable: "{model} no está disponible. Elige un modelo para enviar el mensaje",
+    providers: "Esperando a los proveedores…",
+    access: "Comprobando el permiso de envío…",
+    changed: "No se envió el mensaje. Lo cambiaste o saliste del editor.",
+    cancelled: "Envío cancelado.",
+    dismiss: "Ocultar el estado del envío",
+    providerFailure:
+      "No se pudieron cargar los proveedores. Vuelve a enviar el mensaje cuando estén disponibles.",
+    providerTimeout:
+      "Los proveedores tardaron demasiado en cargar. Vuelve a enviar el mensaje cuando estén disponibles.",
+    accessTimeout: "No se pudo comprobar el permiso de envío. Inténtalo de nuevo.",
+    failed: "No se envió el mensaje. Inténtalo de nuevo.",
+    requiredAnswer: "Responde a la pregunta obligatoria antes de enviar.",
+  },
+  fr: {
+    targetChanged: "Message non envoyé : la machine de destination a changé",
+    modelUnavailable: "{model} est indisponible. Choisissez un modèle pour envoyer le message",
+    providers: "En attente des fournisseurs…",
+    access: "Vérification de l’autorisation d’envoi…",
+    changed: "Message non envoyé. Vous avez modifié le message ou quitté l’éditeur.",
+    cancelled: "Envoi annulé.",
+    dismiss: "Masquer le statut de l’envoi",
+    providerFailure:
+      "Impossible de charger les fournisseurs. Relancez l’envoi dès qu’ils seront disponibles.",
+    providerTimeout:
+      "Le chargement des fournisseurs a pris trop de temps. Relancez l’envoi dès qu’ils seront disponibles.",
+    accessTimeout: "Impossible de vérifier l’autorisation d’envoi. Réessayez.",
+    failed: "Message non envoyé. Réessayez.",
+    requiredAnswer: "Répondez à la question obligatoire avant d’envoyer.",
+  },
+  ja: {
+    targetChanged: "送信先のマシンが変わったため、送信しませんでした",
+    modelUnavailable: "{model} は利用できません。送信に使うモデルを選んでください",
+    providers: "プロバイダーの読み込みを待っています…",
+    access: "送信権限を確認しています…",
+    changed: "メッセージを変更したか、入力欄を離れたため、送信しませんでした。",
+    cancelled: "送信をキャンセルしました。",
+    dismiss: "送信ステータスを閉じる",
+    providerFailure: "プロバイダーを読み込めませんでした。利用可能になってから再送信してください。",
+    providerTimeout:
+      "プロバイダーの読み込みに時間がかかりすぎました。利用可能になってから再送信してください。",
+    accessTimeout: "送信権限を確認できませんでした。もう一度お試しください。",
+    failed: "メッセージを送信できませんでした。もう一度お試しください。",
+    requiredAnswer: "送信する前に必須の質問に回答してください。",
+  },
+  ko: {
+    targetChanged: "대상 머신이 바뀌어 메시지를 보내지 않았습니다",
+    modelUnavailable: "{model}을(를) 사용할 수 없습니다. 메시지를 보낼 모델을 선택하세요",
+    providers: "공급자를 기다리는 중…",
+    access: "보내기 권한을 확인하는 중…",
+    changed: "메시지를 변경했거나 입력창을 벗어나 메시지를 보내지 않았습니다.",
+    cancelled: "보내기를 취소했습니다.",
+    dismiss: "보내기 상태 닫기",
+    providerFailure: "공급자를 불러오지 못했습니다. 공급자를 사용할 수 있을 때 다시 보내세요.",
+    providerTimeout:
+      "공급자를 불러오는 데 시간이 너무 오래 걸렸습니다. 공급자를 사용할 수 있을 때 다시 보내세요.",
+    accessTimeout: "보내기 권한을 확인하지 못했습니다. 다시 시도하세요.",
+    failed: "메시지를 보내지 못했습니다. 다시 시도하세요.",
+    requiredAnswer: "보내기 전에 필수 질문에 답하세요.",
+  },
   "pt-BR": {
+    targetChanged: "Mensagem não enviada: a máquina de destino mudou",
+    modelUnavailable: "{model} não está disponível. Escolha um modelo para enviar a mensagem",
     connecting: "Aguardando a conexão com o ambiente",
     providers: "Aguardando provedores…",
     access: "Verificando a permissão para enviar…",
@@ -63,22 +147,67 @@ const heldComposerTranslations: Readonly<Record<string, typeof heldComposerEngli
     failed: "Mensagem não enviada. Tente novamente.",
     requiredAnswer: "Responda à pergunta obrigatória antes de enviar.",
   },
+  ru: {
+    targetChanged: "Сообщение не отправлено: целевая машина изменилась",
+    modelUnavailable: "{model} недоступна. Выберите модель, чтобы отправить сообщение",
+    providers: "Ожидание поставщиков…",
+    access: "Проверяем право на отправку…",
+    changed: "Сообщение не отправлено. Вы изменили сообщение или вышли из редактора.",
+    cancelled: "Отправка отменена.",
+    dismiss: "Скрыть статус отправки",
+    providerFailure:
+      "Не удалось загрузить поставщиков. Отправьте сообщение снова, когда они будут доступны.",
+    providerTimeout:
+      "Загрузка поставщиков заняла слишком много времени. Отправьте сообщение снова, когда они будут доступны.",
+    accessTimeout: "Не удалось проверить право на отправку. Попробуйте ещё раз.",
+    failed: "Сообщение не отправлено. Попробуйте ещё раз.",
+    requiredAnswer: "Ответьте на обязательный вопрос перед отправкой.",
+  },
+  sv: {
+    targetChanged: "Meddelandet skickades inte – måldatorn har ändrats",
+    modelUnavailable: "{model} är inte tillgänglig. Välj en modell för att skicka meddelandet",
+    providers: "Väntar på leverantörer…",
+    access: "Kontrollerar behörigheten att skicka…",
+    changed: "Meddelandet skickades inte. Du ändrade meddelandet eller lämnade skrivfältet.",
+    cancelled: "Sändningen avbröts.",
+    dismiss: "Dölj sändningsstatus",
+    providerFailure:
+      "Det gick inte att läsa in leverantörerna. Skicka igen när de är tillgängliga.",
+    providerTimeout:
+      "Det tog för lång tid att läsa in leverantörerna. Skicka igen när de är tillgängliga.",
+    accessTimeout: "Det gick inte att kontrollera behörigheten att skicka. Försök igen.",
+    failed: "Meddelandet skickades inte. Försök igen.",
+    requiredAnswer: "Svara på den obligatoriska frågan innan du skickar.",
+  },
+  zh: {
+    targetChanged: "目标机器已更改，消息未发送",
+    modelUnavailable: "{model} 不可用，请选择一个模型来发送消息",
+    providers: "正在等待提供商…",
+    access: "正在检查发送权限…",
+    changed: "消息未发送。你修改了消息或离开了编辑区。",
+    cancelled: "已取消发送。",
+    dismiss: "关闭发送状态提示",
+    providerFailure: "无法加载提供商。请在提供商可用后重新发送。",
+    providerTimeout: "加载提供商超时。请在提供商可用后重新发送。",
+    accessTimeout: "无法检查发送权限。请重试。",
+    failed: "消息未发送。请重试。",
+    requiredAnswer: "请先回答必答问题，再提交。",
+  },
 };
 
 export function heldComposerCopy() {
   const { locale, translations } = getI18nSnapshot();
-  const translation = translations[locale] && heldComposerTranslations[locale];
-  return (
-    translation ?? {
-      ...heldComposerEnglish,
-      connecting: m(msg("Waiting for the environment to connect")),
-      cancel: m(msg("Cancel")),
-      denied: m(msg("This connection cannot change threads.")),
-      disconnected: m(msg("Not connected: message not sent")),
-      noProvider: m(msg("No provider available")),
-      connectionTimeout: m(
-        msg("This environment can't be reached right now. Try again once it reconnects."),
-      ),
-    }
-  );
+  const translation = translations[locale] ? heldComposerTranslations[locale] : undefined;
+  return {
+    ...heldComposerEnglish,
+    connecting: m(msg("Waiting for the environment to connect")),
+    cancel: m(msg("Cancel")),
+    denied: m(msg("This connection cannot change threads.")),
+    disconnected: m(msg("Not connected: message not sent")),
+    noProvider: m(msg("No provider available")),
+    connectionTimeout: m(
+      msg("This environment can't be reached right now. Try again once it reconnects."),
+    ),
+    ...translation,
+  };
 }

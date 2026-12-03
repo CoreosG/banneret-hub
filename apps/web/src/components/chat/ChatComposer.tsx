@@ -998,7 +998,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
-  const sendReadiness = loadingSend.useComposerSendReadiness(props, providerCatalogPending);
+  const sendReadiness = loadingSend.useComposerSendReadiness(props, noProviderAvailable);
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??
@@ -1347,11 +1347,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     : null;
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
-  const canHoldLoadingSend = hasMessageToSend && !activePendingProgress && sendReadiness.canHold;
-  const visibleReason = sendReadiness.reason(canHoldLoadingSend, sendDisabledReason);
-  const isSendDisabled = visibleReason !== null;
-  const showNoProvider = !canHoldLoadingSend && noProviderAvailable;
-  const showEnvironmentUnavailable = !canHoldLoadingSend && environmentUnavailable !== null;
+  const { visibleReason, isSendDisabled, showNoProvider, showEnvironmentUnavailable } =
+    sendReadiness.visibility(hasMessageToSend && !activePendingProgress, sendDisabledReason);
   const showResumeAction =
     canResume &&
     !composerDraftHasUserContent(composerDraft) &&
@@ -2400,7 +2397,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       return false;
     }
-    heldSend.acceptDirectSend();
     if (composerSendHeld) {
       event?.preventDefault();
       return false;

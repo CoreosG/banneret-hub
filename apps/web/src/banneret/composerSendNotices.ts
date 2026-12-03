@@ -1,5 +1,9 @@
 import { msg } from "gt-react";
-import type { RuntimeMode } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import {
   composerTargetKey,
   useComposerDraftStore,
@@ -11,6 +15,9 @@ import { approvalRedirectNotice } from "../components/chat/composerSend.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
 import { loadingSettingsMessage } from "../i18n/translations/banneret";
+import { readEnvironmentScope } from "../state/session";
+
+type HeldSendCancellation = "changed" | "targetChanged";
 
 export type HeldSendTarget = {
   readonly draftKey: string;
@@ -18,6 +25,8 @@ export type HeldSendTarget = {
   readonly runtimeMode: RuntimeMode;
   readonly replyTo: ComposerThreadDraftState["replyTo"];
   readonly isVisible: () => boolean;
+  readonly draftMoved: () => boolean;
+  readonly enterSend: (cancellation: HeldSendCancellation | null) => void;
 };
 
 export function heldSendStale(
@@ -28,13 +37,18 @@ export function heldSendStale(
   },
   held: HeldSendTarget | undefined,
 ) {
-  return (
-    held !== undefined &&
-    (input.currentRouteThreadKeyRef.current !== held.routeKey ||
-      composerTargetKey(input.composerDraftTarget) !== held.draftKey ||
-      input.runtimeMode !== held.runtimeMode ||
-      !held.isVisible())
-  );
+  if (!held) return false;
+  const targetChanged =
+    held.draftMoved() ||
+    input.currentRouteThreadKeyRef.current !== held.routeKey ||
+    composerTargetKey(input.composerDraftTarget) !== held.draftKey;
+  const cancellation = targetChanged
+    ? "targetChanged"
+    : input.runtimeMode !== held.runtimeMode || !held.isVisible()
+      ? "changed"
+      : null;
+  held.enterSend(cancellation);
+  return cancellation !== null;
 }
 
 export function readSendReplyTo(target: ComposerThreadTarget, held: HeldSendTarget | undefined) {
@@ -62,13 +76,8 @@ export function noProvider(annotation: boolean) {
   notify(m(msg("No provider available")), annotation);
 }
 
-export function preflight(
-  input: SendPreflight,
-  canOperate: boolean,
-  settingsHydrated: boolean,
-  annotation: boolean,
-) {
-  notify(composerSendBlockReason(input, canOperate, settingsHydrated), annotation);
+export function preflight(input: SendPreflight, settingsHydrated: boolean, annotation: boolean) {
+  notify(composerSendBlockReason(input, settingsHydrated), annotation);
 }
 
 export function feedback(
@@ -89,6 +98,7 @@ export function feedback(
 }
 
 type SendPreflight = {
+  readonly environmentId: EnvironmentId;
   readonly activeThread: object | undefined;
   readonly threadDetailLoading: boolean;
   readonly isRevertingCheckpoint: boolean;
@@ -96,12 +106,10 @@ type SendPreflight = {
   readonly routeThreadKey: string;
 };
 
-function composerSendBlockReason(
-  input: SendPreflight,
-  canOperate: boolean,
-  settingsHydrated: boolean,
-) {
-  if (!canOperate) return m(msg("This connection cannot change threads."));
+function composerSendBlockReason(input: SendPreflight, settingsHydrated: boolean) {
+  if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
+    return m(msg("This connection cannot change threads."));
+  }
   if (!input.activeThread || input.threadDetailLoading) return m(msg("Messages loading"));
   if (!settingsHydrated) return loadingSettingsMessage();
   if (input.isRevertingCheckpoint) return m(msg("Rewinding conversation"));
