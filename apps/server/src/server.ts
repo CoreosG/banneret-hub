@@ -1,3 +1,4 @@
+import * as ProviderLogFiles from "./banneret/safety/providerLogFiles.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
@@ -289,6 +290,7 @@ const layerProviderEventLoggers = Layer.effect(
       ),
     );
     if (!store) return ProviderEventLoggers.NoOpProviderEventLoggers;
+    yield* ProviderLogFiles.registerCleanup(store.deleteThread);
     yield* Effect.addFinalizer(() => store.close());
     return { native: store.logger("native"), canonical: store.logger("canonical") };
   }),
@@ -1452,7 +1454,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer));
+).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(ProviderLogFiles.layerPrivacy));
 
 export const runServer = Layer.launch(
   // For the layers above whose spawner requirement is not met by one of them.

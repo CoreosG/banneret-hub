@@ -23,6 +23,7 @@ import {
   ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
+import { makeProviderLogPrivacy } from "../banneret/safety/providerLogFiles.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -77,6 +78,7 @@ export interface EventNdjsonLogStore {
   readonly filePath: string;
   readonly logger: (stream: EventNdjsonStream) => ProviderEventLoggers.EventNdjsonLogger;
   readonly close: () => Effect.Effect<void>;
+  readonly deleteThread: (threadId: ThreadId) => Effect.Effect<void, EventNdjsonLogDirectoryError>;
 }
 
 export interface EventNdjsonLogStoreOptions {
@@ -121,7 +123,7 @@ export interface PendingRecord {
 
 type AsyncFileSink = Effect.Success<ReturnType<typeof makeAsyncRotatingFileSink>>;
 
-interface StoreState {
+export interface StoreState {
   readonly pending: Array<PendingRecord>;
   readonly pendingBytes: number;
   readonly sinks: ReadonlyMap<string, AsyncFileSink>;
@@ -609,7 +611,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   ];
 });
 
-const serializeEvent = Effect.fnUntraced(function* (event: unknown) {
+const encodeEvent = Effect.fnUntraced(function* (event: unknown) {
   return yield* encodeUnknownJsonString(event).pipe(
     Effect.catch((error) =>
       logWarning("failed to serialize provider event log record", {
@@ -674,6 +676,9 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     lastRetentionAt: initializedAt,
   });
   const timerScope = yield* Scope.make();
+  const privacy = yield* makeProviderLogPrivacy(stateRef, (segment) =>
+    segment === GLOBAL_THREAD_SEGMENT ? undefined : providerLogPath(directory, filePrefix, segment),
+  );
 
   const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
     const startedAt = yield* Clock.currentTimeMillis;
@@ -742,6 +747,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 
     const write = Effect.fnUntraced(function* (event: unknown, threadId: ThreadId | null) {
       if (!shouldPersistProviderEvent(stream, event)) return;
+      const serializeEvent = privacy.wrapSerializer(encodeEvent);
       let payload = yield* serializeEvent(boundProviderEventForLogging(event));
       if (payload === undefined) return;
       // Escaping can expand strings beyond their input size.
@@ -755,7 +761,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const bytes = Buffer.byteLength(line);
       const threadSegment = resolveThreadSegment(threadId);
       const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        if (state.closed) {
+        if (state.closed || privacy.isDeleted(threadSegment)) {
           return Effect.succeed([{ flush: false }, state] as const);
         }
         const pending = state.pending;
@@ -791,5 +797,9 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     return view;
   };
 
-  return { filePath, logger, close } satisfies EventNdjsonLogStore;
+  const deleteThread: EventNdjsonLogStore["deleteThread"] = (threadId) =>
+    privacy
+      .deleteSegment(resolveThreadSegment(threadId))
+      .pipe(Effect.mapError((cause) => new EventNdjsonLogDirectoryError({ directory, cause })));
+  return { filePath, logger, close, deleteThread } satisfies EventNdjsonLogStore;
 });

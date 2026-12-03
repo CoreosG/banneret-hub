@@ -46,7 +46,9 @@ export function approvalStore(db: NodeSqlite.DatabaseSync) {
     actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
-    UPDATE calls SET state='unknown' WHERE state='running'`);
+    UPDATE calls SET state='unknown' WHERE state='running';
+    UPDATE calls SET state='expired' WHERE state='pending' AND context='null'`);
+  const maskedCallKey = NodeCrypto.randomBytes(32);
   function expireOld() {
     db.prepare(
       "UPDATE calls SET state='expired' WHERE state='pending' AND created<=(unixepoch('subsec')-86400)*1000",
@@ -75,11 +77,13 @@ export function approvalStore(db: NodeSqlite.DatabaseSync) {
           : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
       ).map(unpack);
     },
-    hold(call: HeldCall) {
+    hold(call: HeldCall, exactArgs = call.args) {
       const { threadId, turn, source, name, args, context, allowAlways } = call;
-      const hash = NodeCrypto.createHash("sha256")
-        .update(canonical(JSON.parse(args)))
-        .digest("hex");
+      const digest =
+        context === "null"
+          ? NodeCrypto.createHmac("sha256", maskedCallKey)
+          : NodeCrypto.createHash("sha256");
+      const hash = digest.update(canonical(JSON.parse(exactArgs))).digest("hex");
       const refused = db
         .prepare(
           "SELECT * FROM calls WHERE threadId=? AND source=? AND name=? AND hash=? AND destination=? AND state='refused' LIMIT 1",

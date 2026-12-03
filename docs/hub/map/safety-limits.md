@@ -83,6 +83,17 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 Agent replies and asks scan caller-supplied destinations before looking them up. An unknown agent error gives
 instructions without repeating the requested handle. Turn details omit the supplied arguments for chat posts,
 replies and asks, agent asks, and agent answers. Providers can report arguments before the write policy is known.
+Hub call approvals scan chat and memory writes against the destination's policy before storing an approval.
+A matching write that the policy would refuse returns the plain secret notice without opening a card. Other
+held calls show masked arguments. A masked call's original arguments and transport stay in the live request,
+and the call expires if that request is lost. Tool activity masks matching inputs and outputs before storing them.
+
+Provider event logs, including global and rotated segments, and persisted terminal history mask matches before
+writing. Local diagnostics use built-in patterns and the current published policies of enrolled companies. If a
+company policy is unavailable, the Hub withholds diagnostic content while it waits for the policy. Extracted
+attachment text is masked before caching. An MCP app document that needs masking is skipped so it cannot change
+meaning in the cache.
+
 A private Git copy reports a scan refusal without the note key.
 
 The Hub server and relay ship the same built-in list. Before each relay request with a body, including a retry,

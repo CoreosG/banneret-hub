@@ -1,0 +1,88 @@
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import { builtInSecrets, type SecretScanner } from "./secretScan.ts";
+
+type PolicyReader = () => SecretScanner | null | undefined;
+
+export const REDACTED = "[redacted]";
+export const REDACTED_JSON = JSON.stringify(REDACTED);
+
+// Local records can contain data from several companies, including in the global provider log.
+export class LocalSecretPolicy extends Context.Reference<{
+  readonly register: (read: PolicyReader) => void;
+  readonly scanners: () => readonly SecretScanner[] | undefined;
+}>("banneret/LocalSecretPolicy", {
+  defaultValue: () => ({ register: () => {}, scanners: () => [builtInSecrets] }),
+}) {
+  static readonly layer = Layer.sync(this, () => {
+    const readers: PolicyReader[] = [];
+    return {
+      register: (read) => readers.push(read),
+      scanners: () => {
+        const scanners = new Set([builtInSecrets]);
+        for (const read of readers) {
+          const scanner = read();
+          if (scanner === undefined) return undefined;
+          if (scanner !== null) scanners.add(scanner);
+        }
+        return [...scanners];
+      },
+    };
+  });
+}
+
+// Walk decoded JSON so expressions see literal string values. Check the wire form too,
+// since it also contains credential assignments and headers spanning keys and values.
+export function redactSecretJson(
+  json: string,
+  scanners: readonly SecretScanner[] | undefined,
+): string | undefined {
+  if (!scanners) return undefined;
+  let value: unknown = JSON.parse(json);
+  let serialized = json;
+  for (const scanner of scanners) {
+    const strings: string[] = [];
+    const collect = (node: unknown) => {
+      if (typeof node === "string") strings.push(node);
+      else if (Array.isArray(node)) node.forEach(collect);
+      else if (node !== null && typeof node === "object")
+        for (const [key, nested] of Object.entries(node)) {
+          strings.push(key);
+          collect(nested);
+        }
+    };
+    collect(value);
+    const redacted = scanner.redactAll(strings);
+    if (!redacted) return undefined;
+    if (redacted.some((text, index) => text !== strings[index])) {
+      let index = 0;
+      const replace = (node: unknown): unknown => {
+        if (typeof node === "string") return redacted[index++];
+        if (Array.isArray(node)) return node.map(replace);
+        if (node !== null && typeof node === "object")
+          return Object.fromEntries(
+            Object.entries(node).map(([, nested]) => [redacted[index++]!, replace(nested)]),
+          );
+        return node;
+      };
+      value = replace(value);
+      serialized = JSON.stringify(value);
+    }
+    if (scanner.has(serialized)) return undefined;
+  }
+  return serialized;
+}
+
+export function redactSecretText(
+  value: string,
+  scanners: readonly SecretScanner[] | undefined,
+): string | undefined {
+  if (!scanners) return undefined;
+  let safe = value;
+  for (const scanner of scanners) {
+    const next = scanner.redactAll([safe])?.[0];
+    if (next === undefined) return undefined;
+    safe = next;
+  }
+  return safe;
+}

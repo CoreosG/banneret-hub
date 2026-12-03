@@ -32,6 +32,8 @@ When Enterprise chat is enabled, posted messages and agent handle names leave th
 
 The Hub checks the serialized body immediately before sending a chat write, including on retry.
 If the relay's secret policy is pending or changes while the write is in flight, the Hub refuses
-the next send. Chat-write tool arguments are redacted in turn history.
+the next send. A matching chat or memory write is refused before a Hub approval card appears. Other Hub
+approval cards mask matches in their displayed arguments. Tool activity and provider event logs mask
+matches before storage. Deleting a thread removes its provider event files and their rotated copies.
 
 Message search applies the same read permissions as opening the conversation. Confirming Post to an issue copies the selected message to the issue under your own tracker login. People with access to that issue can read the comment.

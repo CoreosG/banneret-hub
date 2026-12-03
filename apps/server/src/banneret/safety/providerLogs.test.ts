@@ -1,0 +1,52 @@
+import { ThreadId } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { LocalSecretPolicy } from "./localSecretPolicy.ts";
+import { compileSecretPatterns } from "./secretScan.ts";
+import { makeEventNdjsonLogStore } from "../../provider/EventNdjsonLogger.ts";
+
+it.layer(NodeServices.layer)("provider log secrets", (it) => {
+  it.effect("masks current and rotated provider logs and blocks writes after cleanup", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const base = path.join(dir, "events.log");
+      const store = yield* makeEventNdjsonLogStore(base, { maxBytes: 120, batchWindowMs: 0 });
+      const thread = ThreadId.make("thread-private");
+      const token = ["gh", "p_", "Z".repeat(30)].join("");
+      const customToken = ["company", "-fixture-", "X".repeat(12)].join("");
+      const policy = yield* LocalSecretPolicy;
+      const company = compileSecretPatterns([
+        { id: "company", pattern: customToken, ignoreCase: false },
+      ]);
+      policy.register(() => company);
+      const event = { details: `check ${token}`, extra: customToken };
+      const native = store.logger("native");
+      const canonical = store.logger("canonical");
+      for (let i = 0; i < 4; i++) {
+        yield* native.write(event, thread);
+        yield* canonical.write(event, null);
+      }
+      const files = yield* fs.readDirectory(dir);
+      assert.isTrue(files.some((name) => name.startsWith("events._global.log.")));
+      assert.isTrue(files.some((name) => name.startsWith("events.thread-private.log.")));
+      for (const name of files) {
+        const contents = yield* fs.readFileString(path.join(dir, name));
+        assert.notInclude(contents, token);
+        assert.notInclude(contents, customToken);
+        assert.include(contents, "check [redacted]");
+      }
+
+      yield* store.deleteThread(thread);
+      yield* native.write(event, thread);
+      yield* store.close();
+      assert.isTrue(
+        (yield* fs.readDirectory(dir)).every((name) => name.startsWith("events._global.")),
+      );
+    }).pipe(Effect.provide(LocalSecretPolicy.layer), Effect.scoped),
+  );
+});

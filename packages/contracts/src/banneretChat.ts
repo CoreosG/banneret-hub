@@ -869,9 +869,13 @@ export const SECRET_DETECTED = "secret_detected";
 export const CHAT_SECRET_NOTICE = "This message looks like it contains a secret. It was not sent.";
 const privateChatTool = new RegExp(`(?:^|[.:_ -])(?:${BANNERET_CHAT_WRITE_TOOLS.join("|")})$`);
 
+export function isBanneretChatWriteTool(toolName: string): boolean {
+  return privateChatTool.test(toolName);
+}
+
 // Tool items can be projected before the Hub knows the destination's policy or sees complete input.
 export function chatToolHistoryInput(toolName: string | null, input: unknown): unknown {
-  return toolName !== null && privateChatTool.test(toolName) ? "[redacted]" : input;
+  return toolName !== null && isBanneretChatWriteTool(toolName) ? "[redacted]" : input;
 }
 
 export function chatToolHistoryEvent<

@@ -55,6 +55,12 @@ export function makeSecretPolicy() {
   const reads = Semaphore.makeUnsafe(1);
   return {
     revision: () => revision,
+    currentScanner: () =>
+      policy?.kind === "built-in"
+        ? builtInSecrets
+        : policy?.kind === "published"
+          ? policy.scanner
+          : undefined,
     pending: (machineId: string) => policy?.machineId === machineId && policy.kind === "pending",
     advertise(machineId: string, body: unknown) {
       const invalidAdvertisement = () => {

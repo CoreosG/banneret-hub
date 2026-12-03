@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DocumentTextCache from "../banneret/safety/documentTextCache.ts";
 
 const extensions = new Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb"]);
 
@@ -45,6 +46,7 @@ export class DocumentText extends Context.Service<
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
+  const redact = yield* DocumentTextCache.makeRedactor;
   const executable = yield* HostProcess.ExecutablePath;
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
@@ -99,15 +101,17 @@ const make = Effect.gen(function* () {
         return Effect.logWarning("Document text extraction failed.", { extension });
       }),
     );
+    const safe = redact(content);
+    if (safe === undefined) return;
     const pending = `${sidecar}.${attempt++}.part`;
     yield* fs
-      .writeFileString(pending, content)
+      .writeFileString(pending, safe)
       .pipe(
         Effect.andThen(fs.rename(pending, sidecar)),
         Effect.ensuring(fs.remove(pending, { force: true }).pipe(Effect.ignore)),
         Effect.uninterruptible,
       );
-    return sidecar;
+    return yield* DocumentTextCache.removeOrphanedSidecar(fs, path, sidecar);
   }, lock.withPermits(1));
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
   const ensure = Effect.fn("DocumentText.ensure")(

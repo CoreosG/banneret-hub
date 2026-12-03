@@ -1,3 +1,4 @@
+import { approvalSecrets } from "../safety/approvalSecrets.ts";
 import { unavailableMessage } from "../Features.ts";
 import { pluginToolAvailable } from "./features.ts";
 import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
@@ -170,6 +171,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         >();
       const revision = yield* SubscriptionRef.make(0);
       const changed = SubscriptionRef.update(revision, (n) => n + 1);
+      const maskedCalls = new Map<string, { args: string; context: string }>();
       const waiting = new Map<string, Deferred.Deferred<McpSchema.CallToolResult>>();
       const wake = (id: string, result: McpSchema.CallToolResult) =>
         Effect.suspend(() => {
@@ -184,25 +186,28 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         const shell = yield* threads.getThreadShell(id);
         if (!shell) return yield* error("Thread unavailable.");
         const owner = (yield* threadWorkspace(id, shell.projectId, env))?.owner;
-        return yield* encode([
-          shell.projectId,
-          owner?.id ?? null,
-          owner?.relay?.origin ?? null,
-          endpoint ?? null,
-        ]);
+        const origin = owner?.relay?.origin ?? null;
+        return {
+          origin,
+          key: yield* encode([shell.projectId, owner?.id ?? null, origin, endpoint ?? null]),
+        };
       }, Effect.provideContext(services));
       const execute = Effect.fn(
         function* (row: Approval) {
           const thread = ThreadId.make(row.threadId);
-          const ctx = (yield* decode(row.context)) as CallContext;
-          const args = yield* decodeArgs(row.args);
+          const original = maskedCalls.get(row.id);
+          maskedCalls.delete(row.id);
+          if (row.context === "null" && !original)
+            return yield* error("The original call is no longer available.");
+          const ctx = (yield* decode((original ?? row).context)) as CallContext;
+          const args = yield* decodeArgs((original ?? row).args);
           const permitted = Effect.gen(function* () {
             if (!(yield* current(row)) || !(yield* activity.active(thread)))
               return yield* error("The original turn has ended.");
             if ((yield* levelFor(thread, row.source)) !== "read_write")
               return yield* error("This source no longer has write access.");
           });
-          if ((yield* destination(thread, ctx.transport?.endpoint)) !== row.destination)
+          if ((yield* destination(thread, ctx.transport?.endpoint)).key !== row.destination)
             return yield* error("The tool source changed.");
           yield* permitted;
           if (row.source === toolkitSource) {
@@ -357,32 +362,55 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               !message.linkedSender &&
               !shell.linkOrigin &&
               !shell.delegatedFrom;
-            const row = store.hold({
-              threadId: thread,
-              threadTitle:
-                messageId && answeringAsk(messageId)
-                  ? shell.title + " (answering an agent question)"
-                  : shell.title,
-              sensitive,
-              destination: yield* destination(thread, transport?.endpoint),
-              turn: shell.activeRunId,
-              source,
-              name,
+            const bound = yield* destination(thread, transport?.endpoint);
+            const original = {
               args: yield* encode(args ?? {}),
               context: yield* encode({
                 caller: { ...scope, capabilities: [...scope.capabilities] },
                 transport,
               }),
-              allowAlways: !sensitive && own,
-            });
+            };
+            const safe = yield* approvalSecrets(
+              name,
+              bound.origin,
+              original.args,
+              original.context,
+            );
+            if ("refusal" in safe) return resultError(safe.refusal);
+            const row = store.hold(
+              {
+                threadId: thread,
+                threadTitle:
+                  messageId && answeringAsk(messageId)
+                    ? shell.title + " (answering an agent question)"
+                    : shell.title,
+                sensitive,
+                destination: bound.key,
+                turn: shell.activeRunId,
+                source,
+                name,
+                args: safe.args,
+                context: safe.context,
+                allowAlways: !safe.masked && !sensitive && own,
+              },
+              original.args,
+            );
             if (row.state === "refused") return resultError(row.reason);
 
             const waiter = Deferred.makeUnsafe<McpSchema.CallToolResult>();
+            if (safe.masked) maskedCalls.set(row.id, original);
             waiting.set(row.id, waiter);
-            if (row.state === "running") yield* Effect.forkIn(run(row), machineScope);
-            yield* changed;
-            return yield* Deferred.await(waiter).pipe(
-              Effect.ensuring(Effect.sync(() => waiting.delete(row.id))),
+            return yield* Effect.gen(function* () {
+              if (row.state === "running") yield* Effect.forkIn(run(row), machineScope);
+              yield* changed;
+              return yield* Deferred.await(waiter);
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  waiting.delete(row.id);
+                  if (maskedCalls.delete(row.id)) store.expire(row.id);
+                }).pipe(Effect.andThen(changed)),
+              ),
             );
           },
           Effect.provideContext(services),
