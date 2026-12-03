@@ -19,7 +19,6 @@ import {
   RuntimeRequestId,
   ThreadId,
   TaskLeaseError,
-  TASK_LEASE_WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -33,7 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-import * as LeaseService from "../lease/LeaseService.ts";
+import * as ProjectBoardLease from "../lease/ProjectBoardLease.ts";
 import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
 import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -375,14 +374,16 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             draftRepository: "example-org/example-app",
           },
         };
-        const rpc = LeaseService.rpcHandlers;
+        const take = ProjectBoardLease.takeProjectTask(command, (input) =>
+          service.take(input, true),
+        );
         yield* Effect.gen(function* () {
-          const denied = yield* Effect.flip(rpc[TASK_LEASE_WS_METHODS.take](command));
+          const denied = yield* Effect.flip(take);
           expect(denied.detail).toContain("cannot create an issue");
           expect(tracker.writes).toEqual([]);
 
           allowConversion = true;
-          const answer = yield* rpc[TASK_LEASE_WS_METHODS.take](command);
+          const answer = yield* take;
           expect(answer.outcome).toBe("taken");
           expect(answer.status.lease?.holder).toBe(login);
           expect(answer.projectStatusProblem?.message).toContain("cannot update");
@@ -399,26 +400,28 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             change: answer.projectStatusProblem!.change,
           };
           const before = [...tracker.writes];
-          yield* rpc[TASK_LEASE_WS_METHODS.retryProjectStatus](retry);
+          yield* ProjectBoardLease.retryStatus(retry, service.check);
           expect(conversions.at(-1)?.resolveOnly).toBe(true);
           expect(tracker.writes).toEqual(before);
           expect(writes).toHaveLength(2);
           expect(
             (yield* Effect.flip(
-              rpc[TASK_LEASE_WS_METHODS.retryProjectStatus]({
-                ...retry,
-                change: { ...retry.change, at: "1900-01-01T00:00:00Z" },
-              }),
+              ProjectBoardLease.retryStatus(
+                {
+                  ...retry,
+                  change: { ...retry.change, at: "1900-01-01T00:00:00Z" },
+                },
+                service.check,
+              ),
             )).detail,
           ).toContain("no longer applies");
           expect(writes).toHaveLength(2);
         }).pipe(
-          Effect.provideService(LeaseService.LeaseService, service),
           Effect.provideService(Trackers, () => ({
             tracker: "github",
             name: "GitHub",
             issues: undefined,
-            pullRequests: undefined,
+            pullRequests: null,
             commentEdits: undefined,
             headRef: undefined,
             projects,

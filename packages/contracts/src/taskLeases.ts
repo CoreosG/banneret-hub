@@ -17,7 +17,6 @@ export const TASK_LEASE_WS_METHODS = {
   check: "leases.check",
   take: "leases.take",
   release: "leases.release",
-  retryProjectStatus: "leases.retryProjectStatus",
   finish: "leases.finish",
   withdraw: "leases.withdraw",
 } as const;
@@ -100,7 +99,7 @@ export type TaskLeaseOutcome = typeof TaskLeaseOutcome.Type;
 
 const ProjectLeaseSelection = Schema.Struct({
   boardId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
-  itemId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+=-]{1,128}$/)),
+  itemId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_\/+=-]{1,128}$/)),
   draftRepository: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
 });
 export type ProjectLeaseSelection = typeof ProjectLeaseSelection.Type;
@@ -177,6 +176,7 @@ export type TaskLeaseRef = typeof TaskLeaseRef.Type;
 export const TaskLeaseTakeInput = Schema.Struct({
   ...TaskLeaseRef.fields,
   projectBoard: Schema.optional(ProjectLeaseSelection),
+  retryProjectStatus: Schema.optional(ProjectStatusChange),
   /** A board task ID requests one hand-off after the claim succeeds. */
   handoffTaskId: Schema.optional(Schema.NonEmptyString),
   agent: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/))),
@@ -220,12 +220,6 @@ const RetryProjectStatusInput = Schema.Struct({
   change: ProjectStatusChange,
 });
 export type RetryProjectStatusInput = typeof RetryProjectStatusInput.Type;
-
-const WsRetryProjectStatusRpc = Rpc.make(TASK_LEASE_WS_METHODS.retryProjectStatus, {
-  payload: RetryProjectStatusInput,
-  success: Schema.Void,
-  error: LeaseRpcError,
-});
 
 const WsTaskLeaseFinishRpc = Rpc.make(TASK_LEASE_WS_METHODS.finish, {
   payload: TaskLeaseRef,
@@ -319,7 +313,6 @@ export const TASK_LEASE_RPCS = [
   WsTaskLeaseCheckRpc,
   WsTaskLeaseTakeRpc,
   WsTaskLeaseReleaseRpc,
-  WsRetryProjectStatusRpc,
   WsTaskLeaseFinishRpc,
   WsTaskLeaseWithdrawRpc,
 ] as const;
@@ -332,7 +325,6 @@ export const TASK_LEASE_RPC_SCOPES = {
   [TASK_LEASE_WS_METHODS.check]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.take]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.release]: AuthOrchestrationOperateScope,
-  [TASK_LEASE_WS_METHODS.retryProjectStatus]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.finish]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.withdraw]: AuthOrchestrationOperateScope,
 } as const;
@@ -344,7 +336,6 @@ export const TASK_LEASE_RPC_AGGREGATES = {
   [TASK_LEASE_WS_METHODS.check]: "leases",
   [TASK_LEASE_WS_METHODS.take]: "leases",
   [TASK_LEASE_WS_METHODS.release]: "leases",
-  [TASK_LEASE_WS_METHODS.retryProjectStatus]: "leases",
   [TASK_LEASE_WS_METHODS.finish]: "leases",
   [TASK_LEASE_WS_METHODS.withdraw]: "leases",
 } as const;

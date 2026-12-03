@@ -7554,7 +7554,7 @@ components:
           items: { $ref: "#/components/schemas/BoardCard" }
     ProjectNodeId:
       type: string
-      pattern: "^[A-Za-z0-9_+=-]{1,128}$"
+      pattern: "^[A-Za-z0-9_/+=-]{1,128}$"
     BoardProject:
       description: Present on project boards only when the relay advertises status_columns.
       type: object

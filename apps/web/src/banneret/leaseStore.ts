@@ -47,10 +47,6 @@ const releaseCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:release",
   tag: TASK_LEASE_WS_METHODS.release,
 });
-const retryProjectStatusCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-data:banneret-lease:retry-project-status",
-  tag: TASK_LEASE_WS_METHODS.retryProjectStatus,
-});
 const finishCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:finish",
   tag: TASK_LEASE_WS_METHODS.finish,
@@ -130,13 +126,24 @@ export const leaseRpc = {
         input: { ...input, relayOrigin },
       }),
     ),
-  retryStatus: (where: RelayTarget, input: RetryProjectStatusInput): Promise<LeaseCall<void>> =>
-    call(
-      runAtomCommand(appAtomRegistry, retryProjectStatusCommand, {
+  retryStatus: async (
+    where: RelayTarget,
+    input: RetryProjectStatusInput,
+    ref: LeaseMachine["ref"],
+  ): Promise<LeaseCall<void>> => {
+    const result = await call(
+      runAtomCommand(appAtomRegistry, takeCommand, {
         environmentId: where.environmentId,
-        input,
+        input: {
+          ...ref,
+          relayOrigin: input.relayOrigin,
+          projectBoard: input.projectBoard,
+          retryProjectStatus: input.change,
+        },
       }),
-    ),
+    );
+    return result.ok ? { ok: true, value: undefined } : result;
+  },
   finish: (
     { environmentId, relayOrigin }: RelayTarget,
     ref: LeaseMachine["ref"],
@@ -410,11 +417,15 @@ export async function retryProjectChange(target: RelayTarget, taskId: string): P
     seq,
     phase: { kind: "running", operation: failure.change.action, startedAt: Date.now() },
   });
-  const result = await leaseRpc.retryStatus(on(target, failure.machine), {
-    relayOrigin: target.relayOrigin,
-    projectBoard: failure.selection,
-    change: failure.change,
-  });
+  const result = await leaseRpc.retryStatus(
+    on(target, failure.machine),
+    {
+      relayOrigin: target.relayOrigin,
+      projectBoard: failure.selection,
+      change: failure.change,
+    },
+    failure.machine.ref,
+  );
   settle(key, seq, (current) => ({
     ...current,
     phase: { kind: "settled" },

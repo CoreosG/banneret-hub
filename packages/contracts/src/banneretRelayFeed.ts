@@ -299,7 +299,7 @@ export type BanneretLastRelease = typeof BanneretLastRelease.Type;
 
 export const BANNERET_STATUS_COLUMNS_FLAG = "status_columns";
 
-const ProjectNodeId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_+=-]{1,128}$/));
+const ProjectNodeId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_\/+=-]{1,128}$/));
 const ProjectColumnId = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/));
 const ProjectStatusOption = Schema.Struct({
   id: ProjectColumnId,
@@ -314,7 +314,10 @@ export const BanneretBoardProject = Schema.Struct({
   statusOptions: Schema.Array(ProjectStatusOption).check(Schema.isMaxLength(51)),
   conversionTarget: Schema.optional(
     Schema.Struct({
-      repository: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/), Schema.isMaxLength(200)),
+      repository: Schema.String.check(
+        Schema.isPattern(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/),
+        Schema.isMaxLength(200),
+      ),
       repositoryId: ProjectNodeId,
     }),
   ),

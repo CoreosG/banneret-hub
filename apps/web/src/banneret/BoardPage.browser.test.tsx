@@ -1646,11 +1646,15 @@ describe("Tracker project board", () => {
       .toBeVisible();
     expect(chipOf("42")).toBeNull();
     await column("In progress").getByRole("button", { name: "Retry" }).click();
-    expect(retry).toHaveBeenCalledWith(RELAY, {
-      relayOrigin: RELAY.relayOrigin,
-      change,
-      projectBoard: { boardId: "delivery", itemId: "item_release" },
-    });
+    expect(retry).toHaveBeenCalledWith(
+      RELAY,
+      {
+        relayOrigin: RELAY.relayOrigin,
+        change,
+        projectBoard: { boardId: "delivery", itemId: "item_release" },
+      },
+      expect.objectContaining({ key: "42" }),
+    );
     expect(release).toHaveBeenCalledTimes(1);
     await expect.element(page.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });

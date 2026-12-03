@@ -44,7 +44,6 @@ import {
   type LeaseComment,
   type OrchestratorSelection,
   TASK_LEASE_WS_METHODS,
-  type RetryProjectStatusInput,
   TaskLeaseError,
   type TaskLeaseRef,
   type TaskLeaseReleaseInput,
@@ -1286,6 +1285,22 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.rpc.take")(function* (
     input: TaskLeaseTakeInput,
   ) {
+    if (input.retryProjectStatus) {
+      if (!input.projectBoard)
+        return yield* new TaskLeaseError({
+          reason: "invalid",
+          detail: "Choose the project item whose status needs updating.",
+        });
+      const service = yield* LeaseService;
+      return yield* ProjectBoardLease.retryStatus(
+        {
+          relayOrigin: input.relayOrigin,
+          projectBoard: input.projectBoard,
+          change: input.retryProjectStatus,
+        },
+        service.check,
+      );
+    }
     if (input.takeover) {
       const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
       const relay = yield* checkTakeover(input.relayOrigin);
@@ -1304,23 +1319,10 @@ export const rpcHandlers = {
       return yield* pause.whenRunning(work, Effect.fail(refused), relay);
     }
     if (!input.projectBoard) return yield* takeTask(input, undefined, true);
-    const context = yield* ProjectBoardLease.readProjectItem(input.relayOrigin, input.projectBoard);
-    const draft = input.projectBoard.draftRepository;
-    const ref =
-      draft === undefined
-        ? yield* ProjectBoardLease.existingIssue(context, input)
-        : yield* ProjectBoardLease.convertDraft(context, draft);
-    const answer = yield* takeTask({ ...input, ...ref }, undefined, true).pipe(
-      Effect.mapError((error) =>
-        draft === undefined
-          ? error
-          : new TaskLeaseError({
-              reason: error.reason,
-              detail: `Issue ${ref.scope}#${ref.key} exists. ${error.detail}`,
-            }),
-      ),
+    return yield* ProjectBoardLease.takeProjectTask(
+      { ...input, projectBoard: input.projectBoard },
+      (ref) => takeTask(ref, undefined, true),
     );
-    return yield* ProjectBoardLease.afterLease(context, ref, answer, "take");
   }),
   [TASK_LEASE_WS_METHODS.release]: Effect.fn("LeaseService.rpc.release")(function* (
     input: TaskLeaseReleaseInput,
@@ -1331,12 +1333,6 @@ export const rpcHandlers = {
     const answer = yield* releaseTask({ ...input, ...ref });
     return yield* ProjectBoardLease.afterLease(context, ref, answer, "release");
   }),
-  [TASK_LEASE_WS_METHODS.retryProjectStatus]: Effect.fn("LeaseService.rpc.retryProjectStatus")(
-    function* (input: RetryProjectStatusInput) {
-      const service = yield* LeaseService;
-      return yield* ProjectBoardLease.retryStatus(input, service.check);
-    },
-  ),
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,
   ) {

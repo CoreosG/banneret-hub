@@ -7,6 +7,7 @@ import {
   type TaskLeaseRef,
   type TaskLeaseResult,
   type TaskLeaseStatus,
+  type TaskLeaseTakeInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -177,6 +178,29 @@ export const afterLease = Effect.fn("ProjectBoardLease.afterLease")(function* (
   };
 });
 
+export const takeProjectTask = Effect.fn("ProjectBoardLease.take")(function* <R>(
+  input: TaskLeaseTakeInput & { readonly projectBoard: ProjectLeaseSelection },
+  take: (ref: TaskLeaseTakeInput) => Effect.Effect<TaskLeaseResult, TaskLeaseError, R>,
+) {
+  const context = yield* readProjectItem(input.relayOrigin, input.projectBoard);
+  const draft = input.projectBoard.draftRepository;
+  const ref =
+    draft === undefined
+      ? yield* existingIssue(context, input)
+      : yield* convertDraft(context, draft);
+  const answer = yield* take({ ...input, ...ref }).pipe(
+    Effect.mapError((error) =>
+      draft === undefined
+        ? error
+        : new TaskLeaseError({
+            reason: error.reason,
+            detail: `Issue ${ref.scope}#${ref.key} exists. ${error.detail}`,
+          }),
+    ),
+  );
+  return yield* afterLease(context, ref, answer, "take");
+});
+
 export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* (
   { relayOrigin, projectBoard, change }: RetryProjectStatusInput,
   check: (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseStatus, TaskLeaseError>,
@@ -198,4 +222,8 @@ export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* 
         "The claim or the board’s status setting changed. This status update no longer applies.",
     });
   yield* writeStatus(context, ref, change.optionId);
+  return {
+    outcome: change.action === "take" ? "taken" : "released",
+    status,
+  } satisfies TaskLeaseResult;
 });

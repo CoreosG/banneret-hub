@@ -11,6 +11,7 @@ import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
 import { WorkflowDocuments } from "./relay/WorkflowDocument.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
+import { Trackers } from "./trackers.ts";
 import * as ThreadMove from "./ThreadMove.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
@@ -37,6 +38,7 @@ export const sessionServices = Effect.gen(function* () {
   const banneretEnrolment = yield* BanneretEnrolment.BanneretEnrolment;
   const banneretRelayFeed = yield* BanneretRelayFeed.BanneretRelayFeed;
   const leaseService = yield* LeaseService.LeaseService;
+  const trackers = yield* Trackers;
   const workflowDocuments = yield* WorkflowDocuments;
   const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
   const features = yield* BanneretFeatures.Features;
@@ -45,6 +47,7 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
     Layer.succeed(BanneretRelayFeed.BanneretRelayFeed, banneretRelayFeed),
     Layer.succeed(LeaseService.LeaseService, leaseService),
+    Layer.succeed(Trackers, trackers),
     Layer.succeed(WorkflowDocuments, workflowDocuments),
     Layer.succeed(WorktreeJanitor.WorktreeJanitor, worktreeJanitor),
     Layer.succeed(BanneretFeatures.Features, features),
