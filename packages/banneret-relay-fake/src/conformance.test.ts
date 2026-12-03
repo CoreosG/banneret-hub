@@ -51,6 +51,13 @@ const spec = loadSpec();
 /** The code host the fake's board lives on, as a review ask names it. */
 const CODE_HOST = { tracker: "github", host: "github.com" };
 
+const poolExample = readExample("pool-config.json") as PoolConfig;
+const {
+  wait_limit: _wait,
+  extension: _extension,
+  ...baselineSandboxPolicy
+} = poolExample.sandboxes;
+
 let fake: FakeRelay | undefined;
 let client: RelayClient;
 
@@ -77,7 +84,12 @@ beforeAll(async () => {
         locked: true,
       },
     ],
-    pool: readExample("pool-config.json") as PoolConfig,
+    pool: {
+      ...poolExample,
+      enabled: true,
+      queue_policy: false,
+      sandboxes: { ...baselineSandboxPolicy, extend: "1h" },
+    },
   });
   client = new RelayClient(fake.url);
 });
@@ -10069,6 +10081,205 @@ describe("chat contract", () => {
 });
 
 describe.skipIf(external)("shared machines", () => {
+  it("publishes the extra Pool policy and round-trips owner-only host fields", async () => {
+    let now = Date.parse("2030-01-01T00:00:00Z");
+    const flags = ["queue_policy", "missing_sign_ins", "oom_kill"];
+    const sandboxes = {
+      ...poolExample.sandboxes,
+      required: "on",
+      wait_limit: "10m",
+      extension: "always",
+      extend: "30s",
+    } as const;
+    await onOwnFake(
+      {
+        poolClock: () => now,
+        pool: {
+          ...poolExample,
+          enabled: true,
+          missing_sign_ins: true,
+          oom_kill: true,
+          sandboxes,
+        },
+      },
+      async () => {
+        const prefix = "/relay/v1/pool";
+        const capPath = "/relay/v1/capabilities";
+        const owner = await enrol({ role: "founder" });
+        const colleague = await enrol({ role: "staff" });
+        const outside = await enrol({ admission: "outside" });
+        const hub = (method: string, path: string, body?: unknown) =>
+          call(owner, method, prefix + path, body);
+        const caps = (await call(owner, "GET", capPath)).body as { me: { id: string } };
+        expect(caps).toMatchObject({
+          pool: { sandboxes: { required: "on" } },
+          sections: expect.arrayContaining([{ id: "pool", kind: "pool", version: 1, flags }]),
+          workflow: {
+            pool: {
+              sandboxes: {
+                wait_limit: "10m",
+                time_limit: "2h",
+                idle_limit: "20m",
+                extension: "always",
+                extend: "30s",
+                per_person: { running: 1, waiting: 1 },
+              },
+            },
+          },
+        });
+        const outsideCaps = (await call(outside, "GET", capPath)).body;
+        expect(outsideCaps).toMatchObject({ pool: { sandboxes: { required: "on" } } });
+        expect(outsideCaps).not.toMatchObject({
+          sections: expect.arrayContaining([expect.objectContaining({ id: "pool" })]),
+        });
+        expect(
+          (await client.send(generateMachineKey(), "GET", capPath, { unsigned: true })).body,
+        ).not.toHaveProperty("pool");
+
+        const facts = readExample("pool-facts.json") as PoolHostFacts;
+        const hostId = facts.limits.id;
+        const key = generateMachineKey();
+        const enrolHost = (action: string, body: unknown) =>
+          client.send(key, "POST", prefix + "/hosts/enroll/" + action, { body });
+        const pairing = (
+          await enrolHost("start", {
+            machine: machineFacts(hostId),
+            publicKey: key.publicKey,
+          })
+        ).body as { pairingId: string; confirmCode: string };
+        expect(
+          (
+            await hub("POST", "/founder", {
+              action: "confirm",
+              pairingId: pairing.pairingId,
+              code: pairing.confirmCode,
+            })
+          ).status,
+        ).toBe(200);
+        const host = (await enrolHost("poll", { pairingId: pairing.pairingId })).body as {
+          machineId: string;
+          token: string;
+        };
+        const hostCall = (path: string, body: unknown) =>
+          client.send(key, "POST", prefix + path, {
+            token: host.token,
+            device: host.machineId,
+            body,
+          });
+        const policy = await hostCall("/hosts/facts", facts);
+        expectSchema("PoolPolicy", policy.body);
+        expect(policy.body).toMatchObject({
+          flags,
+          queuePolicy: { time_limit: "2h", idle_limit: "20m" },
+        });
+
+        const workspaces = facts.workspaces.map((row) => ({
+          ...row,
+          personId: caps.me.id,
+          resources: {
+            ...row.resources,
+            warnings: { ...row.resources.warnings, memory: true, oomKill: true },
+          },
+        }));
+        expect((await hostCall("/hosts/facts", { ...facts, workspaces })).status).toBe(200);
+        expect((await hub("GET", "")).body).toMatchObject({
+          me: { workspaces: [{ resources: { warnings: { oomKill: true } } }] },
+        });
+        expect((await call(colleague, "GET", prefix)).body).not.toMatchObject({
+          me: {
+            workspaces: expect.arrayContaining([
+              expect.objectContaining({
+                resources: expect.objectContaining({
+                  warnings: expect.objectContaining({ oomKill: true }),
+                }),
+              }),
+            ]),
+          },
+        });
+
+        const request = { hostId, size: "small", image: sandboxes.images[0]!.digest };
+        const receipt = (await hub("POST", "/sandboxes", request)).body as PoolSandbox;
+        const next = () => hostCall("/hosts/next", { size: "small" });
+        const offer = ((await next()).body as PoolNextResponse).offer!;
+        expect(offer.id).toBe(receipt.id);
+        expectError(await hub("POST", "/sandboxes", request), 409, "pool_limit_reached");
+        const path = "/sandboxes/" + receipt.id;
+        const starting = {
+          offerId: offer.offerId,
+          state: "starting",
+          machineId: null,
+          reason: null,
+        };
+        const running = { ...starting, state: "running", machineId: owner.machineId };
+        expectError(
+          await hostCall(path + "/state", {
+            ...starting,
+            missingSignIns: ["codex", "codex"],
+          }),
+          400,
+          "malformed",
+        );
+        expect(
+          (
+            await hostCall(path + "/state", {
+              ...starting,
+              missingSignIns: ["codex"],
+            })
+          ).body,
+        ).not.toHaveProperty("missingSignIns");
+        const accepted = (await hostCall(path + "/state", running)).body as PoolSandbox;
+        expectSchema("PoolHostStateReceipt", accepted);
+        expect(accepted).not.toHaveProperty("missingSignIns");
+        expect((await hub("GET", path)).body).toMatchObject({ missingSignIns: ["codex"] });
+        expectError(await call(colleague, "GET", prefix + path), 404, "not_found");
+
+        const other = (await call(colleague, "POST", prefix + "/sandboxes", request))
+          .body as PoolSandbox;
+        expect(other.state).toBe("waiting");
+        expectError(await hub("POST", path + "/extend"), 409, "pool_limit_reached");
+        now += 31_000;
+        const proposed = (await hub("POST", path + "/extend")).body as PoolSandbox & {
+          proposedEndsAt: string;
+        };
+        expect(proposed.endsAt).toBe(accepted.endsAt);
+        expect(Date.parse(proposed.proposedEndsAt) - Date.parse(accepted.endsAt!)).toBe(30_000);
+        expect((await hub("POST", path + "/extend")).body).toEqual(proposed);
+        expect((await hub("GET", path)).body).toMatchObject({
+          endsAt: accepted.endsAt,
+          proposedEndsAt: proposed.proposedEndsAt,
+        });
+        const applied = rfc3339(Date.parse(proposed.proposedEndsAt) - 10_000);
+        expectError(
+          await hostCall(path + "/state", {
+            ...running,
+            endsAt: rfc3339(Date.parse(proposed.proposedEndsAt) + 1000),
+          }),
+          403,
+          "forbidden",
+        );
+        expect(
+          (
+            await hostCall(path + "/state", {
+              ...running,
+              endsAt: applied,
+              missingSignIns: [],
+            })
+          ).body,
+        ).toMatchObject({ endsAt: applied });
+        const confirmed = (await hub("GET", path)).body;
+        expect(confirmed).toMatchObject({ endsAt: applied });
+        expect(confirmed).not.toHaveProperty("missingSignIns");
+        expect(confirmed).not.toHaveProperty("proposedEndsAt");
+        expect((await next()).body).toMatchObject({ directives: [] });
+
+        now += 10 * 60_000;
+        expect(
+          (await call(colleague, "GET", prefix + "/sandboxes/" + other.id)).body,
+        ).toMatchObject({ state: "ended", reason: "expired" });
+      },
+    );
+  });
+
   it("binds host facts and sandbox offers to host credentials and serves quota only to its owner", async () => {
     const owner = await enrol({ poolHostId: "dev" });
     const colleague = await enrol({ role: "staff" });
@@ -10419,10 +10630,11 @@ describe.skipIf(external)("shared machines", () => {
     });
     const running = (await report("running")).body as PoolSandbox;
     const extended = (await hub("POST", path + "/extend")).body as PoolSandbox;
-    expect(Date.parse(extended.endsAt!) - Date.parse(running.endsAt!)).toBe(3600000);
+    expect(Date.parse(extended.proposedEndsAt!) - Date.parse(running.endsAt!)).toBe(3600000);
+    expect(extended.endsAt).toBe(running.endsAt);
     const next = () => hostCall("/hosts/next", { size: "small" });
     const booking = { sandboxId: id, offerId: current.offerId };
-    const extend = { ...booking, action: "extend", endsAt: extended.endsAt };
+    const extend = { ...booking, action: "extend", endsAt: extended.proposedEndsAt };
     expect((await next()).body).toEqual({ offer: null, directives: [extend] });
     const heldFacts = {
       ...facts,
@@ -10442,7 +10654,9 @@ describe.skipIf(external)("shared machines", () => {
       });
     expectError(await acknowledge(running.endsAt), 403, "forbidden");
     expect((await next()).body).toMatchObject({ directives: [extend] });
-    expect((await acknowledge(extended.endsAt)).body).toMatchObject({ endsAt: extended.endsAt });
+    expect((await acknowledge(extended.proposedEndsAt!)).body).toMatchObject({
+      endsAt: extended.proposedEndsAt,
+    });
     expect((await next()).body).toEqual({ offer: null, directives: [] });
     if (!external) {
       await client.control("/capabilities/feature-locks", {

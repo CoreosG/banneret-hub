@@ -1,4 +1,4 @@
-import type { Resources, PoolWarnings } from "./banneretPool.ts";
+import { poolSignInProviders, type Resources, type PoolWarnings } from "./banneretPool.ts";
 import * as S from "effect/Schema";
 import { poolSizeName, poolSlots, poolSwitches } from "./banneretPoolFounder.ts";
 
@@ -62,6 +62,8 @@ export const WorkspaceReceipt = S.Struct({
   state: S.Literals(["asked", "approved", "ready_to_join", "active", "suspended", "removed"]),
 });
 export const SandboxReceipt = S.Struct({
+  missingSignIns: S.optionalKey(S.Array(S.Literals(poolSignInProviders))),
+  proposedEndsAt: S.optionalKey(S.String),
   taskId: S.NullOr(S.String),
   id: S.String,
   state: S.Literals([
@@ -92,12 +94,22 @@ export const SandboxAction = S.Union([
     id: S.String.check(S.isPattern(/^[a-zA-Z0-9_-]+$/)),
   }),
 ]);
+const poolDuration = S.String.check(S.isPattern(/^(none|[1-9][0-9]*[smh])$/));
+const poolRuntimePolicy = S.Struct({
+  time_limit: S.optionalKey(poolDuration),
+  idle_limit: S.optionalKey(poolDuration),
+});
 export const PoolResources = S.Struct({
   sandboxes: S.NullOr(
     S.Struct({
-      time_limit: S.String,
-      idle_limit: S.String,
-      extend: S.String,
+      ...poolRuntimePolicy.fields,
+      wait_limit: S.optionalKey(poolDuration),
+      extension: S.optionalKey(S.Literals(["never", "when_line_empty", "always"])),
+      extend: S.optionalKey(S.String),
+      per_person: S.optionalKey(
+        S.Struct({ running: S.optionalKey(S.Natural), waiting: S.optionalKey(S.Natural) }),
+      ),
+      required: S.optionalKey(S.Literals(["on", "off"])),
       images: S.Array(S.Struct({ name: S.String, digest: S.String })),
     }),
   ),
@@ -112,6 +124,7 @@ export const PoolResources = S.Struct({
       policy: S.NullOr(
         S.Struct({
           warnings: WarningPolicy,
+          queuePolicy: S.optionalKey(poolRuntimePolicy),
           limits: S.Struct({
             workspaceLimits: S.Struct({ max: S.Number }),
             sandbox_slots: poolSlots,
@@ -130,7 +143,21 @@ export const PoolResources = S.Struct({
     workspaces: S.Array(
       S.Struct({
         ...WorkspaceReceipt.fields,
-        resources: S.NullOr(S.Struct({ disk: S.NullOr(meter), inodes: S.NullOr(meter) })),
+        resources: S.NullOr(
+          S.Struct({
+            disk: S.NullOr(meter),
+            inodes: S.NullOr(meter),
+            warnings: S.optionalKey(
+              S.Struct({
+                memory: S.Boolean,
+                cpu: S.Boolean,
+                pids: S.Boolean,
+                pressure: S.Boolean,
+                oomKill: S.optionalKey(S.Boolean),
+              }),
+            ),
+          }),
+        ),
       }),
     ),
   }),

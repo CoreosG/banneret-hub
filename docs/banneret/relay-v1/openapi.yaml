@@ -634,6 +634,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PoolSandbox'
+                required: [proposedEndsAt]
         default:
           $ref: '#/components/responses/Error'
   /pool/hosts/enroll/start:
@@ -762,7 +763,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PoolSandbox'
+                $ref: '#/components/schemas/PoolHostStateReceipt'
         '403':
           description: Forbidden transition includes current. Authorization failures omit current.
           content:
@@ -3206,7 +3207,7 @@ components:
             required: [sandboxId, state]
             properties:
               sandboxId: { $ref: '#/components/schemas/Id' }
-              state: { $ref: '#/components/schemas/PoolSandbox/properties/state' }
+              state: { $ref: '#/components/schemas/PoolBookingStatus/properties/state' }
               offerId: { $ref: '#/components/schemas/Id' }
     PoolNextResponse:
       type: object
@@ -3355,6 +3356,7 @@ components:
       type: object
       required: [directives]
       properties:
+        flags: {type: array, uniqueItems: true, items: {enum: [queue_policy, missing_sign_ins, oom_kill]}}
         directives: { $ref: '#/components/schemas/PoolDirectives' }
       allOf: [{ $ref: '#/components/schemas/PoolLimitsPolicy' }]
       unevaluatedProperties: false
@@ -3365,6 +3367,14 @@ components:
         warnings: { $ref: "#/components/schemas/PoolWarnings" }
         limits: { $ref: "#/components/schemas/PoolHostLimits" }
         sizes: { $ref: "#/components/schemas/PoolSizes" }
+        queuePolicy: {$ref: '#/components/schemas/PoolRuntimePolicy'}
+    PoolDurationLimit: {type: string, pattern: '^(none|[1-9][0-9]*[smh])$'}
+    PoolRuntimePolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        time_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+        idle_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
     PoolSwitch:
       type: string
       enum: ['on', 'off']
@@ -3426,23 +3436,52 @@ components:
       type: object
       additionalProperties: false
       required: [enabled, hosts, warnings, sandboxes]
+      allOf:
+      - if: {required: [queue_policy], properties: {queue_policy: {const: true}}}
+        else:
+          properties:
+            sandboxes:
+              required: [time_limit, idle_limit, extend, per_person]
+              not: {anyOf: [{required: [wait_limit]}, {required: [extension]}]}
+              properties:
+                time_limit: {pattern: '^[1-9][0-9]*[smh]$'}
+                idle_limit: {pattern: '^[1-9][0-9]*[smh]$'}
+                per_person: {required: [running, waiting]}
+      - if:
+          properties:
+            sandboxes:
+              required: [required]
+              properties: {required: {const: 'on'}}
+        then:
+          properties:
+            enabled: {const: true}
+            sandboxes: {properties: {images: {minItems: 1}}}
       properties:
+        oom_kill: {type: boolean}
+        missing_sign_ins: {type: boolean}
+        queue_policy: {type: boolean}
         enabled: {type: boolean}
         hosts: {type: array, items: {$ref: '#/components/schemas/PoolHostLimits'}}
         warnings: {$ref: '#/components/schemas/PoolWarnings'}
         sandboxes:
           type: object
           additionalProperties: false
-          required: [sizes, time_limit, idle_limit, extend, per_person, images]
+          required: [sizes, images]
+          if:
+            required: [extension]
+            properties: {extension: {enum: [when_line_empty, always]}}
+          then: {required: [extend]}
           properties:
             sizes: { $ref: "#/components/schemas/PoolSizeCeilings" }
-            time_limit: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
-            idle_limit: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
+            time_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+            idle_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+            wait_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+            extension: {enum: [never, when_line_empty, always]}
+            required: {$ref: '#/components/schemas/PoolSwitch'}
             extend: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
             per_person:
               type: object
               additionalProperties: false
-              required: [running, waiting]
               properties: {running: {type: integer, minimum: 0}, waiting: {type: integer, minimum: 0}}
             images:
               type: array
@@ -3496,6 +3535,7 @@ components:
           additionalProperties: false
           required: [memory, cpu, pids, pressure]
           properties:
+            oomKill: {type: boolean}
             memory: {type: boolean}
             cpu: {type: boolean}
             pids: {type: boolean}
@@ -3595,21 +3635,31 @@ components:
         poolMemoryLimitBytes: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
         freeSlots: { $ref: '#/components/schemas/PoolSlots', description: "Local capacity per size minus slots in starting, running, ending or cleanup_failed." }
         busy: {type: boolean}
-    PoolSandbox:
+    PoolBookingStatus:
       type: object
-      additionalProperties: false
-      required: [id, taskId, state, place, waitSeconds, machineId, endsAt, reason]
+      required: [id, state, machineId, endsAt, reason]
       properties:
-        taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         id: {$ref: '#/components/schemas/Id'}
         state:
           type: string
           enum: [waiting, offered, starting, running, ending, ended, cleanup_failed]
-        place: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
-        waitSeconds: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
         machineId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         endsAt: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
         reason: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+    PoolHostStateReceipt:
+      allOf: [{$ref: '#/components/schemas/PoolBookingStatus'}]
+      unevaluatedProperties: false
+    PoolSandbox:
+      type: object
+      allOf: [{$ref: '#/components/schemas/PoolBookingStatus'}]
+      unevaluatedProperties: false
+      required: [taskId, place, waitSeconds]
+      properties:
+        missingSignIns: {$ref: '#/components/schemas/PoolMissingSignIns'}
+        proposedEndsAt: {$ref: '#/components/schemas/Timestamp'}
+        taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        place: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
+        waitSeconds: {anyOf: [{type: integer, minimum: 0}, {type: 'null'}]}
     PoolWorkspace:
       type: object
       additionalProperties: false
@@ -3752,11 +3802,18 @@ components:
       additionalProperties: false
       required: [offerId, state, machineId, reason]
       properties:
-        endsAt: { $ref: '#/components/schemas/Timestamp', description: Applied extension deadline. }
+        missingSignIns: {$ref: '#/components/schemas/PoolMissingSignIns'}
+        endsAt:
+          $ref: '#/components/schemas/Timestamp'
+          description: The host's applied deadline for the pending extension. It may be earlier than or equal to the directive deadline when queue_policy is enabled.
         offerId: {$ref: '#/components/schemas/Id'}
         state: {type: string, enum: [starting, running, ending, ended, cleanup_failed]}
         machineId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         reason: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+    PoolMissingSignIns:
+      type: array
+      uniqueItems: true
+      items: {enum: [claudeAgent, codex, cursor]}
     ChatPerson:
       type: object
       additionalProperties: false
@@ -6496,7 +6553,7 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me]}
       allOf:
         - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
           then: {properties: {workflow: {required: [featureLocks]}}}
@@ -6530,6 +6587,17 @@ components:
       type: object
       required: [displayName, iconUrl, enrolment]
       properties:
+        pool:
+          type: object
+          additionalProperties: false
+          required: [sandboxes]
+          properties:
+            sandboxes:
+              type: object
+              additionalProperties: false
+              required: [required]
+              properties:
+                required: {const: 'on'}
         owners: {$ref: '#/components/schemas/CapabilityOwners'}
         sources: {type: array, items: {$ref: '#/components/schemas/CapabilitySource'}}
         pauseResource:
@@ -7755,6 +7823,21 @@ components:
       type: object
       properties:
         featureLocks: {$ref: '#/components/schemas/FeatureLocks'}
+        pool:
+          type: object
+          additionalProperties: false
+          required: [sandboxes]
+          properties:
+            sandboxes:
+              type: object
+              additionalProperties: false
+              properties:
+                wait_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+                time_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+                idle_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+                extension: {$ref: '#/components/schemas/PoolConfig/properties/sandboxes/properties/extension'}
+                extend: {$ref: '#/components/schemas/PoolConfig/properties/sandboxes/properties/extend'}
+                per_person: {$ref: '#/components/schemas/PoolConfig/properties/sandboxes/properties/per_person'}
         release:
           type: object
           properties:

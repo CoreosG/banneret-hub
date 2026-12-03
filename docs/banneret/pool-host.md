@@ -86,8 +86,10 @@ Preload the approved image by digest into each participating member's store.
 It must contain the Banneret Hub executable and Node with node:sqlite support.
 
 In the root-owned host config, set `runner.images` to a map from approved SHA-256
-digests to fully qualified repository names. Copy `runner.time_limit` and
-`runner.idle_limit` from the relay's sandbox configuration. The agent checks the
+digests to fully qualified repository names. With `queue_policy` enabled, the agent
+reads the run and idle limits from the relay and caps them with `runner.time_limit`
+and `runner.idle_limit` when the host sets those values. Without that flag, set
+both values in the host file. The agent checks the
 signed request against that local image map. It uses the member's systemd user
 manager to run the container and publishes the Hub on a loopback port. Each
 booking has its own writable container layer. No host home is mounted inside.

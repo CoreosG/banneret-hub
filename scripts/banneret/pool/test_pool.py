@@ -1,11 +1,15 @@
 import json
 import os
+import runpy
 import selectors
+import sys
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from urllib import request
+from urllib.error import HTTPError
+from unittest.mock import patch
 
 from facts import collect, quota_rows
 from provision import DATA, HOMES, checked_seat_policy, filesystem, provision
@@ -28,6 +32,17 @@ class PoolKit(unittest.TestCase):
         file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(value)
+
+    def test_example_pool_policy(self):
+        self.assertIs(POOL["enabled"], False)
+        self.assertIs(POOL["queue_policy"], True)
+        policy = POOL["sandboxes"]
+        self.assertEqual(policy["wait_limit"], "2h")
+        self.assertEqual(policy["time_limit"], "2h")
+        self.assertEqual(policy["idle_limit"], "20m")
+        self.assertEqual(policy["extension"], "never")
+        self.assertNotIn("extend", policy)
+        self.assertEqual(policy["per_person"], {"running": 1, "waiting": 1})
 
     def test_seat_checks_the_current_host_file(self):
         local = self.config["limits"]
@@ -65,12 +80,14 @@ class PoolKit(unittest.TestCase):
             self.write(member + kind + ".pressure", sample)
         history = {}
         rows = quota_rows("#1234 99 0 100 00 [------]", 1024, 85)
-        def facts(now):
-            return collect(self.root, self.config, POOL["warnings"], [seat], [rows, rows], history, "now", now)
-        facts(0)
+        def facts(now, *, oom_kill=False):
+            return collect(self.root, self.config, POOL["warnings"], [seat], [rows, rows],
+                           history, "now", now, oom_kill=oom_kill)
+        self.assertNotIn("oomKill", facts(0)["workspaces"][0]["resources"]["warnings"])
         self.write(member + "cpu.stat", "nr_periods 200\nnr_throttled 52")
         self.write(member + "memory.events", "oom_kill 1")
-        report = facts(300)
+        report = facts(300, oom_kill=True)
+        self.assertTrue(report["workspaces"][0]["resources"]["warnings"]["oomKill"])
         self.assertTrue(report["contention"]["busy"])
         self.assertEqual(report["contention"]["memAvailableBytes"], 123*1024)
         resources = report["workspaces"][0]["resources"]
@@ -125,8 +142,38 @@ class PoolKit(unittest.TestCase):
             provision(self.root, self.state, "p_eve", "alice", 1234, 24101, self.config, fake)
         self.assertIn("CPUQuota=400%", (self.root/"etc/systemd/system/user-1234.slice.d/60-banneret.conf").read_text())
 
+    def test_ready_seat_keeps_reporting_after_oom_flag_is_disabled(self):
+        origin = "http://127.0.0.1:1"
+        self.config["origin"] = origin
+        self.write("etc/banneret-pool.json", json.dumps(self.config))
+        self.write("var/lib/banneret-pool/credential.json", json.dumps(dict(
+            host=self.config["limits"]["id"], origin=origin)))
+        self.write("var/lib/banneret-pool/seats.json", json.dumps([
+            dict(person="p_alice", uid=1234, project=1234, ready=True)]))
+        flags = ["oom_kill"]
+        reports = []
+
+        def post(_state, path, body, enrolled):
+            self.assertEqual(path, "facts")
+            self.assertTrue(enrolled)
+            found = "oomKill" in body["workspaces"][0]["resources"]["warnings"]
+            reports.append(found)
+            if found and not flags:
+                raise HTTPError(origin, 400, "malformed", {}, None)
+            return {"warnings": POOL["warnings"], "directives": [], "flags": flags.copy()}
+
+        argv = [str(KIT/"banneret"), "pool", "agent", "--apply", "--once", "--root", str(self.root)]
+        with patch.object(sys, "argv", argv), patch("relay.post", side_effect=post):
+            runpy.run_path(str(KIT/"banneret"), run_name="__main__")
+            flags.clear()
+            runpy.run_path(str(KIT/"banneret"), run_name="__main__")
+            self.assertEqual(json.loads((self.state/"policy.json").read_text())["flags"], [])
+            runpy.run_path(str(KIT/"banneret"), run_name="__main__")
+
+        self.assertEqual(reports, [False, True, False, False])
+
     def test_founder_join_and_report(self):
-        self.write("fake.json", json.dumps(dict(pool=POOL)))
+        self.write("fake.json", json.dumps(dict(pool={**POOL, "enabled": True})))
         def stop(proc):
             if proc.poll() is None:
                 proc.terminate()

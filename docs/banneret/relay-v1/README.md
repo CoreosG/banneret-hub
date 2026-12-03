@@ -2253,8 +2253,8 @@ it, and one agent's writes go one at a time.
 
 ## Shared machines
 
-The relay advertises the signed-in section `{id:"pool",kind:"pool",version:1,flags:[]}` when
-`pool.enabled` is true. Configure the block using `PoolConfig` (see `examples/pool-config.json`).
+The relay advertises the signed-in section `{id:"pool",kind:"pool",version:1,flags:[...]}` when
+`pool.enabled` is true. The Pool is off by default. Configure the block using `PoolConfig` (see `examples/pool-config.json`).
 Each host has two switches, `workspaces` and `showNames`. Each is `on` only when both the relay
 request and the host file report `on`. The workspace switch gates seat requests and approvals.
 Numeric seat ceilings are under `workspaceLimits`.
@@ -2265,7 +2265,8 @@ entry is zero. Requested and reported CPU ceilings may be zero. Omit a size from
 size and slot maps if either CPU ceiling is zero, refuse new bookings for it with 403 `not_offered`,
 and never offer it to a host. A host independently verifies its switches, capacity and image list
 before accepting work.
-Size suffixes K, M and G are binary. A schema change starts with an empty pool store.
+Size suffixes K, M and G are binary. Changes to the core pool table definitions rebuild the pool store. The optional provider list is
+linked to its booking and is pruned with it.
 
 Host enrolment uses the existing signed start and poll bodies at `/pool/hosts/enroll/start` and
 `/pool/hosts/enroll/poll`. The machine environment ID names the configured host. A founder must
@@ -2293,7 +2294,10 @@ throttled periods in the last five minutes. PSI is the kernel percentage for som
 60 seconds. The host uses aggregate PSI, available memory, pool memory and free slots. Set busy if
 any configured host threshold is exceeded. A person's Hub reads local Resources and sends them
 directly to that person's desktop. The host heartbeat can carry only disk, inodes and warning flags
-for that person. The memory warning also covers a new OOM kill. Never send human activity samples.
+for that person. The memory warning also covers a new OOM kill. With the `oom_kill` flag, hosts may
+report a separate boolean `warnings.oomKill` in the seat quota. Only the authenticated seat owner
+receives that flag. If a flag-bearing report is rejected with 400, the host drops the cached flag
+and retries once without it. A successful response supplies the current flags. Never send human activity samples.
 
 A workspace Hub with `BANNERET_POOL_HOST_ID` set to its configured host ID includes `poolHostId` in machine facts. Owners always receive their own machines through `GET /machines`, including `poolHostId` when configured, regardless of sharing. The `machines` snapshot includes only live machines shared with their name and carries `poolHostId` on those machines when configured. The desktop uses this ID to match the public pressure reading to the machine. Standalone machines omit it. Access to a live reading always requires a direct connection to the workspace Hub.
 
@@ -2323,20 +2327,70 @@ An unknown sandbox or a sandbox assigned to a different host returns 404 without
 Host facts replies include `directives`. Host next replies contain `{offer, directives}`, with a null
 offer when no request is eligible. Both carry up to 100 pending directives for that host across sizes.
 Apply each directive to its matching booking and post the resulting state. For `extend`, set the timer
-to the absolute `endsAt` and report `running` with that exact timestamp and the running machineId.
+to the applied deadline and report `running` with that timestamp and the running machine ID.
+Use the exact directive deadline when `queue_policy` is off.
 For a `cancel` directive on an acknowledged booking, stop the booking and report `ending`, then report the cleanup outcome. Polls repeat
-directives until confirmed. A newer extension replaces the pending deadline and cancel supersedes extend.
+directives until confirmed. Cancel supersedes a pending extension.
 
 For each size, the host reports `freeSlots` as its local slot capacity minus all locally held slots
 in `starting`, `running`, `ending` or `cleanup_failed`. The relay subtracts only unacknowledged
 `offered` rows from that number before offering work. The Pool view shows free slots limited by
 the effective capacity remaining after active offers and bookings, and includes only shared size names.
 
-Queue places start at 1. Wait estimates use seconds. An extension requires a
-running sandbox and an empty line. Use the normal error envelope with 403 `not_offered` for a host
+Queue places start at 1. Wait estimates use seconds. With `queue_policy` off, the wait deadline
+defaults to two hours and an extension requires a running sandbox and an empty line. Use the normal error envelope with 403 `not_offered` for a host
 without workspaces, an unoffered sandbox size or image, or a host that has yet to report. Use 409
 `pool_limit_reached` for an exceeded seat or booking limit. The relay only records requests.
 All account and sandbox operations run on the host.
+
+#### Optional sandbox policy and host fields
+
+Set `pool.queue_policy`, `pool.missing_sign_ins` or `pool.oom_kill` to true to enable the
+corresponding flag. Enabled flags appear in the signed Pool section and in successful replies
+to `POST /pool/hosts/facts`. Hosts discover the flags using a baseline facts report before
+sending the new fields.
+
+With `queue_policy`, relay settings and effective settings in the Pool view use these keys under
+`sandboxes`:
+
+| Key | Behavior |
+| --- | --- |
+| `wait_limit` | Expire waiting and offered bookings at this age with reason `expired`. An active offer is invalidated on expiry. |
+| `time_limit` | Set the running deadline and estimate the wait from the place in the host and size queue. With no limit, `endsAt` and `waitSeconds` are null. |
+| `idle_limit` | Give the host the idle deadline policy. |
+| `extension`, `extend` | `never` or omission disables extension. `when_line_empty` and `always` require a positive step and a finite running deadline. `when_line_empty` refuses extension when another booking waits on the host. |
+| `per_person.running`, `per_person.waiting` | Separately cap occupied run slots and waiting bookings per owner. Offers reserve a run slot and count toward the waiting cap until acknowledged. An omitted cap is unlimited. |
+
+Durations are positive whole seconds, minutes or hours with an `s`, `m` or `h` suffix. For the
+three limits, `none` or omission from the effective settings means no limit. The shipped workflow
+supplies 2 h of waiting, 2 h of running, 20 min of idle time, no extension, one running booking
+and one waiting booking per person. An explicit workflow replaces the shipped defaults. Signed capabilities publish the effective
+sandbox policy in `workflow.pool.sandboxes` when `queue_policy` is enabled.
+
+With `queue_policy`, the facts response carries `queuePolicy`. It includes the effective
+`time_limit` and `idle_limit` when configured. The host enforces the lower of each relay limit
+and its own configured limit. An omitted relay limit leaves the host's own ceiling in force.
+
+An extension adds one step to the confirmed deadline of an unexpired running booking. Requests
+while an extension is pending share the same directive. The extend response and owner reads expose the pending
+value as `proposedEndsAt` and keep `endsAt` at the confirmed deadline. The proposed deadline must fit within
+the running time limit measured from the request and be representable as a UTC timestamp.
+To acknowledge the pending directive, the current host sends a `running` update for the same
+offer and machine with its applied `endsAt`. The host may send an earlier deadline to enforce
+its local ceiling. The relay records that value and clears the directive. The host checks expiry before
+acknowledging the extension. A configured host cap is also enforced by the container runtime.
+
+`pool.sandboxes.required` accepts `off` or `on` and defaults to off. `on` requires `pool.enabled`
+and at least one approved image. Every enrolled client receives `pool.sandboxes.required: on`
+in signed capabilities while it is on, including clients without permission to browse the Pool.
+Take and task-start clients use this value to offer only sandbox targets and refuse claims
+without a sandbox ID.
+
+With `missing_sign_ins`, hosts may send `missingSignIns` on accepted state updates for the
+current offer. It contains unique provider IDs from `claudeAgent`, `codex` and `cursor`. Paths and
+credentials never belong in the field. Omission leaves the list as stored. An empty list clears it.
+The booking owner can read a stored nonempty list. A successful host state acknowledgement returns
+`PoolHostStateReceipt`, with the booking ID, state, machine ID, confirmed end time and reason.
 
 | State | Event and next state | Storage and restart |
 | --- | --- | --- |
@@ -2346,10 +2400,10 @@ All account and sandbox operations run on the host.
 | Active | Founder suspends, or member leaves | Host restarts the member's service |
 | Suspended | Admin resumes or removes the account | Locked account stays locked |
 | Removed | Purge home after 14 days | Host stores the purge date |
-| Sandbox waiting | Eligible host takes it, member cancels, or two hours elapse | Relay stores the queue order |
-| Offered | Host acknowledges with starting, expiry restores the original queue place, or owner cancellation moves it to ended | Relay releases the offer reservation on cancellation or expiry |
+| Sandbox waiting | Eligible host takes it, member cancels, or the effective wait limit elapses | Relay stores the queue order |
+| Offered | Host acknowledges with starting, offer expiry restores the original queue place, or wait expiry or owner cancellation moves it to ended | Relay releases the offer reservation on cancellation or expiry |
 | Starting | Hub enrols and reports running, owner cancellation starts ending, or startup fails after three minutes | Starting, running, ending and cleanup_failed each occupy a local slot in freeSlots accounting |
-| Running | Apply extend and confirm running with endsAt, or enter ending on cancel, expiry or reboot | Agent reconciles the unit. Reboot ends it with host_restarted |
+| Running | Apply the extension and confirm running with the host's deadline, or enter ending on cancel, expiry or reboot | The relay keeps the directive until acknowledgement or a state change. Reboot ends the host job with host_restarted |
 | Ending | Verified cleanup gives ended, a failure gives cleanup_failed | Host resumes cleanup before reuse |
 | Cleanup failed | Admin verifies cleanup and closes the request | Host and relay keep the slot unavailable |
 | Ended | Delete after seven days | Relay retains the owner-only result |
@@ -2381,7 +2435,7 @@ Repeating approval succeeds while reserved and workspaces are offered. Keep appr
 report the seat. The host administrator chooses an unused login, UID and port and
 runs the seat command by hand. The relay never provisions an account.
 
-The Pool view includes `sandboxes` (the configured sandbox policy, or null)
+The Pool view includes `sandboxes` (the effective sandbox policy, or null)
 and `bookings` (the authenticated owner's retained sandbox and host ID pairs).
 The Hub polls each visible booking by ID. Each non-null offer includes
 `publicKey`, the standard-base64 raw Ed25519 key of the enrolled signing

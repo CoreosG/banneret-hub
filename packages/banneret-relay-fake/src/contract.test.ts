@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
-import { offeredReleaseReasons } from "@t3tools/contracts";
+import { offeredReleaseReasons, type PoolConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { keyFromSeed, signingInput, verify } from "./signing.ts";
@@ -61,6 +61,70 @@ it("rejects zero CPU from effective sandbox sizes", () => {
       sizes: { gpu: { ...size, cpu: 1 } },
     }),
   ).toBeNull();
+});
+
+it("rejects owner booking data in host acknowledgement responses", () => {
+  const api = readOpenApi() as {
+    paths: Record<
+      string,
+      {
+        post: {
+          responses: Record<
+            string,
+            {
+              content: { "application/json": { schema: { $ref: string } } };
+            }
+          >;
+        };
+      }
+    >;
+  };
+  const schema =
+    api.paths["/pool/sandboxes/{id}/state"]!.post.responses["200"]!.content[
+      "application/json"
+    ].schema.$ref.split("/").at(-1)!;
+  const receipt = {
+    id: "booking",
+    state: "running",
+    machineId: "machine",
+    endsAt: null,
+    reason: null,
+  };
+  expect(spec.check(schema, receipt)).toBeNull();
+  for (const [field, value] of Object.entries({
+    taskId: "task",
+    place: 1,
+    waitSeconds: 30,
+    missingSignIns: ["codex"],
+    proposedEndsAt: "2030-01-01T02:00:00Z",
+  })) {
+    expect(spec.check(schema, { ...receipt, [field]: value }), field).not.toBeNull();
+  }
+});
+
+it("requires enabled Pool with images for mandatory sandboxes", () => {
+  const config = readExample("pool-config.json") as PoolConfig;
+  const sandboxes = { ...config.sandboxes, required: "on" };
+  expect(spec.check("PoolConfig", { ...config, sandboxes })).not.toBeNull();
+  const report = readExample("pool-state.json") as object;
+  expect(spec.check("PoolStateUpdate", { ...report, missingSignIns: [] })).toBeNull();
+  expect(
+    spec.check("PoolStateUpdate", { ...report, missingSignIns: ["/home/account"] }),
+  ).not.toBeNull();
+  expect(spec.check("PoolConfig", { ...config, enabled: true, sandboxes })).toBeNull();
+  expect(
+    spec.check("PoolConfig", {
+      ...config,
+      enabled: true,
+      sandboxes: { ...sandboxes, images: [] },
+    }),
+  ).not.toBeNull();
+  expect(
+    spec.check("PoolConfig", {
+      ...config,
+      sandboxes: { ...config.sandboxes, extension: "always" },
+    }),
+  ).not.toBeNull();
 });
 
 it("keeps seat-request Needs items anonymous", () => {

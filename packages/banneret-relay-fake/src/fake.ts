@@ -103,7 +103,7 @@ import type {
   PoolStateUpdate,
   PoolCurrent,
 } from "@t3tools/contracts";
-import { createPool } from "./pool.ts";
+import { createPool, queueSettings, withQueueDefaults } from "./pool.ts";
 import { openAlarmStore, type Alarm } from "./alarms.ts";
 import { rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
 import { loadSpec, offersOwnedTool, ownershipError, readExample, type SchemaName } from "./spec.ts";
@@ -251,7 +251,7 @@ const DEFAULT_WORKFLOW: RelayWorkflow = {
   },
 };
 
-export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> {
+export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" | "pool"> {
   /** A source's `check` may be left out: the fake reports it as `unchecked`. */
   readonly sources?: ReadonlyArray<Omit<RelaySource, "check"> & { check?: RelaySource["check"] }>;
   readonly skills?: ReadonlyArray<{
@@ -320,6 +320,7 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> 
   readonly promote?: boolean;
   readonly search?: boolean;
   readonly pool?: PoolConfig;
+  readonly poolClock?: () => number;
   readonly healthSources?: readonly HealthSource[];
   readonly criticalRecipients?: readonly string[];
   readonly dashboards?: ReadonlyArray<{ id: string; title: string; url: string; group?: string }>;
@@ -998,8 +999,6 @@ export interface FakeRelay {
 export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<FakeRelay> => {
   const publicOrigin =
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
-  if (options.pool && spec.check("PoolConfig", options.pool))
-    throw new Error("Invalid pool configuration.");
   const configuredChat = typeof options.chat === "object" ? options.chat : undefined;
   const ownsChatByDefault =
     options.chat === true || (configuredChat !== undefined && configuredChat.enabled !== false);
@@ -1041,6 +1040,30 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
   const invalid = spec.check("Workflow", workflow) ?? ownershipProblem(owners, pluginSources);
   if (invalid) throw new Error(invalid);
+  const poolConfig =
+    options.pool &&
+    withQueueDefaults(
+      options.pool,
+      options.workflow === undefined
+        ? {
+            wait_limit: "2h",
+            time_limit: "2h",
+            idle_limit: "20m",
+            extension: "never",
+            per_person: { running: 1, waiting: 1 },
+          }
+        : (workflow.pool?.sandboxes ?? {}),
+    );
+  if (poolConfig) {
+    if (
+      poolConfig.sandboxes?.required === "on" &&
+      (!poolConfig.enabled || !poolConfig.sandboxes.images?.length)
+    )
+      throw new Error("pool.sandboxes.required: on needs an enabled Pool and sandbox images.");
+    const invalidPool = spec.check("PoolConfig", poolConfig);
+    if (invalidPool) throw new Error("Invalid pool configuration. " + invalidPool);
+  }
+  const { pool: _workflowPool, ...publishedWorkflow } = workflow;
   const chatEnabled = owners.chat.owner === "banneret";
   const chatConfig = chatEnabled ? configuredChat : undefined;
   const secretScan = configuredChat?.secretScan;
@@ -1233,10 +1256,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const account = (p: Person) => ({ ...personRef(p), role: roleRef(p), admission: p.admission });
   const people = new Map<string, Person>();
   const peopleByLogin = new Map<string, Person>();
-  const pool = createPool(options.pool, (code, message, current) => {
-    throw new RelayError(code, message, undefined, current);
-  });
-  const poolHosts = new Set(options.pool?.hosts.map((h) => h.id));
+  const pool = createPool(
+    poolConfig,
+    (code, message, current) => {
+      throw new RelayError(code, message, undefined, current);
+    },
+    options.poolClock,
+  );
+  const poolHosts = new Set(poolConfig?.hosts.map((h) => h.id));
   const pairings = new Map<string, Pairing>();
   const machines = new Map<string, Machine>();
   const machinesByToken = new Map<string, Machine>();
@@ -4411,7 +4438,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           owners,
           sources: pluginSources,
           ...(featureLocks !== undefined && { featureSwitchLocks: true }),
-          workflow: { ...workflow, ...(featureLocks !== undefined && { featureLocks }) },
+          workflow: {
+            ...publishedWorkflow,
+            ...(featureLocks !== undefined && { featureLocks }),
+            ...(poolConfig?.queue_policy && {
+              pool: { sandboxes: queueSettings(poolConfig.sandboxes) },
+            }),
+          },
+          ...(poolConfig?.sandboxes.required === "on" && {
+            pool: { sandboxes: { required: "on" } },
+          }),
           ...(options.skills && { skills: { registry: true } }),
           me: {
             id: caller.person.id,
@@ -4498,10 +4534,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   },
                 ]
               : []),
-            ...(options.pool?.enabled && has(caller.person, "hub.pool")
-              ? [{ id: "pool", kind: "pool", version: 1, flags: [] }]
+            ...(poolConfig?.enabled && has(caller.person, "hub.pool")
+              ? [{ id: "pool", kind: "pool", version: 1, flags: pool.flags }]
               : []),
-            ...(options.pool?.enabled && has(caller.person, "pool.manage")
+            ...(poolConfig?.enabled && has(caller.person, "pool.manage")
               ? [{ id: "pool_manage", kind: "pool_manage", version: 1, flags: [] }]
               : []),
             ...(sources.size && has(caller.person, "hub.health")
@@ -4570,7 +4606,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             (name) =>
               offersOwnedTool(owners, name) &&
               chatToolOn(name) &&
-              ((options.pool?.enabled && has(caller.person, "hub.pool")) ||
+              ((poolConfig?.enabled && has(caller.person, "hub.pool")) ||
                 !BANNERET_POOL_TOOLS.some((poolTool) => poolTool === name)),
           ).map((name) => ({
             name,
@@ -4602,7 +4638,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       return;
     }
     const isPool = route === "/pool" || route.startsWith("/pool/");
-    if (isPool && !options.pool?.enabled) throw new RelayError("not_found", "Pool is disabled.");
+    if (isPool && !poolConfig?.enabled) throw new RelayError("not_found", "Pool is disabled.");
     if (isPool && query.size)
       throw new RelayError("malformed", "Pool calls take no query parameters.");
     const hostEnroll = route.startsWith("/pool/hosts/enroll/");
@@ -5077,7 +5113,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         return sendJson(
           response,
           200,
-          "PoolSandbox",
+          "PoolHostStateReceipt",
           pool.update(host, statePath[1], parseJson(body, "PoolStateUpdate") as PoolStateUpdate),
         );
     }

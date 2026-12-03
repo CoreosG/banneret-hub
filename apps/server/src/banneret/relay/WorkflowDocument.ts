@@ -8,6 +8,7 @@ import {
   type LeaseClockPolicy,
   parseBanneretRelayAddress,
   type LeaseReasonEntry,
+  type PoolRequirement,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
@@ -19,6 +20,7 @@ export interface WorkflowDocument {
   readonly pauseLabel: string | null;
   readonly leaseTakeover?: LeaseClockPolicy;
   readonly leaseTakeoverHistory?: true;
+  readonly pool?: PoolRequirement;
 }
 
 export const NO_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: null };
@@ -62,12 +64,14 @@ function releaseReasons(document: Readonly<Record<string, unknown>> | undefined)
 
 /** Reads the workflow document from an enrolled capabilities body. */
 export function readWorkflow(capabilities: unknown): WorkflowDocument {
-  const document = record(record(capabilities)?.workflow);
+  const signed = record(capabilities);
+  const document = record(signed?.workflow);
+  const sandboxRequired = record(record(signed?.pool)?.sandboxes)?.required === "on";
   const paused = plain(record(record(document?.leases)?.labels)?.paused, MAX_LABEL_NAME)?.trim();
   const pauseLabel =
     paused && paused !== "." && paused !== ".." && !paused.includes("/") ? paused : null;
   const leaseTakeover = leaseTakeoverPolicy(capabilities);
-  const sections = record(capabilities)?.sections;
+  const sections = signed?.sections;
   const board = Array.isArray(sections)
     ? sections.map(record).find((section) => section?.kind === "board")
     : undefined;
@@ -78,6 +82,7 @@ export function readWorkflow(capabilities: unknown): WorkflowDocument {
     pauseLabel,
     ...(leaseTakeover && { leaseTakeover }),
     ...(leaseTakeoverHistory && { leaseTakeoverHistory: true }),
+    ...(sandboxRequired && { pool: { sandboxes: { required: "on" } } }),
   };
 }
 

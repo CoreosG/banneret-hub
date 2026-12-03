@@ -4508,48 +4508,7 @@ describe("agent lease tools against the fake relay", () => {
                 size: "gpu",
                 image: poolFixture.sandboxes.images[0]!.digest,
               };
-              const cancellable = yield* call("banneret_sandbox_request", launch);
-              const activeId = String(cancellable.id);
-              const activeOffer = (yield* report("hosts/next", { size: "gpu" })).body as {
-                offer: { offerId: string };
-              };
-              const enrolment = yield* Enrolment.BanneretEnrolment;
-              const device = (yield* enrolment.relay(relay.origin))!;
-              const activeState = (state: string, machineId: string | null = null) =>
-                report("sandboxes/" + activeId + "/state", {
-                  offerId: activeOffer.offer.offerId,
-                  state,
-                  machineId,
-                  reason: null,
-                });
-              expect((yield* activeState("starting")).status).toBe(200);
-              expect(
-                (yield* activeState("running", (yield* enrolment.status(relay.origin)).machineId!))
-                  .status,
-              ).toBe(200);
-              fake.setFeatureLocks({ sharedMachines: { enabled: false } });
-              yield* device.signedGet("/relay/v1/capabilities");
-              const featureContext = yield* Layer.build(FeatureSettings.layer);
-              const features = yield* FeatureSettings.Features.pipe(
-                Effect.provideContext(featureContext),
-              );
-              yield* Effect.gen(function* () {
-                expect(yield* features.enabled("sharedMachines", relay.origin)).toBe(false);
-                expect(yield* call("banneret_sandbox_cancel", { id: activeId })).toMatchObject({
-                  state: "ending",
-                  reason: "cancelled",
-                });
-              }).pipe(Effect.provideService(FeatureSettings.Features, features));
-              expect((yield* activeState("ending")).status).toBe(200);
-              expect((yield* activeState("ended")).status).toBe(200);
-              fake.setFeatureLocks({});
-              yield* device.signedGet("/relay/v1/capabilities");
-              const booking = yield* call("banneret_sandbox_request", {
-                hostId: "dev",
-                size: "gpu",
-                image: poolFixture.sandboxes.images[0]!.digest,
-                taskId,
-              });
+              const booking = yield* call("banneret_sandbox_request", { ...launch, taskId });
               expect(booking).toMatchObject({ taskId, state: "waiting", place: 1 });
               const sandboxId = booking.id;
               expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
@@ -4559,7 +4518,8 @@ describe("agent lease tools against the fake relay", () => {
                 code: "capability_denied",
               });
               expect(tracker.writes).toEqual([]);
-              const view = yield* (yield* Enrolment.BanneretEnrolment).status(relay.origin);
+              const enrolment = yield* Enrolment.BanneretEnrolment;
+              const view = yield* enrolment.status(relay.origin);
               const next = yield* report("hosts/next", { size: "gpu" });
               const { offer } = next.body as { offer: { offerId: string } };
               const update = (
@@ -4612,13 +4572,45 @@ describe("agent lease tools against the fake relay", () => {
                 outcome: "released",
                 status: { lastRelease: { freeToContinue: true, note } },
               });
+
+              const cancellable = yield* call("banneret_sandbox_request", launch);
+              const activeId = String(cancellable.id);
+              const activeOffer = (yield* report("hosts/next", { size: "gpu" })).body as {
+                offer: { offerId: string };
+              };
+              const device = (yield* enrolment.relay(relay.origin))!;
+              const activeState = (state: string, machineId: string | null = null) =>
+                report("sandboxes/" + activeId + "/state", {
+                  offerId: activeOffer.offer.offerId,
+                  state,
+                  machineId,
+                  reason: null,
+                });
+              expect((yield* activeState("starting")).status).toBe(200);
+              expect((yield* activeState("running", view.machineId!)).status).toBe(200);
+              fake.setFeatureLocks({ sharedMachines: { enabled: false } });
+              yield* device.signedGet("/relay/v1/capabilities");
+              const featureContext = yield* Layer.build(FeatureSettings.layer);
+              const features = yield* FeatureSettings.Features.pipe(
+                Effect.provideContext(featureContext),
+              );
+              yield* Effect.gen(function* () {
+                expect(yield* features.enabled("sharedMachines", relay.origin)).toBe(false);
+                expect(yield* call("banneret_sandbox_cancel", { id: activeId })).toMatchObject({
+                  state: "ending",
+                  reason: "cancelled",
+                });
+              }).pipe(Effect.provideService(FeatureSettings.Features, features));
+              expect((yield* activeState("ending")).status).toBe(200);
+              expect((yield* activeState("ended")).status).toBe(200);
             }),
           ),
         {
           pool: {
             ...(poolFixture as PoolConfig),
+            enabled: true,
             hosts: (poolFixture as PoolConfig).hosts.map((host) => ({ ...host, sandbox_slots })),
-            sandboxes: { ...poolFixture.sandboxes, sizes },
+            sandboxes: { ...(poolFixture as PoolConfig).sandboxes, sizes },
           },
         },
       );

@@ -97,7 +97,7 @@ BANNERET_RELAY_URL=http://127.0.0.1:8080 vp test run --config ../../vite.config.
 
 Use `POST /conformance/v1/pool/offer/expire` with `{sandboxId}` to expire an outstanding offer immediately.
 
-For the shared machine cases, set the config key `pool` to the contents of `examples/pool-config.json`.
+For the shared machine cases, set the config key `pool` to the contents of `examples/pool-config.json`. Set `pool.enabled` to true.
 Both `workspaces` and `showNames` require the relay and host to report `on`. The fake refuses
 seat requests and approvals with 403 `not_offered` when workspaces are off. It returns counts
 without holder or queue identities when showNames is off. Effective sizes are the shared names,
@@ -105,6 +105,9 @@ with individually clamped capacities and slot counts. Zero CPU on either side re
 from the offer. Seat-request Needs items name only the host. The `pool.manage` response and host protocol
 retain the person IDs they need. The shared-machine cases skip external relays.
 Host pairings always wait for founder confirmation, including on an auto-approving fake.
+Enable `pool.missing_sign_ins` to send provider IDs in sandbox state reports and `pool.oom_kill`
+to send the separate seat OOM warning. Facts replies advertise the active Pool flags and runtime policy.
+The queue policy cases use the fake's booking clock to exercise deadlines without waiting for wall time.
 
 That relay must run with the network identity check off, and it must expose the control surface below.
 Some tests run only against the fake. These need their own store, clock or switches: the empty-store start,

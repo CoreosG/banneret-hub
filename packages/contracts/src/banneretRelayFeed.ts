@@ -733,6 +733,9 @@ export const BanneretFeedState = Schema.Struct({
   /** False until the relay's capabilities have been read. */
   sectionsKnown: Schema.Boolean,
   approvalRequests: Schema.optionalKey(Schema.Boolean),
+  pool: Schema.optionalKey(
+    Schema.Struct({ sandboxes: Schema.Struct({ required: Schema.Literal("on") }) }),
+  ),
   dashboards: Schema.optional(
     Schema.Array(
       Schema.Struct({

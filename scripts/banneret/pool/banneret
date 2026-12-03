@@ -7,7 +7,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 sys.dont_write_bytecode = True
 
@@ -83,7 +83,8 @@ def main():
             return bookings.retry_cleanup(args.sandbox_id, args.offer_id)
         history = {}
         while True:
-            warnings = json.loads(policy.read_text())["warnings"] if policy.exists() else config["warnings"]
+            previous = json.loads(policy.read_text()) if policy.exists() else {}
+            warnings = previous.get("warnings", config["warnings"])
             seats_path = directory / "seats.json"
             seats = [s for s in json.loads(seats_path.read_text()) if s["ready"]] if seats_path.exists() else []
             quotas = []
@@ -95,13 +96,25 @@ def main():
                     path = root / ("quota" + flag)
                     report = path.read_text() if path.exists() else ""
                 quotas.append(quota_rows(report, scale, warnings["quota_percent"]))
-            facts = collect(root, config, warnings, seats, quotas, history, utc())
+            facts = collect(root, config, warnings, seats, quotas, history, utc(),
+                            oom_kill="oom_kill" in previous.get("flags", ()))
             directives = []
             if bookings:
                 slots = config["limits"]["sandbox_slots"] if config.get("runner") else {}
                 bookings.facts(facts, {size: slots.get(size, 0) for size in config["sizes"]})
             try:
-                effective = post(state, "facts", facts, enrolled=True)
+                try:
+                    effective = post(state, "facts", facts, enrolled=True)
+                except HTTPError as error:
+                    if error.code != 400 or not any(
+                            "oomKill" in seat["resources"]["warnings"] for seat in facts["workspaces"]):
+                        raise
+                    error.close()
+                    previous["flags"] = [flag for flag in previous["flags"] if flag != "oom_kill"]
+                    save(policy, previous)
+                    for seat in facts["workspaces"]:
+                        seat["resources"]["warnings"].pop("oomKill", None)
+                    effective = post(state, "facts", facts, enrolled=True)
                 save(policy, effective)
                 directives = effective["directives"]
                 if bookings and config.get("runner"):
