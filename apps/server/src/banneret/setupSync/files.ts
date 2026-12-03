@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { safeText, type FileStamp, type SetupFile, type SetupReader } from "./adapters.ts";
 import { darwinOperation } from "./darwinFiles.ts";
 import { fingerprint } from "./model.ts";
@@ -95,7 +96,11 @@ export interface SetupFiles extends SetupReader {
   replace(change: SetupFile, journal: (stamp: FileStamp | null) => Promise<void>): Promise<void>;
 }
 
-export function nativeFiles(root: string | null, platform: NodeJS.Platform): SetupFiles {
+export function nativeFiles(
+  root: string | null,
+  platform: NodeJS.Platform,
+  invocation?: SelfInvocation,
+): SetupFiles {
   let index: Promise<Set<string>> | undefined;
   async function untracked(path: string, refresh = false) {
     if (!root) return;
@@ -169,9 +174,11 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
       if (after !== null && !safeText(after)) throw new Error("unsafe");
       const parent = NodePath.dirname(path);
       if (platform === "darwin") {
-        if (expected === null && after !== null) await createDirectories(parent);
+        if (!invocation) throw new Error("unguarded");
+        if (expected === null && after !== null) await createDirectories(parent, invocation);
         const directory = await validate(parent);
         await darwinOperation(
+          invocation,
           path,
           directory,
           {
@@ -249,14 +256,14 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
   };
 }
 
-async function createDirectories(path: string): Promise<void> {
+async function createDirectories(path: string, invocation: SelfInvocation): Promise<void> {
   try {
     if (!(await validate(path)).isDirectory()) throw new Error("protected");
   } catch (error) {
     if (code(error) !== "ENOENT") throw error;
     const parent = NodePath.dirname(path);
-    await createDirectories(parent);
-    await darwinOperation(path, await validate(parent));
+    await createDirectories(parent, invocation);
+    await darwinOperation(invocation, path, await validate(parent));
     await validate(path);
   }
 }

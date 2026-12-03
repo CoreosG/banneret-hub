@@ -3,6 +3,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { makeSetupSync } from "./engine.ts";
@@ -10,12 +13,17 @@ import { nativeFiles, type SetupFiles } from "./files.ts";
 import { localAdapters } from "./localAdapters.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS } from "./model.ts";
 
+const platformUnderTest = Context.get(Context.empty(), HostProcess.Platform);
+const worker = {
+  command: Context.get(Context.empty(), HostProcess.ExecutablePath),
+  entrypoint: NodeURL.fileURLToPath(new URL("../../bin.ts", import.meta.url)),
+};
 const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await NodeFSP.rm(root, { recursive: true, force: true });
 });
 
-async function fixture(platform: NodeJS.Platform = NodeOS.platform()) {
+async function fixture(platform: NodeJS.Platform = platformUnderTest) {
   const root = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-setup-sync-")),
   );
@@ -36,7 +44,7 @@ async function fixture(platform: NodeJS.Platform = NodeOS.platform()) {
       home,
       platform,
       (scope): SetupFiles => {
-        const native = nativeFiles(scope, platform);
+        const native = nativeFiles(scope, platform, worker);
         return {
           ...native,
           replace(change, journal) {
@@ -301,7 +309,7 @@ describe("agent setup sync", () => {
   it.each(["linux", "darwin"] as const)(
     "edits, deletes and restores an existing file via %s",
     async (platform) => {
-      if (platform === "linux" && NodeOS.platform() !== "linux") return;
+      if (platform === "linux" && platformUnderTest !== "linux") return;
       const f = await fixture(platform);
       const engine = f.make();
       const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
@@ -523,12 +531,12 @@ describe("agent setup sync", () => {
             port: address.port,
           }),
         );
-      const platform = NodeOS.platform();
+      const platform = platformUnderTest;
       const engine = makeSetupSync(
         f.state,
         f.home,
         platform,
-        undefined,
+        (root) => nativeFiles(root, platform, worker),
         Date.now,
         localAdapters(f.state, platform, async () => "1.2.3"),
       );
