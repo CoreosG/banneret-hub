@@ -114,11 +114,8 @@ export function makeChatPolicy() {
   };
 }
 
-function effectiveAnswerMode(
-  policy: ChatPolicy | undefined,
-  owner: unknown,
-): EffectiveChatAnswerMode {
-  if (policy?.companyMode !== "owner_policy") return { mode: "read_only", source: "company" };
+function effectiveAnswerMode(company: ChatAnswerMode, owner: unknown): EffectiveChatAnswerMode {
+  if (company === "read_only") return { mode: "read_only", source: "company" };
   return { mode: owner === "owner_policy" ? "owner_policy" : "read_only", source: "owner" };
 }
 
@@ -207,12 +204,15 @@ export function checkChatWrite(
 }
 
 export function chatSettingsAnswerMode(policy: ChatPolicy | undefined, body: unknown) {
-  const agentAsks = fields(fields(body).agentAsks);
+  const { effectiveAnswerMode: _untrusted, ...agentAsks } = fields(fields(body).agentAsks);
+  const company = policy?.companyMode;
   return {
     ...fields(body),
     agentAsks: {
       ...agentAsks,
-      effectiveAnswerMode: effectiveAnswerMode(policy, agentAsks.answerMode),
+      ...(company !== undefined && {
+        effectiveAnswerMode: effectiveAnswerMode(company, agentAsks.answerMode),
+      }),
     },
   };
 }

@@ -223,6 +223,9 @@ describe("BanneretEnrolment", () => {
           code: "too_large",
           message: "Shorten the chat text to 16384 bytes or less per field.",
         });
+        const settings = yield* channelAction(device.signedChat, { kind: "dmSettings" });
+        expect(settings).toMatchObject({ ok: true });
+        expect(settings).not.toHaveProperty("value.agentAsks.effectiveAnswerMode");
       }).pipe(onFreshHub()),
     ),
   );
