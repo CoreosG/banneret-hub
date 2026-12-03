@@ -1,3 +1,4 @@
+import { flushComposerDomInput } from "~/banneret/composerSubmitPrompt";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -162,7 +163,7 @@ export interface ComposerPromptEditorHandle {
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
-  readSnapshot: () => {
+  readSnapshot: (options?: { flushPendingInput?: boolean }) => {
     value: string;
     cursor: number;
     expandedCursor: number;
@@ -1690,9 +1691,10 @@ function ComposerPromptEditorTiptapInner(
     editor.view.setProps({ attributes: editorAttributes });
   }, [editor, editorAttributes]);
 
-  const readSnapshot = () => {
+  const readSnapshot: ComposerPromptEditorHandle["readSnapshot"] = (options) => {
     const snapshot = snapshotRef.current;
     if (!editor) return snapshot;
+    if (options?.flushPendingInput && !editor.isDestroyed) flushComposerDomInput(editor.view);
     const map = serializeEditorDoc(editor.state.doc);
     const { from, to } = editor.state.selection;
     const fromFlat = pmToFlat(map, from);

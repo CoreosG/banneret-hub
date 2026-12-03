@@ -75,8 +75,10 @@ The thread composer holds Return and Send for up to 10 seconds while the environ
 the provider catalog loads, or the host checks permission to send. It names the wait and offers
 **Cancel**. A confirmed denial, failure, or timeout leaves the draft in place with a reason.
 
-**Agent decision.** The composer captures the message, attachments, model choices, send settings,
-and target when it holds a send. Once ready, the composer submits the message once.
+**Agent decision.** On submit, the composer reconciles pending editor input and saves the visible
+message to the draft before capturing a held send. Return confirms an active text composition
+without sending it. A held send captures the message, attachments, model choices, send settings,
+and target. Once ready, the composer submits the message once.
 
 **Agent decision.** A held send with an explicit provider and model requires that exact provider
 instance and model in the catalog. If either is unavailable, the send fails with a notice naming

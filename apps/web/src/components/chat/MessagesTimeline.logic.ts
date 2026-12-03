@@ -1,3 +1,4 @@
+import { keepApprovalsInTheirTurns } from "~/banneret/timelineApprovalOrder";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
@@ -1539,7 +1540,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = input.timelineEntries;
+  const entries = keepApprovalsInTheirTurns(input.timelineEntries, timelineEntryStartsResponse);
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;

@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { draftFanoutSelectionsAtom } from "~/components/chat/chatViewSend";
 import {
   DraftId,
@@ -501,10 +503,25 @@ function gateProviderCatalog(stack: DisposableStack) {
   };
 }
 
-it("starts exactly one turn on first Return while a No project draft loads providers", async () => {
+it.each([
+  { source: "typing", connection: "loading" },
+  { source: "programmatic DOM replacement", connection: "loading" },
+  { source: "programmatic DOM replacement", connection: "ready" },
+  { source: "paste", connection: "ready" },
+  { source: "IME", connection: "ready" },
+])("sends a new No project draft from $source with providers $connection", sendNewNoProjectDraft);
+
+async function sendNewNoProjectDraft({
+  source,
+  connection,
+}: {
+  source: string;
+  connection: string;
+}) {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
   const catalog = gateProviderCatalog(stack);
+  if (connection === "ready") catalog.ready();
   stack.use(
     answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
       Effect.succeed({
@@ -530,14 +547,72 @@ it("starts exactly one turn on first Return while a No project draft loads provi
   });
 
   const composer = page.getByTestId("composer-editor");
-  const prompt = "Plan the weekend.";
+  const prompt = source === "IME" ? "週末の予定を立てる。" : "Plan the weekend.";
   await expect.element(question()).toBeVisible();
-  await composer.fill(prompt);
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
-  expect(launch).not.toHaveBeenCalled();
-  catalog.ready();
+  if (connection === "ready") {
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
+    );
+    stack.use(
+      answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: PROJECT_ID })),
+    );
+    await act(() => openCommandPalette({ open: "new-thread-in" }));
+    await page.getByRole("option", { name: /^No project(?:$| (?!Current))/ }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/draft\//));
+    await expect.element(question()).toBeVisible();
+  }
+  await composer.click();
+  const element = composer.element();
+  const pressReturn = (isComposing = false) =>
+    element.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+        isComposing,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  if (source === "programmatic DOM replacement") {
+    // Keep the edit and Return in the same task so the mutation observer has not synced the draft.
+    await act(() => {
+      element.textContent = prompt;
+      pressReturn();
+    });
+  } else if (source === "paste") {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", prompt);
+    await act(() => {
+      element.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    });
+    await userEvent.keyboard("{Enter}");
+  } else if (source === "IME") {
+    await act(() => {
+      element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      element.textContent = prompt;
+      pressReturn(true);
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(element.textContent).toBe(prompt);
+    await act(() => {
+      element.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true, data: prompt }),
+      );
+      pressReturn();
+    });
+  } else {
+    await userEvent.type(composer, prompt);
+    await userEvent.keyboard("{Enter}");
+  }
+  if (connection === "loading") {
+    await expect.element(page.getByText("Waiting for providers…", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(launch).not.toHaveBeenCalled();
+    catalog.ready();
+  }
   await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
   const [{ threadId, projectId, initialMessage, title, modelSelection }] = launch.mock.calls[0]!;
   expect(projectId).toBe(PROJECT_ID);
@@ -580,7 +655,7 @@ it("starts exactly one turn on first Return while a No project draft loads provi
     `${ENVIRONMENT_ID}:${threadId}`,
   );
   await expect.element(page.getByText("Unsent draft", { exact: true })).not.toBeInTheDocument();
-});
+}
 
 async function openOrchestrator(
   stack: DisposableStack,
@@ -1006,4 +1081,69 @@ it("shows the minimap again when the approval resolves and its history row remai
     ).not.toBeNull(),
   );
   await vi.waitFor(() => expect(getComputedStyle(rail.element()).visibility).toBe("visible"));
+});
+
+it("keeps a late approval update above the next turn's message", async () => {
+  using _storage = keepBrowserStorage();
+  const thread = threadWithHistory("ApprovalOrder", 2);
+  const oldRun = thread.runs[0]!;
+  const source = threadWithQuestion("ApprovalOrder", "Allow pwd?");
+  const item = source.items.at(-1);
+  const request = source.runtimeRequests?.[0];
+  if (item?.type !== "user_input_request" || !request) throw new Error("Missing request fixture");
+  const approval = {
+    ...item,
+    runId: oldRun.id,
+    ordinal: 2,
+    type: "approval_request" as const,
+    requestId: request.id,
+    requestKind: "command" as const,
+    status: "waiting" as const,
+    prompt: "Allow pwd?",
+  };
+  using _environment = installFakeEnvironment([
+    {
+      ...thread,
+      items: [
+        ...thread.items.slice(0, 2),
+        approval,
+        ...thread.items.slice(2).map((next) => ({
+          ...next,
+          ordinal: next.ordinal + 1,
+        })),
+      ],
+      runtimeRequests: [
+        {
+          ...request,
+          kind: "command",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("approval-order"),
+          },
+        },
+      ],
+    },
+  ]);
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const card = page.getByRole("group", { name: "Command approval" });
+  const nextMessage = page.getByText("ApprovalOrder: question 1", { exact: true });
+  const expectOrder = () =>
+    expect(
+      card.element().compareDocumentPosition(nextMessage.element()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  await vi.waitFor(expectOrder);
+  // A replayed update can arrive at the tail while the runtime request still shows as pending.
+  await emitThreadEvent(thread.id, {
+    type: "turn-item.updated",
+    payload: {
+      ...approval,
+      status: "completed",
+      ordinal: 5,
+      prompt: "Allow pwd after review?",
+      updatedAt: DateTime.makeUnsafe("2026-03-17T19:13:28.000Z"),
+    },
+  });
+  await vi.waitFor(() => expect(card.element().textContent).toContain("Allow pwd after review?"));
+  await vi.waitFor(expectOrder);
 });
