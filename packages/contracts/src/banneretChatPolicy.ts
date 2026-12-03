@@ -31,6 +31,7 @@ export const ConfigurableChatLimits = Schema.Struct({
   }),
 });
 export type ConfigurableChatLimits = typeof ConfigurableChatLimits.Type;
+export const decodeConfigurableChatLimits = Schema.decodeUnknownSync(ConfigurableChatLimits);
 
 export const ChatReviewPolicy = Schema.Struct({
   sameOwner: Schema.optionalKey(Schema.Literals(["allow", "warn", "refuse"])),

@@ -3989,6 +3989,7 @@ components:
           - staff
           - contractor
           - outside
+          - member
         memberCount:
           type: integer
           minimum: 0

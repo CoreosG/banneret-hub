@@ -17,11 +17,24 @@ const advertisement = Schema.decodeUnknownOption(
     expiresAt: Schema.optionalKey(Schema.String),
     sections: Schema.Array(
       Schema.Struct({
+        id: Schema.optionalKey(Schema.Unknown),
         kind: Schema.String,
+        version: Schema.optionalKey(Schema.Unknown),
         flags: Schema.Array(Schema.String),
       }),
     ),
     chat: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+const chatSection = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
+    kind: Schema.Literal("chat"),
+    version: Schema.Literal(1),
+    flags: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_.]{0,63}$/))).check(
+      Schema.isMaxLength(32),
+      Schema.isUnique(),
+    ),
   }),
 );
 const decodeLimits = Schema.decodeUnknownOption(ConfigurableChatLimits);
@@ -70,9 +83,18 @@ function readPolicy(
     )
       return;
   }
-  const chatSections = sections.filter(({ kind }) => kind === "chat");
-  if (chatSections.length > 1) return;
-  const flags = chatSections[0]?.flags ?? [];
+  const chatSections = sections.filter(
+    ({ id, kind, flags }) =>
+      kind === "chat" ||
+      id === "chat" ||
+      flags.some((flag) =>
+        flag === CHAT_LIMITS_FLAG || flag === CHAT_POLICY_FLAG || flag === CHAT_ANSWER_MODE_FLAG,
+      ),
+  );
+  if (chatSections.length > 1 || (chatSections.length === 0 && chat !== undefined)) return;
+  const section = chatSections[0] === undefined ? undefined : chatSection(chatSections[0]);
+  if (section?._tag === "None") return;
+  const flags = section?.value.flags ?? [];
   const policy: ChatPolicy = {};
   if (flags.includes(CHAT_LIMITS_FLAG)) {
     const limits = decodeLimits(chat);

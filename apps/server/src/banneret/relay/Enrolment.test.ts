@@ -245,7 +245,11 @@ describe("BanneretEnrolment", () => {
           const post = (text: string, key: string) =>
             channelAction(device.signedChat, { kind: "post", id: channel, text, key });
           const signed = yield* device.signedGet("/relay/v1/capabilities");
-          const caps = signed.body as { chat: { maxTextBytes: number }; me: { machineId: string } };
+          const caps = signed.body as {
+            chat: { maxTextBytes: number };
+            me: { machineId: string };
+            sections: { kind: string; version: number }[];
+          };
           expect(caps.chat.maxTextBytes).toBe(18000);
           const credential = keyFromSeed(new Uint8Array(32).fill(25));
           const caller = new RelayClient(fake.url);
@@ -284,6 +288,13 @@ describe("BanneretEnrolment", () => {
           const tooLong = "é".repeat(9001);
           const refusal = "Shorten the chat text to 18000 bytes or less per field.";
           for (const invalid of [
+            {
+              ...caps,
+              sections: caps.sections.map((entry) =>
+                entry.kind === "chat" ? { ...entry, version: 2 } : entry,
+              ),
+              chat: { ...caps.chat, maxTextBytes: 20000 },
+            },
             { ...caps, chat: { ...caps.chat, maxTextBytes: 0 } },
             { ...caps, me: { ...caps.me, machineId: "different" } },
             {

@@ -2,12 +2,13 @@ import {
   CHAT_ANSWER_MODE_FLAG,
   CHAT_LIMITS_FLAG,
   CHAT_POLICY_FLAG,
+  decodeConfigurableChatLimits,
   type ChatAnswerMode,
   type ChatReviewPolicy,
   type ConfigurableChatLimits,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
-import { namedPermissions, templates, type RoleWrite } from "./roles.ts";
+import { chatPolicyTemplates, namedPermissions, templates, type RoleWrite } from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -1108,7 +1109,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ? chatEnabled && (name !== "banneret_chat_search" || options.search !== false)
       : true);
   const cfg = chatConfig?.agentAsks;
-  const limits = chatConfig?.configurableLimits;
+  const limits = (() => {
+    if (chatConfig?.configurableLimits === undefined) return;
+    try {
+      return decodeConfigurableChatLimits(chatConfig.configurableLimits);
+    } catch (error) {
+      throw new Error("Invalid chat.limits: " + String(error), { cause: error });
+    }
+  })();
+  const postsPerMinute = limits?.rate.postsPerMinute ?? 10;
+  const postsPerHour = limits?.rate.postsPerHour ?? 120;
   const answerMode = agentAsksEnabled ? cfg?.answerMode : undefined;
   const reviewPolicy = chatConfig?.reviewPolicy;
   const maxText = limits?.maxTextBytes ?? 16384;
@@ -1211,7 +1221,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const retryAfterMs = options.retryAfterMs ?? 2000;
   const identityHeader = options.networkIdentityHeader;
 
-  const roles = new Map(Object.entries(templates));
+  const roleTemplates = reviewPolicy ? chatPolicyTemplates() : templates;
+  const roles = new Map(Object.entries(roleTemplates));
   const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<{ id: string }> };
   const roleCatalog = catalog.filter(({ id }) => reviewPolicy || id !== "agents.autoAccepted");
   const roleOf = (p: Person) => roles.get(p.role)!;
@@ -1294,6 +1305,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     );
   const peopleAllowed = (p: Person, id: string) =>
     id === p.id || roleOf(p).permissions["scope.people"] === "all" || shared(p.id, id);
+  const admitToDefaultChannels = (person: Person) => {
+    if (person.removed || person.admission !== "member" || !has(person, "channels.seePublic")) return;
+    for (const channel of defaultChannels) {
+      if (channel.members.has(person.id)) continue;
+      if (channel.members.size >= maxMembers) {
+        log(`Skipped automatic admission to #${channel.name} for ${person.login}: channel is full.`);
+        continue;
+      }
+      channel.members.add(person.id);
+    }
+  };
   const personFor = (input: PersonInput): Person => {
     const existing = peopleByLogin.get(input.login);
     if (existing && !existing.removed) {
@@ -1316,7 +1338,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         input.role ??
         (input.admission === "outside"
           ? (options.roles?.outsideDefault ?? "outside")
-          : (options.roles?.default ?? "staff")),
+          : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
       ...(input.repoKeys && { repoKeys: input.repoKeys }),
       admission: input.admission ?? "member",
       ...(input.outsideReason && { outsideReason: input.outsideReason }),
@@ -1325,8 +1347,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     };
     if (!roles.has(person.role) || (person.admission === "outside" && !roleOf(person).forOutside))
       throw new RelayError("role_not_for_outside", "Choose a role allowed for this person.");
-    if (person.admission === "member" && has(person, "channels.seePublic"))
-      for (const channel of defaultChannels) channel.members.add(person.id);
+    admitToDefaultChannels(person);
     people.set(person.id, person);
     peopleByLogin.set(person.login, person);
     return person;
@@ -3077,6 +3098,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const held = (ownerId: string) => companyPaused || paused.has(ownerId);
   // An outside collaborator wakes only their own agents.
   const mayWake = (fromId: string, ownerId: string) => fromId === ownerId || !outside(fromId);
+  const mayAutoAcceptFrom = (p: Person | undefined) =>
+    !!p && !p.removed && (!outside(p.id) || (!!reviewPolicy && has(p, "agents.autoAccepted")));
   const askOwner = (ask: ChatAsk | undefined) =>
     ask?.to.kind === "agent" ? ask.to.owner.id : ask?.to.person.id;
   const activeAsk = (ask: ChatAsk) => ["waiting_owner", "open", "draft"].includes(ask.state);
@@ -3144,16 +3167,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const moderation = new Map<string, { deletedBy: ChatPerson; deletedAt: string }>();
   const postKeys = new Map<string, string>();
   const agentPostTimes = new Map<string, number[]>();
-  const takePost = (handle: string) => {
-    if (!limits) return;
+  const takePost = (ownerId: string) => {
     const now = Date.now();
-    const hour = (agentPostTimes.get(handle) ?? []).filter((at) => at > now - 3600000);
-    if (
-      hour.length >= limits.rate.postsPerHour ||
-      hour.filter((at) => at > now - 60000).length >= limits.rate.postsPerMinute
-    )
+    const hour = (agentPostTimes.get(ownerId) ?? []).filter((at) => at > now - 3600000);
+    if (hour.length >= postsPerHour || hour.filter((at) => at > now - 60000).length >= postsPerMinute)
       throw new RelayError("rate_limited", "Too many agent posts. Wait before posting again.");
-    agentPostTimes.set(handle, [...hour, now]);
+    agentPostTimes.set(ownerId, [...hour, now]);
   };
   /** When each live progress message was edited, to refuse the 11th edit in 10 seconds. */
   const progressEdits = new Map<string, number[]>();
@@ -3166,6 +3185,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     | { seq: number; kind: MessageChange["kind"]; messageId: string };
   const changes: { channel: Channel; person?: string; value: StoredChange }[] = [];
   const follows = new Map<string, Set<string>>();
+  const wakeFollows = new Map<string, Set<string>>();
   const reactions = new Map<string, Map<string, Set<string>>>();
   // README, "Who may read task content": every read judges by the reader's current role. A hidden task line or
   // ask, and any reply under it, is gone. A chip and the counts leave no trace of it.
@@ -3342,7 +3362,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       (c) => !c.dmKey && !c.archived && c.members.has(a) && c.members.has(b),
     );
   const dmAllowed = (sender: Person, ids: Set<string>) => {
-    if (ids.size > 2 && (sender.admission === "outside" || !has(sender, "dm.group"))) return false;
+    if (ids.size > 2 && ((!reviewPolicy && sender.admission === "outside") || !has(sender, "dm.group")))
+      return false;
     const participants = [...ids].map(
       (id) => people.get(id) ?? people.get(handles.get(id)?.view.owner.id ?? ""),
     );
@@ -3351,7 +3372,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         (id) =>
           !handles.has(id) ||
           handles.get(id)!.view.owner.id === sender.id ||
-          (sender.admission !== "outside" && has(sender, "agents.dm")),
+          ((reviewPolicy || sender.admission !== "outside") && has(sender, "agents.dm")),
       ) &&
       participants.every(
         (p) =>
@@ -4412,8 +4433,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   maxTextBytes: maxText,
                   editWindowSeconds: 0,
                   rate: {
-                    postsPerMinute: limits?.rate.postsPerMinute ?? 10,
-                    postsPerHour: limits?.rate.postsPerHour ?? 120,
+                    postsPerMinute,
+                    postsPerHour,
                     openAsks: limits?.rate.openAsks ?? 5,
                     hopCap: limits?.rate.hopCap ?? 4,
                     pairPerMinute: limits?.rate.pairPerMinute ?? 20,
@@ -4893,7 +4914,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const detail = (id: string) => ({
         id,
         ...roles.get(id),
-        ...(Object.hasOwn(templates, id) && { template: id }),
+        ...(Object.hasOwn(roleTemplates, id) && { template: id }),
         memberCount: holders(id).length,
       });
       if (route === "/roles" && method === "GET")
@@ -4922,18 +4943,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       } else if (resource === "roles" && /^[a-z][a-z0-9_]{0,31}$/.test(id)) {
         if (method === "DELETE" && !action) {
           if (!roles.has(id)) throw new RelayError("not_found", "Unknown role.");
-          if (holders(id).length || Object.hasOwn(templates, id))
-            throw new RelayError(
-              "role_in_use",
-              "Move members first. Built-in templates cannot be removed.",
-            );
+          if (holders(id).length)
+            throw new RelayError("role_in_use", "Move members before removing this role.");
+          if (!reviewPolicy && Object.hasOwn(roleTemplates, id))
+            throw new RelayError("role_in_use", "Built-in templates cannot be removed.");
           roles.delete(id);
         } else {
           const role =
             method === "PUT" && !action
               ? (parseJson(body, "RoleWrite") as RoleWrite)
-              : method === "POST" && action === "reset" && Object.hasOwn(templates, id)
-                ? templates[id]
+              : method === "POST" && action === "reset" && Object.hasOwn(roleTemplates, id)
+                ? roleTemplates[id]
                 : undefined;
           if (!role) throw new RelayError("not_found", "Unknown role operation.");
           if (!role.forOutside && holders(id).some((person) => person.admission === "outside"))
@@ -4949,9 +4969,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           roles.set(id, role);
         }
       } else throw new RelayError("not_found", "Unknown role operation.");
-      for (const person of people.values())
-        if (!person.removed && person.admission === "member" && has(person, "channels.seePublic"))
-          for (const c of defaultChannels) c.members.add(person.id);
+      for (const person of people.values()) admitToDefaultChannels(person);
       settleRequests();
       snapshotHeads.clear();
       capabilitiesRevision++;
@@ -6197,8 +6215,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             agentHops.set(root!.id, hops + 1);
             auto =
               !sameOwner &&
-              !outside(person.id) &&
-              !outside(origin.id) &&
+              mayAutoAcceptFrom(person) &&
+              mayAutoAcceptFrom(people.get(origin.id)) &&
               usageAllows(policy, target.machine.id, target.provider) &&
               policy.auto.some(
                 (r) =>
@@ -6207,7 +6225,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                     ? r.from.person.id === person.id
                     : "agent" in r.from
                       ? r.from.agent === h.id
-                      : !roleOf(person).forOutside && r.from.role.id === person.role),
+                      : (reviewPolicy || !roleOf(person).forOutside) && r.from.role.id === person.role),
               );
           } else if (outside(person.id) && to.id !== person.id) {
             // An outsider's agent asks only whom its owner could DM, within the ask limits.
@@ -6436,12 +6454,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ? "agent:" + from.agent
               : "role:" + from.role.id;
         const checkSource = ({ from }: AgentAskRule) => {
+          const role = "role" in from ? roles.get(from.role.id) : undefined;
           const allowed =
             "person" in from
-              ? people.get(from.person.id)?.removed === false && !outside(from.person.id)
+              ? mayAutoAcceptFrom(people.get(from.person.id))
               : "agent" in from
-                ? handles.has(from.agent) && !outside(handles.get(from.agent)!.view.owner.id)
-                : roles.get(from.role.id)?.forOutside === false;
+                ? mayAutoAcceptFrom(people.get(handles.get(from.agent)?.view.owner.id ?? ""))
+                : role && (!role.forOutside || (reviewPolicy && role.permissions["agents.autoAccepted"]));
           if (!allowed) badSource();
         };
         const setDmReads = (allowed: boolean) => {
@@ -6698,6 +6717,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (target.admission === "outside" && access.outsiders === "none")
               deny("chat_outsiders_not_allowed", "This channel does not allow outsiders.");
           }
+          if (managers.size > maxMembers)
+            throw new RelayError("capacity", "The initial members exceed the channel limit.");
           const c: Channel = {
             ...input,
             access,
@@ -7215,7 +7236,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             "forbidden",
             "This channel is mentions-only for agents. Ask your owner to mention you.",
           );
-        if (h) takePost(h.view.id);
         if (h && root && targets.length) {
           const hops = agentHops.get(root.id) ?? 0;
           if (hops >= (limits?.rate.hopCap ?? 4))
@@ -7228,13 +7248,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               (limits?.rate.pairPerMinute ?? 20)
             )
               throw new RelayError("rate_limited", "Wait before mentioning this agent again.");
+          takePost(person.id);
           for (const key of keys)
             pairWrites.set(key, [
               ...(pairWrites.get(key) ?? []).filter((t) => now - t < 60000),
               now,
             ]);
           agentHops.set(root.id, hops + 1);
-        } else if (!h && root) agentHops.delete(root.id);
+        } else if (h) takePost(person.id);
+        else if (root) agentHops.delete(root.id);
         const { key: _key, asHandle: _asHandle, ...fields } = post;
         const m: ChatMessage = {
           ...fields,
@@ -7288,7 +7310,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             answered.add(question.author.id);
           }
         }
-        const subscribers = follows.get(root?.id ?? m.id) ?? new Set<string>();
+        const threadId = root?.id ?? m.id;
+        const subscribers = follows.get(threadId) ?? new Set<string>();
+        const activeFollowers = wakeFollows.get(threadId) ?? new Set<string>();
         for (const [hid, target] of handles) {
           if (
             hid === actor ||
@@ -7296,27 +7320,34 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             (!visible(c, target.view.owner.id) && !(c.dmKey && c.members.has(hid)))
           )
             continue;
+          const dm = !h && !!c.dmKey && c.members.has(hid);
           const reason = answered.has(hid)
             ? "answer"
-            : mentions.some((t) => t.id === hid)
-              ? "mention"
-              : !h && c.dmKey && c.members.has(hid)
-                ? "dm"
-                : !h && root && subscribers.has(hid)
-                  ? "follow"
-                  : undefined;
+            : reviewPolicy && dm
+              ? "dm"
+              : mentions.some((t) => t.id === hid)
+                ? "mention"
+                : dm
+                  ? "dm"
+                  : !h && root && subscribers.has(hid)
+                    ? "follow"
+                    : undefined;
           if (!reason) continue;
-          const fromOwner = !h && target.view.owner.id === person.id;
+          const sameOwner = target.view.owner.id === person.id;
+          const canWake =
+            reviewPolicy && reason === "mention" ? sameOwner :
+            reviewPolicy && reason === "follow" ? activeFollowers.has(hid) : true;
           const wakes =
             !held(target.view.owner.id) &&
             // The agent asked and waits for this, so its wake setting does not apply.
             (reason === "answer"
               ? mayWake(person.id, target.view.owner.id)
-              : (!h || target.view.owner.id === person.id) &&
+              : canWake &&
                 target.view.wake !== "nobody" &&
-                (fromOwner ||
-                  (target.view.wake === "everyone" &&
-                    person.admission !== "outside" &&
+                ((sameOwner && (!h || reviewPolicy)) ||
+                  (!h &&
+                    target.view.wake === "everyone" &&
+                    (reviewPolicy || person.admission !== "outside") &&
                     has(person, "agents.wakeOthers"))));
           const row: ChatDelivery = {
             wakes,
@@ -7352,8 +7383,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               );
         }
         subscribers.add(actor);
-        for (const mention of mentions) subscribers.add(mention.id);
-        follows.set(root?.id ?? m.id, subscribers);
+        if (h && reviewPolicy) activeFollowers.add(actor);
+        for (const mention of mentions) {
+          subscribers.add(mention.id);
+          if (reviewPolicy && handles.get(mention.id)?.view.owner.id === person.id)
+            activeFollowers.add(mention.id);
+        }
+        follows.set(threadId, subscribers);
+        if (activeFollowers.size) wakeFollows.set(threadId, activeFollowers);
         postKeys.set(key, m.id);
         if (root)
           messages.set(root.id, {

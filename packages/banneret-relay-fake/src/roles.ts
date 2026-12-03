@@ -46,3 +46,25 @@ export const templates: Record<string, RoleWrite> = {
     },
   },
 };
+
+export function chatPolicyTemplates(): Record<string, RoleWrite> {
+  const withoutOutsideDm = ({ permissions, ...role }: RoleWrite) => {
+    const { "dm.outsiders": _outsideDm, ...rest } = permissions;
+    return { ...role, permissions: rest };
+  };
+  return {
+    ...templates,
+    founder: withoutOutsideDm(templates.founder!),
+    staff: withoutOutsideDm(templates.staff!),
+    member: {
+      name: "Member",
+      forOutside: false,
+      permissions: {
+        "channels.seePublic": true,
+        "dm.start": "shared_channel",
+        "scope.people": "shared_channels",
+        "scope.boards": "all",
+      },
+    },
+  };
+}
