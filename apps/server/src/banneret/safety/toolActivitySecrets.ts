@@ -1,3 +1,4 @@
+import { makeScratchCreation } from "../scratchCreation.ts";
 import {
   chatToolHistoryInput,
   OrchestrationV2TurnItem,
@@ -11,6 +12,7 @@ const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 
 export const makeToolActivityRedactor = Effect.gen(function* () {
   const secrets = yield* LocalSecretPolicy;
+  const beforeCreation = yield* makeScratchCreation;
   const item = (original: OrchestrationV2TurnItem): OrchestrationV2TurnItem | undefined => {
     const input =
       original.type === "dynamic_tool"
@@ -36,13 +38,21 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
       // An unreadable provider payload is withheld.
     }
   };
+  const events = (incoming: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+    incoming.flatMap<OrchestrationV2DomainEvent>((event) => {
+      if (event.type !== "turn-item.updated") return [event];
+      const safe = item(event.payload);
+      return safe ? [{ ...event, payload: safe }] : [];
+    });
   return {
     item,
-    events: (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
-      events.flatMap<OrchestrationV2DomainEvent>((event) => {
-        if (event.type !== "turn-item.updated") return [event];
-        const safe = item(event.payload);
-        return safe ? [{ ...event, payload: safe }] : [];
-      }),
+    events,
+    normalizeEvents: <A, E, R>(
+      incoming: ReadonlyArray<OrchestrationV2DomainEvent>,
+      normalize: (event: OrchestrationV2DomainEvent) => Effect.Effect<A, E, R>,
+    ) =>
+      beforeCreation(incoming).pipe(
+        Effect.andThen(Effect.forEach(events(incoming), normalize, { concurrency: 1 })),
+      ),
   };
 });

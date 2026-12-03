@@ -1,4 +1,3 @@
-import { makeScratchCreation } from "../banneret/scratchCreation.ts";
 import { ProviderLogCleanup } from "../banneret/safety/providerLogFiles.ts";
 import { makeToolActivityRedactor } from "../banneret/safety/toolActivitySecrets.ts";
 import {
@@ -406,11 +405,7 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const beforeCreation = yield* makeScratchCreation;
-    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
-    ) {
-      yield* beforeCreation(events);
+    const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -418,8 +413,8 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return yield* Effect.forEach(
-        redactToolActivity.events(events),
+      return redactToolActivity.normalizeEvents(
+        events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
             ? turnItemPositions
@@ -429,9 +424,8 @@ const layerBase: Layer.Layer<
                 )
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
-        { concurrency: 1 },
       );
-    });
+    };
 
     // The enclosing write or commit span already traces this projection bookkeeping.
     const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {

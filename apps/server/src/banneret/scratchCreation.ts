@@ -12,8 +12,8 @@ import * as Path from "effect/Path";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
-import type { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import type { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
 
@@ -47,17 +47,35 @@ export const authorizeScratchLaunch =
         )
       )
         return yield* refused();
-      if (
-        input.threadId !== undefined &&
-        (yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(refused))) !== null
-      ) {
-        // A retry may recover its original launch. The request cannot change an existing thread's owner.
+      if (input.threadId !== undefined) {
         const owners = yield* readScratchOwners;
-        if (owners[input.threadId] !== workspaceId) return yield* refused();
+        const assigned = Object.hasOwn(owners, input.threadId) ? owners[input.threadId] : undefined;
+        const existing = yield* threads
+          .getThreadShell(input.threadId)
+          .pipe(Effect.mapError(refused));
+        // A retry may recover its original launch. The request cannot change an existing owner.
+        if ((assigned !== undefined || existing !== null) && assigned !== workspaceId)
+          return yield* refused();
       }
       return yield* launch.pipe(Effect.provideService(LaunchWorkspace, workspaceId));
     });
   };
+
+export const makeScratchLaunch = Effect.fn("Banneret.makeScratchLaunch")(function* (
+  session: Pick<AuthenticatedSession, "scopes">,
+) {
+  const threads = yield* ThreadManagementService;
+  const folders = yield* ManagedProjectFolders;
+  const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
+  return (input: OrchestrationV2ThreadLaunchInput) =>
+    <A, E, R>(launch: Effect.Effect<A, E, R>) =>
+      authorizeScratchLaunch(
+        session,
+        input,
+        threads,
+        folders,
+      )(launch).pipe(Effect.provideContext(state));
+});
 
 /** Apply the ownership tag before any creation event is stored or emitted. */
 export const makeScratchCreation = Effect.gen(function* () {
@@ -86,7 +104,7 @@ export const makeScratchCreation = Effect.gen(function* () {
       const owner =
         requested ?? (parent && Object.hasOwn(owners, parent) ? owners[parent] : undefined);
       if (owner !== undefined)
-        yield* recordScratchOwner(thread.id, owner).pipe(Effect.provideContext(state));
+        yield* recordScratchOwner(thread.id, owner, true).pipe(Effect.provideContext(state));
     }
   });
 });

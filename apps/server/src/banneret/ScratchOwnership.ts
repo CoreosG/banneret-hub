@@ -19,6 +19,7 @@ import { readForMemory, workspacesFilePath } from "./Workspaces.ts";
 const json = Schema.fromJsonString(ScratchOwners);
 const lock = Semaphore.makeUnsafe(1);
 const cache = new Map<string, ScratchOwners>();
+const pendingQuarantine = new Map<string, string>();
 const subscribers = new Map<string, Set<Queue.Queue<void>>>();
 const location = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -30,6 +31,13 @@ const write = Effect.fn(function* (owners: ScratchOwners) {
   const { dir, file } = yield* location;
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(dir, { recursive: true });
+  const quarantine = pendingQuarantine.get(file);
+  if (quarantine !== undefined) {
+    yield* fs
+      .rename(file, quarantine)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
+    pendingQuarantine.delete(file);
+  }
   yield* fs.writeFileString(file + ".new", yield* Schema.encodeEffect(json)(owners));
   yield* fs.rename(file + ".new", file);
   cache.set(file, owners);
@@ -47,7 +55,14 @@ const readOrSeed = Effect.gen(function* () {
     Effect.catch((error) =>
       Effect.gen(function* () {
         const timestamp = yield* Clock.currentTimeMillis;
-        yield* fs.rename(file, `${file}.corrupt-${timestamp}`).pipe(Effect.ignore);
+        const quarantine = `${file}.corrupt-${timestamp}`;
+        yield* fs.rename(file, quarantine).pipe(
+          Effect.catch(() =>
+            Effect.sync(() => {
+              pendingQuarantine.set(file, quarantine);
+            }),
+          ),
+        );
         yield* Effect.logWarning("Could not read scratch ownership; using Personal.", error);
         return {} as ScratchOwners;
       }),
@@ -83,11 +98,15 @@ export const readScratchWorkspaceId = Effect.fn(function* (threadId: ThreadId) {
 });
 
 /** The reservation precedes creation, so a failed start can safely retry with the same id. */
-export const recordScratchOwner = (threadId: ThreadId, workspaceId: string) =>
+export const recordScratchOwner = (threadId: ThreadId, workspaceId: string, requireMatch = false) =>
   lock.withPermits(1)(
     Effect.gen(function* () {
       const owners = yield* readOrSeed;
-      if (Object.hasOwn(owners, threadId)) return;
+      if (Object.hasOwn(owners, threadId)) {
+        if (requireMatch && owners[threadId] !== workspaceId)
+          return yield* Effect.fail(new Error("This thread already belongs to another workspace."));
+        return;
+      }
       yield* write({ ...owners, [threadId]: workspaceId });
     }),
   );

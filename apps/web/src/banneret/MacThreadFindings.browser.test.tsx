@@ -266,7 +266,14 @@ function openNoProjectDraft(
               const family = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({
                 threadId: thread.id,
               });
-              return snapshot(family.threads);
+              return snapshot(
+                family.threads.map((shell) => ({
+                  ...shell,
+                  ...("scratchWorkspaceId" in thread
+                    ? { scratchWorkspaceId: thread.scratchWorkspaceId as string }
+                    : {}),
+                })),
+              );
             }),
           ),
         ),
@@ -668,6 +675,7 @@ async function sendNewNoProjectDraft({
   const thread = {
     ...fixture,
     title,
+    ...(company ? { scratchWorkspaceId: "company" } : {}),
     items: [{ ...userMessage, messageId: initialMessage.messageId, text: initialMessage.text }],
   };
   threads.push(thread);

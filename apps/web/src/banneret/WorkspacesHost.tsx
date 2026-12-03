@@ -91,13 +91,20 @@ function useWorkspaceSwitchConfirmation() {
   const routeKey = routed?.key ?? null;
   const decided = useRef<string | null>(null);
   const previous = useRef("/");
-  const current = useRouterState({ select: (state) => state.location.href });
+  const current = useRouterState({
+    select: (state) =>
+      state.status === "idle" &&
+      (state.resolvedLocation?.href ?? state.location.href) === state.location.href
+        ? state.location.href
+        : null,
+  });
   const router = useRouter();
   const name = decision?.name;
   const nextId = decision?.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks once when a newly routed thread's workspace is known
   useEffect(() => {
+    if (current === null) return;
     if (routeKey === null) {
       decided.current = null;
       if (!routed) {

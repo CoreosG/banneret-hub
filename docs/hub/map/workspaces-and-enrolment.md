@@ -111,8 +111,13 @@ Rules:
 - The active workspace is this device's choice, kept in browser storage under `banneret:active-workspace`. An
   id that no longer names a live workspace falls back to Personal [workspacesStore.ts:61-69, 106-114;
   workspaces.logic.ts:71-77].
-- Opening a thread retains the active workspace. A route to another workspace names that workspace and asks
-  before switching [apps/web/src/banneret/WorkspacesHost.tsx].
+- A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
+  the previous route [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+- A client with environment maintenance authority can name a workspace when launching a new No project thread.
+  The server checks the destination and stores ownership before publishing the creation. An existing thread keeps
+  its ownership. An agent's new scratch thread inherits the workspace of its creator or source thread.
+  Unreadable ownership files are quarantined. Threads fall back to Personal until ownership can be recorded
+  again [apps/server/src/banneret/scratchCreation.ts] [apps/server/src/banneret/ScratchOwnership.ts].
 - Any project can be put in an Enterprise workspace. The join wizard pre-ticks the projects whose git remote
   matches the relay's repository list; the person may change the selection [EnterpriseWizard.tsx:414-442;
   WorkspaceDialog.tsx:171-186]. The relay is never told which projects a workspace holds. It hears only the

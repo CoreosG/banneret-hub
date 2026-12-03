@@ -1,4 +1,4 @@
-export { authorizeScratchLaunch } from "./scratchCreation.ts";
+export { makeScratchLaunch } from "./scratchCreation.ts";
 import { setupSyncMethod, type AuthSessionId, type SetupSyncInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

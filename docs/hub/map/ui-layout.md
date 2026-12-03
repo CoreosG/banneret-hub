@@ -207,7 +207,9 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - The trigger shows "Outside collaborator" for an outside admission [apps/web/src/banneret/WorkspaceSwitcher.tsx:109-113].
 - The choice is kept on this device under `banneret:active-workspace` [apps/web/src/banneret/workspacesStore.ts:61-68, 106-111].
 - Sidebar rows keep the current workspace. A direct link, a notification or a widened palette search can open a
-  thread in another workspace. The confirmation names that workspace [apps/web/src/banneret/WorkspacesHost.tsx].
+  thread in another workspace after confirmation. The confirmation names the workspace, and cancelling returns
+  to the previous route [apps/web/src/banneret/WorkspacesHost.tsx]. A notification for a thread outside the
+  active workspace uses generic text [apps/web/src/banneret/workspaceNotifications.ts].
 - Switching workspaces switches the company pages, because each Enterprise workspace has its own relay
   [apps/web/src/banneret/useEnterpriseFeed.ts:1-3].
 

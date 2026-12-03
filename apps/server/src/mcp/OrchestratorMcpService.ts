@@ -1,4 +1,3 @@
-import { makeWorkspaceThreadListFilter } from "../banneret/workspaceThreadListFilter.ts";
 import {
   CommandId,
   type RunId,
@@ -1365,7 +1364,6 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
-  const filterWorkspaceThreads = yield* makeWorkspaceThreadListFilter;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3563,12 +3561,7 @@ const make = Effect.gen(function* () {
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
         })
-        .pipe(
-          Effect.flatMap((threads) =>
-            filterWorkspaceThreads(projects, scope.environmentId, parent?.thread, threads),
-          ),
-          Effect.mapError(listFailure),
-        );
+        .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =

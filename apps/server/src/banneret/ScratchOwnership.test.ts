@@ -39,7 +39,10 @@ const environmentId = EnvironmentId.make("local");
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "scratch-ownership-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(
-    Layer.mock(ManagedProjectFolders)({ isScratchProject: (id) => Effect.succeed(id === scratch) }),
+    Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: (id) => Effect.succeed(id === scratch),
+    }),
   ),
 );
 
@@ -103,6 +106,7 @@ it.effect("assigns promptless MCP creations and forks before their event is comm
           projectId: scratch,
           snoozedUntil: null,
           snoozedAt: null,
+          lastVisitedAt: null,
           lineage: {
             rootThreadId: companyThread,
             parentThreadId,
