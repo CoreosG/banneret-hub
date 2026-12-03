@@ -166,16 +166,16 @@ function SandboxMenuItem({ target, taskId }: { target: RelayTarget; taskId: stri
 }
 
 export function BoardCardMenu(props: {
+  readonly project?: BoardLeaseContext | undefined;
   readonly leases: boolean;
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
-  readonly project?: BoardLeaseContext | undefined;
   readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const entry = useLeaseEntry(props.target, props.card.task.id);
   const running = entry?.phase.kind === "running";
   const chat = useBoardChat();
-  if (!props.leases && !chat) return null;
+  if (props.card.kind === "draft" || (!props.leases && !chat)) return null;
   return (
     <Menu>
       <CardMenuTrigger title={props.card.task.title} />

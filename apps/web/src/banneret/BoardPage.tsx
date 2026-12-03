@@ -253,20 +253,13 @@ function BoardCard(props: {
         }
         onOpen={props.onOpen && (() => props.onOpen?.(card.task))}
       />
-      {draft ? (
-        props.claimActions &&
-        project?.selection.draftRepository && (
-          <DraftBoardCardMenu target={props.target} card={card} project={project} />
-        )
-      ) : (
-        <BoardCardMenu
-          leases={props.claimActions}
-          target={props.target}
-          card={card}
-          project={project}
-          onOpen={props.onOpen}
-        />
-      )}
+      <BoardCardMenu
+        leases={props.claimActions}
+        target={props.target}
+        card={card}
+        onOpen={props.onOpen}
+        project={project}
+      />
       {project && (
         <ProjectStatusNotice
           target={props.target}
@@ -274,6 +267,9 @@ function BoardCard(props: {
           saved={saved}
           {...project.selection}
         />
+      )}
+      {draft && props.claimActions && project?.selection.draftRepository && (
+        <DraftBoardCardMenu target={props.target} card={card} project={project} />
       )}
       {entry?.notice && (entry.notice.destination || (!props.leases && props.claimActions)) && (
         <p role="status" className="break-words">
