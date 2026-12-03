@@ -30,8 +30,13 @@ export const makeSidecarAccess = Effect.fnUntraced(function* (fs: FileSystem.Fil
   const has = Effect.fnUntraced(
     function* (sidecar: string) {
       const content = yield* fs.readFileString(sidecar);
-      const safe = redact(content);
-      if (safe === undefined) return false;
+      const scanners = policy.scanners();
+      if (!scanners) return false;
+      const safe = redactSecretText(content, scanners);
+      if (safe === undefined) {
+        yield* fs.remove(sidecar, { force: true });
+        return false;
+      }
       if (safe !== content) {
         yield* Effect.gen(function* () {
           const pending = yield* fs.makeTempFileScoped({ directory: NodePath.dirname(sidecar) });

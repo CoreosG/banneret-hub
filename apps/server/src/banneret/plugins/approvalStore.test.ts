@@ -81,3 +81,35 @@ test("masks approval fields on storage and when serving existing SQLite rows", (
     threadTitle: "[redacted]",
   });
 });
+
+test("masks decision and completion text on write and when reading existing rows", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const token = ["gh", "p_", "Z".repeat(36)].join("");
+  const store = approvalStore(db);
+  const refused = store.hold({ ...call, destination: token });
+  store.decide(refused.id, "refuse", token, `refused ${token}`);
+  const readDisk = (id: string) =>
+    db.prepare("SELECT destination, actor, reason FROM calls WHERE id=?").get(id);
+  expect(readDisk(refused.id)).toEqual({
+    destination: "[redacted]",
+    actor: "[redacted]",
+    reason: "refused [redacted]",
+  });
+
+  const finished = store.hold(call);
+  store.decide(finished.id, "once", "Ana", "");
+  store.finish(finished.id, "failed", `failed ${token}`);
+  expect(readDisk(finished.id)?.reason).toBe("failed [redacted]");
+  db.prepare("ALTER TABLE calls ADD COLUMN note TEXT").run();
+  db.prepare("UPDATE calls SET actor=?, reason=?, note=? WHERE id=?").run(
+    token,
+    token,
+    token,
+    finished.id,
+  );
+  expect(store.get(finished.id)).toMatchObject({
+    actor: "[redacted]",
+    reason: "[redacted]",
+    note: "[redacted]",
+  });
+});

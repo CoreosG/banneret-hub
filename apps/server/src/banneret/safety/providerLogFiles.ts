@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import type { StoreState } from "../../provider/EventNdjsonLogger.ts";
+import { EventNdjsonLogDirectoryError, type StoreState } from "../../provider/EventNdjsonLogger.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 
 const removeLogFiles = Effect.fnUntraced(function* (
@@ -26,6 +26,21 @@ const removeLogFiles = Effect.fnUntraced(function* (
       name === filename ||
       (name.startsWith(filename + ".") && /^\d+$/.test(name.slice(filename.length + 1)))
     ) {
+      yield* fs.remove(path.join(directory, name), { force: true });
+    }
+  }
+});
+
+const removeUnhashedThreadLogs = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  directory: string,
+  prefix: string,
+) {
+  for (const name of yield* fs.readDirectory(directory)) {
+    if (!name.startsWith(prefix)) continue;
+    const segment = /^([a-z0-9_-]+)\.log(?:\.\d+)?$/.exec(name.slice(prefix.length))?.[1];
+    if (segment && segment !== "_global" && !/-[a-f0-9]{16}$/.test(segment)) {
       yield* fs.remove(path.join(directory, name), { force: true });
     }
   }
@@ -73,6 +88,9 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  yield* removeUnhashedThreadLogs(fs, path, directory, prefix).pipe(
+    Effect.mapError((cause) => new EventNdjsonLogDirectoryError({ directory, cause })),
+  );
   const secrets = yield* LocalSecretPolicy;
   const deletedSegments = new Set<string>();
 

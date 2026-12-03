@@ -28,6 +28,7 @@ export const approvalSecrets = Effect.fnUntraced(function* (
     if (redactSecretJson(args, [scanner]) !== args) return { refusal: CHAT_SECRET_NOTICE } as const;
   }
   const scanners = (yield* LocalSecretPolicy).scanners();
+  if (!scanners) return { refusal: CHAT_SECRET_PATTERNS_NOTICE } as const;
   const maskedArgs = redactSecretJson(args, scanners) ?? REDACTED_JSON;
   const masked = maskedArgs !== args || redactSecretJson(context, scanners) !== context;
   return { args: maskedArgs, context: masked ? "null" : context, masked } as const;

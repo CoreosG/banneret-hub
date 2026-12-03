@@ -49,18 +49,37 @@ export function approvalStore(
   db: NodeSqlite.DatabaseSync,
   scanners: () => readonly SecretScanner[] | undefined = () => [builtInSecrets],
 ) {
-  function mask<T extends HeldCall>(call: T): T {
+  function maskRow<T extends object>(row: T): T {
     const policy = scanners();
-    const args = redactSecretJson(call.args, policy) ?? REDACTED_JSON;
-    const threadTitle = redactSecretText(call.threadTitle, policy) ?? REDACTED;
-    const withheld = args !== call.args || redactSecretJson(call.context, policy) !== call.context;
-    return {
-      ...call,
-      threadTitle,
-      args,
-      context: withheld ? "null" : call.context,
-      allowAlways: !withheld && call.allowAlways,
-    };
+    const safe = Object.fromEntries(
+      Object.entries(row).map(([field, value]) => {
+        if (typeof value !== "string" || field === "args" || field === "context") {
+          return [field, value];
+        }
+        // The store generates these control values. Keep them addressable during a policy outage.
+        const effective =
+          field === "id" || field === "hash" || field === "state"
+            ? (policy ?? [builtInSecrets])
+            : policy;
+        return [field, redactSecretText(value, effective) ?? REDACTED];
+      }),
+    );
+    if (typeof safe.args === "string" && typeof safe.context === "string") {
+      const args = redactSecretJson(safe.args, policy) ?? REDACTED_JSON;
+      const withheld =
+        args !== safe.args || redactSecretJson(safe.context, policy) !== safe.context;
+      safe.args = args;
+      if (withheld) safe.context = "null";
+      if (
+        withheld ||
+        ["threadId", "source", "name", "destination"].some(
+          (field) => safe[field] !== row[field as keyof T],
+        )
+      ) {
+        safe.allowAlways = false;
+      }
+    }
+    return safe as T;
   }
 
   db.exec(`CREATE TABLE IF NOT EXISTS calls (
@@ -79,18 +98,19 @@ export function approvalStore(
     ).run();
   }
   function unpack(row: Record<string, unknown>) {
-    return mask({
+    return maskRow({
       ...row,
       sensitive: !!row.sensitive,
       allowAlways: !!row.allowAlways,
     } as unknown as Approval);
   }
-  function get(id: string) {
+  function getRow(id: string) {
     expireOld();
     const row = db.prepare("SELECT * FROM calls WHERE id=?").get(id);
     if (!row) throw new Error("Call approval not found.");
-    return unpack(row);
+    return row;
   }
+  const get = (id: string) => unpack(getRow(id));
   return {
     get,
     list(thread?: string) {
@@ -102,7 +122,7 @@ export function approvalStore(
       ).map(unpack);
     },
     hold(input: HeldCall, exactArgs = input.args) {
-      const call = mask(input);
+      const call = maskRow(input);
       const { threadId, turn, source, name, args, context, allowAlways } = call;
       const digest =
         context === "null"
@@ -123,6 +143,7 @@ export function approvalStore(
           )
           .get(threadId, source, name, call.destination);
       const id = NodeCrypto.randomUUID();
+      const { actor } = maskRow({ actor: rule ? rule.actor! : "" });
       db.prepare(
         "INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,actor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?)",
       ).run(
@@ -139,7 +160,7 @@ export function approvalStore(
         hash,
         Number(allowAlways),
         rule ? "running" : "pending",
-        rule ? rule.actor! : "",
+        actor,
       );
       return get(id);
     },
@@ -147,16 +168,18 @@ export function approvalStore(
       let won = false;
       db.exec("BEGIN IMMEDIATE");
       try {
-        const call = get(id);
-        if (call.state === "pending") {
+        const row = getRow(id);
+        if (row.state === "pending") {
+          const call = unpack(row);
           won = true;
           if (choice === "always" && !call.allowAlways)
             throw new Error("This call needs approval each time.");
           if (choice === "refuse" && !reason.trim()) throw new Error("Give the agent a reason.");
+          const decision = maskRow({ actor, reason: choice === "refuse" ? reason : "" });
           db.prepare("UPDATE calls SET state=?, actor=?, reason=? WHERE id=?").run(
             choice === "refuse" ? "refused" : "running",
-            actor,
-            choice === "refuse" ? reason : "",
+            decision.actor,
+            decision.reason,
             id,
           );
           if (choice === "always")
@@ -165,7 +188,7 @@ export function approvalStore(
               call.source,
               call.name,
               call.destination,
-              actor,
+              decision.actor,
             );
         }
         db.exec("COMMIT");
@@ -178,7 +201,7 @@ export function approvalStore(
     finish(id: string, state: "ran" | "failed", reason = "") {
       db.prepare("UPDATE calls SET state=?,reason=? WHERE id=? AND state='running'").run(
         state,
-        reason,
+        maskRow({ reason }).reason,
         id,
       );
     },

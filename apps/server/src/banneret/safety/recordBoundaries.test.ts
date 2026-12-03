@@ -156,46 +156,34 @@ it.layer(NodeServices.layer)("record redaction boundaries", (it) => {
     }).pipe(Effect.provide(DocumentText.layer.pipe(Layer.provideMerge(LocalSecretPolicy.layer)))),
   );
 
-  it.effect(
-    "masks log messages, nested fields, causes, and annotations in the console and OTLP",
-    () =>
+  it.effect("evicts an extracted text sidecar over the match budget", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const doc = path.join(dir, "attachment.docx");
+      const sidecar = doc + ".txt";
+      yield* fs.writeFileString(doc, "unused original");
+      yield* fs.writeFileString(sidecar, `${token} `.repeat(4097));
+
+      assert.isUndefined(yield* DocumentText.resolveExtractedTextPath(doc));
+      assert.isFalse(yield* fs.exists(sidecar));
+    }),
+  );
+
+  it.effect.each(["http/json", "http/protobuf"] as const)(
+    "masks formatted console output and serialized %s logs",
+    (protocol) =>
       Effect.gen(function* () {
-        const printed: Array<string> = [];
-        const exported: Array<string> = [];
-        const testConsole = {
-          ...globalThis.console,
-          log: (...args: ReadonlyArray<unknown>) => {
-            printed.push(NodeUtil.format(...args));
-          },
-        };
-        const config = Layer.effect(
-          ServerConfig,
-          Effect.map(ServerConfig, (config) => ({
-            ...config,
-            logLevel: "Info" as const,
-            otlpLogsUrl: "https://collector.example.com/v1/logs",
-          })),
-        ).pipe(
-          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "records-log-test-" })),
-        );
-        const collector = Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.sync(() => {
-              if (request.body._tag === "Uint8Array")
-                exported.push(new TextDecoder().decode(request.body.body));
-              return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
-            }),
-          ),
-        );
-        yield* Effect.logWarning(
-          `stderr ${token}`,
-          { nested: [{ uri: `https://example.test/${token}` }] },
-          Cause.die(new Error(`error ${token}`)),
-        ).pipe(
-          Effect.annotateLogs({ annotation: `annotation ${token}` }),
-          Effect.provide(ServerLogger.layer.pipe(Layer.provide(config), Layer.provide(collector))),
-          Effect.provideService(Console.Console, testConsole),
+        const password = ["fixture", "value", "X".repeat(12)].join("-");
+        const { printed, exported } = yield* captureLogs(
+          Effect.logWarning(
+            `stderr ${token}`,
+            { password },
+            { nested: [{ uri: `https://example.test/${token}` }] },
+            Cause.die(new Error(`error ${token}`)),
+          ).pipe(Effect.annotateLogs({ annotation: `annotation ${token}` })),
+          protocol,
         );
         for (const [sink, entries] of [
           ["console", printed],
@@ -203,9 +191,66 @@ it.layer(NodeServices.layer)("record redaction boundaries", (it) => {
         ] as const) {
           const output = entries.join("\n");
           assert.notInclude(output, token, sink);
+          assert.notInclude(output, password, sink);
           assert.include(output, "stderr [redacted]", sink);
           assert.include(output, "annotation [redacted]", sink);
         }
+        if (protocol === "http/json") {
+          for (const payload of exported) assert.doesNotThrow(() => JSON.parse(payload));
+        }
       }),
   );
+
+  it.effect("withholds log output above the scanner budget", () =>
+    Effect.gen(function* () {
+      const oversized = "fixture-oversized-" + "x".repeat(1024 * 1024);
+      const tooManyMatches = `${token} `.repeat(4097);
+      const withheld = "[log line withheld: too large to check]";
+      for (const message of [oversized, tooManyMatches]) {
+        const { printed, exported } = yield* captureLogs(Effect.logWarning(message), "http/json");
+        assert.deepEqual(printed, [withheld]);
+        const body = exported.join("\n");
+        assert.include(body, withheld);
+        assert.notInclude(body, "fixture-oversized-");
+        assert.notInclude(body, token);
+      }
+    }),
+  );
 });
+
+function captureLogs(program: Effect.Effect<void>, protocol: "http/json" | "http/protobuf") {
+  return Effect.gen(function* () {
+    const printed: Array<string> = [];
+    const exported: Array<string> = [];
+    const testConsole = {
+      ...globalThis.console,
+      log: (...args: ReadonlyArray<unknown>) => {
+        printed.push(NodeUtil.format(...args));
+      },
+    };
+    const config = Layer.effect(
+      ServerConfig,
+      Effect.map(ServerConfig, (config) => ({
+        ...config,
+        logLevel: "Info" as const,
+        otlpLogsUrl: "https://collector.example.com/v1/logs",
+        otlpLogsExport: { ...config.otlpLogsExport, protocol },
+      })),
+    ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "records-log-test-" })));
+    const collector = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (request.body._tag === "Uint8Array")
+            exported.push(new TextDecoder().decode(request.body.body));
+          return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
+        }),
+      ),
+    );
+    yield* program.pipe(
+      Effect.provide(ServerLogger.layer.pipe(Layer.provide(config), Layer.provide(collector))),
+      Effect.provideService(Console.Console, testConsole),
+    );
+    return { printed, exported };
+  });
+}

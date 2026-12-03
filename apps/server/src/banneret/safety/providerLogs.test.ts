@@ -79,6 +79,34 @@ it.layer(NodeServices.layer)("provider log secrets", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("removes old per-thread files and rotations on store startup", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const old = ["events.review-a.log", "events.review-a.log.1"];
+      const hashed = `events.${resolveThreadSegment("review-a")}.log`;
+      const kept = [
+        "events.log",
+        "events._global.log",
+        "events._global.log.1",
+        hashed,
+        hashed + ".1",
+      ];
+      const token = ["gh", "p_", "Z".repeat(30)].join("");
+      for (const name of old) yield* fs.writeFileString(path.join(dir, name), token);
+      for (const name of kept) yield* fs.writeFileString(path.join(dir, name), "kept");
+
+      for (let i = 0; i < 2; i++) {
+        const store = yield* makeEventNdjsonLogStore(path.join(dir, "events.log"));
+        yield* store.close();
+        assert.sameMembers(yield* fs.readDirectory(dir), kept);
+        for (const name of kept)
+          assert.strictEqual(yield* fs.readFileString(path.join(dir, name)), "kept");
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reports cleanup failure when the log store could not initialize", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
