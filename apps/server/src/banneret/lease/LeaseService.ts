@@ -946,6 +946,17 @@ const requireTasks = Effect.fn("LeaseService.requireTasks")(function* (origin: s
     });
 });
 
+export const requireTakeover = Effect.fn("LeaseService.requireTakeover")(function* (
+  origin: string,
+) {
+  yield* requireTasks(origin);
+  if (!(yield* featureEnabled("leaseTakeover", origin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Task takeovers are off in this workspace.",
+    });
+});
+
 const requireProviderTasks = Effect.fn("LeaseService.requireProviderTasks")(function* (
   origin: string,
 ) {
@@ -1329,6 +1340,7 @@ export const rpcHandlers = {
     input: TaskLeaseTakeInput,
   ) {
     if (input.takeover) {
+      yield* requireTakeover(input.relayOrigin);
       const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
       const relay = yield* checkTakeover(input.relayOrigin);
       const refused = new TaskLeaseError({

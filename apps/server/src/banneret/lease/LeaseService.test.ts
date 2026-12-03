@@ -6,6 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import { Features } from "../Features.ts";
+import { requireTakeover } from "./LeaseService.ts";
 
 import {
   addComment,
@@ -388,6 +390,22 @@ describe("LeaseService take", () => {
 });
 
 describe("LeaseService takeover", () => {
+  it.effect.each(["tasksAndLeases", "leaseTakeover"] as const)(
+    "rejects a takeover before contacting the tracker when %s is off",
+    (off) =>
+      Effect.gen(function* () {
+        const defaults = Features.defaultValue();
+        const result = yield* Effect.flip(requireTakeover(ref.relayOrigin)).pipe(
+          Effect.provideService(Features, {
+            ...defaults,
+            enabled: (feature, origin) =>
+              feature === off ? Effect.succeed(false) : defaults.enabled(feature, origin),
+          }),
+        );
+        expect(result).toHaveProperty("reason", "feature_unavailable");
+      }),
+  );
+
   const workflow = {
     ...SHIPPED_WORKFLOW,
     leaseTakeoverHistory: true as const,
