@@ -244,7 +244,8 @@ during any pause. A work item already dispatched to the thread queue keeps its p
   starts in company workspaces. To read or change the company workspace’s personal pause, the caller names the relay.
   The relay shows the pause on the person's agent handles.
 - **Company:** the relay saves its own switch and returns `companyPaused` in `GET /chat/pause`. It applies
-  to deliveries and automatic hand-offs from that relay. Only a member with `relay.admin` can set or clear it.
+  to automatic starts in that company workspace, including scheduled tasks, project-scoped workflow starts,
+  chat wakes, asks and automatic hand-offs. Only a member with `relay.admin` can set or clear it.
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A company workspace whose relay lacks this capability shows an unsupported message.
@@ -282,9 +283,11 @@ discards the message, scrubs its text and shows the reason. A row is removed aft
 its thread is deleted or archived. A blocked company queue retains its order while eligible deliveries from
 other companies drain. The Hub retries a nonempty held queue every 30 seconds.
 
-The thread header, Automatic work settings and command palette use the machine's pause RPCs. The client
-keys pause state by machine and, for a company workspace, by relay origin. A Paused chip replaces Resume on
-the banner for that machine and scope. Stop all confirms before interrupting turns. Its workspace choice is
+The thread header, Automatic work settings and command palette use the machine's pause RPCs. The title menu
+offers **Pause all my agents**. It pauses automatic work across the person's machines joined to that company,
+or on the current machine in Personal and Solo. The client keys pause state by machine and, for a company
+workspace, by relay origin. The **Your agents are paused** chip replaces Resume on the notice for that
+machine and scope. Stop all confirms before interrupting turns. Its workspace choice is
 local to the confirmation and does not change the active scope. The `banneret_pause` tool uses the same service for a local company orchestrator and goes through exact-call
 approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
 check. Stop and Stop all affect only that machine's running turns.

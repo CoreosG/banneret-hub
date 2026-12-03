@@ -443,7 +443,8 @@ const menu = () => page.getByRole("menu");
 const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
 const memoryChip = () => page.getByRole("button", { name: "Memory open. Close Memory" });
 const toolChip = () => page.getByRole("button", { name: "Tool access limited. Open Tool access" });
-const pauseChip = () => page.getByRole("button", { name: "Paused. Resume automatic work" });
+const pauseChip = () =>
+  page.getByRole("button", { name: "Your agents are paused. Resume automatic work" });
 const memoryPanel = () => page.getByRole("region", { name: "Memory" });
 const dialog = (name: string) => page.getByRole("dialog", { name });
 const cancel = () => page.getByRole("button", { name: "Cancel", exact: true });
@@ -708,12 +709,12 @@ it("opens the shared wake preference from the desktop title menu", async () => {
   expect(showContextMenu).toHaveBeenCalledOnce();
 });
 
-it("pauses new work from the menu and resumes it from the Paused chip", async () => {
+it("pauses all my agents from the menu and resumes from the pause chip", async () => {
   using _storage = keepBrowserStorage();
   await using _screen = await open();
   await expect.element(pauseChip()).not.toBeInTheDocument();
-  await choose("Pause new work");
-  await expect.element(pauseChip()).toBeVisible();
+  await choose("Pause all my agents");
+  await expect.element(pauseChip()).toHaveTextContent("Your agents are paused");
   expect(mutations()).toEqual([
     ["banneretPause.change", { environmentId, input: { kind: "pause" } }],
   ]);
@@ -734,7 +735,7 @@ it("hides and restores Pause in the thread title menu", async () => {
   storage.defer(() => useFeatureChoices.setState(before, true));
   await using _screen = await open({ memory: "none", flags: [] });
   await title().click();
-  await expect.element(item("Pause new work")).toBeVisible();
+  await expect.element(item("Pause all my agents")).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await act(() =>
     useFeatureChoices.setState({
@@ -743,12 +744,12 @@ it("hides and restores Pause in the thread title menu", async () => {
   );
   await title().click();
   await expect.element(item("Find in thread")).toBeVisible();
-  await expect.element(item("Pause new work")).not.toBeInTheDocument();
+  await expect.element(item("Pause all my agents")).not.toBeInTheDocument();
   await expect.element(item("Stop all…")).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await act(() => useFeatureChoices.setState({ [environmentId]: [] }));
   await title().click();
-  await expect.element(item("Pause new work")).toBeVisible();
+  await expect.element(item("Pause all my agents")).toBeVisible();
   await expect.element(item("Stop all…")).toBeVisible();
 });
 it("requires a workspace for Stop all and sends only the confirmed request", async () => {
@@ -828,7 +829,7 @@ it("keeps the banner Resume on another machine and restores it when the chip is 
     status: { ...idle, paused: true, localPaused: true },
   });
   await expect.element(pauseChip()).toBeVisible();
-  const banners = page.getByRole("region", { name: "Paused agents" });
+  const banners = page.getByRole("region", { name: "Your agents are paused" });
   await expect
     .element(banners.nth(0).getByRole("button", { name: "Resume" }))
     .not.toBeInTheDocument();
@@ -842,7 +843,7 @@ it("keeps ordinary thread actions and omits Memory and unsupported Wake settings
   using _storage = keepBrowserStorage();
   await using _screen = await open({ memory: "none", flags: [] });
   await title().click();
-  for (const label of ["Find in thread", "Tool access…", "Pause new work", "Stop all…"])
+  for (const label of ["Find in thread", "Tool access…", "Pause all my agents", "Stop all…"])
     await expect.element(item(label)).toBeVisible();
   await expect.element(item("Wake settings…")).not.toBeInTheDocument();
   await expect.element(item("Memory…")).not.toBeInTheDocument();
@@ -893,7 +894,7 @@ it("explains an unavailable pause while retaining Stop all", async () => {
   });
   await title().click();
   await expect
-    .element(page.getByRole("menuitem", { name: /Pause new work.*doesn't support pause/ }))
+    .element(page.getByRole("menuitem", { name: /Pause all my agents.*doesn't support pause/ }))
     .toHaveAttribute("aria-disabled", "true");
   await expect.element(item("Stop all…")).toHaveAttribute("aria-disabled", "false");
   await userEvent.keyboard("{Escape}");
@@ -914,7 +915,7 @@ forEachViewport("Personal ordinary thread has one compact header", async (at) =>
   );
   expectNoPageScroll();
   await title().click();
-  for (const label of ["Tool access…", "Pause new work", "Stop all…"])
+  for (const label of ["Tool access…", "Pause all my agents", "Stop all…"])
     await expect.element(item(label)).toBeVisible();
   await expect.element(item("Memory…")).not.toBeInTheDocument();
   await expect.element(item("Wake settings…")).not.toBeInTheDocument();
@@ -949,7 +950,7 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
   const firstChip = controls.paused.getBoundingClientRect().left;
   expect(firstChip - titleEnd, "the first chip sits beside the title").toBeLessThanOrEqual(16);
   await expect
-    .element(page.getByRole("button", { name: "Pause new work", exact: true }))
+    .element(page.getByRole("button", { name: "Pause all my agents", exact: true }))
     .not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "Stop all", exact: true }))

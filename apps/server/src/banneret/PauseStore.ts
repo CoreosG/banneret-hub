@@ -117,21 +117,23 @@ export const makePauseStore = Effect.gen(function* () {
     if (yield* paused) return { kind: "paused" };
     if (scope === null) return { kind: "running" };
     const delivery = typeof scope === "object" ? scope : undefined;
+    const origin = typeof scope === "string" ? scope : delivery?.origin;
     const recoveryBefore = yield* recovery;
     if (recoveryBefore) return { kind: "waiting", reason: recoveryBefore };
     const relays: PauseRelay[] = yield* joined;
     // A configured join may enter repair while the relay list is being read.
     const recoveryAfter = yield* recovery;
     if (recoveryAfter) return { kind: "waiting", reason: recoveryAfter };
-    if (delivery !== undefined && !relays.some((relay) => relay.origin === delivery.origin))
+    if (origin !== undefined && !relays.some((relay) => relay.origin === origin)) {
+      if (delivery === undefined)
+        return { kind: "waiting", reason: `Waiting for ${origin} to report its pause state.` };
       relays.push(delivery);
-    if (typeof scope === "string" && !relays.some((relay) => relay.origin === scope))
-      return { kind: "waiting", reason: `Waiting for ${scope} to report its pause state.` };
+    }
     for (const relay of relays) {
       const { state, waiting } =
         selected?.relayOrigin === relay.origin ? selected : yield* read(relay);
       if (waiting) return { kind: "waiting", reason: waiting };
-      if (state?.agentsPaused || (relay.origin === delivery?.origin && state?.companyPaused))
+      if (state?.agentsPaused || (relay.origin === origin && state?.companyPaused))
         return { kind: "paused" };
     }
     return { kind: "running" };
