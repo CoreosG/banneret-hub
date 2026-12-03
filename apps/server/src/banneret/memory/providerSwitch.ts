@@ -68,14 +68,13 @@ export function switchSide(driver: ProviderDriverKind): ProviderSwitchSide {
   };
 }
 
-/** The note count, only for a chat whose agent gets the note index from banneret://join. */
+/** Only threads that can receive a private index show its count. */
 const indexedNotes = Effect.fn("BanneretMemory.indexedNotes")(
   function* (threadId: ThreadId, environment: EnvironmentId) {
     if (!(yield* hubServes(threadId, environment, "memory"))) return null;
     const access = yield* memoryAccess(threadId, environment);
-    if (!access.orchestrator) return null;
     // The watcher mode never waits for a lock, so a turn cannot stall here, and starts no git copy.
-    return yield* access.open((store) => store.counts(access.main).total, "watcher");
+    return yield* access.open((store) => store.counts().total, "watcher");
   },
   Effect.catchCause(() => Effect.succeed(null)),
 );

@@ -7,6 +7,7 @@ import type {
   TextGenerationError,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
+import type { Runner } from "./textGenerationOperations.ts";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
@@ -119,6 +120,7 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly runStructured?: Runner;
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

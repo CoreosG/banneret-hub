@@ -3,8 +3,12 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, expect, it } from "vite-plus/test";
 import { withNotes, type Proposal } from "./store.ts";
+import { maxPointerBytes, readPointer } from "./pointer.ts";
+import { makeMemoryScan, scanMemory } from "./files.ts";
+import { builtInSecrets } from "../safety/secretScan.ts";
 
 const day = 86400000;
 const proposal: Proposal = {
@@ -51,7 +55,7 @@ it("indexes proposals, counts distinct chats and isolates project reads and writ
   withNotes(file, "a", 90 * day, (s) => {
     expect(s.flag("style", "obsolete").trust).toBe("disputed");
     expect(s.counts()).toEqual({ total: 1, disputed: 1, proposed: 0 });
-    expect(s.index()).not.toContain("patches");
+    expect(s.index().parts.join("\n")).not.toContain("patches");
   });
 });
 it("keeps complete pinned entries inside the UTF-8 start index budget", () => {
@@ -65,11 +69,164 @@ it("keeps complete pinned entries inside the UTF-8 start index budget", () => {
   db.close();
   withNotes(file, "a", 100 * day, (s) => {
     expect(s.read("note-0").trust).toBe("pinned");
-    const index = s.index();
+    const index = s.index().parts.join("\n");
     expect(Buffer.byteLength(index)).toBeLessThanOrEqual(6144);
     expect(index).toContain("note-0");
     for (const line of index.split("\n").slice(1)) expect(JSON.parse(line)).toHaveProperty("key");
   });
+});
+
+it("includes fresh confirmed rules and counts every eligible note left out", () => {
+  withNotes(fixture(), "app", 1, (s) => {
+    const add = (key: string, text: string) => {
+      s.propose({ ...proposal, key, text });
+      const note = s.list(true).find((entry) => entry.key === key)!;
+      s.review(key, note.version, { kind: "confirm" });
+    };
+    add("fresh-rule", "Run the targeted tests after focused edits.");
+    for (let i = 0; i < 299; i++) add(`note-${i}`, "界".repeat(300));
+    s.propose({ ...proposal, key: "unconfirmed" });
+    const { parts, omitted } = s.index();
+    const text = parts.join("\n");
+    expect(text).toContain("standing rules");
+    expect(text).toContain("Run the targeted tests after focused edits.");
+    expect(text).not.toContain("unconfirmed");
+    expect(omitted).toBe(300 - (text.match(/"key":/g)?.length ?? 0));
+    expect(omitted).toBeGreaterThan(0);
+    expect(parts.every((part) => Buffer.byteLength(part) <= 4000)).toBe(true);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(6144);
+  });
+});
+
+it("delivers a scoped note after the first matching path for the selected provider", () => {
+  withNotes(fixture(), "app", 1, (store) => {
+    store.propose({
+      ...proposal,
+      pathGlobs: ["apps/web/**"],
+      providers: ["codex"],
+      file: "apps/web/rules.md",
+    });
+    store.review("style", store.list(true)[0]!.version, { kind: "confirm" });
+    expect(store.index({ thread: "a", driver: "codex" }).parts.join()).not.toContain(
+      "small patches",
+    );
+    expect(store.pathRules("a", "codex", ["apps/server/api.ts"])).toEqual([]);
+    expect(store.pathRules("a", "claudeAgent", ["apps/web/ui.ts"])).toEqual([]);
+    expect(store.pathRules("a", "codex", ["apps/web/ui.ts"])).toEqual([
+      { key: "style", text: proposal.text },
+    ]);
+    expect(store.markPathRule("a", "style")).toBe(true);
+    expect(store.pathRules("a", "codex", ["apps/web/ui.ts"])).toEqual([]);
+    expect(store.pathRules("b", "codex", ["apps/web/ui.ts"])).toHaveLength(1);
+    expect(store.exportFiles()[0]!.content).toContain("apps/web/rules.md");
+    expect(store.modelNote("style", { thread: "b", driver: "codex" })).toBeUndefined();
+    expect(store.modelNote("style", { thread: "a", driver: "claudeAgent" })).toBeUndefined();
+    expect(store.search("small patches", { thread: "a", driver: "codex" })).toHaveLength(1);
+    expect(store.search("small patches", { thread: "b", driver: "codex" })).toEqual([]);
+    expect(store.list(false)[0]).toMatchObject({
+      file: "apps/web/rules.md",
+      pathGlobs: ["apps/web/**"],
+      providers: ["codex"],
+    });
+  });
+});
+
+it("excludes old notes with newly restricted metadata from every model projection", () => {
+  const file = fixture();
+  const sensitive = "fixture-private-source";
+  withNotes(file, "app", 1, (store) => {
+    store.propose({ ...proposal, source: sensitive, file: "rules.md" });
+    store.review("style", store.list(true)[0]!.version, { kind: "confirm" });
+  });
+  const scan = makeMemoryScan({
+    ...builtInSecrets,
+    has: (text) => typeof text === "string" && text.includes(sensitive),
+  });
+  withNotes(
+    file,
+    "app",
+    2,
+    (store) => {
+      expect(store.modelNote("style", { thread: "a" })).toBeUndefined();
+      expect(store.search("small patches", { thread: "a" })).toEqual([]);
+      expect(store.index({ thread: "a" }).parts.join()).not.toContain("small patches");
+      expect(store.list(false)[0]).toMatchObject({ source: "[redacted]", file: "rules.md" });
+    },
+    undefined,
+    true,
+    scan,
+  );
+});
+
+it("reads bounded pointer contents inside the project", async () => {
+  const tmp = NodePath.dirname(fixture());
+  const root = NodePath.join(tmp, "project");
+  NodeFS.mkdirSync(root);
+  NodeFS.writeFileSync(NodePath.join(root, "memory.md"), "a".repeat(maxPointerBytes + 10));
+  NodeFS.writeFileSync(NodePath.join(tmp, "outside.md"), "outside");
+  const platform = HostProcess.Platform.defaultValue();
+  await expect(readPointer(root, "memory.md", scanMemory, platform)).resolves.toEqual({
+    content: "a".repeat(maxPointerBytes),
+    truncated: true,
+  });
+  await expect(readPointer(root, "../outside.md", scanMemory, platform)).rejects.toThrow(
+    "inside this project",
+  );
+});
+
+it("keeps model output pending and confirms only the full batch from its source thread", () => {
+  withNotes(fixture(), "app", 1, (store) => {
+    store.capture("source", [
+      { ...proposal, text: "Prefer focused tests.", source: "message-1" },
+      { ...proposal, text: "Run the build before shipping.", source: "message-2" },
+    ]);
+    store.capture("source", [{ ...proposal, text: "Prefer focused tests.", source: "message-3" }]);
+    const notes = store.list(true);
+    expect(notes.map(({ trust }) => trust)).toEqual(["proposed", "proposed"]);
+    expect(store.index().parts.join()).not.toContain("focused tests");
+    const batch = notes[0]!.captureBatch!;
+    expect(notes[1]!.captureBatch).toBe(batch);
+    expect(() => store.confirmCapture("other", batch, notes)).toThrow();
+    expect(() => store.confirmCapture("source", batch, notes.slice(0, 1))).toThrow();
+    store.confirmCapture("source", batch, notes);
+    expect(store.index().parts.join()).toContain("Prefer focused tests.");
+  });
+});
+
+it("issues a five-second undo receipt for each atomic confirmation", () => {
+  const file = fixture();
+  const confirm = (now: number) =>
+    withNotes(file, "app", now, (store) => {
+      const notes = store.list(true);
+      const batch = notes[0]!.captureBatch!;
+      return store.confirmCapture("source", batch, notes);
+    });
+  withNotes(file, "app", 1, (store) =>
+    store.capture("source", [
+      { ...proposal, text: "Prefer focused tests." },
+      { ...proposal, text: "Build before packaging." },
+    ]),
+  );
+  const first = confirm(10);
+  expect(first.expiresAt).toBe(5010);
+  withNotes(file, "app", 20, (store) => {
+    store.undoCapture("source", first.id);
+    expect(store.list(true)).toHaveLength(2);
+    expect(store.index().parts.join()).not.toContain("focused tests");
+  });
+  const second = confirm(30);
+  expect(second.expiresAt).toBe(5030);
+  expect(second.id).not.toBe(first.id);
+  expect(() =>
+    withNotes(file, "app", 40, (store) => store.undoCapture("source", first.id)),
+  ).toThrow("undo window ended");
+  withNotes(file, "app", 40, (store) => expect(store.list(true)).toHaveLength(0));
+  expect(() =>
+    withNotes(file, "app", 41, (store) => store.undoCapture("other", second.id)),
+  ).toThrow("undo window ended");
+  expect(() =>
+    withNotes(file, "app", second.expiresAt, (store) => store.undoCapture("source", second.id)),
+  ).toThrow("undo window ended");
 });
 
 it("reviews only the displayed version and updates search across edit, dispute and removal", () => {
@@ -180,4 +337,20 @@ it("runs a local review on demand and coalesces missed weekly reviews after rest
   });
   expect(read(day * 30, true)).toBeNull();
   expect(NodeFS.readFileSync(provider, "utf8")).toBe("Private provider rule");
+});
+
+it("drops historical approval duration and stores a new approval count", () => {
+  const file = fixture();
+  withNotes(file, "app", 1, (s) => s.workflow("main").run(s, 2, false));
+  using db = new NodeSqlite.DatabaseSync(file);
+  db.exec(
+    "alter table workflow_reports rename column approvals to waiting; update workflow_reports set waiting=86400000",
+  );
+  withNotes(file, "app", 2, (s) => {
+    expect(s.workflow("main").current()).toMatchObject({ retries: 2, approvals: 0 });
+    expect(s.workflow("main").run(s, 2, false, 0, 3)).toMatchObject({ approvals: 3 });
+  });
+  expect(
+    db.prepare("select name from pragma_table_info('workflow_reports') where name='waiting'").all(),
+  ).toEqual([]);
 });

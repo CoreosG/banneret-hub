@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { safeMemoryPayload } from "./files.ts";
@@ -25,8 +26,17 @@ import {
 } from "./reminders.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 
-import { bothHooks, installHook, reminderDelivery, type PromptHook } from "./promptHook.ts";
+import {
+  bothHooks,
+  installHook,
+  memorySteer,
+  reminderDelivery,
+  type PromptHook,
+} from "./promptHook.ts";
 import { setupSwitchNote } from "./providerSwitch.ts";
+import { setupIndexHook } from "./indexDelivery.ts";
+import { touchedPaths } from "./pathActivity.ts";
+import { modelOutput } from "./modelOutput.ts";
 function activityOf(event: OrchestrationV2DomainEvent) {
   if (event.type === "plan.updated") {
     const plan = event.payload;
@@ -54,6 +64,7 @@ function activityOf(event: OrchestrationV2DomainEvent) {
 
 export const setupWatcher = Effect.gen(function* () {
   const engine = yield* OrchestratorV2;
+  const threads = yield* ThreadManagementService;
   const generators = yield* TextGenerators.TextGenerators;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const check = Effect.fn("BanneretMemory.checkReminder")(
@@ -94,9 +105,12 @@ export const setupWatcher = Effect.gen(function* () {
         const watcher = s.reminders(thread);
         const notes =
           watcher.remaining(run) > 0
-            ? candidates(s.list(false), value, watcher.muted(), currentScan).filter(
-                (n) => tool || !watcher.recent(n.key),
-              )
+            ? candidates(
+                s.list(false).filter((note) => !s.isScoped(note.key)),
+                value,
+                watcher.muted(),
+                currentScan,
+              ).filter((n) => tool || !watcher.recent(n.key))
             : [];
         return { notes, recent: notes.filter((n) => watcher.recent(n.key)).map((n) => n.key) };
       }, "watcher");
@@ -104,6 +118,16 @@ export const setupWatcher = Effect.gen(function* () {
       const providers = rules.filter((rule) => safeMemoryPayload(rule, currentScan));
       const prompt = reminderPrompt(value, notes, recent, providers, currentScan);
       if (!prompt) return [];
+      const checkedPrompt = yield* modelOutput(thread, environment, (current) =>
+        current.open((store) => {
+          if (
+            current.storeId !== access.storeId ||
+            notes.some((note) => !store.modelNote(note.key, { thread }))
+          )
+            throw new Error("Memory changed.");
+          return prompt;
+        }, "watcher"),
+      );
       const { keys, conflicts } = yield* runner({
         operation: "generateThreadTitle",
         cwd: ".",
@@ -114,10 +138,10 @@ export const setupWatcher = Effect.gen(function* () {
           ),
           keys: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
         }),
-        prompt,
+        prompt: checkedPrompt.value,
       });
       const authorized = yield* memoryAccess(thread, environment);
-      if (!authorized.orchestrator) return [];
+      if (!authorized.orchestrator || !(yield* hubServes(thread, environment, "memory"))) return [];
       const deliveryScan = yield* authorized.secretScan;
       return yield* authorized.open((s) => {
         const watcher = s.reminders(thread);
@@ -165,16 +189,33 @@ export const setupWatcher = Effect.gen(function* () {
       Effect.flatMap((notes) =>
         Effect.gen(function* () {
           if (!notes.length) return [];
-          const access = yield* memoryAccess(thread, environment);
-          const scan = yield* access.secretScan;
           const updatedAt = DateTime.formatIso(yield* DateTime.now);
-          return notes
-            .map((note) => ({ key: "memory_" + note.key, text: note.text, updatedAt }))
-            .filter((note) => safeMemoryPayload(note, scan));
+          const output = yield* modelOutput(thread, environment, (access) =>
+            access.open(
+              (store) =>
+                notes
+                  .filter((note) => {
+                    const current = store.modelNote(note.key, { thread });
+                    return (
+                      current &&
+                      ["confirmed", "pinned", "trusted"].includes(String(current.trust)) &&
+                      note.text.includes(String(current.text))
+                    );
+                  })
+                  .map((note) => ({
+                    key: "banneret_memory_rule_" + note.key,
+                    text: note.text,
+                    updatedAt,
+                  })),
+              "watcher",
+            ),
+          );
+          return output.value;
         }).pipe(Effect.provideContext(context), failOpen),
       ),
     );
-  yield* installHook(bothHooks(yield* setupSwitchNote, hook));
+  const index = yield* setupIndexHook;
+  yield* installHook(bothHooks(bothHooks(yield* setupSwitchNote, index), hook), index);
   return Effect.fn("BanneretMemory.afterTool")(
     function* (event: OrchestrationV2DomainEvent) {
       if (event.type !== "plan.updated" && event.type !== "turn-item.updated") return;
@@ -197,6 +238,29 @@ export const setupWatcher = Effect.gen(function* () {
             ].includes(event.payload.type)))
       )
         return;
+      if (!(yield* hubServes(event.threadId, environment, "memory"))) return;
+      const access = yield* memoryAccess(event.threadId, environment);
+      const paths = access.root ? touchedPaths(event, access.root) : [];
+      const scoped = [];
+      let driver: string | undefined;
+      if (paths.length) {
+        const { runs, providerThreads } = yield* threads.getThreadRecords(
+          event.threadId,
+          ["runs", "providerThreads"],
+          { runIds: [run] },
+        );
+        const instance = runs.find(({ id }) => id === run)?.providerInstanceId;
+        driver = providerThreads.find(
+          (provider) => provider.providerInstanceId === instance,
+        )?.driver;
+        if (driver && instance === access.providerInstanceId)
+          scoped.push(
+            ...(yield* access.open(
+              (store) => store.pathRules(event.threadId, driver!, paths),
+              "watcher",
+            )),
+          );
+      }
       const notes = yield* check(
         event.threadId,
         run,
@@ -205,17 +269,65 @@ export const setupWatcher = Effect.gen(function* () {
         event.type === "turn-item.updated",
         true,
       );
-      if (!notes.length) return;
-      const access = yield* memoryAccess(event.threadId, environment);
-      for (const note of notes) {
-        const id = "memory:" + run + ":" + event.payload.id + ":" + note.key;
+      for (const note of [
+        ...scoped.map((note) => ({
+          key: note.key,
+          text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
+          summary: "Memory for this path",
+          scoped: true,
+        })),
+        ...notes.map((note) => ({ ...note, scoped: false })),
+      ]) {
+        const id = note.scoped
+          ? `memory-path:${run}:${event.payload.id}:${note.key}`
+          : `memory:${run}:${event.payload.id}:${note.key}`;
         const messageId = MessageId.make(id);
+        const resolve = modelOutput(event.threadId, environment, (current) =>
+          current.open((store) => {
+            if (
+              current.storeId !== access.storeId ||
+              current.root !== access.root ||
+              current.providerInstanceId !== access.providerInstanceId
+            )
+              return null;
+            if (
+              note.scoped &&
+              !store.pathRules(event.threadId, driver!, paths).some(({ key }) => key === note.key)
+            )
+              return null;
+            const live = store.modelNote(note.key, { thread: event.threadId, driver, paths });
+            if (!live || !["confirmed", "pinned", "trusted"].includes(String(live.trust)))
+              return null;
+            return note.scoped
+              ? `Standing rule confirmed by the person (${note.key})\n${String(live.text).slice(0, 512)}`
+              : note.text.includes(String(live.text))
+                ? note.text
+                : null;
+          }, "watcher"),
+        ).pipe(
+          Effect.map(({ value }) => value),
+          Effect.catchCause(() => Effect.succeed(null)),
+          Effect.provideContext(context),
+        );
+        if (!(yield* resolve)) continue;
+        const accept = note.scoped
+          ? memoryAccess(event.threadId, environment).pipe(
+              Effect.flatMap((current) =>
+                current.storeId === access.storeId
+                  ? current.open((store) => store.markPathRule(event.threadId, note.key), "watcher")
+                  : Effect.void,
+              ),
+              Effect.ignoreCause,
+              Effect.provideContext(context),
+            )
+          : Effect.void;
+        yield* memorySteer.register(messageId, resolve, accept);
         const command = {
           type: "message.dispatch",
           commandId: CommandId.make(id),
           messageId,
           threadId: event.threadId,
-          text: note.text,
+          text: note.summary,
           attachments: [],
           createdBy: "agent",
           creationSource: "server",
@@ -224,12 +336,10 @@ export const setupWatcher = Effect.gen(function* () {
             source: { kind: "system" },
             outcome: "updated",
             summary: note.summary,
-            detail: note.text,
+            detail: note.summary,
           },
         } as const;
-        const scan = yield* access.secretScan;
-        if (safeMemoryPayload(command, scan))
-          yield* engine.dispatch(command).pipe(Effect.provideService(reminderDelivery, messageId));
+        yield* engine.dispatch(command).pipe(Effect.provideService(reminderDelivery, messageId));
       }
     },
     (effect) => Effect.ignoreCause(effect),

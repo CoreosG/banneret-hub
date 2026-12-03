@@ -59,12 +59,28 @@ const reviewNote = Schema.Struct({
   trust: Schema.String,
   source: Schema.String,
   batch: Schema.optional(Schema.String),
+  captureBatch: Schema.optional(Schema.String),
+  file: Schema.optional(Schema.String),
+  pathGlobs: Schema.optional(Schema.Array(Schema.String)),
+  providers: Schema.optional(Schema.Array(Schema.String)),
   why: Schema.String,
   flaggedBy: Schema.String,
   reason: Schema.String,
   version: Schema.String,
 });
 export type MemoryReviewNote = typeof reviewNote.Type;
+const memoryCaptureConfirmation = Schema.Struct({ id: bounded(64), expiresAt: NonNegativeInt });
+export type MemoryCaptureConfirmation = typeof memoryCaptureConfirmation.Type;
+const memoryConfirmImportInput = Schema.Union([
+  Schema.Struct({
+    threadId: ThreadId,
+    batch: bounded(64),
+    notes: Schema.Array(Schema.Struct({ key: bounded(96), version: bounded(64) })),
+    capture: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({ threadId: ThreadId, confirmationId: bounded(64) }),
+]);
+export type MemoryConfirmImportInput = typeof memoryConfirmImportInput.Type;
 export const memoryReviewInput = Schema.Struct({
   threadId: ThreadId,
   key: Schema.String,
@@ -97,7 +113,7 @@ const workflowReport = Schema.Struct({
   topCount: Schema.Int,
   proposalKey: Schema.NullOr(Schema.String),
   failures: Schema.Int,
-  waiting: Schema.Int,
+  approvals: Schema.Int,
   disputed: Schema.Int,
   corrections: Schema.Int,
   created: Schema.Int,
@@ -225,12 +241,8 @@ export const MEMORY_RPCS = [
     error,
   }),
   Rpc.make("memory.confirmImport", {
-    payload: Schema.Struct({
-      threadId: ThreadId,
-      batch: bounded(64),
-      notes: Schema.Array(Schema.Struct({ key: bounded(96), version: bounded(64) })),
-    }),
-    success: Schema.Void,
+    payload: memoryConfirmImportInput,
+    success: Schema.NullOr(memoryCaptureConfirmation),
     error,
   }),
   Rpc.make("memory.importFile", {
@@ -289,6 +301,7 @@ export const MEMORY_RPCS = [
         total: Schema.Int,
         proposed: Schema.Int,
         disputed: Schema.Int,
+        omitted: Schema.optional(Schema.Int),
       }),
     ),
     error,

@@ -1,5 +1,4 @@
 import { TaskLeaseError, type ThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -37,7 +36,7 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
   const access = yield* accessMain(threadId);
   let retries = 0;
   let failures = 0;
-  let waiting = 0;
+  let approvals = 0;
   if (
     action === "run" ||
     (action === "scheduled" && (yield* access.open((s) => s.workflow(threadId).due(), "watcher")))
@@ -60,11 +59,7 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
         (a) => a.reason === "retry" || a.reason === "provider_recovery",
       ).length;
       for (const item of turnItems) {
-        if (item.type === "approval_request" && item.startedAt && item.completedAt)
-          waiting += Math.max(
-            0,
-            DateTime.toEpochMillis(item.completedAt) - DateTime.toEpochMillis(item.startedAt),
-          );
+        if (item.type === "approval_request") approvals++;
         else if (
           item.status === "failed" ||
           (item.type === "command_execution" && item.exitCode != null && item.exitCode !== 0)
@@ -80,7 +75,7 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
     if (action === "dismiss" && created !== undefined) w.dismiss(created);
     const report =
       action === "run" || action === "scheduled"
-        ? w.run(s, retries, action === "scheduled", failures, waiting)
+        ? w.run(s, retries, action === "scheduled", failures, approvals)
         : w.current();
     return { relayOrigin: access.origin, weekly: w.weekly(), report };
   }, "watcher");
@@ -129,6 +124,7 @@ export const workflowHandlers = {
     return yield* workflow(input.threadId, input.action, input.created);
   }, Effect.mapError(failed)),
   "memory.workflowNeeds": Effect.fn(function* ({ workspaceId }: { workspaceId: string }) {
+    if (!(yield* memoryEnabled)) return null;
     const id = (yield* readDesignations)[workspaceId]?.main;
     if (!id) return null;
     const access = yield* accessMain(id);

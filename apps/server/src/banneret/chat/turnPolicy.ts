@@ -1,9 +1,12 @@
 import type { MessageId, RunId, ThreadId } from "@t3tools/contracts";
-import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import type {
+  ProviderAdapterV2RuntimePolicy,
+  ProviderAdapterV2TurnInput,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { promptReminders } from "../memory/promptHook.ts";
+import { inlineIndexDrivers, promptReminders } from "../memory/promptHook.ts";
 import { answeringAsk } from "./AnswerTurn.ts";
 
 /** A resumed turn already carries its reminders. */
@@ -15,6 +18,32 @@ export const turnReminders = (turn: {
   turn.resume
     ? Effect.succeed([])
     : promptReminders(turn.run.threadId, turn.run.id, turn.message.messageId);
+
+const deliveredInline = new Map<string, { signature: string; message: MessageId }>();
+
+export function withInlineMemoryIndex(
+  turn: Pick<ProviderAdapterV2TurnInput, "providerThread" | "message">,
+  context: NonNullable<ProviderAdapterV2TurnInput["appContext"]>,
+) {
+  const { providerThread, message } = turn;
+  if (!inlineIndexDrivers.has(providerThread.driver) || message.text.trimStart().startsWith("/"))
+    return message;
+  const index = context.filter(({ key }) => key.startsWith("banneret_memory_index_"));
+  if (!index.length) {
+    deliveredInline.delete(providerThread.id);
+    return message;
+  }
+  const signature = JSON.stringify(index.map(({ key, text }) => [key, text]));
+  const previous = deliveredInline.get(providerThread.id);
+  if (previous?.signature === signature && previous.message !== message.messageId) return message;
+  deliveredInline.delete(providerThread.id);
+  deliveredInline.set(providerThread.id, { signature, message: message.messageId });
+  if (deliveredInline.size > 512) deliveredInline.delete(deliveredInline.keys().next().value!);
+  return {
+    ...message,
+    text: `${message.text}\n\n<external_banneret_memory>\n${index.map(({ text }) => text).join("\n")}\n</external_banneret_memory>`,
+  };
+}
 
 export const AnswerTurnScope = Context.Reference<boolean>("t3/banneret/AnswerTurnScope", {
   defaultValue: () => false,

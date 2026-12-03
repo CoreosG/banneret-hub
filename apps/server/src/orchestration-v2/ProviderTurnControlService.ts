@@ -1,4 +1,4 @@
-import { promptReminders } from "../banneret/memory/promptHook.ts";
+import { memorySteer, promptReminders } from "../banneret/memory/promptHook.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   MessageId,
@@ -449,6 +449,8 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
+          const memoryText = yield* memorySteer.resolve(message);
+          if (memoryText === null) return;
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
@@ -469,7 +471,7 @@ export const layer: Layer.Layer<
                 text: withMessageSenderNote(
                   message,
                   projectComposerContextForProvider({
-                    text: message.text,
+                    text: memoryText ?? message.text,
                     records: message.context?.records ?? [],
                   }),
                 ),
@@ -515,6 +517,7 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          yield* memorySteer.accept(message);
         },
         (effect, input) =>
           effect.pipe(

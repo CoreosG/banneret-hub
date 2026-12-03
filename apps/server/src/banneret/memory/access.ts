@@ -16,7 +16,7 @@ import { threadWorkspace } from "../plugins/workspace.ts";
 
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
-import { soloSkillsEnabled } from "./settings.ts";
+import { memoryEnabled, soloSkillsEnabled } from "./settings.ts";
 import { repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
 import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
@@ -77,6 +77,7 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   environment: EnvironmentId,
   capability: "memory" | "skills" | "search",
 ) {
+  if (capability === "memory" && !(yield* memoryEnabled)) return false;
   const owner = yield* ownerOfThread(threadId, environment);
   if (
     !(yield* featureEnabled(
@@ -107,6 +108,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     environment: EnvironmentId,
     capability: "memory" | "skills" | "search" = "memory",
   ) {
+    if (capability === "memory" && !(yield* memoryEnabled)) return yield* featureOff();
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
     if (thread.linkOrigin || thread.guestShare || thread.deletedAt || thread.archivedAt)
       return yield* unavailable();
@@ -115,19 +117,20 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const { owner, orchestrator } = workspace;
     const features = yield* Features;
     const origin = owner?.relay?.origin;
-    const available = Effect.gen(function* () {
-      return (
-        (yield* features.enabled(
-          capability === "search" ? "knowledgeSearch" : capability,
-          origin,
-          owner?.id,
-        )) &&
-        (capability !== "memory" ||
-          owner !== undefined ||
-          (yield* features.enabled("orchestrators")))
-      );
-    });
-    if (!(yield* available)) return yield* featureOff();
+    const featureAvailable = features.enabled(
+      capability === "search" ? "knowledgeSearch" : capability,
+      origin,
+      owner?.id,
+    );
+    if (!(yield* featureAvailable)) return yield* featureOff();
+    const settingContext = yield* Effect.context<Effect.Services<typeof memoryEnabled>>();
+    const available =
+      capability === "memory"
+        ? memoryEnabled.pipe(
+            Effect.provideContext(settingContext),
+            Effect.flatMap((on) => (on ? featureAvailable : Effect.succeed(false))),
+          )
+        : featureAvailable;
     if (yield* hasPluginCapability(owner, capability)) return yield* unavailable();
     let login: string | null = null;
     if (owner?.relay) {
@@ -198,12 +201,14 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
               scan,
             ),
           catch: (error) =>
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: isMemoryFileError(error)
-                ? error.message
-                : "Could not complete memory operation. Check the note key and workspace.",
-            }),
+            isMcpFailure(error)
+              ? error
+              : new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: isMemoryFileError(error)
+                    ? error.message
+                    : "Could not complete memory operation. Check the note key and workspace.",
+                }),
         });
       },
       Effect.mapError((e) => (e._tag === "OrchestratorMcpFailure" ? e : unavailable())),
@@ -212,6 +217,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       open,
       secretScan,
       storeId: hash,
+      providerInstanceId: thread.providerInstanceId,
       root: thread.worktreePath ?? workspace.root,
       origin: login ? origin : undefined,
       orchestrator,

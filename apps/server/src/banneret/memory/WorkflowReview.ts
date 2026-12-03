@@ -6,7 +6,17 @@ export const workflowTables = `
 create table if not exists workflow_schedule(thread text primary key, due integer not null);
 create table if not exists workflow_reports(thread text primary key, created integer not null,
  retries integer not null, proposed integer not null, contested integer not null, stale integer not null,
- fired integer not null, acknowledged integer not null, pending integer not null, failures integer not null, waiting integer not null, disputed integer not null, corrections integer not null, topRule text, topCount integer not null, proposalKey text);`;
+ fired integer not null, acknowledged integer not null, pending integer not null, failures integer not null, approvals integer not null default 0, disputed integer not null, corrections integer not null, topRule text, topCount integer not null, proposalKey text);`;
+
+export function removeApprovalTimes(db: NodeSqlite.DatabaseSync) {
+  const hasLegacyTiming = db
+    .prepare("select 1 from pragma_table_info('workflow_reports') where name = 'waiting'")
+    .get();
+  if (hasLegacyTiming) {
+    db.exec(`alter table workflow_reports drop column waiting;
+      alter table workflow_reports add column approvals integer not null default 0`);
+  }
+}
 
 // Persisted in the private store. Disabled -> enable -> due in a week. Due -> report + next week
 // in the same transaction. Disable removes the deadline. Restart resumes the stored deadline.
@@ -21,7 +31,7 @@ export function workflowStore(db: NodeSqlite.DatabaseSync, thread: string, now: 
           topCount: Number(r.topCount),
           proposalKey: r.proposalKey ? String(r.proposalKey) : null,
           failures: Number(r.failures),
-          waiting: Number(r.waiting),
+          approvals: Number(r.approvals),
           disputed: Number(r.disputed),
           corrections: Number(r.corrections),
           created: Number(r.created),
@@ -63,7 +73,7 @@ export function workflowStore(db: NodeSqlite.DatabaseSync, thread: string, now: 
       retries: number,
       scheduled: boolean,
       failures = 0,
-      waiting = 0,
+      approvals = 0,
     ): ReturnType<typeof current> {
       if (scheduled && !(Number(schedule()?.due) <= now)) return null;
       const notes = s.list(false, true);
@@ -76,7 +86,7 @@ export function workflowStore(db: NodeSqlite.DatabaseSync, thread: string, now: 
       const proposed = notes.filter((n) => n.trust === "proposed");
       const previous = current();
       db.prepare(
-        "insert or replace into workflow_reports values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert or replace into workflow_reports(thread,created,retries,proposed,contested,stale,fired,acknowledged,pending,failures,approvals,disputed,corrections,topRule,topCount,proposalKey) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       ).run(
         thread,
         Math.max(now, (previous?.created ?? 0) + 1),
@@ -88,7 +98,7 @@ export function workflowStore(db: NodeSqlite.DatabaseSync, thread: string, now: 
         acknowledged,
         Number(scheduled || previous?.pending || false),
         failures,
-        waiting,
+        approvals,
         notes.filter((n) => n.trust === "disputed").length,
         notes.filter((n) => n.why === "You repeated this correction.").length,
         mostFrequent?.key ?? null,

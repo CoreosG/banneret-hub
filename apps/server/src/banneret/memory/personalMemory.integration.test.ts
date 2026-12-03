@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  EventId,
   MessageId,
   ProviderInstanceId,
   ThreadId,
@@ -12,7 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { HttpRouter } from "effect/http";
+import { FetchHttpClient, HttpRouter } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
@@ -40,9 +41,10 @@ import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { layer as providerGateLayer } from "../../provider/ProviderInstallationGate.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { JOIN_URI } from "../agents/join.ts";
 import * as AgentMcp from "../agents/mcp.ts";
 import * as Features from "../Features.ts";
 import { LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
@@ -54,6 +56,8 @@ import { BanneretFacts } from "../relay/Facts.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { promptReminders } from "./promptHook.ts";
 import { setupWatcher } from "./watcher.ts";
+import { setupCapture } from "./capture.ts";
+import { modelOutput } from "./modelOutput.ts";
 
 const threadId = ThreadId.make("personal-main");
 const shell = liveThreadShell(threadId);
@@ -79,7 +83,12 @@ const reads = {
   getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
 };
 
-const openProfile = (baseDir: string, relayLookup: () => never) => {
+const openProfile = (
+  baseDir: string,
+  relayLookup: () => never,
+  messages: readonly OrchestrationV2ConversationMessage[] = [],
+  onThreadRead: () => void = () => {},
+) => {
   const enrolment = enrolmentLayer({}).pipe(
     Layer.provide(Layer.mergeAll(ServerSecretStore.layer, Layer.mock(BanneretFacts)({}))),
     Layer.updateService(BanneretEnrolment, (service) => ({
@@ -89,7 +98,14 @@ const openProfile = (baseDir: string, relayLookup: () => never) => {
     })),
   );
   return Layer.mergeAll(
-    Layer.mock(ThreadManagementService)(reads),
+    Layer.mock(ThreadManagementService)({
+      ...reads,
+      getThreadRecords: () =>
+        Effect.sync(() => {
+          onThreadRead();
+          return { ...idleThreadProjection(shell), messages };
+        }),
+    }),
     Layer.mock(OrchestratorV2)({
       ...reads,
       getMessagesById: () => Effect.succeed(new Map([[message.id, message]])),
@@ -302,12 +318,7 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
           action: { kind: "pin" },
         });
         yield* rpcHandlers["skills.setSetting"]({ enabled: false });
-        expect(yield* mcp("resources/list")).toMatchObject({
-          resources: expect.arrayContaining([expect.objectContaining({ uri: JOIN_URI })]),
-        });
-        expect(yield* mcp("resources/read", { uri: JOIN_URI })).toMatchObject({
-          contents: [expect.objectContaining({ text: expect.stringContaining(key) })],
-        });
+        expect(yield* mcp("resources/list")).toMatchObject({ resources: [] });
         yield* rpcHandlers["memory.configure"]({
           ...input,
           folders: [],
@@ -316,7 +327,8 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
         });
         yield* setupWatcher;
         expect(yield* promptReminders(threadId, shell.activeRunId!, message.id)).toMatchObject([
-          { key: "memory_" + key, text: expect.stringContaining(noteText) },
+          { key: "banneret_memory_index_0_0", text: expect.stringContaining(noteText) },
+          { key: "banneret_memory_rule_" + key, text: expect.stringContaining(noteText) },
         ]);
         expect(yield* write("banneret_memory_use", { key })).toMatchObject({
           structuredContent: { data: expect.stringContaining(key) },
@@ -327,6 +339,12 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
         expect(yield* workflow("run")).toMatchObject({
           report: { fired: 1, acknowledged: 1, topRule: key },
         });
+        yield* rpcHandlers["memory.setSetting"]({ enabled: false });
+        expect(yield* promptReminders(threadId, shell.activeRunId!, message.id)).toEqual([]);
+        expect(yield* Effect.flip(workflow("run"))).toMatchObject({
+          reason: "feature_unavailable",
+        });
+        yield* rpcHandlers["memory.setSetting"]({ enabled: true });
         yield* rpcHandlers["memory.review"]({
           ...input,
           key,
@@ -387,5 +405,114 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
     expect(yield* fs.exists(path.join(home, ".t3"))).toBe(false);
     expect(relayLookup).not.toHaveBeenCalled();
     expect(model).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("captures a builder's task in the background and waits for confirmation", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "capture-memory-" });
+    const base = yield* resolveBaseDir(undefined).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+    );
+    const text = "Check packaging with the focused release tests.";
+    const model = vi.fn(async () =>
+      Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                notes: [
+                  { kind: "feedback", text, source: message.id },
+                  {
+                    kind: "project",
+                    text: "The assistant inferred this.",
+                    source: "not-a-user-message",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    const onThreadRead = vi.fn();
+    const work = openProfile(
+      base,
+      () => {
+        throw new Error("Private capture requested a relay.");
+      },
+      [message],
+      onThreadRead,
+    );
+    yield* Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig;
+      const folder = path.join(stateDir, "banneret");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(folder, "memory-capture.json"),
+        '{"modelSelection":{"instanceId":"local","model":"small"}}',
+      );
+      const capture = yield* setupCapture;
+      const event = {
+        type: "thread.settled",
+        id: EventId.make("settled"),
+        threadId,
+        occurredAt: shell.updatedAt,
+        payload: idleThreadProjection(shell).thread,
+      } as const;
+      const input = { threadId, pendingOnly: true };
+      yield* capture(event);
+      expect(model).not.toHaveBeenCalled();
+      expect(yield* Effect.flip(rpcHandlers["memory.list"](input))).toMatchObject({
+        reason: "feature_unavailable",
+      });
+      expect(
+        yield* Effect.flip(
+          rpcHandlers["memory.confirmImport"]({
+            threadId,
+            batch: "missing",
+            capture: true,
+            notes: [],
+          }),
+        ),
+      ).toMatchObject({ reason: "feature_unavailable" });
+      expect(onThreadRead).not.toHaveBeenCalled();
+      yield* rpcHandlers["memory.setSetting"]({ enabled: true });
+      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+      const privateValue = "-----BEGIN PRIVATE KEY-----";
+      expect(
+        yield* Effect.flip(
+          modelOutput(threadId, environment, () =>
+            Effect.succeed({ note: { pointer: { content: privateValue } } }),
+          ),
+        ),
+      ).toMatchObject({ code: "capability_denied" });
+      yield* capture(event);
+      expect(model).toHaveBeenCalledOnce();
+      const notes = yield* rpcHandlers["memory.list"](input);
+      expect(notes).toMatchObject([{ text, trust: "proposed", source: message.id }]);
+      const confirmation = yield* rpcHandlers["memory.confirmImport"]({
+        threadId,
+        capture: true,
+        batch: notes[0]!.captureBatch!,
+        notes,
+      });
+      expect(confirmation).toMatchObject({ id: expect.any(String), expiresAt: expect.any(Number) });
+      expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
+      yield* rpcHandlers["memory.confirmImport"]({ threadId, confirmationId: confirmation!.id });
+      expect(yield* rpcHandlers["memory.list"](input)).toMatchObject([{ text, trust: "proposed" }]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          work,
+          Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+          providerGateLayer,
+        ),
+      ),
+      Effect.provideService(FetchHttpClient.Fetch, model),
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
