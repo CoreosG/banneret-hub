@@ -1,6 +1,6 @@
 # Banneret Hub: runs the fork-owned web browser tests (headless Chromium) when the web app or what it
 # builds on changes. Upstream's CI stays disabled in this repository, so this is the only check these
-# files get. Add new fork-owned browser tests to the list in the last step. Vitest treats the
+# files get. Add new fork-owned browser tests to the path filters as needed. Vitest treats the
 # arguments as path filters (substrings), not globs; --project browser keeps only *.browser.test files.
 name: Banneret web tests
 
@@ -36,10 +36,14 @@ permissions:
   contents: read
 
 jobs:
-  web-browser-tests:
-    name: Web browser tests
+  browser-shards:
+    name: Browser shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2", layout]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -81,9 +85,13 @@ jobs:
 
       # The fork-owned Escape test exercises the same behavior without focus timing.
       - name: Fork-owned browser tests
+        if: matrix.shard != 'layout'
+        timeout-minutes: 15
         working-directory: apps/web
+        env:
+          BROWSER_SHARD: ${{ matrix.shard }}
         run: |
-          vp test run --project browser \
+          vp test run --project browser --shard="$BROWSER_SHARD" \
             -t '^(?!.*(?:\[layout\]|ignores repeated Escape keydowns after stepping back from file search$))' \
             src/banneret/ \
             src/components/ports/ \
@@ -95,7 +103,7 @@ jobs:
       # forever. The step limit ends that, and still lets the screenshots upload. The verbose reporter
       # prints each test as it finishes, so the log shows how far the run got.
       - name: Layout tests at every viewport
-        if: ${{ !cancelled() }}
+        if: matrix.shard == 'layout'
         timeout-minutes: 15
         working-directory: apps/web
         env:
@@ -107,7 +115,7 @@ jobs:
 
       # One screenshot per layout test and viewport size (docs/banneret/maintaining.md, "Layout tests").
       - name: Upload layout screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'layout' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: layout-screenshots
@@ -115,3 +123,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+
+  web-browser-tests:
+    name: Web browser tests
+    needs: browser-shards
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check shard results
+        env:
+          SHARD_RESULT: ${{ needs.browser-shards.result }}
+        run: test "$SHARD_RESULT" = success
