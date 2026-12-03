@@ -114,7 +114,7 @@ export function MemoryStrip({
   const main = visible && Boolean(counts.main) && !memoryElsewhere;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- other chats can change these server counts while this thread is idle
   useEffect(() => {
-    if (!visible) return;
+    if (!allowed || !resolved) return;
     const tick = () => {
       if (document.visibilityState === "visible") refresh((n) => n + 1);
     };
@@ -124,7 +124,7 @@ export function MemoryStrip({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [visible]);
+  }, [allowed, resolved]);
   const ref = { environmentId, threadId };
   const query = useMemoryCard(memoryCardQuery(ref));
   const catalog = useChatRead(
@@ -189,13 +189,25 @@ export function MemoryStrip({
     refresh((n) => n + 1);
     if (result._tag !== "Success") throw new Error("Could not save note.");
   }
-  const confirmBatch = async (batch: string, pending: readonly MemoryReviewNote[]) => {
+  const confirmBatch = async (
+    request:
+      | { batch: string; notes: readonly MemoryReviewNote[]; capture?: true }
+      | { confirmationId: string },
+  ) => {
     const result = await runAtomCommand(appAtomRegistry, confirm, {
       environmentId,
-      input: { threadId, batch, notes: pending.map(({ key, version }) => ({ key, version })) },
+      input:
+        "confirmationId" in request
+          ? { threadId, confirmationId: request.confirmationId }
+          : {
+              threadId,
+              ...request,
+              notes: request.notes.map(({ key, version }) => ({ key, version })),
+            },
     });
     refresh((n) => n + 1);
     if (result._tag !== "Success") throw new Error("Import batch changed.");
+    return result.value;
   };
   const reviewCards =
     visible && query !== undefined ? (
@@ -229,7 +241,9 @@ export function MemoryStrip({
         {notes.value && (
           <MemoryNotes
             expanded
-            confirmBatch={confirmBatch}
+            confirmBatch={async (batch, pending) => {
+              await confirmBatch({ batch, notes: pending });
+            }}
             lockedSkills={(catalog.value ?? []).filter((s) => s.locked).map((s) => s.name)}
             notes={notes.value.filter((n) =>
               query === "skills"
@@ -241,9 +255,22 @@ export function MemoryStrip({
           />
         )}
       </section>
-    ) : loadNotes && notes.value?.some((n) => n.trust === "disputed" || n.trust === "proposed") ? (
+    ) : allowed ? (
       <div className="chat-content-lane">
-        <MemoryNotes notes={notes.value} expanded={false} writable={writable} apply={apply} />
+        {counts?.cardsOnly && !!counts.omitted && (
+          <p className="text-xs text-muted-foreground">
+            {counts.omitted} {counts.omitted === 1 ? "note" : "notes"} did not fit
+          </p>
+        )}
+        <MemoryNotes
+          notes={notes.value ?? []}
+          expanded={false}
+          writable={writable}
+          apply={apply}
+          confirmCapture={(input) =>
+            confirmBatch("confirmationId" in input ? input : { ...input, capture: true })
+          }
+        />
       </div>
     ) : null;
   const workflow = main && writable && (

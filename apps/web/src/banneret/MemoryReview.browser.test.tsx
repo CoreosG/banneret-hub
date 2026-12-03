@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import { MemoryNotes } from "./MemoryReview";
+import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
   readPrimaryEnvironmentTarget: () => null,
@@ -27,6 +28,131 @@ const note = {
   reason: "",
   version: "1",
 };
+const captured = Array.from({ length: 8 }, (_, i) => ({
+  ...note,
+  key: `proposal-${i + 1}`,
+  text: i === 0 ? "Use [redacted] in release notes" : `Proposal ${i + 1}`,
+  captureBatch: "release-batch",
+  ...(i === 0
+    ? { file: "apps/web/rules.md", pathGlobs: ["apps/web/**"], providers: ["codex"] }
+    : {}),
+}));
+
+it("reviews restrictions, expands in place and offers a quick dismissal", async () => {
+  const apply = vi.fn().mockResolvedValue(undefined);
+  await using screen = await render(
+    <MemoryNotes
+      expanded={false}
+      notes={captured}
+      apply={apply}
+      confirmCapture={vi.fn()}
+      writable
+    />,
+  );
+  const card = screen.getByRole("region", { name: "Memory proposals" });
+  await expect.element(card.getByText("Use [redacted] in release notes")).toBeVisible();
+  await expect.element(card.getByText("apps/web/rules.md")).toBeVisible();
+  await expect.element(card.getByText("apps/web/**")).toBeVisible();
+  await expect.element(card.getByText("codex")).toBeVisible();
+  expect(card.getByText("Proposal 8").query()).toBeNull();
+  await card.getByRole("button", { name: "+3 more" }).click();
+  await expect.element(card.getByText("Proposal 8")).toBeVisible();
+  await card.getByRole("button", { name: "Dismiss proposal-8" }).click();
+  expect(apply).toHaveBeenCalledWith(captured[7], { kind: "dismiss" });
+  await expect.element(card.getByText("Proposal 8")).not.toBeInTheDocument();
+});
+
+it("confirms hidden proposals too and undoes the entire batch", async () => {
+  const confirm = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      Promise.resolve({ id: "first-confirmation", expiresAt: Date.now() + 5000 }),
+    )
+    .mockResolvedValue(null);
+  await using screen = await render(
+    <MemoryNotes
+      expanded={false}
+      notes={captured}
+      apply={vi.fn()}
+      confirmCapture={confirm}
+      writable
+    />,
+  );
+  await screen.getByRole("button", { name: "Confirm all 8" }).click();
+  expect(confirm).toHaveBeenCalledWith({ batch: "release-batch", notes: captured });
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Confirmed 8 notes");
+  await screen.getByRole("button", { name: "Undo" }).click();
+  expect(confirm).toHaveBeenLastCalledWith({ confirmationId: "first-confirmation" });
+  await expect.element(screen.getByRole("button", { name: "Confirm all 8" })).toBeVisible();
+});
+
+it("uses the time remaining in the server deadline", async () => {
+  await using screen = await render(
+    <MemoryNotes
+      expanded={false}
+      notes={captured}
+      apply={vi.fn()}
+      confirmCapture={vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve({ id: "confirmation", expiresAt: Date.now() + 1000 }),
+        )}
+      writable
+    />,
+  );
+  await screen.getByRole("button", { name: "Confirm all 8" }).click();
+  await expect.element(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Undo" }).query()).toBeNull(), {
+    timeout: 2500,
+  });
+});
+
+it("does not offer Undo after an already expired receipt arrives", async () => {
+  await using screen = await render(
+    <MemoryNotes
+      expanded={false}
+      notes={captured}
+      apply={vi.fn()}
+      writable
+      confirmCapture={vi
+        .fn()
+        .mockResolvedValue({ id: "expired-confirmation", expiresAt: Date.now() - 1 })}
+    />,
+  );
+  await screen.getByRole("button", { name: "Confirm all 8" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Confirm all 8" }))
+    .not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Undo" }).query()).toBeNull();
+});
+
+forEachViewport("memory proposal card and controls", async ({ screenshot }) => {
+  await using screen = await render(
+    <div className="chat-content-lane">
+      <MemoryNotes
+        expanded={false}
+        notes={captured}
+        apply={vi.fn()}
+        confirmCapture={vi.fn()}
+        writable
+      />
+    </div>,
+  );
+  const card = screen.getByRole("region", { name: "Memory proposals" });
+  const html = document.documentElement;
+  const original = html.classList.contains("dark");
+  try {
+    for (const dark of [false, true]) {
+      html.classList.toggle("dark", dark);
+      await expect.element(card.getByRole("button", { name: "Confirm all 8" })).toBeVisible();
+      expectInside(card.element(), windowRect(), "proposal card");
+      expectUnclipped(card.element(), "proposal card", "x");
+    }
+    await screenshot();
+  } finally {
+    html.classList.toggle("dark", original);
+  }
+});
 it("reviews proposals and disputes directly in a collapsed conversation", async () => {
   const apply = vi.fn().mockResolvedValue(undefined);
   const show = (n: typeof note) => (
@@ -137,7 +263,7 @@ it("previews the exact public draft and only opens it on a click", async () => {
           topCount: 0,
           proposalKey: null,
           failures: 0,
-          waiting: 0,
+          approvals: 0,
           disputed: 0,
           corrections: 0,
           pending: false,

@@ -443,6 +443,8 @@ export {
   type MemoryReviewAction,
   type MemoryContradiction,
   type MemoryReviewNote,
+  type MemoryCaptureConfirmation,
+  type MemoryConfirmImportInput,
   type MemoryPreferencesInput,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";

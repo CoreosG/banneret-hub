@@ -15,11 +15,12 @@ import { readDesignations } from "../OrchestratorState.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
-import { memorySettingsHandlers } from "../memory/settings.ts";
+import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
-import type { memoryReviewInput } from "@t3tools/contracts";
+import type { MemoryConfirmImportInput, memoryReviewInput } from "@t3tools/contracts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { skillCatalog, describeSkill } from "../skills/catalog.ts";
-import { memoryAccess, unavailable } from "../memory/access.ts";
+import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
 // The tracker holds claim and release state. One operation per task runs in memory.
 // See docs/banneret/relay-v1/README.md, "How the Hub writes".
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
@@ -1388,6 +1389,7 @@ export const rpcHandlers = {
   }, Effect.mapError(memoryRpcError)),
   "memory.targets": Effect.fn("BanneretMemory.targets")(
     function* () {
+      if (!(yield* memoryEnabled)) return [];
       const roles = yield* readDesignations;
       const { workspaces } = yield* Workspaces.list();
       const targets = new Set<ThreadId>();
@@ -1418,17 +1420,24 @@ export const rpcHandlers = {
       () => new TaskLeaseError({ reason: "unavailable", detail: "Could not load orchestrators." }),
     ),
   ),
-  "memory.confirmImport": Effect.fn("BanneretMemory.confirmImport")(function* ({
-    threadId,
-    batch,
-    notes,
-  }: {
-    threadId: ThreadId;
-    batch: string;
-    notes: readonly { key: string; version: string }[];
-  }) {
+  "memory.confirmImport": Effect.fn("BanneretMemory.confirmImport")(function* (
+    input: MemoryConfirmImportInput,
+  ) {
+    const { threadId } = input;
+    if ("confirmationId" in input || input.capture) {
+      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+      const access = yield* memoryAccess(threadId, environment);
+      if ("confirmationId" in input) {
+        yield* access.open((store) => store.undoCapture(threadId, input.confirmationId));
+        return null;
+      }
+      return yield* access.open((store) =>
+        store.confirmCapture(threadId, input.batch, input.notes),
+      );
+    }
     const access = yield* reviewAccess(threadId);
-    return yield* access.open((s) => s.confirmImport(batch, notes));
+    yield* access.open((s) => s.confirmImport(input.batch, input.notes));
+    return null;
   }, Effect.mapError(memoryRpcError)),
   "memory.importFile": Effect.fn("BanneretMemory.importFile")(function* ({
     threadId,
@@ -1506,11 +1515,20 @@ export const rpcHandlers = {
   }) {
     const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
     const access = yield* memoryAccess(threadId, environmentId);
+    const serves = yield* hubServes(threadId, environmentId, "memory");
+    const records = serves
+      ? yield* (yield* ThreadManagementService).getThreadRecords(threadId, ["providerThreads"])
+      : undefined;
+    const driver = records?.providerThreads.find(
+      (provider) => provider.providerInstanceId === records.thread.providerInstanceId,
+    )?.driver;
     return yield* access.open((store) => {
+      const omitted = serves ? store.index({ thread: threadId, driver }).omitted : 0;
       if (access.orchestrator) {
         const watcher = store.reminders(threadId);
         return {
           ...store.counts(access.main),
+          ...(serves ? { omitted } : {}),
           main: access.main,
           ...(watcher.setting()
             ? {
@@ -1524,7 +1542,9 @@ export const rpcHandlers = {
         };
       }
       const proposed = store.correctionKeys(threadId).size;
-      return proposed ? { cardsOnly: true, total: proposed, proposed, disputed: 0 } : null;
+      return proposed || omitted
+        ? { cardsOnly: true, total: proposed, proposed, disputed: 0, omitted }
+        : null;
     });
   }, Effect.mapError(memoryRpcError)),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>

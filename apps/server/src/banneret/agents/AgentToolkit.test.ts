@@ -18,6 +18,7 @@ import * as Activity from "../../preview/PreviewAgentActivity.ts";
 import { setLevel, toolkitSource } from "../plugins/levels.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { hubServes, memoryAccess } from "../memory/access.ts";
+import { builtInSecrets } from "../safety/secretScan.ts";
 import { readSavedOwnership, writeSavedOwnership } from "../sources/ownership.ts";
 import { sourcesFor } from "../sources/ThreadSources.ts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off globalTimersInEffect:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
@@ -1706,7 +1707,7 @@ describe("agent toolkit listing", () => {
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("the Solo switches take Banneret's memory and skill tools out of Solo threads only", () =>
+  it.live("the memory switch applies everywhere and the skills switch applies only in Solo", () =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* resetRelay;
@@ -1714,22 +1715,36 @@ describe("agent toolkit listing", () => {
         const session = yield* mcpSessions;
         yield* setMemory(true);
         const solo = yield* session("solo");
+        const company = yield* session("company");
+        const readSkills = skillNames.filter((name) => name !== "banneret_skills_propose");
         expect(yield* solo.tools).toEqual(
           [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
         );
         yield* setMemory(false);
         expect(yield* solo.tools).toEqual(
-          [...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...readSkills, ...threadToolNames, "upstream_tool"].sort(),
         );
+        expect(yield* company.tools).not.toContain("banneret_memory_read");
+        expect(yield* company.tools).not.toContain("banneret_skills_propose");
+        for (const workspace of [solo, company]) {
+          const contents = (yield* workspace.read).result!.contents as ReadonlyArray<{
+            text: string;
+          }>;
+          expect(contents[0]!.text).toContain("banneret_skills_list");
+          expect(contents[0]!.text).not.toContain("Submit your proposed SKILL.md");
+        }
         yield* setSoloSkills(false);
         expect(yield* solo.tools).toEqual([...threadToolNames].sort().concat("upstream_tool"));
         expect(yield* solo.resources).toEqual([]);
         expect((yield* solo.call("banneret_skills_list", {})).error).toBeDefined();
-        const company = yield* session("company");
+        yield* setMemory(true);
         expect(yield* company.tools).toEqual(expect.arrayContaining([...skillNames]));
+        expect(yield* solo.tools).toEqual(
+          [...memoryNames, ...threadToolNames, "upstream_tool"].sort(),
+        );
         yield* setSoloSkills(true);
         expect(yield* solo.tools).toEqual(
-          [...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
         );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -1758,6 +1773,7 @@ describe("agent toolkit listing", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
+          yield* resetRelay;
           relayTools = ALL_TOOLS;
           const {
             setMemory,
@@ -1942,13 +1958,17 @@ describe("agent toolkit listing", () => {
             kind: "feedback",
             source: "chat",
           });
-          expect(proposed.result?.structuredContent).toMatchObject({
-            data: expect.stringContaining('"trust":"proposed"'),
+          expect(proposed.result?.structuredContent).toEqual({
+            data: '{"key":"indent"}',
           });
-          expect(
-            (yield* company.call("banneret_memory_search", { query: "spaces" })).result
-              ?.structuredContent,
-          ).toEqual({ data: "[]" });
+          const companySearch = company.call("banneret_memory_search", { query: "spaces" });
+          expect((yield* companySearch).result).toMatchObject({ isError: true });
+          const scannerRelay: Pick<Enrolment.RelayEnrolment, "secretScanner"> = {
+            secretScanner: Effect.succeed(builtInSecrets),
+          };
+          relayDevice = scannerRelay as Enrolment.RelayEnrolment;
+          expect((yield* companySearch).result?.structuredContent).toEqual({ data: "[]" });
+          relayDevice = undefined;
           expect(
             (yield* solo.call("banneret_memory_search", { query: "spaces" })).result
               ?.structuredContent,
@@ -1964,7 +1984,9 @@ describe("agent toolkit listing", () => {
           expect(
             JSON.stringify((yield* solo.call("banneret_orchestrator", { action: "get" })).result),
           ).toContain("This thread belongs to no workspace, so it can only use No project.");
-          expect(JSON.stringify((yield* scratchMain.read).result)).toContain("Private memory.");
+          const scratchJoin = (yield* scratchMain.read).result!.contents as typeof join;
+          expect(scratchJoin[0]!.text).toContain("Example Company");
+          expect(scratchJoin[0]!.text).not.toContain("Private memory.");
           expect((yield* scratchMain.prompts).map((p) => p.name)).toContain("banneret_route_task");
           asked.length = 0;
           for (const token of ["solo", "scratch-solo", "unjoined", "broken"]) {
@@ -4913,6 +4935,7 @@ describe("agent lease tools against the fake relay", () => {
           yield* hub(
             Effect.gen(function* () {
               yield* joinWithBoard(fake, relay);
+              yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
               yield* feedState(relay.origin);
               expect(yield* offerNow(relay.origin)).toEqual(companyOwned);
             }),

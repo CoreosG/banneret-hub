@@ -20,8 +20,11 @@ import { searchKnowledge, knowledgeLabel } from "../memory/KbIndex.ts";
 import { personalMessage, sameRule, sentences } from "../memory/corrections.ts";
 import * as Schema from "effect/Schema";
 import { skillCatalog, describeSkill } from "../skills/catalog.ts";
-import { memoryAccess, unavailable } from "../memory/access.ts";
-import type { NoteStore } from "../memory/store.ts";
+import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
+import { readPointer } from "../memory/pointer.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ModelNoteScope, NoteStore } from "../memory/store.ts";
+import { modelOutput } from "../memory/modelOutput.ts";
 // Banneret Hub: the agent toolkit's handlers. Every call first finds the company the calling thread works for;
 // a thread outside one is refused before anything is asked of a relay or a tracker. Lease calls run through
 // LeaseService with the same reference the Board builds, so the claim grammar, the settle window, the read-back
@@ -320,28 +323,50 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     if (!scope.thread) return yield* unavailable();
     const thread = scope.thread.threadId;
+    if (
+      !(yield* hubServes(thread, scope.environmentId, capability).pipe(
+        Effect.provideContext(memoryContext),
+      ))
+    )
+      return yield* unavailable();
     const access = yield* memoryAccess(thread, scope.environmentId, capability).pipe(
       Effect.provideContext(memoryContext),
     );
     return { thread, access };
   });
-  const memory = Effect.fn("BanneretMemory.invoke")(function* <T>(
-    run: (store: NoteStore, thread: ThreadId) => T,
+  const memoryModel = Effect.fn("BanneretMemory.callerOutput")(function* <A, E, R>(
+    render: (
+      access: Effect.Success<ReturnType<typeof memoryAccess>>,
+      context: ModelNoteScope,
+    ) => Effect.Effect<A, E, R>,
   ) {
-    const { access, thread } = yield* accessForCaller();
-    const data = yield* access.open((store) => run(store, thread));
-    return {
-      data: yield* encodeMemory(data).pipe(
-        Effect.mapError(
-          () =>
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "Could not encode the note.",
-            }),
-        ),
-      ),
-    };
+    const caller = yield* McpInvocationContext.McpInvocationContext;
+    if (!caller.thread) return yield* unavailable();
+    const { threadId, providerInstanceId } = caller.thread;
+    const result = yield* modelOutput(threadId, caller.environmentId, (access) =>
+      Effect.gen(function* () {
+        const current = access.providerInstanceId === providerInstanceId;
+        const driver =
+          !current || Option.isNone(providers)
+            ? undefined
+            : (yield* providers.value.getProviders).find(
+                (provider) => provider.instanceId === providerInstanceId,
+              )?.driver;
+        return yield* render(access, { thread: threadId, driver });
+      }),
+    ).pipe(Effect.provideContext(memoryContext));
+    return { data: result.serialized };
   });
+  const memory = Effect.fn("BanneretMemory.invoke")(function* <T>(
+    run: (store: NoteStore, scope: ModelNoteScope) => T,
+  ) {
+    return yield* memoryModel((access, scope) => access.open((store) => run(store, scope)));
+  });
+  const requireNote = (store: NoteStore, key: string, scope: ModelNoteScope) => {
+    const note = store.modelNote(key, scope);
+    if (!note) throw unavailable();
+    return note;
+  };
   const catalog = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     if (!scope.thread) return yield* unavailable();
@@ -454,16 +479,42 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    banneret_memory_read: McpToolAccess.readsAsCaller(({ key }) => memory((s) => s.read(key))),
+    banneret_memory_read: McpToolAccess.readsAsCaller(({ key }) =>
+      memoryModel((access, scope) =>
+        Effect.gen(function* () {
+          const note = yield* access.open((store) => requireNote(store, key, scope));
+          if (!note.file || !["confirmed", "trusted", "pinned"].includes(String(note.trust)))
+            return note;
+          if (!access.root) return yield* unavailable();
+          const scan = yield* access.secretScan;
+          const platform = yield* HostProcess.Platform;
+          const file = yield* Effect.tryPromise({
+            try: () => readPointer(access.root!, note.file!, scan, platform),
+            catch: () => unavailable(),
+          });
+          const current = yield* access.open((store) => requireNote(store, key, scope));
+          if (
+            current.file !== note.file ||
+            !["confirmed", "trusted", "pinned"].includes(String(current.trust))
+          )
+            return yield* unavailable();
+          return Object.assign({}, current, file);
+        }),
+      ),
+    ),
     banneret_memory_search: McpToolAccess.readsAsCaller(({ query }) =>
-      memory((s) => s.search(query)),
+      memory((s, scope) => s.search(query, scope)),
     ),
     banneret_memory_use: McpToolAccess.actsAsCaller(({ key }) =>
-      memory((s, thread) => s.use(key, thread)),
+      memory((s, scope) => {
+        requireNote(s, key, scope);
+        s.use(key, scope.thread!);
+        return requireNote(s, key, scope);
+      }),
     ),
     banneret_memory_propose: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
-        if (!input.raisedAgain) return yield* memory((s) => s.propose(input));
+        if (!input.raisedAgain) return yield* memory((s) => ({ key: s.propose(input).key }));
         const { thread } = yield* accessForCaller();
         const records = yield* (yield* ThreadManagementService)
           .getThreadRecords(thread, ["messages"], { messageRoles: ["user"] })
@@ -484,7 +535,11 @@ const make = Effect.gen(function* () {
       }),
     ),
     banneret_memory_flag: McpToolAccess.actsAsCaller(({ key, reason }) =>
-      memory((s, thread) => s.flag(key, reason, thread)),
+      memory((s, scope) => {
+        requireNote(s, key, scope);
+        s.flag(key, reason, scope.thread);
+        return requireNote(s, key, scope);
+      }),
     ),
     banneret_chat_read: McpToolAccess.readsAsCaller(({ conversation, thread, after, limit }) =>
       Effect.gen(function* () {
@@ -1131,7 +1186,7 @@ const make = Effect.gen(function* () {
                 threadIssues,
                 threads,
               ).pipe(Effect.ignoreCause);
-            yield* memory((store, thread) => store.nudge(thread)).pipe(Effect.ignoreCause);
+            yield* memory((store, scope) => store.nudge(scope.thread!)).pipe(Effect.ignoreCause);
           }
           return released;
         }),

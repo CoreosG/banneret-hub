@@ -27,15 +27,13 @@ export const memoryScanUnavailable: MemoryScan = () => {
 };
 
 export function safeMemoryPayload(payload: string | object, scan: MemoryScan) {
+  const scanValues = (value: unknown): void => {
+    if (typeof value === "string") scan(value);
+    else if (value && typeof value === "object") Object.values(value).forEach(scanValues);
+  };
   try {
-    if (typeof payload === "string") {
-      scan(payload);
-    } else {
-      scan(JSON.stringify(payload));
-      for (const value of Object.values(payload)) {
-        if (typeof value === "string") scan(value);
-      }
-    }
+    if (typeof payload !== "string") scan(JSON.stringify(payload));
+    scanValues(payload);
     return true;
   } catch (error) {
     if (!isMemoryFileError(error)) throw error;
@@ -58,6 +56,9 @@ export function formatNote(row: Record<string, unknown>) {
     disputeReason,
     trust,
     text,
+    pathGlobs,
+    providers,
+    file,
   } = row;
   const header = stringify({
     name: key,
@@ -75,6 +76,9 @@ export function formatNote(row: Record<string, unknown>) {
     disputedAt,
     disputeReason,
     trust,
+    pathGlobs,
+    providers,
+    file,
   });
   return `---\n${header}---\n${text}\n`;
 }
@@ -134,6 +138,14 @@ export function parseNote(filename: string, content: string, scan = scanMemory) 
     scope: meta.scope === "personal" ? "personal" : "project",
     source: typeof meta.source === "string" ? meta.source.slice(0, 512) : filename,
     why: "Imported from " + filename,
+    ...(Array.isArray(meta.pathGlobs) && meta.pathGlobs.every((glob) => typeof glob === "string")
+      ? { pathGlobs: meta.pathGlobs }
+      : {}),
+    ...(Array.isArray(meta.providers) &&
+    meta.providers.every((provider) => typeof provider === "string")
+      ? { providers: meta.providers }
+      : {}),
+    ...(typeof meta.file === "string" ? { file: meta.file } : {}),
   };
   return { note, meta };
 }

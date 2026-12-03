@@ -2,29 +2,18 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Implementation in review for #206, including the approved grouped proposal card and its six-size layout tests.
 
 ## Current behaviour
 
-- The note index reaches an agent only through `banneret://join`, and only in orchestrator threads
-  [apps/server/src/banneret/agents/mcp.ts:220-228]. Other threads must call `banneret_memory_search`.
-- The index holds only `pinned` and `trusted` notes; a note confirmed yesterday is absent until used by three
-  threads [apps/server/src/banneret/memory/store.ts:26, 532-543].
-- Index entries are labelled "data" even when the person confirmed them [apps/server/src/banneret/memory/store.ts:14-15].
-- Nothing says how many notes did not fit in the 6,144-byte index [apps/server/src/banneret/memory/store.ts:539].
-- The index is not sent again after a compaction or a provider switch; the switch note only asks orchestrators
-  to re-read the join page [apps/server/src/banneret/memory/switchNote.ts:12-16].
-- Capture is a word match on the person's sentences plus agent proposals; no model proposes notes
-  [apps/server/src/banneret/memory/corrections.ts:22-38].
-- Notes have no path or provider scope and cannot point at a file [apps/server/src/banneret/memory/store.ts:51-53].
-- The machine switch "Use Banneret memory" hides only the agent tools [apps/server/src/banneret/agents/mcp.ts:130-133].
-  With it off, orchestrator threads still get the index, reminders and repeated-corrections checks
-  [apps/server/src/banneret/memory/access.ts:65-75], [apps/server/src/banneret/memory/watcher.ts:75],
-  [apps/server/src/banneret/memory/nudge.ts:20]. The index header then names a tool that is not offered. The
-  scheduled weekly review already stops when the switch is off [apps/server/src/banneret/memory/workflowHandlers.ts:144].
-- The workflow review adds up how long each approval request waited for the person's answer and stores the total
-  [apps/server/src/banneret/memory/workflowHandlers.ts:62-67], [apps/server/src/banneret/memory/WorkflowReview.ts:79-91].
-  That measures the person's response time.
+- The turn hook offers the private index to eligible Hub chats, including builders. It includes recently confirmed
+  rules, respects provider scope, and reports how many eligible notes exceeded the index limit in the Memory panel.
+- A path-scoped rule is sent on the first matching tool or file event in a thread. A confirmed pointer note can return
+  up to 16 KiB of a project file through `banneret_memory_read`.
+- Automatic capture uses the provider's small text-generation model where available. The person reviews each proposal.
+  Proposals from the same capture appear together and can be confirmed atomically, with five seconds to undo.
+- **Use Banneret memory** gates agent delivery and automatic checks. Workflow reports count approval requests, and
+  opening a legacy note store drops the approval-duration column.
 
 ## Requirements
 
@@ -71,12 +60,8 @@ Banneret-only mode ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md))
 
 ## Open points
 
-- Agent decision, pending approval. Ask for confirmation before deleting a note or proposal. The existing
-  delete operation removes stored metadata and usage records that the client cannot recreate exactly.
-
-- Whether agents follow a confirmed rule delivered as a turn note as firmly as an instruction-file line. If not,
-  the index moves into the session instructions. Measure this with `evals/banneret/memory-cases.ts`.
-- On Codex each note entry is cut at 4,000 bytes, so the index may need two entries.
+- Measure whether agents follow a confirmed rule delivered as a turn note as firmly as an instruction-file line.
+  The cases live in `evals/banneret/memory-cases.ts`.
 
 ## Folds into
 

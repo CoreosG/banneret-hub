@@ -30,7 +30,8 @@ Skills are on [skills and instructions](skills-and-instructions.md).
 | Who serves memory to a thread (built-in, plugin, relay capability owner) | app server            | [apps/server/src/banneret/memory/access.ts:65-75]                                                                                                                                                          |
 | Machine switch "Use Banneret memory"                                     | app server + Settings | [apps/server/src/banneret/memory/settings.ts:6-33], [apps/web/src/banneret/MemorySettings.tsx:130-138]                                                                                                     |
 | Agent tools `banneret_memory_*`                                          | app server MCP        | [apps/server/src/banneret/agents/tools.ts:437-545], [apps/server/src/banneret/agents/handlers.ts:406-437]                                                                                                  |
-| Note index in `banneret://join`                                          | app server MCP        | [apps/server/src/banneret/agents/mcp.ts:220-228], [apps/server/src/banneret/memory/store.ts:532-543]                                                                                                       |
+| Note index and path delivery                                             | app server            | [apps/server/src/banneret/memory/indexDelivery.ts], [apps/server/src/banneret/memory/watcher.ts]                                                                                                           |
+| Model capture and proposal groups                                        | app server            | [apps/server/src/banneret/memory/capture.ts], [apps/server/src/banneret/memory/store.ts]                                                                                                                   |
 | Repeated-corrections check                                               | app server            | [apps/server/src/banneret/memory/corrections.ts:4-54], [apps/server/src/banneret/memory/nudge.ts], [apps/server/src/banneret/memory/store.ts:117-209]                                                      |
 | Reminder watcher and contradictions                                      | app server            | [apps/server/src/banneret/memory/watcher.ts:55-225], [apps/server/src/banneret/memory/reminders.ts]                                                                                                        |
 | Provider rule reader (read-only)                                         | app server            | [apps/server/src/banneret/memory/providerRules.ts:6-72]                                                                                                                                                    |
@@ -83,8 +84,8 @@ running the thread. Its notes and review state survive a restart.
 
 With the machine's memory switch on, the Personal main orchestrator can propose and use notes through
 the memory tools. The person opens **Memory** from the thread title menu to see counts and review
-notes. The thread reads its pinned and trusted notes through `banneret://join`, even when Banneret
-skills are off. When Personal Orchestrators is on, the designated threads also appear in
+notes. Eligible Personal threads receive confirmed notes through the per-turn context hook. When Personal
+Orchestrators is on, the designated threads also appear in
 **Manage memory and workflow reviews** in Chat settings.
 [apps/server/src/banneret/agents/mcp.ts], [apps/server/src/banneret/lease/LeaseService.ts].
 
@@ -162,16 +163,33 @@ archived thread gets "Private memory is unavailable for this thread." [apps/serv
 | `banneret_memory_propose` | write | `key`, `text` ≤ 4,096, `source` ≤ 512, `why` ≤ 512, `kind`, `scope`, optional `raisedAgain` | A proposal. With `raisedAgain`, the exact sentence must appear in a message the person typed in this chat, else "Quote the exact instruction sentence from your person's message." [apps/server/src/banneret/agents/handlers.ts:413-434] |
 | `banneret_memory_flag`    | write | `key`, `reason` ≤ 512                                                                       | Disputes the note [apps/server/src/banneret/memory/store.ts:265-279]                                                                                                                                                                     |
 
-Tool definitions: [apps/server/src/banneret/agents/tools.ts:492-545]. Returned note text is labelled as data.
+Tool definitions are in [apps/server/src/banneret/agents/tools.ts]. Proposals may include project-relative `pathGlobs`,
+provider driver IDs in `providers`, and a project-relative `file`. `banneret_memory_read` can include up to 16 KiB of
+the pointed-to file for a confirmed note. The file must resolve within the project and pass the note secret scan.
 
 ### The note index
 
-- Built from `pinned` and `trusted` notes, at most 256 rows, each cut to 128 characters, at most 6,144 bytes
-  in total including the header [apps/server/src/banneret/memory/store.ts:532-543].
-- The header tells the agent the notes supplement provider memory, to flag a conflict with
-  `banneret_memory_flag`, and that entries are data [apps/server/src/banneret/memory/store.ts:14-15].
-- It reaches an agent only through the `banneret://join` resource, and only in orchestrator threads
-  [apps/server/src/banneret/agents/mcp.ts:220-228].
+- Confirmed, trusted and pinned notes reach the agent through the turn hook. The index identifies relevant
+  rules as standing instructions the person confirmed. The 6,144-byte limit includes the header, and entries
+  are split into parts of at most 4,000 bytes. The Memory panel reports the number of eligible notes omitted.
+- Codex and Claude use their native app context delivery. Antigravity, Grok, Kiro, fx and ACP Registry agents
+  use the shared ACP adapter. Cursor, OpenCode, Pi and Muse Code receive an attached index in the prompt when
+  the session or index changes. A provider switch changes the delivery key. Codex restores the index after
+  native compaction. Claude and ACP restore it on the next prompt. The other adapters reattach it on the next
+  prompt after a compaction event they report. Replay is a development fixture and has no memory integration.
+- A note with path globs stays out of the start index. The watcher delivers it on the first completed tool or
+  file event in the thread that exposes a matching project-relative path. Commands can only be matched against
+  paths visible in their reported input.
+
+### Model capture
+
+With the machine switch on, the shipped defaults check at task end and after every ten authored user messages.
+The turn provider supplies its default text-generation model when it has one. A machine can override triggers
+and model selection with `banneret/memory-capture.json` in its state directory. Only proposed sentences and
+source message IDs are retained as capture output. Proposals from one capture share a review card. The card previews
+five notes and expands the rest in place. Each row can be reviewed or dismissed. **Confirm all** applies to the
+entire group and offers **Undo** for five seconds. The review shows file pointers and their path and provider
+restrictions before confirmation. Secret matches in review fields stay redacted.
 
 ### Repeated corrections
 
@@ -256,10 +274,9 @@ Running it or enabling the weekly schedule needs permission to start chat turns
 
 What it counts, across the main chat and its project orchestrators that share the same store
 [apps/server/src/banneret/memory/workflowHandlers.ts:41-75], [apps/server/src/banneret/memory/WorkflowReview.ts:68-97]:
-retries, failed tool calls and non-zero exits, approval wait time, proposed, disputed and stale notes,
+retries, failed tool calls and non-zero exits, approval requests, proposed, disputed and stale notes,
 repeated corrections, reminders fired, acknowledged and contested, and the most reminded rule.
-It stores these counts only, including the total time approval requests waited for an answer
-[apps/server/src/banneret/memory/workflowHandlers.ts:62-67] (see Known gaps).
+Reports store the approval request count. A legacy report starts with zero counted requests until reviewed again.
 
 The counts go to the chat's own model as a queued turn with an output schema
 [apps/server/src/banneret/memory/workflowModel.ts:82-117]. The answer `WorkflowJudgment` holds `summary`
@@ -285,7 +302,7 @@ Needs you reads the pending flag through `memory.workflowNeeds` [apps/server/src
 ### Provider switch notice
 
 When a chat moves to another provider driver, the web app shows a line on the composer and a card under the
-"Context handoff" divider: how much was carried, the note count (orchestrator threads only), and the instruction
+"Context handoff" divider: how much was carried, the private note count when available, and the instruction
 file names the provider's profile lists [docs/banneret/provider-profiles.md:9-19],
 [apps/server/src/banneret/memory/providerSwitch.ts:83-112]. It reads no provider files and keeps no state
 [apps/server/src/banneret/memory/providerSwitch.ts:1-2]. A provider without a built-in profile shows as not
@@ -317,7 +334,7 @@ Memory lives inside the orchestrator thread, not in a side panel
   card [apps/web/src/banneret/MemoryStrip.tsx:179-249].
 - **`/memory [search]`** opens the card; `/memory skills` lists effective skills
   [apps/web/src/banneret/memoryCommand.ts:60-74], [apps/web/src/banneret/MemoryStrip.tsx:190-201].
-- Non-orchestrator threads show only correction proposal cards raised there
+- Non-orchestrator threads show their own correction and capture proposal cards
   [apps/server/src/banneret/lease/LeaseService.ts:947-970].
 - Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
   [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
@@ -386,22 +403,12 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
 ## Known gaps
 
-- The machine switch hides only the agent tools. The note index, reminders and repeated-corrections checks still run in
-  orchestrator threads while it is off. See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md) R6.
-- Only orchestrator threads receive the note index; other threads must search. Confirmed notes are not in it.
-  See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md).
-- No model proposes notes from a thread; capture is word matching and agent proposals only.
-  See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md).
 - Banneret-only mode does not exist. See [PRD-MEM-banneret-only-mode](../prd/PRD-MEM-banneret-only-mode.md).
 - The provider rule reader uses fixed Claude and Codex paths, not provider profiles
   [apps/server/src/banneret/memory/providerRules.ts:23-31]. Owned by [providers](providers.md).
-- The index header still says "Platform suggestions" [apps/server/src/banneret/memory/store.ts:15]; the term is "suggestion".
 - The public-issue button for drafts cannot be changed or hidden. See
   [PRD-MEM-workflow-review-feedback-url](../prd/PRD-MEM-workflow-review-feedback-url.md).
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
-- The workflow review stores the total approval wait time, which measures the person's response time
-  [apps/server/src/banneret/memory/workflowHandlers.ts:62-67]. See
-  [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md) R7.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always

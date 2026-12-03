@@ -1,4 +1,9 @@
-import { turnReminders, answerPolicyForTurn, withAnswerTurn } from "../banneret/chat/turnPolicy.ts";
+import {
+  turnReminders,
+  answerPolicyForTurn,
+  withAnswerTurn,
+  withInlineMemoryIndex,
+} from "../banneret/chat/turnPolicy.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -2295,7 +2300,7 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: input.message,
+          message: withInlineMemoryIndex(input, appContext),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(yield* answerPolicyForTurn(input.run.threadId, input.message, input.runtimePolicy)),

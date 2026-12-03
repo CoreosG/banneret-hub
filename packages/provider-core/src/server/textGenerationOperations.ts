@@ -21,7 +21,7 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
-export type Operation = keyof ProviderTextGeneration;
+export type Operation = Exclude<keyof ProviderTextGeneration, "runStructured">;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
@@ -202,6 +202,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
   });
 
   return {
+    runStructured: run,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

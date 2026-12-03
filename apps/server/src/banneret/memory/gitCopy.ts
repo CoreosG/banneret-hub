@@ -191,7 +191,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
         const changes = new Map<string, string | undefined>();
         for (const key of new Set([...notes.keys(), ...blobs.keys(), ...base.keys()])) {
           const row = notes.get(key);
-          const local = row ? formatNote(s.read(key)) : undefined;
+          const local = row ? formatNote({ ...s.read(key), ...s.scopeFor(key) }) : undefined;
           const remote = blobs.get(key);
           try {
             scan(key);
@@ -245,7 +245,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
               url,
               folder,
               key,
-              conflict ? "unresolved" : hash(formatNote(s.read(key))),
+              conflict ? "unresolved" : hash(formatNote({ ...s.read(key), ...s.scopeFor(key) })),
               r,
             );
           } else s.repo.remember(url, folder, key, "", "");

@@ -75,6 +75,7 @@ it.effect("restores independent Personal and company choices for the enrolled me
         ],
       });
       yield* saveDesignations("company", { main: ThreadId.make("company-main"), projects: {} });
+      yield* leaseHandlers["memory.setSetting"]({ enabled: true });
       const features = yield* Features;
       yield* Effect.all(
         [
@@ -121,6 +122,9 @@ it.effect("restores independent Personal and company choices for the enrolled me
       memberId = "member-2";
       expect(yield* features.enabled("orchestrators", origin)).toBe(true);
       expect(yield* leaseHandlers["memory.targets"]()).toEqual(["company-main"]);
+      yield* leaseHandlers["memory.setSetting"]({ enabled: false });
+      expect(yield* leaseHandlers["memory.targets"]()).toEqual([]);
+      expect(yield* features.enabled("orchestrators", origin)).toBe(true);
       const visible = yield* Stream.runHead(features.watch);
       expect(visible).toMatchObject({
         _tag: "Some",

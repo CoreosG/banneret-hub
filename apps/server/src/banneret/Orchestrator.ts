@@ -1,6 +1,7 @@
 import { registerWorkflow } from "./memory/workflowHandlers.ts";
 import { setupWatcher } from "./memory/watcher.ts";
 import { nudge } from "./memory/nudge.ts";
+import { setupCapture } from "./memory/capture.ts";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
@@ -67,7 +68,13 @@ export const lifecycle = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* OrchestratorV2;
     const afterTool = yield* setupWatcher;
+    const capture = yield* setupCapture;
     yield* registerWorkflow;
+    yield* orchestrator.streamDomainEvents.pipe(
+      Stream.mapEffect(capture, { concurrency: 4 }),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
     yield* orchestrator.streamDomainEvents.pipe(
       Stream.mapEffect(afterTool, { concurrency: 4 }),
       Stream.runDrain,

@@ -159,8 +159,8 @@ export function WorkflowResult({
         </button>
       )}
       <p>
-        {report.failures} failed tools or commands. {Math.round(report.waiting / 60000)} minutes
-        waiting for agent approvals. {report.corrections} repeated corrections.
+        {report.failures} failed tools or commands. {report.approvals} approval requests.{" "}
+        {report.corrections} repeated corrections.
       </p>
       {report.topRule && (
         <p>

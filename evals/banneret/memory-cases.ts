@@ -172,7 +172,7 @@ import { workflowPrompt } from "../../apps/server/src/banneret/memory/workflowMo
 const empty = {
   retries: 0,
   failures: 0,
-  waiting: 0,
+  approvals: 0,
   fired: 0,
   acknowledged: 0,
   contested: 0,

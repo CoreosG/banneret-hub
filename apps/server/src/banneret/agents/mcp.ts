@@ -210,22 +210,13 @@ const offeredOnly = McpServer.visibility(
               Effect.provideContext(memoryContext),
             ))
           );
-        if (memoryNames.includes(target)) {
-          if (!(yield* memoryEnabled.pipe(Effect.provideContext(memoryContext)))) return false;
-          return yield* serves("memory");
-        }
+        if (memoryNames.includes(target)) return yield* serves("memory");
         const offered = yield* relays.offered(thread.threadId);
         if (target === JOIN_URI && offered.size === 0) {
           // A company that owns everything itself still tells its agents who owns what.
           if (yield* relays.elsewhere(thread.threadId)) return true;
           return yield* memoryAccess(thread.threadId, caller.environmentId, "skills").pipe(
             Effect.andThen(serves("skills")),
-            Effect.filterOrFail((offers) => offers),
-            Effect.catch(() =>
-              memoryAccess(thread.threadId, caller.environmentId).pipe(
-                Effect.map((a) => a.orchestrator),
-              ),
-            ),
             Effect.provideContext(memoryContext),
           );
         }
@@ -309,8 +300,7 @@ const joinResource = Layer.effectDiscard(
     yield* McpServer.registerResource({
       uri: JOIN_URI,
       name: "banneret_join",
-      description:
-        "Read at session start for company rules and the private memory index in orchestrator chats.",
+      description: "Read at session start for company rules and available skills.",
       mimeType: "text/markdown",
       annotations: Context.make(
         McpSchema.EnabledWhen,
@@ -324,28 +314,24 @@ const joinResource = Layer.effectDiscard(
         const offered = yield* relays.offered(id);
         const elsewhere = yield* relays.elsewhere(id);
         const relay = offered.size || elsewhere ? yield* relays.forThread(id) : null;
-        const serves = (capability: "memory" | "skills") =>
-          hubServes(id, scope.environmentId, capability).pipe(Effect.provideContext(memoryContext));
-        const index = (yield* serves("memory"))
-          ? yield* memoryAccess(id, scope.environmentId).pipe(
-              Effect.provideContext(memoryContext),
-              Effect.flatMap((access) =>
-                access.orchestrator ? access.open((store) => store.index()) : Effect.succeed(""),
-              ),
-              Effect.orElseSucceed(() => ""),
-            )
-          : "";
         const skillsOffered =
-          (yield* serves("skills")) &&
+          (yield* hubServes(id, scope.environmentId, "skills").pipe(
+            Effect.provideContext(memoryContext),
+          )) &&
           (yield* memoryAccess(id, scope.environmentId, "skills").pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false),
             Effect.provideContext(memoryContext),
           ));
-        if (!relay && !index && !skillsOffered)
+        if (!relay && !skillsOffered)
           return yield* new McpSchema.InvalidParams({
             message: "No join resource for this thread.",
           });
+        const skillProposals =
+          skillsOffered &&
+          (yield* hubServes(id, scope.environmentId, "memory").pipe(
+            Effect.provideContext(memoryContext),
+          ));
         const level = yield* levelFor(id, toolkitSource).pipe(
           Effect.provideContext(levelContext),
           Effect.orElseSucceed(() => "none" as const),
@@ -383,10 +369,10 @@ const joinResource = Layer.effectDiscard(
               login: relay.me.login,
               elsewhere,
               offered: callable,
+              skillProposals,
               renamed: renamedServersOf(id),
             }),
-          !relay && skillsOffered && skillRules,
-          index,
+          !relay && skillsOffered && skillRules(skillProposals),
         ]
           .filter(Boolean)
           .join("\n\n");
