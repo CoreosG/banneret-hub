@@ -5,6 +5,7 @@ import { PauseHost } from "./Pause";
 import "./nativeSelect.css";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { CompanySearchHost } from "./CompanySearch";
@@ -12,7 +13,14 @@ import { ENROLMENT_POLL_MS, refreshEnrolment } from "./enrolmentStore";
 import { TaskDialogHost } from "./TaskDialog";
 import { useRouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
-import { autoSwitchTarget } from "./workspaces.logic";
+import { ensureLocalApi } from "../localApi";
+import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
+import {
+  effectiveWorkspaceId,
+  isWorkspaceScratch,
+  workspaceIdForThread,
+  workspaceSwitchTarget,
+} from "./workspaces.logic";
 import {
   loadEnvironmentWorkspaces,
   setActiveWorkspace,
@@ -24,6 +32,11 @@ import {
 function useWorkspaceSync() {
   const connected = useConnectedEnvironmentIds();
   const loaded = useRef(new Set<EnvironmentId>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to workspace ownership on connected machines
+  useEffect(() => {
+    const releases = connected.map(subscribeScratchOwners);
+    return () => releases.forEach((release) => release());
+  }, [connected]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads each environment's server copy as it connects
   useEffect(() => {
     for (const environmentId of loaded.current) {
@@ -46,34 +59,76 @@ function useWorkspaceSync() {
   }, []);
 }
 
-/**
- * Opening a thread or a draft (palette, sidebar, link, notification) shows its workspace. It decides
- * once per routed thread, after the thread, its project and that environment's workspaces have
- * loaded, so a manual switch while the thread stays open is left alone.
- */
-function useWorkspaceAutoSwitch() {
+export function useWorkspaceRouteDecision() {
   const routed = useRouteProject();
-  const routeKey = routed?.key ?? null;
   const project = routed?.project ?? null;
   const workspacesLoaded = useWorkspacesLoaded(project?.environmentId ?? null);
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
-  const decided = useRef<string | null>(null);
-  const decision =
-    project === null || !workspacesLoaded
+  const owners = useScratchOwners((state) => state.byEnvironment);
+  const draftOwner = scratchDraftOwner(routed?.draftKey);
+  const targetId =
+    !routed ||
+    !project ||
+    !workspacesLoaded ||
+    (isWorkspaceScratch(project) &&
+      draftOwner === undefined &&
+      routed.source?.scratchWorkspaceId === undefined &&
+      workspaces.length > 0 &&
+      !Object.hasOwn(owners, routed.environmentId))
       ? undefined
-      : autoSwitchTarget({ project, workspaces, activeId });
+      : isWorkspaceScratch(project) && draftOwner !== undefined
+        ? effectiveWorkspaceId(draftOwner, workspaces)
+        : workspaceIdForThread(routed, project, workspaces, owners);
+  const decision =
+    targetId === undefined ? undefined : workspaceSwitchTarget({ targetId, workspaces, activeId });
+  return { routed, targetId, decision, activeId };
+}
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the router: a newly opened thread or draft selects its workspace once
+/** Every thread route shares this confirmation, including links and widened palette searches. */
+function useWorkspaceSwitchConfirmation() {
+  const { routed, targetId, decision, activeId } = useWorkspaceRouteDecision();
+  const routeKey = routed?.key ?? null;
+  const decided = useRef<string | null>(null);
+  const previous = useRef("/");
+  const current = useRouterState({ select: (state) => state.location.href });
+  const router = useRouter();
+  const name = decision?.name;
+  const nextId = decision?.id;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks once when a newly routed thread's workspace is known
   useEffect(() => {
     if (routeKey === null) {
       decided.current = null;
+      if (!routed) {
+        const matches = router.state.matches.at(-1)?.params;
+        if (!matches || (!("threadId" in matches) && !("draftId" in matches)))
+          previous.current = current;
+      }
       return;
     }
-    if (decided.current === routeKey || decision === undefined) return;
+    if (targetId === undefined) return;
+    if (decision === null) {
+      previous.current = current;
+      decided.current = routeKey;
+      return;
+    }
+    if (decided.current === routeKey) return;
     decided.current = routeKey;
-    if (decision !== null) setActiveWorkspace(decision.switchTo);
-  }, [routeKey, decision]);
+    if (name === undefined || nextId === undefined) return;
+    void ensureLocalApi()
+      .dialogs.confirm(`This thread is in ${name}. Switch workspace?`)
+      .then((accepted) => {
+        if (
+          router.state.location.href === current &&
+          useWorkspacesStore.getState().activeId === activeId &&
+          decided.current === routeKey
+        ) {
+          if (accepted) setActiveWorkspace(nextId);
+          else void router.navigate({ href: previous.current, replace: true });
+        }
+      });
+  }, [activeId, current, decision, name, nextId, routeKey, routed, router, targetId]);
 }
 
 /**
@@ -117,7 +172,7 @@ function useEnrolmentPolling() {
 export function WorkspacesHost() {
   useWorkspaceSync();
   useEnrolmentPolling();
-  useWorkspaceAutoSwitch();
+  useWorkspaceSwitchConfirmation();
   return (
     <>
       <FeaturesHost />

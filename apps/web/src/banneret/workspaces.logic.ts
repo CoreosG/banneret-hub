@@ -3,6 +3,9 @@
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   mergeBanneretWorkspaces,
+  scratchThreadWorkspaceId,
+  type ScratchOwners,
+  type ThreadId,
   repositoryGroupingKeyOf,
   type BanneretWorkspace,
   type EnvironmentId,
@@ -76,7 +79,30 @@ export function effectiveWorkspaceId(
   return workspaces.some((workspace) => workspace.id === activeId) ? activeId : null;
 }
 
-/** The projects the active workspace shows. Scratch threads have no project, so every workspace shows them. */
+type ScratchThread = {
+  readonly environmentId: EnvironmentId;
+  readonly id: string;
+  readonly source?: { readonly scratchWorkspaceId?: string | null | undefined };
+};
+
+type ScratchProject = Pick<Project, "isScratch" | "legacyScratch">;
+export const isWorkspaceScratch = (project: ScratchProject) =>
+  project.isScratch === true || project.legacyScratch === true;
+
+export function workspaceIdForThread(
+  thread: ScratchThread,
+  project: Project,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+  owners: Readonly<Record<string, ScratchOwners>>,
+): ActiveWorkspaceId {
+  return isWorkspaceScratch(project)
+    ? thread.source?.scratchWorkspaceId === undefined
+      ? scratchThreadWorkspaceId(owners[thread.environmentId] ?? {}, thread.id, workspaces)
+      : effectiveWorkspaceId(thread.source.scratchWorkspaceId, workspaces)
+    : workspaceIdForProject(project, workspaces);
+}
+
+/** Every workspace can start a thread at each machine's scratch project. */
 export function filterProjectsForWorkspace<TProject extends Project>(
   projects: ReadonlyArray<TProject>,
   workspaces: ReadonlyArray<BanneretWorkspace>,
@@ -86,38 +112,49 @@ export function filterProjectsForWorkspace<TProject extends Project>(
   const active = effectiveWorkspaceId(activeId, workspaces);
   return projects.filter(
     (project) =>
-      project.isScratch ||
-      project.legacyScratch ||
-      workspaceIdForProject(project, workspaces) === active,
+      isWorkspaceScratch(project) || workspaceIdForProject(project, workspaces) === active,
   );
 }
 
-/**
- * The threads the active workspace lists: those of its projects and scratch threads. A thread whose
- * project has not loaded yet stays, so a new thread never flickers out of the list.
- */
 export function filterThreadsForWorkspace<
-  TThread extends { readonly environmentId: EnvironmentId; readonly projectId: string },
+  TThread extends ScratchThread & {
+    readonly projectId: string;
+  },
 >(
   threads: ReadonlyArray<TThread>,
   projects: ReadonlyArray<Project>,
   workspaces: ReadonlyArray<BanneretWorkspace>,
   activeId: ActiveWorkspaceId,
+  owners: Readonly<Record<string, ScratchOwners>> = {},
+  loadedWorkspaces: EnvironmentWorkspaces = {},
 ): ReadonlyArray<TThread> {
-  if (workspaces.length === 0) return threads;
+  const available = threads.filter((thread) => {
+    const owner =
+      thread.source?.scratchWorkspaceId ?? owners[thread.environmentId]?.[thread.id as ThreadId];
+    return (
+      owner === undefined ||
+      owner === null ||
+      Object.hasOwn(loadedWorkspaces, thread.environmentId) ||
+      workspaces.some((workspace) => workspace.id === owner)
+    );
+  });
+  if (workspaces.length === 0) return available.length === threads.length ? threads : available;
   const active = effectiveWorkspaceId(activeId, workspaces);
-  const hidden = new Set(
-    projects
-      .filter(
-        (project) =>
-          !project.isScratch &&
-          !project.legacyScratch &&
-          workspaceIdForProject(project, workspaces) !== active,
-      )
-      .map((project) => `${project.environmentId}:${project.id}`),
+  const byKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
-  if (hidden.size === 0) return threads;
-  return threads.filter((thread) => !hidden.has(`${thread.environmentId}:${thread.projectId}`));
+  return available.filter((thread) => {
+    const project = byKey.get(`${thread.environmentId}:${thread.projectId}`);
+    if (!project) return true;
+    if (isWorkspaceScratch(project)) {
+      if (
+        thread.source?.scratchWorkspaceId === undefined &&
+        !Object.hasOwn(owners, thread.environmentId)
+      )
+        return false;
+    }
+    return workspaceIdForThread(thread, project, workspaces, owners) === active;
+  });
 }
 
 /**
@@ -167,20 +204,15 @@ export function deleteWorkspace(workspace: BanneretWorkspace, now: string): Bann
   return { ...workspace, projectKeys: [], deleted: true, updatedAt: now };
 }
 
-/**
- * Where opening a thread or draft takes the switcher: the workspace of its project, or no switch
- * for a scratch thread (every workspace shows those).
- */
-export function autoSwitchTarget(input: {
-  readonly project: Project;
+/** The workspace a routed thread would switch to after confirmation. */
+export function workspaceSwitchTarget(input: {
+  readonly targetId: ActiveWorkspaceId;
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
   readonly activeId: ActiveWorkspaceId;
-}): { readonly switchTo: ActiveWorkspaceId } | null {
-  if (input.project.isScratch) return null;
-  const target = workspaceIdForProject(input.project, input.workspaces);
-  return target === effectiveWorkspaceId(input.activeId, input.workspaces)
-    ? null
-    : { switchTo: target };
+}): { readonly id: ActiveWorkspaceId; readonly name: string } | null {
+  if (input.targetId === effectiveWorkspaceId(input.activeId, input.workspaces)) return null;
+  const target = input.workspaces.find((workspace) => workspace.id === input.targetId);
+  return target ? { id: target.id, name: target.name } : { id: null, name: "Personal" };
 }
 
 /** The records an environment lacks or holds older copies of, to bring it up to date. */

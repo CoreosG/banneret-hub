@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { featureEnabled } from "../Features.ts";
 import { selection, threadDesignation } from "../Orchestrator.ts";
-import { readDesignations } from "../OrchestratorState.ts";
+import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -53,11 +53,8 @@ const ownScope = Effect.fn("BanneretAgents.ownScope")(function* (caller: ThreadI
     );
     return project && scopes.find((scope) => scope.contains(project));
   }
-  const designations = yield* readDesignations;
-  return (
-    scopes.find((scope) => designations[scope.key]?.main === caller) ??
-    scopes.find((scope) => scope.key === PERSONAL_KEY)
-  );
+  const owner = (yield* readScratchWorkspaceId(caller)) ?? PERSONAL_KEY;
+  return scopes.find((scope) => scope.key === owner);
 });
 
 const outside = (scope: DesignationScope | undefined) =>
@@ -77,6 +74,11 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
 ) {
   yield* assertOwnCaller(caller);
   const move = { threadId: input.threadId ?? caller, projectId: input.projectId };
+  if (
+    move.threadId !== caller &&
+    (yield* ownScope(move.threadId))?.key !== (yield* ownScope(caller))?.key
+  )
+    return yield* outside(yield* ownScope(caller));
   if (move.projectId !== null) {
     const target = (yield* (yield* ProjectService).listShells()).find(
       (candidate) => candidate.id === move.projectId,

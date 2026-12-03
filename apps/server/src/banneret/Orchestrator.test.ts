@@ -37,6 +37,8 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { ServerSettingsService } from "../serverSettings.ts";
 import { clearThreadDesignations, selection, sendTask } from "./Orchestrator.ts";
 import * as Workspaces from "./Workspaces.ts";
+import { saveDesignations } from "./OrchestratorState.ts";
+import { readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as CommentEdits from "./lease/CommentEdits.ts";
 import {
@@ -152,6 +154,9 @@ it.effect(
           },
         ],
       });
+      yield* saveDesignations("company", { main, projects: {} });
+      expect(yield* readScratchWorkspaceId(main)).toBe("company");
+      expect(yield* readScratchWorkspaceId(created)).toBeNull();
       yield* set(first, projectId);
       expect((yield* set(second, projectId)).projects).toEqual({ repo: second });
       yield* set(first);
@@ -164,6 +169,7 @@ it.effect(
       expect((yield* take(withHandoff)).orchestratorThreadId).toBe(main);
       yield* release();
       yield* clearThreadDesignations(main);
+      expect(yield* readScratchWorkspaceId(main)).toBe("company");
       expect((yield* selection({ action: "get", relayOrigin })).main).toBeNull();
       expect((yield* take(ref)).outcome).toBe("taken");
       expect(launches).toEqual([]);

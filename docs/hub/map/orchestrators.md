@@ -89,7 +89,7 @@ or `personal`. Persistent state is the JSON file. The web keeps a cache only.
 A thread is **valid** for a slot when all of these hold [Orchestrator.ts:128-139]:
 
 - it exists and is not archived, deleted, settled, or marked "settled" by override;
-- for `main`: it is in a scratch (No project) folder, or in a project of this workspace. A project of Personal is
+- for `main`: it belongs to this workspace, whether it is in No project or a project. A project of Personal is
   one that no workspace claims; a named Solo workspace holds no orchestrators;
 - for a project slot: it is in that same project.
 
@@ -354,7 +354,7 @@ caller's project protects the host's Personal main thread ID and other projects'
 [apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/plugins/approvals.ts]
 
 An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
-for a No project thread, the one it is main orchestrator of, else Personal; a thread of a named Solo workspace has
+for a No project thread, its stored workspace, with Personal as the fallback. A thread of a named Solo workspace has
 none and can only use No project. `banneret_thread_move` refuses a target project of another workspace, for `plan`
 and `copy` as well as `move`, and `banneret_orchestrator` refuses another workspace, `get` included, with "Agents work
 in their own workspace (`<name>`) and No project only." A copy an agent asks for is recorded as made by an agent

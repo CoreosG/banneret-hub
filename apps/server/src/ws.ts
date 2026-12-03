@@ -1470,6 +1470,7 @@ export const layerWsRpc = (
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const intakeContext = yield* Effect.context<
+        | Path.Path
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
         | FileSystem.FileSystem
@@ -2297,6 +2298,12 @@ export const layerWsRpc = (
                           createdBy: "user",
                           creationSource: input.creationSource ?? "web",
                         }),
+                      ),
+                      BanneretRpc.authorizeScratchLaunch(
+                        currentSession,
+                        input,
+                        threadManagement,
+                        managedFolders,
                       ),
                       Effect.provide(intakeContext),
                     ),

@@ -1,3 +1,4 @@
+export { useWorkspaceScopedProjects as useScope } from "./useWorkspaceScopedProjects";
 // Banneret Hub: the sidebar's project snapshots. Upstream puts every machine's No project home in
 // one group. Another group can still read "No project": a folder its server no longer uses as the
 // home (such as a database brought from another data directory), or a machine whose config names no
@@ -45,13 +46,27 @@ export const buildSidebarProjectSnapshots = (
   input: Parameters<typeof buildUpstreamSnapshots>[0],
   resolve?: Parameters<typeof buildUpstreamSnapshots>[1],
 ) => {
-  const ordinary = input.projects.filter((project) => !project.legacyScratch);
-  const legacy = input.projects
-    .filter((project) => project.legacyScratch)
-    .map((project) => ({ ...project, isScratch: true as const, repositoryIdentity: null }));
-  return labelNoProjectTwins(
-    buildUpstreamSnapshots({ ...input, projects: [...ordinary, ...legacy] }, resolve),
-  ).map(withNewThreadLabel);
+  const machines = new Map<string, Array<(typeof input.projects)[number]>>();
+  const ordinary = input.projects.filter((project) => {
+    if (!project.isScratch && !project.legacyScratch) return true;
+    const scratch = { ...project, isScratch: true as const, repositoryIdentity: null };
+    const projects = machines.get(project.environmentId);
+    if (projects) projects.push(scratch);
+    else machines.set(project.environmentId, [scratch]);
+    return false;
+  });
+  const machineGroups = [...machines.values()].flatMap((projects) =>
+    buildUpstreamSnapshots({ ...input, projects, groupScratchProjects: true }, resolve).map(
+      (group) => ({
+        ...group,
+        projectKey: `${group.projectKey}:${group.environmentId}`,
+      }),
+    ),
+  );
+  return labelNoProjectTwins([
+    ...machineGroups,
+    ...buildUpstreamSnapshots({ ...input, projects: ordinary }, resolve),
+  ]).map(withNewThreadLabel);
 };
 
 function withNewThreadLabel(group: SidebarProjectSnapshot) {

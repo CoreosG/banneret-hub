@@ -14,6 +14,7 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
+  useRouter,
 } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -22,6 +23,7 @@ import { act, render } from "../../test/render";
 import { COMPOSER_DRAFT_STORAGE_KEY, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import {
+  readProject,
   useDelegatedUnderParent,
   useProject,
   useProjects,
@@ -35,7 +37,13 @@ import {
 } from "../state/environments";
 import type { Project } from "../types";
 import { WorkspaceNoThreads } from "./WorkspaceNoThreads";
+import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import { makeThreadFixture } from "../test-fixtures";
+import { useScratchOwners } from "./scratchOwnership";
+import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { WorkspacesHost } from "./WorkspacesHost";
+import { useWorkspaceThreadRoute } from "./useWorkspaceThreadRoute";
+import { notificationDescription } from "./workspaceNotifications";
 import { useEnrolmentStore } from "./enrolmentStore";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { workspaceProjectKey } from "./workspaces.logic";
@@ -96,6 +104,9 @@ function setup() {
 
 function SidebarHarness() {
   const groups = useSidebarProjectGroups();
+  const threads = useWorkspaceScopedThreads(useQuietThreadShells());
+  const router = useRouter();
+  const { shownTarget } = useWorkspaceThreadRoute();
   return (
     <>
       <WorkspaceSwitcher homeLabel="T3 Code home" onBackdrop={false}>
@@ -109,6 +120,27 @@ function SidebarHarness() {
       <p aria-label="Empty sidebar">
         <WorkspaceNoThreads fallback="No threads yet" />
       </p>
+      <ul aria-label="Sidebar threads">
+        {threads.map((thread) => (
+          <li key={thread.id}>
+            <button
+              type="button"
+              onClick={() =>
+                void router.navigate({
+                  to: "/$environmentId/$threadId",
+                  params: { environmentId: thread.environmentId, threadId: thread.id },
+                })
+              }
+            >
+              {thread.title}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {shownTarget?.kind === "server" ? (
+        <div data-testid="chat-contents">{shownTarget.threadRef.threadId}</div>
+      ) : null}
+      <ConfirmDialogHost />
       <WorkspacesHost />
     </>
   );
@@ -199,7 +231,7 @@ describe("WorkspaceSwitcher", () => {
     await expect.element(sidebarProjects().getByText("gamma")).toBeVisible();
     await expect.element(sidebarProjects().getByText("beta")).not.toBeInTheDocument();
 
-    // Opening a thread of beta (from a link or the palette) switches to its workspace.
+    // A link opens the thread and asks before switching to its workspace.
     const threadRef = scopeThreadRef(LOCAL, ThreadId.make("t1"));
     vi.mocked(useThreadShell).mockReturnValue({
       environmentId: LOCAL,
@@ -212,6 +244,10 @@ describe("WorkspaceSwitcher", () => {
         params: { environmentId: "local", threadId: "t1" },
       }),
     );
+    const confirmation = page.getByRole("alertdialog", { name: /Client work/ });
+    await expect.element(confirmation).toBeVisible();
+    expect(useWorkspacesStore.getState().activeId).toBeNull();
+    await userEvent.click(confirmation.getByRole("button", { name: "Confirm" }));
     await expect.element(sidebarProjects().getByText("beta")).toBeVisible();
     await expect.element(sidebarProjects().getByText("alpha")).not.toBeInTheDocument();
   });
@@ -243,10 +279,102 @@ describe("WorkspaceSwitcher", () => {
       },
     );
     await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+    const confirmation = page.getByRole("alertdialog", { name: /Client work/ });
+    await expect.element(confirmation).toBeVisible();
+    expect(useWorkspacesStore.getState().activeId).toBeNull();
+    await userEvent.click(confirmation.getByRole("button", { name: "Confirm" }));
 
     await expect.element(sidebarProjects().getByText("beta")).toBeVisible();
     await expect.element(sidebarProjects().getByText("alpha")).not.toBeInTheDocument();
     expect(useWorkspacesStore.getState().activeId).toBe("client");
+  });
+
+  it("opens only the active workspace's No project rows without switching", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    setup();
+    const scratch = { ...project("scratch"), title: "No project", isScratch: true as const };
+    const personal = makeThreadFixture({
+      id: ThreadId.make("personal"),
+      projectId: scratch.id,
+      environmentId: LOCAL,
+      title: "Personal notes",
+    });
+    const company = makeThreadFixture({
+      id: ThreadId.make("company"),
+      projectId: scratch.id,
+      environmentId: LOCAL,
+      title: "Company notes",
+    });
+    useWorkspacesStore.setState({ local: [clientWork([])], activeId: "client" });
+    useScratchOwners.setState({ byEnvironment: { [LOCAL]: { [company.id]: "client" } } });
+    stack.defer(() => useScratchOwners.setState({ byEnvironment: {} }));
+    vi.mocked(useProjects).mockReturnValue([scratch]);
+    vi.mocked(useProject).mockReturnValue(scratch);
+    vi.mocked(useQuietThreadShells).mockReturnValue([personal, company]);
+    const router = createThreadRouter();
+    vi.mocked(useThreadShell).mockImplementation(
+      (ref) => [personal, company].find((thread) => thread.id === ref?.threadId) ?? null,
+    );
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    const companyRow = page.getByRole("button", { name: "Company notes" });
+    const personalRow = page.getByRole("button", { name: "Personal notes" });
+    await expect.element(companyRow).toBeVisible();
+    await expect.element(personalRow).not.toBeInTheDocument();
+    await userEvent.click(companyRow);
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/company"));
+    expect(useWorkspacesStore.getState().activeId).toBe("client");
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Personal" }));
+    await expect.element(personalRow).toBeVisible();
+    await expect.element(companyRow).not.toBeInTheDocument();
+    await userEvent.click(personalRow);
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/personal"));
+    expect(useWorkspacesStore.getState().activeId).toBeNull();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+
+    await act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: LOCAL, threadId: company.id },
+      }),
+    );
+    const confirmation = page.getByRole("alertdialog", { name: /Client work/ });
+    await expect.element(confirmation).toBeVisible();
+    await expect.element(page.getByTestId("chat-contents")).not.toBeInTheDocument();
+    await userEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/personal"));
+    await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("personal");
+
+    expect(useWorkspacesStore.getState().activeId).toBeNull();
+    await expect.element(personalRow).toBeVisible();
+  });
+
+  it("uses a generic notification body for a scratch thread owned by another workspace", () => {
+    setup();
+    const scratch = { ...project("scratch"), isScratch: true as const };
+    const thread = makeThreadFixture({
+      id: ThreadId.make("company-note"),
+      projectId: scratch.id,
+      environmentId: LOCAL,
+      title: "Private title",
+    });
+    vi.mocked(readProject).mockReturnValue(scratch);
+    useWorkspacesStore.setState({
+      local: [clientWork([])],
+      activeId: null,
+      byEnvironment: { [LOCAL]: [] },
+    });
+    useScratchOwners.setState({ byEnvironment: { [LOCAL]: { [thread.id]: "client" } } });
+    try {
+      expect(notificationDescription(thread, true)).toBe("A thread in another workspace finished.");
+      useWorkspacesStore.setState({ activeId: "client" });
+      expect(notificationDescription(thread, true)).toBe("Private title");
+    } finally {
+      useScratchOwners.setState({ byEnvironment: {} });
+    }
   });
 
   it("checks the active workspace in the menu", async () => {

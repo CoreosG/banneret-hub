@@ -191,6 +191,7 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly scratchWorkspaceId?: string;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -826,6 +827,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                 : { branch: bootstrap.branch }),
             };
     const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+      ...(input.scratchWorkspaceId ? { scratchWorkspaceId: input.scratchWorkspaceId } : {}),
       commandId,
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,

@@ -513,15 +513,18 @@ it.each([
   { source: "replacing a file chip", connection: "loading" },
   { source: "programmatic DOM replacement", connection: "ready" },
   { source: "paste", connection: "ready" },
+  { source: "typing", connection: "ready", company: true },
   { source: "IME", connection: "ready" },
 ])("sends a new No project draft from $source with providers $connection", sendNewNoProjectDraft);
 
 async function sendNewNoProjectDraft({
   source,
   connection,
+  company,
 }: {
   source: string;
   connection: string;
+  company?: boolean;
 }) {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
@@ -561,10 +564,33 @@ async function sendNewNoProjectDraft({
     stack.use(
       answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: PROJECT_ID })),
     );
+    if (company) {
+      const { setActiveWorkspace, useWorkspacesStore } = await import("./workspacesStore");
+      const previous = useWorkspacesStore.getState();
+      stack.defer(() => useWorkspacesStore.setState(previous, true));
+      useWorkspacesStore.setState({
+        local: [
+          {
+            id: "company",
+            name: "Company",
+            kind: "solo",
+            projectKeys: [],
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
+      });
+      await act(() => setActiveWorkspace("company"));
+    }
     await act(() => openCommandPalette({ open: "new-thread-in" }));
     await page.getByRole("option", { name: /^No project(?! [·(])(?:$| )/ }).click();
     await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/draft\//));
     await expect.element(question()).toBeVisible();
+    if (company) {
+      const draftId = DraftId.make(router.state.location.pathname.slice("/draft/".length));
+      const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+      const { scratchDraftOwner } = await import("./scratchOwnership");
+      expect(scratchDraftOwner(draft?.logicalProjectKey)).toBe("company");
+    }
   }
   await composer.click();
   const element = composer.element();
@@ -629,6 +655,8 @@ async function sendNewNoProjectDraft({
     catalog.ready();
   }
   await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+  if (company) expect(launch.mock.calls[0]?.[0].scratchWorkspaceId).toBe("company");
+
   const [{ threadId, projectId, initialMessage, title, modelSelection }] = launch.mock.calls[0]!;
   expect(projectId).toBe(PROJECT_ID);
   expect(initialMessage?.text).toBe(prompt);

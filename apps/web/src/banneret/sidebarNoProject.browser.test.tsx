@@ -1,4 +1,4 @@
-// Banneret Hub: "No project" in the sidebar with two machines. Their No project homes are one
+// Banneret Hub: "No project" in the sidebar with two machines. Their No project homes each have a
 // folder; another project with the same title says where it is. The sidebar sits in its frame, at
 // the default width the app gives it.
 import "../index.css";
@@ -191,13 +191,13 @@ describe("No project folders across two machines", () => {
     ).toEqual(["No project"]);
   });
 
-  it("are one folder, with no machine label, when both are No project homes", async () => {
+  it("gives each machine its own No project folder", async () => {
     expect(
       await folderNames([
         noProject(PC, "pc-home", "C:\\Users\\a\\.banneret\\scratch", true),
         noProject(WSL, "wsl-home", "/home/a/.banneret/scratch", true),
       ]),
-    ).toEqual(["No project"]);
+    ).toEqual(["No project · PC", "No project · WSL"]);
   });
 
   it("name their machines when one of them is not its machine's home", async () => {

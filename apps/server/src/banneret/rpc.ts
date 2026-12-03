@@ -1,3 +1,4 @@
+export { authorizeScratchLaunch } from "./scratchCreation.ts";
 import { setupSyncMethod, type AuthSessionId, type SetupSyncInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,6 +7,7 @@ import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
 import * as BanneretFeatures from "./Features.ts";
+import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -32,6 +34,7 @@ export const handlers = Effect.fnUntraced(function* (
       ),
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
+    ...scratchOwnershipRpcHandlers,
     ...BanneretFeatures.rpcHandlers,
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
