@@ -261,20 +261,25 @@ five minutes and can be changed. Undo data expires after 30 days, following #203
 isolation, tracked-file protection and approval before executable setup becomes active are fixed rules.
 Which providers are installed and the contents of their personal and project files are local configuration.
 
-## Settled points
+## Decisions for approval in the implementation PR
 
-- **Additions requested by the approver.** R8, R9 and R10 define the batch window, sync icon and agent
-  fallback. This draft carries their proposed wording for approval.
-- **Agent decision, pending approval.** Start both switches off and keep them independent. This follows
-  the per-machine opt-in rule and keeps project settings within their own scope.
-- **Agent decision, pending approval.** Confirm the first batch and all deletions. Give later unambiguous
-  additions and edits a 30-second cancellation window after preview. This keeps opt-in and removal explicit
-  and gives the person time to stop a routine edit.
+- The workspace feature row links to the selected machine's dedicated settings page. The global and project
+  switches are independent and start off. Each project has a sidebar action, and every sync icon opens details
+  for its own scope.
+- The first preview shows each changed item and exact destination file under its provider. The default conflict
+  choice keeps both native versions separate and writes neither version.
+- Subsequent additions and edits have a 30-second cancellation window. Deletions and additions or changes to
+  server commands or addresses require confirmation. Hooks require separate approval before installation.
+- The batch window defaults to five minutes after the last edit. Sync now ends that wait. Status details show
+  the remaining time or the outcome for each provider. Untranslated items can open a draft for manual
+  adaptation on the target provider.
+- Claude Code and Codex are built-in adapters. Cursor is listed without an adapter until
+  [its follow-up](https://github.com/CoreosG/banneret-hub/issues/320).
+
 - **Agent decision, pending approval.** Start a fresh window for unsynced edits on restart. The app cannot
   know when an edit happened while it was off. Rebuild the preview from the current files.
-- **Agent decision, pending approval.** Confirm an MCP command or endpoint before activation, keep unsafe
-  permission mappings local, and give translation adapters no direct file access. This keeps the person
-  in control of which setup can run and which files it can affect.
+- **Agent decision, pending approval.** Keep unsafe permission mappings local and give translation adapters
+  no direct file access. This keeps the person in control of which setup can run and which files it can affect.
 
 ## Out of scope
 
