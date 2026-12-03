@@ -279,8 +279,13 @@ export function NeighbourhoodView(props: {
       {otherPlans.length > 0 ? (
         <ul aria-label="Dependencies in other plans" className="flex flex-wrap gap-2">
           {otherPlans.map(({ key, label, open }) => (
-            <li key={key}>
-              <Button variant="outline" size="sm" onClick={open}>
+            <li key={key} className="min-w-0 max-w-full">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-auto max-w-full whitespace-normal text-start wrap-anywhere"
+                onClick={open}
+              >
                 {label}
               </Button>
             </li>

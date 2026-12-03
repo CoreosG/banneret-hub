@@ -1111,6 +1111,11 @@ forEachViewport("the Map header fits several plans beside the view controls", as
   const header = title.closest("header")!;
   expectUnclipped(header, "the map header", "x");
   expectClickable(buildPicker().element(), "the plan picker");
+  expectUnclipped(
+    page.getByText("Blocked by Sign-in screen · Accounts").element(),
+    "the cross-plan blocker",
+    "x",
+  );
   expectClickable(viewToggle("Neighbourhood").element(), "the Neighbourhood switch");
   expectNoOverlap({
     title,

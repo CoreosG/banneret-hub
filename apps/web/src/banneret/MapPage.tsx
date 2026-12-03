@@ -54,7 +54,10 @@ import { useUrlSearch } from "./useUrlSearch";
 
 /** What picking an item does; undefined leaves it inert. */
 type PickItem = (item: BanneretMapItem) => (() => void) | undefined;
-type BlockerLabel = (item: BanneretMapItem) => string | null;
+type BlockerLabel = (item: BanneretMapItem) => {
+  readonly text: string;
+  readonly crossesPlans: boolean;
+} | null;
 
 const PLAN_REASONS: Readonly<Record<string, string>> = {
   malformed: "the build plan breaks a rule",
@@ -87,7 +90,8 @@ function MapItem(props: {
         status={item.status}
         number={task?.ref.key}
         why={item.statusWhy}
-        note={blockedBy ?? undefined}
+        note={blockedBy?.text}
+        wrapNote={blockedBy?.crossesPlans === true}
         atWork={isAtWork(item, props.atWork)}
         onBoard={task !== undefined}
         onOpen={props.onPick(item)}
@@ -370,11 +374,15 @@ export function MapPage() {
     if (item.status !== "blocked") return null;
     const reference = item.blockedBy[0];
     const target = reference === undefined ? undefined : crossTarget(reference);
-    return target === undefined
-      ? map === null
-        ? null
-        : blockedByLabel(map, item)
-      : `Blocked by ${target.item.title} · ${target.plan.title}${item.blockedBy.length > 1 ? ` and ${item.blockedBy.length - 1} more` : ""}`;
+    if (target === undefined) {
+      const text = map === null ? null : blockedByLabel(map, item);
+      return text === null ? null : { text, crossesPlans: false };
+    }
+    const others = item.blockedBy.length - 1;
+    return {
+      text: `Blocked by ${target.item.title} · ${target.plan.title}${others > 0 ? ` and ${others} more` : ""}`,
+      crossesPlans: true,
+    };
   };
   const pickPlan = (id: string, item?: string) => {
     rememberMap(workspace.id, id);
@@ -450,7 +458,7 @@ export function MapPage() {
       view = (
         <NeighbourhoodView
           map={map}
-          blockerLabel={blockerLabel}
+          blockerLabel={(item) => blockerLabel(item)?.text ?? null}
           otherPlans={centre.restsOn.flatMap((reference) => {
             const target = crossTarget(reference);
             return target === undefined
