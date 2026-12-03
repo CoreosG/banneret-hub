@@ -8,3 +8,4 @@ export {
 } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
 export { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";
+export { useScratchProject } from "../hooks/useScratchProject";

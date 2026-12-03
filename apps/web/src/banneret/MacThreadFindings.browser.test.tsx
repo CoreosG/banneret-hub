@@ -1352,9 +1352,8 @@ it.each([
       { extraProjects },
     ),
   );
-  stack.use(
-    answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: scratch })),
-  );
+  const resolveScratch = vi.fn(() => Effect.succeed({ projectId: scratch }));
+  stack.use(answerRpc(WS_METHODS.projectsEnsureScratch, resolveScratch));
   const launch = vi.fn((_input: OrchestrationV2ThreadLaunchInput) => Effect.never);
   stack.use(
     answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
@@ -1414,6 +1413,9 @@ it.each([
     expect(router.state.location.pathname).toMatch(/^\/draft\//);
     expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(projectId);
   });
+  if (target === "No project" && entry !== "chat breadcrumb") {
+    expect(resolveScratch).toHaveBeenCalledOnce();
+  }
   const composer = page.getByTestId("composer-editor");
   await composer.click();
   await userEvent.type(composer, "Start in the chosen project.");
