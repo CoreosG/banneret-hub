@@ -11,11 +11,17 @@ function serialize<T>(file: string, run: () => Promise<T>) {
   });
 }
 
-export function repoCommands(ctx: CopyContext & { delay: (signal: AbortSignal) => Promise<void> }) {
+export function repoCommands(
+  ctx: CopyContext & {
+    delay: (signal: AbortSignal) => Promise<void>;
+    enabled?: () => Promise<boolean>;
+  },
+) {
   const open = <T>(f: Parameters<typeof withNotes<T>>[3]) =>
     withNotes(ctx.file, ctx.project, ctx.now(), f);
   const sync = () =>
     serialize(ctx.file, async () => {
+      if (ctx.enabled && !(await ctx.enabled())) return "Memory is off in this workspace.";
       const { url } = open((s) => s.repo.setting());
       let status: string;
       try {
@@ -34,7 +40,7 @@ export function repoCommands(ctx: CopyContext & { delay: (signal: AbortSignal) =
     timers.set(key, timer);
     void ctx
       .delay(timer.signal)
-      .then(() => {
+      .then(async () => {
         if (timers.get(key) !== timer) return;
         timers.delete(key);
         return sync();

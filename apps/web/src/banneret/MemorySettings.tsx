@@ -1,3 +1,4 @@
+import { useActiveFeature } from "./featuresStore";
 import { AgentWakeSetting } from "./chat/AgentSettings";
 import { useSearchableSetting } from "../components/settings/settingsSearch";
 import { MemoryImportSetting } from "./MemoryTransfer";
@@ -149,25 +150,32 @@ function MemoryRow({
 export function MemorySettings() {
   const setting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
+  const memory = useActiveFeature("memory");
+  const skills = useActiveFeature("skills");
+  const chat = useActiveFeature("teamChat");
   if ((scope.kind !== "all" && scope.kind !== "environment") || !connectedEnvironments.length)
     return null;
   return (
     <>
-      <AgentWakeSetting />
-      <SettingsSection {...setting("memory")}>
-        <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />
-        {connectedEnvironments.map(({ environmentId, label }, index) => (
-          <MemoryRow
-            first={index === 0}
-            key={environmentId}
-            environmentId={environmentId}
-            label={label}
-          />
-        ))}
-        {connectedEnvironments.map(({ environmentId, label }) => (
-          <SkillsRow key={environmentId} environmentId={environmentId} label={label} />
-        ))}
-      </SettingsSection>
+      {chat && <AgentWakeSetting />}
+      {(memory || skills) && (
+        <SettingsSection {...setting("memory")}>
+          <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />
+          {memory &&
+            connectedEnvironments.map(({ environmentId, label }, index) => (
+              <MemoryRow
+                first={index === 0}
+                key={environmentId}
+                environmentId={environmentId}
+                label={label}
+              />
+            ))}
+          {skills &&
+            connectedEnvironments.map(({ environmentId, label }) => (
+              <SkillsRow key={environmentId} environmentId={environmentId} label={label} />
+            ))}
+        </SettingsSection>
+      )}
       <CompanySignInSettings />
     </>
   );

@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 import type {
   BanneretWorkspace,
   OrchestrationV2AppThread,
@@ -32,8 +33,10 @@ const offersPlugins = (thread: OrchestrationV2AppThread) =>
   !thread.guestShare && !thread.linkOrigin && !thread.deletedAt && !thread.archivedAt;
 
 const pluginsForOwner = Effect.fn(function* (owner: BanneretWorkspace | undefined) {
+  if (!(yield* featureEnabled("plugins", owner?.relay?.origin, owner?.id))) return [];
   if (owner?.kind === "solo") return yield* readPlugins(owner.id);
-  if (owner?.relay) return yield* sourcesFor(owner.relay.origin);
+  if (owner?.relay && (yield* featureEnabled("providerIntegrations", owner.relay.origin)))
+    return yield* sourcesFor(owner.relay.origin);
   return [];
 });
 

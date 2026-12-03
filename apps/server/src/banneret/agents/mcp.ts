@@ -1,10 +1,17 @@
+import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { approvalLifecycle } from "../plugins/approvals.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { levelFor, toolkitSource, parkedMessage, allows, denied } from "../plugins/levels.ts";
-import { featureEnabled } from "../Features.ts";
+import {
+  Features,
+  featureEnabled,
+  toolFeatures,
+  toolsFeatureEnabled,
+  unavailableMessage,
+} from "../Features.ts";
 import { pauseRelayOrigin } from "./pause.ts";
 import { defaults, skillCatalog } from "../skills/catalog.ts";
 import * as Schema from "effect/Schema";
@@ -46,6 +53,8 @@ const levelAllows = (level: Parameters<typeof allows>[0], name: string, tool: To
   });
 const toolkitLevels = Layer.unwrap(
   Effect.gen(function* () {
+    const relays = yield* AgentRelays.BanneretAgentRelays;
+    const features = yield* Features;
     const threads = yield* OrchestratorV2;
     const activity = yield* PreviewAgentActivity;
     const services = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
@@ -93,6 +102,24 @@ const toolkitLevels = Layer.unwrap(
       payload !== null &&
       "arguments" in payload &&
       isOrchestratorRead(target, payload.arguments);
+    const featureAccess = McpServer.visibility(({ method, target }) =>
+      Effect.gen(function* () {
+        if (toolFeatures(target).length === 0) return true;
+        const caller = Option.getOrUndefined(
+          yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+        );
+        if (!caller?.thread) return false;
+        const origin = yield* relays
+          .workspaceRelay(caller.thread.threadId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const available = yield* toolsFeatureEnabled(target, origin ?? undefined).pipe(
+          Effect.provideService(Features, features),
+        );
+        if (!available && method === "tools/call")
+          return yield* new McpSchema.InvalidParams({ message: unavailableMessage });
+        return available;
+      }),
+    );
     const visibility = McpServer.visibility((options) =>
       isRead(options) ? Effect.succeed(true) : check(options),
     );
@@ -102,7 +129,7 @@ const toolkitLevels = Layer.unwrap(
         ? Effect.provideService(effect, orchestratorReadAccess, check(options))
         : effect,
     );
-    return offeredOnly.combine(visibility).combine(readAccess).layer;
+    return featureAccess.combine(offeredOnly).combine(visibility).combine(readAccess).layer;
   }),
 );
 /**
@@ -371,6 +398,16 @@ const relistOnOfferChange = (every: Duration.Input) =>
     Effect.gen(function* () {
       const relays = yield* AgentRelays.BanneretAgentRelays;
       const server = yield* McpServer.McpServer;
+      const features = yield* Features;
+      const notify = Effect.andThen(
+        relays.forgetOffers,
+        server.notifications["notifications/tools/list_changed"]({}),
+      );
+      yield* features.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => notify),
+        Effect.forkScoped,
+      );
       let last = yield* relays.offerInputs;
       let lastMemory = yield* memoryEnabled;
       let lastSkills = yield* soloSkillsEnabled;

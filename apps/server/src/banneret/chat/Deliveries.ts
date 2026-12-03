@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 import {
   ChatDelivery,
   ChatHandles,
@@ -284,6 +285,7 @@ export const makeDeliveries = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* Effect.sleep("1 second");
         for (const relay of watched.values()) {
+          if (!(yield* featureEnabled("asks", relay.origin))) continue;
           yield* lock
             .withPermits(1)(answers.reconcile(relay, false))
             .pipe(Effect.catchCause((c) => Effect.logWarning("Answer turn limit check failed", c)));
@@ -404,12 +406,24 @@ export const makeDeliveries = Effect.gen(function* () {
     return yield* invalid("Open a thread with an integrated provider in this company first.");
   });
   const drain = Effect.fn("Chat.drain")(function* (relay: RelayEnrolment) {
+    if (!(yield* featureEnabled("teamChat", relay.origin))) return;
     yield* drainHeld;
     const call = relay.signedChat;
     const rows = yield* pages((q) =>
       call("GET", "deliveries" + q).pipe(Effect.flatMap((r) => decodeDeliveries(r.body))),
     );
     for (const row of rows) {
+      if (!(yield* featureEnabled("teamChat", relay.origin))) return;
+      if (
+        (row.reason === "ask" || row.reason === "ask_result") &&
+        !(yield* featureEnabled("asks", relay.origin))
+      )
+        continue;
+      if (
+        row.message.ask?.kind === "review" &&
+        !(yield* featureEnabled("reviewRequests", relay.origin))
+      )
+        continue;
       if (!row.wakes || Date.parse(row.expiresAt) <= (yield* Clock.currentTimeMillis)) continue;
       if (row.reason === "ask" && row.message.ask && !(yield* mayStartReview(row.message.ask)))
         continue;
@@ -436,7 +450,17 @@ export const makeDeliveries = Effect.gen(function* () {
         yield* call("POST", path + "/refuse", { ...body, reason: "message_unavailable" });
         continue;
       }
-      if (!d.wakes) continue;
+      if (!d.wakes || !(yield* featureEnabled("teamChat", relay.origin))) continue;
+      if (
+        (d.reason === "ask" || d.reason === "ask_result") &&
+        !(yield* featureEnabled("asks", relay.origin))
+      )
+        continue;
+      if (
+        d.message.ask?.kind === "review" &&
+        !(yield* featureEnabled("reviewRequests", relay.origin))
+      )
+        continue;
       if (d.reason === "ask") {
         const ask = d.message.ask;
         if (!ask || ask.state !== "open" || ask.to.kind !== "agent" || ask.to.handle !== d.handleId)
@@ -512,7 +536,7 @@ export const makeDeliveries = Effect.gen(function* () {
         steps: fitProgressSteps(message.progress?.steps ?? []),
       });
     }
-    if ((yield* answers.rows(relay)).length) {
+    if ((yield* featureEnabled("asks", relay.origin)) && (yield* answers.rows(relay)).length) {
       watched.set(relay.origin, relay);
       yield* answers.reconcile(relay, true);
     } else watched.delete(relay.origin);

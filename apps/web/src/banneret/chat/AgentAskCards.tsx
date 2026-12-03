@@ -1,3 +1,4 @@
+import { useRelayFeature } from "../featuresStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { Button } from "../../components/ui/button";
 import { matchesReview, postsReview } from "./reviewPr";
@@ -198,7 +199,14 @@ export function AskCard({
   );
 }
 
-export function TaskReviews({
+export function TaskReviews(props: Parameters<typeof TaskReviewsContent>[0]) {
+  const { environmentId, relayOrigin } = props.target;
+  return useRelayFeature(environmentId, relayOrigin, "reviewRequests") ? (
+    <TaskReviewsContent {...props} />
+  ) : null;
+}
+
+function TaskReviewsContent({
   target,
   card,
   revision,
@@ -339,7 +347,14 @@ function AskDecision({
   );
 }
 
-export function WaitingAsks({
+export function WaitingAsks(props: Parameters<typeof WaitingAsksContent>[0]) {
+  const { environmentId, relayOrigin } = props.target;
+  return useRelayFeature(environmentId, relayOrigin, "asks") ? (
+    <WaitingAsksContent {...props} />
+  ) : null;
+}
+
+function WaitingAsksContent({
   item,
   target,
   chatRevision,

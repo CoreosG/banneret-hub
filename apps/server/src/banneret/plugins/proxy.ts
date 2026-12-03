@@ -1,3 +1,4 @@
+import { toolsFeatureEnabled, unavailableMessage } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -103,6 +104,11 @@ const proxy = Effect.gen(function* () {
     // The memory switch is for Banneret's memory. A company's own memory is not Banneret's.
     const isMemoryTool = (name: string) =>
       !company && isPluginMemoryTool(name, plugin.manifest.toolPrefix);
+    const featureAvailable = (name: string) => {
+      const prefix = plugin.manifest.toolPrefix;
+      const tool = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+      return toolsFeatureEnabled(tool, plugin.company ? plugin.relayOrigin : undefined);
+    };
     const shows = (name: string) =>
       !isPersonTool(name) && (!company || offeredToThread(name, company));
     if (rpc.method === "tools/list") {
@@ -119,10 +125,13 @@ const proxy = Effect.gen(function* () {
       const showMemory =
         !page.tools.some((tool) => isMemoryTool(tool.name)) || (yield* memoryEnabled);
       const answering = yield* isAnswering;
+      const availableTools = yield* Effect.filter(page.tools, (tool) =>
+        featureAvailable(tool.name),
+      );
       return reply({
         result: {
           ...page.result,
-          tools: page.tools.filter(
+          tools: availableTools.filter(
             (tool) =>
               shows(tool.name) &&
               (showMemory || !isMemoryTool(tool.name)) &&
@@ -136,6 +145,7 @@ const proxy = Effect.gen(function* () {
     if (rpc.method === "tools/call") {
       const name = rpc.params?.name;
       if (typeof name !== "string") return refuse("Missing tool name.");
+      if (!(yield* featureAvailable(name))) return refuse(unavailableMessage);
       if (!shows(name))
         return refuse(
           isPersonTool(name)
@@ -183,6 +193,7 @@ const proxy = Effect.gen(function* () {
         return reply({ result });
       }
       const permission = Effect.fn("ThreadTools.readPermission")(function* (tool: ListedTool) {
+        if (!(yield* featureAvailable(tool.name))) return unavailableMessage;
         const current = yield* level();
         if (!(yield* activity.active(thread))) return parkedMessage;
         if (current === "none" || classify(tool, plugin.manifest.toolPrefix) !== "read")

@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - manifest discovery rejects redirects and never sends the plugin credential.
 import * as Schema from "effect/Schema";
 // @effect-diagnostics nodeBuiltinImport:off - hashes the workspace id for a secret-store filename.
@@ -83,12 +84,21 @@ const checkWorkspace = Effect.fn("SoloPlugins.workspace")(
 
 const summary = (items: ReadonlyArray<Installation>) =>
   items.map(({ manifest, endpoint }) => ({ ...manifest, endpoint }));
+const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: string) {
+  if (!(yield* featureEnabled("plugins", undefined, id)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Plugins are off in this workspace.",
+    });
+});
+
 const change = (
   id: string,
   update: (items: ReadonlyArray<Installation>) => ReadonlyArray<Installation>,
 ) =>
   lock.withPermits(1)(
     Effect.gen(function* () {
+      yield* checkPluginFeature(id);
       yield* checkWorkspace(id);
       const current = yield* readPlugins(id);
       const next = yield* Effect.try({
@@ -108,6 +118,7 @@ export const pluginHandlers = {
   }: {
     workspaceId: string;
   }) {
+    yield* checkPluginFeature(workspaceId);
     yield* checkWorkspace(workspaceId);
     return summary(yield* readPlugins(workspaceId));
   }),
@@ -117,6 +128,7 @@ export const pluginHandlers = {
     manifestUrl?: string | undefined;
     token: Redacted.Redacted<string>;
   }) {
+    yield* checkPluginFeature(input.workspaceId);
     yield* checkWorkspace(input.workspaceId);
     const { manifest, endpoint } = yield* Effect.tryPromise({
       try: async () => {

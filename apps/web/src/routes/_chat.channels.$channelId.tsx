@@ -1,3 +1,4 @@
+import { WorkspaceFeaturePage } from "../banneret/featuresStore";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChannelPage } from "../banneret/chat/ChannelPage";
 export const Route = createFileRoute("/_chat/channels/$channelId")({
@@ -5,7 +6,11 @@ export const Route = createFileRoute("/_chat/channels/$channelId")({
     message: typeof search.message === "string" ? search.message : undefined,
     thread: typeof search.thread === "string" ? search.thread : undefined,
   }),
-  component: ChannelRoute,
+  component: () => (
+    <WorkspaceFeaturePage feature="teamChat">
+      <ChannelRoute />
+    </WorkspaceFeaturePage>
+  ),
 });
 function ChannelRoute() {
   const { channelId } = Route.useParams();

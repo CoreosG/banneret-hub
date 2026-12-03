@@ -1,3 +1,4 @@
+import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: Needs you cards for idle worktrees that cleanup keeps because they hold unsaved
 // work. Each connected machine answers for its own worktrees.
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -204,6 +205,10 @@ function MachineWorktreeNeeds(props: {
 }
 
 export function LocalWorktreeNeeds() {
+  return useActiveFeature("worktreeHousekeeping") ? <WorktreeNeedsContent /> : null;
+}
+
+function WorktreeNeedsContent() {
   const environmentIds = useConnectedEnvironmentIds();
   const identities = useEnvironmentIdentities();
   return environmentIds.map((environmentId) => (

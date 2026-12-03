@@ -1,9 +1,16 @@
+import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { BanneretFeature, BanneretFeatureChoice, EnvironmentId } from "@t3tools/contracts";
+import {
+  banneretFeatureEnabled,
+  type BanneretFeature,
+  type BanneretFeatureChoice,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -41,15 +48,31 @@ function enabled(
   workspaceId: string | null,
   feature: BanneretFeature,
 ) {
-  return (
-    choices?.find((choice) => choice.workspaceId === workspaceId && choice.feature === feature)
-      ?.enabled ?? true
+  return banneretFeatureEnabled(
+    feature,
+    (key) =>
+      choices?.find((choice) => choice.workspaceId === workspaceId && choice.feature === key)
+        ?.enabled,
   );
 }
 
+const pageFeatures = new Map<string, BanneretFeature>([
+  ["/today", "today"],
+  ["/team", "teamOffice"],
+  ["/board", "boards"],
+  ["/map", "maps"],
+  ["/needs", "needsYou"],
+  ["/feed", "feed"],
+  ["/graveyard", "feed"],
+  ["/pool", "sharedMachines"],
+  ["/offer-machine", "sharedMachines"],
+  ["/chats", "teamChat"],
+]);
+
 export function featureForPage(href: string) {
   const path = href.split(/[?#]/, 1)[0];
-  return path === "/today" ? "today" : path === "/team" ? "teamOffice" : null;
+  if (path?.startsWith("/channels/")) return "teamChat";
+  return pageFeatures.get(path ?? "") ?? null;
 }
 
 export function useFeaturePages() {
@@ -88,6 +111,30 @@ export function useFeature(
   return useFeatureChoices((state) =>
     enabled(environmentId ? state[environmentId] : undefined, workspaceId, feature),
   );
+}
+
+export function useRelayFeature(
+  environmentId: string | null | undefined,
+  origin: string | null | undefined,
+  feature: BanneretFeature,
+) {
+  const workspaceId = useEnrolmentStore((state) =>
+    environmentId
+      ? state.views[EnvironmentId.make(environmentId)]?.find((view) => view.relayOrigin === origin)
+          ?.workspaceId
+      : undefined,
+  );
+  return useFeatureChoices((state) =>
+    enabled(environmentId ? state[environmentId] : undefined, workspaceId ?? null, feature),
+  );
+}
+
+export function useWorkspaceFeatures(
+  environmentId: EnvironmentId | null | undefined,
+  workspaceId: string | null,
+) {
+  const choices = useFeatureChoices((state) => (environmentId ? state[environmentId] : undefined));
+  return (key: BanneretFeature) => enabled(choices, workspaceId, key);
 }
 
 export function useActiveWorkspaceId() {
@@ -140,6 +187,26 @@ function FeaturePageFallback() {
     previous.current = available === undefined ? null : { key, available };
   }, [available, key, navigate, pathname]);
   return null;
+}
+
+export function WorkspaceFeaturePage({
+  feature,
+  children,
+}: {
+  feature: BanneretFeature;
+  children: ReactNode;
+}) {
+  const available = useActiveFeature(feature);
+  return available ? (
+    children
+  ) : (
+    <main className="p-6 text-sm">
+      <p>This feature is off in this workspace.</p>
+      <Link to="/settings/banneret" hash={feature} className="underline">
+        Open Banneret settings
+      </Link>
+    </main>
+  );
 }
 
 export function FeaturesHost() {

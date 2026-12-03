@@ -1,3 +1,4 @@
+import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: the `/` search over the active workspace's company (board cards, map items, feed entries,
 // people) and chat through the relay. Enter opens the result: a card in the Task
 // dialog, a map item in its Map neighbourhood, a feed entry in its task or at its link, a person on Team.
@@ -380,7 +381,7 @@ function SearchBody(props: { readonly enterprise: EnterpriseFeed }) {
 export function CompanySearchHost() {
   const enterprise = useEnterpriseFeed();
   const onModalPage = isAppModalPage(useLocation({ select: (location) => location.pathname }));
-  const available = enterprise !== null && !onModalPage;
+  const available = useActiveFeature("companySearch") && enterprise !== null && !onModalPage;
   const open = useCompanySearchStore((state) => state.open);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the openers whether there is a company to search, and owns the one document key listener
   useEffect(() => {
@@ -399,10 +400,10 @@ export function CompanySearchHost() {
   }, [available]);
   return (
     <Dialog
-      open={open && enterprise !== null}
+      open={open && available && enterprise !== null}
       onOpenChange={(next) => (next ? openCompanySearch() : closeCompanySearch())}
     >
-      {open && enterprise !== null ? (
+      {open && available && enterprise !== null ? (
         <DialogPopup
           showCloseButton={false}
           className="max-w-xl overflow-hidden"

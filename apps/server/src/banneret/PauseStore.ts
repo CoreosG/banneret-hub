@@ -1,3 +1,4 @@
+import { featureEnabled } from "./Features.ts";
 import {
   CommandId,
   MessageId,
@@ -172,6 +173,7 @@ export const makePauseStore = Effect.gen(function* () {
     }>`SELECT * FROM banneret_held WHERE discarded=0 ORDER BY rowid`.pipe(Effect.orDie);
     const deferred = new Set<string>();
     for (const row of rows) {
+      if (row.origin && !(yield* featureEnabled("teamChat", row.origin))) continue;
       const commandId = CommandId.make(row.id);
       const threadId = ThreadId.make(row.thread);
       const target = yield* threads.getThreadShell(threadId);

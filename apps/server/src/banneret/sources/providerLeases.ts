@@ -442,6 +442,9 @@ export const recoverHandoffs = Effect.fn("PluginHandoff.recover")(function* () {
       intent,
       Effect.gen(function* () {
         if (!(yield* hasIntent(intent.claim))) return;
+        for (const feature of ["tasksAndLeases", "plugins", "providerIntegrations"] as const) {
+          if (!(yield* featureEnabled(feature, intent.input.relayOrigin))) return;
+        }
         if (
           (yield* featureEnabled("orchestrators", intent.input.relayOrigin)) &&
           (yield* currentIntent(intent))

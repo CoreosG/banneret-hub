@@ -1,10 +1,15 @@
 // Banneret Hub: the Enterprise feed for the active workspace, when this environment has joined that
 // workspace's company. Each Enterprise workspace has its own relay, so switching workspaces switches
 // the feed. Rows and pages share it, so the feed stays followed while either is shown.
-import type { BanneretEnrolmentView, BanneretWorkspace, EnvironmentId } from "@t3tools/contracts";
+import {
+  banneretFeatureForSection,
+  type BanneretEnrolmentView,
+  type BanneretWorkspace,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { useEffect } from "react";
 
-import { useFeature } from "./featuresStore";
+import { useWorkspaceFeatures } from "./featuresStore";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
 import { type EnvironmentFeed, useEnvironmentFeed, watchFeed } from "./relayFeedStore";
@@ -64,17 +69,25 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
     return watchFeed({ environmentId, relayOrigin: watchedOrigin });
   }, [environmentId, watchedOrigin]);
 
-  const todayEnabled = useFeature(environmentId, activeId, "today");
-  const teamEnabled = useFeature(environmentId, activeId, "teamOffice");
-  const pinsEnabled = useFeature(environmentId, activeId, "pinnedChats");
+  const featureOn = useWorkspaceFeatures(environmentId, activeId);
   const outside = enrolment?.me?.admission === "outside";
   const can = (permission: string) => hasRelayPermission(enrolment?.me, permission);
+  const disabledSections = Object.entries(banneretFeatureForSection).flatMap(([kind, feature]) =>
+    feature && !featureOn(feature) ? [kind] : [],
+  );
   const allowedSections = feed.sections.filter(
     (section) =>
-      (section !== "today" || todayEnabled) &&
-      (section !== "team" || teamEnabled) &&
+      !disabledSections.includes(section) &&
       (!["team", "health", "pool"].includes(section) || can("hub." + section)),
   );
+  const hiddenChatFlags = [
+    ...(outside ? ["group_dms"] : []),
+    ...(!featureOn("pinnedChats") ? ["pins"] : []),
+    ...(!featureOn("asks") ? ["agent_asks"] : []),
+    ...(!featureOn("reviewRequests") ? ["reviews", "promote"] : []),
+    ...(!featureOn("handoffs") ? ["handoffs"] : []),
+    ...(!featureOn("tasksAndLeases") ? ["task_links"] : []),
+  ];
   return target === null || workspace === null || enrolment === null
     ? null
     : {
@@ -84,20 +97,18 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
         enrolment,
         feed: {
           ...feed,
-          chatFlags:
-            outside || !pinsEnabled
-              ? (feed.chatFlags?.filter(
-                  (flag) => (!outside || flag !== "group_dms") && (pinsEnabled || flag !== "pins"),
-                ) ?? [])
-              : feed.chatFlags,
+          chatFlags: featureOn("teamChat")
+            ? feed.chatFlags?.filter((flag) => !hiddenChatFlags.includes(flag))
+            : [],
           sectionsKnown: outside || feed.sectionsKnown || !can("hub.team"),
           sections: allowedSections,
-          disabledSections: [
-            ...(!todayEnabled ? ["today"] : []),
-            ...(!teamEnabled ? ["team"] : []),
-          ],
+          disabledSections,
           team: can("hub.team") ? feed.team : null,
-          needs: feed.needs?.filter((it) => it.kind !== "health" || can("hub.health")) ?? null,
+          needs: featureOn("needsYou")
+            ? (feed.needs?.filter(
+                (it) => it.kind !== "health" || (featureOn("health") && can("hub.health")),
+              ) ?? null)
+            : null,
         },
       };
 }

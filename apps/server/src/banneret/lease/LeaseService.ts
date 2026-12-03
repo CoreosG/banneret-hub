@@ -933,8 +933,31 @@ export const layer = layerWith({}).pipe(
   Layer.provide(Layer.mergeAll(CommentEdits.layer, LeaseTracker.layer)),
 );
 
+const requireTasks = Effect.fn("LeaseService.requireTasks")(function* (origin: string) {
+  if (!(yield* featureEnabled("tasksAndLeases", origin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Tasks and leases are off in this workspace.",
+    });
+});
+
+const requireProviderTasks = Effect.fn("LeaseService.requireProviderTasks")(function* (
+  origin: string,
+) {
+  if (
+    !(yield* featureEnabled("providerIntegrations", origin)) ||
+    !(yield* featureEnabled("plugins", origin))
+  )
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "This task source is off in this workspace.",
+    });
+});
+
 export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: TaskLeaseRef) {
+  yield* requireTasks(input.relayOrigin);
   const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner) yield* requireProviderTasks(input.relayOrigin);
   return owner
     ? yield* ProviderLeases.check(input, owner)
     : yield* (yield* LeaseService).check(input);
@@ -942,7 +965,9 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
 
 export const takeTask = Effect.fn("LeaseService.takeTask")(
   function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false) {
+    yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) yield* requireProviderTasks(input.relayOrigin);
     if (owner) return yield* ProviderLeases.take(input, owner, threadId);
     const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person);
     if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
@@ -956,7 +981,9 @@ export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
   expectedAgent?: string,
   threadId?: ThreadId,
 ) {
+  yield* requireTasks(input.relayOrigin);
   const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner) yield* requireProviderTasks(input.relayOrigin);
   if (owner && expectedAgent)
     return yield* new TaskLeaseError({
       reason: "refused",
@@ -995,6 +1022,12 @@ const takeoverPause = Effect.fn("LeaseService.takeoverPause")(function* () {
 export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.sandboxHandoff]: Effect.fn("LeaseService.rpc.sandboxHandoff")(
     function* (input: { relayOrigin: string; taskId: string; requestId: string }) {
+      yield* requireTasks(input.relayOrigin);
+      if (!(yield* featureEnabled("sharedMachines", input.relayOrigin)))
+        return yield* new TaskLeaseError({
+          reason: "feature_unavailable",
+          detail: "Shared machines are off in this workspace.",
+        });
       if (!(yield* featureEnabled("orchestrators", input.relayOrigin)))
         return yield* new TaskLeaseError({
           reason: "feature_unavailable",
@@ -1053,7 +1086,14 @@ export const rpcHandlers = {
       const access = yield* reviewAccess(threadId);
       return { ...(yield* access.open((s) => s.repo.setting())), enterprise: access.enterprise };
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.setRepo": Effect.fn("BanneretMemory.setRepo")(
     function* ({
@@ -1076,7 +1116,14 @@ export const rpcHandlers = {
         }
       });
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.sync": Effect.fn("BanneretMemory.sync")(
     function* ({ threadId }: { threadId: ThreadId }) {
@@ -1084,7 +1131,14 @@ export const rpcHandlers = {
       yield* access.open((s) => s.repo.setting());
       return yield* Effect.promise(access.repo.sync);
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.preferences": Effect.fn("BanneretMemory.preferences")(
     function* ({ threadId }: { threadId: ThreadId }) {
@@ -1100,7 +1154,14 @@ export const rpcHandlers = {
         },
       }));
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.configure": Effect.fn("BanneretMemory.configure")(
     function* ({
@@ -1133,7 +1194,14 @@ export const rpcHandlers = {
       });
       knowledgeConfigured();
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.targets": Effect.fn("BanneretMemory.targets")(
     function* () {
@@ -1172,7 +1240,14 @@ export const rpcHandlers = {
       const access = yield* reviewAccess(threadId);
       return yield* access.open((s) => s.confirmImport(batch, notes));
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.importFile": Effect.fn("BanneretMemory.importFile")(
     function* ({
@@ -1189,14 +1264,28 @@ export const rpcHandlers = {
       const access = yield* reviewAccess(threadId);
       return yield* access.open((s) => s.importFile(name, content, batch));
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.exportFiles": Effect.fn("BanneretMemory.exportFiles")(
     function* ({ threadId }: { threadId: ThreadId }) {
       const access = yield* reviewAccess(threadId);
       return yield* access.open((s) => s.exportFiles());
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.skills": Effect.fn("BanneretMemory.skills")(
     function* ({ threadId }: { threadId: ThreadId }) {
@@ -1207,7 +1296,14 @@ export const rpcHandlers = {
       if (!access.orchestrator) return yield* unavailable();
       return Array.from(skills.values(), describeSkill);
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.list": Effect.fn("BanneretMemory.list")(
     function* ({ threadId, pendingOnly }: { threadId: ThreadId; pendingOnly: boolean }) {
@@ -1221,7 +1317,14 @@ export const rpcHandlers = {
         return s.list(true).filter((n) => keys.has(n.key));
       });
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   "memory.review": Effect.fn("BanneretMemory.review")(
     function* ({ threadId, key, version, action }: typeof memoryReviewInput.Type) {
@@ -1233,7 +1336,14 @@ export const rpcHandlers = {
         s.reviewInChat(key, version, action, threadId, access.orchestrator, access.main),
       );
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   ...levelHandlers,
   ...pluginHandlers,
@@ -1264,7 +1374,14 @@ export const rpcHandlers = {
         return proposed ? { cardsOnly: true, total: proposed, proposed, disputed: 0 } : null;
       });
     },
-    Effect.mapError((e) => new TaskLeaseError({ reason: "unavailable", detail: e.message })),
+    Effect.mapError(
+      (e) =>
+        new TaskLeaseError({
+          reason:
+            "code" in e && e.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+          detail: e.message,
+        }),
+    ),
   ),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
     Orchestrator.selection(input),
@@ -1307,7 +1424,9 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,
   ) {
+    yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) yield* requireProviderTasks(input.relayOrigin);
     return owner
       ? yield* ProviderLeases.noRepair(owner)
       : yield* (yield* LeaseService).finish(input);
@@ -1315,7 +1434,9 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.withdraw]: Effect.fn("LeaseService.rpc.withdraw")(function* (
     input: TaskLeaseRef,
   ) {
+    yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    if (owner) yield* requireProviderTasks(input.relayOrigin);
     return owner
       ? yield* ProviderLeases.noRepair(owner)
       : yield* (yield* LeaseService).withdraw(input);

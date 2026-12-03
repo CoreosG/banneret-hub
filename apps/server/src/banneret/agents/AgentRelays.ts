@@ -1,4 +1,4 @@
-import { Features } from "../Features.ts";
+import { Features, toolsFeatureEnabled } from "../Features.ts";
 // Banneret Hub: which company an agent thread works for (docs/banneret/agents.md). A thread does when its
 // project belongs to an Enterprise workspace whose relay this machine has joined. Everything here is read from
 // local state: threads, projects, the workspaces file, the enrolment and the feed's last capabilities. So a
@@ -195,11 +195,16 @@ export const layer = Layer.effect(
     });
     const offered = Effect.fn("BanneretAgentRelays.offered")(function* (threadId: ThreadId) {
       const tools = yield* Cache.get(offers, threadId);
-      if (!tools.has("banneret_team")) return tools;
+      if (tools.size === 0) return tools;
       const origin = yield* workspaceRelay(threadId).pipe(Effect.orElseSucceed(() => undefined));
-      if (origin && !(yield* features.enabled("teamOffice", origin)))
-        return new Set([...tools].filter((tool) => tool !== "banneret_team"));
-      return tools;
+      const available = yield* Effect.filter([...tools], (tool) =>
+        tool === "banneret_team"
+          ? features.enabled("teamOffice", origin ?? undefined)
+          : toolsFeatureEnabled(tool, origin ?? undefined).pipe(
+              Effect.provideService(Features, features),
+            ),
+      );
+      return new Set(available);
     });
 
     const offerInputs = Effect.gen(function* () {

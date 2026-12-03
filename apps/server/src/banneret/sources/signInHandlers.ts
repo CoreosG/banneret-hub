@@ -1,3 +1,4 @@
+import { Features, featureEnabled } from "../Features.ts";
 // Banneret Hub: what Settings and a thread show about this machine's sign-ins to company sources, and
 // the person's actions on them. No token is ever sent back.
 import {
@@ -81,7 +82,16 @@ export const signInRows = Effect.fn("BanneretSignIn.rows")(function* (
     );
     sources = plugins.flatMap((plugin) => (plugin.company ? [plugin] : []));
   } else {
-    const origins = [...new Set(relays.map((relay) => relay.origin))];
+    const origins = yield* Effect.filter(
+      [...new Set(relays.map((relay) => relay.origin))],
+      (origin) =>
+        Effect.gen(function* () {
+          return (
+            (yield* featureEnabled("providerIntegrations", origin)) &&
+            (yield* featureEnabled("plugins", origin))
+          );
+        }),
+    );
     sources = (yield* Effect.forEach(origins, sourcesFor)).flat();
   }
   return yield* Effect.forEach(sources, (source) =>
@@ -94,6 +104,15 @@ export const signInRows = Effect.fn("BanneretSignIn.rows")(function* (
 });
 
 const act = Effect.fn("BanneretSignIn.act")(function* (action: SignInAction) {
+  if (
+    "relayOrigin" in action &&
+    (!(yield* featureEnabled("providerIntegrations", action.relayOrigin)) ||
+      !(yield* featureEnabled("plugins", action.relayOrigin)))
+  )
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Company source sign-ins are off in this workspace.",
+    });
   switch (action.kind) {
     case "start":
       yield* startSignIn(action.relayOrigin, action.sourceId);
@@ -116,9 +135,13 @@ const act = Effect.fn("BanneretSignIn.act")(function* (action: SignInAction) {
 
 export const signInHandlers = {
   "plugins.signIns": ({ threadId }: { threadId?: ThreadId | undefined }) =>
-    signInChanges.pipe(
-      Stream.mapEffect(() => signInRows(threadId)),
-      Stream.mapError(failure),
+    Stream.unwrap(
+      Effect.map(Features, (features) =>
+        Stream.merge(signInChanges.pipe(Stream.map(() => undefined)), features.changes).pipe(
+          Stream.mapEffect(() => signInRows(threadId)),
+          Stream.mapError(failure),
+        ),
+      ),
     ),
   // The sign-in page and any outcome show up in the stream above.
   "plugins.signIn": ({ action }: { action: SignInAction }) =>

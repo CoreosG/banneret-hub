@@ -703,7 +703,8 @@ function Timeline({
                       )}
                       {m.deleted ? (
                         <i>Message deleted</i>
-                      ) : m.ask?.to.kind === "agent" ? (
+                      ) : m.ask?.to.kind === "agent" &&
+                        flags.includes(m.ask.kind === "review" ? "reviews" : "agent_asks") ? (
                         <AskCard
                           ask={m.ask}
                           currentHead={
