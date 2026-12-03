@@ -295,9 +295,48 @@ export const BanneretLastRelease = Schema.Struct({
 });
 export type BanneretLastRelease = typeof BanneretLastRelease.Type;
 
+export const BANNERET_STATUS_COLUMNS_FLAG = "status_columns";
+
+const ProjectNodeId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_/+=-]{1,128}$/));
+const ProjectColumnId = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/));
+const ProjectStatusOption = Schema.Struct({
+  id: ProjectColumnId,
+  title: Schema.NonEmptyString.check(Schema.isMaxLength(40)),
+  optionId: Schema.optional(ProjectNodeId),
+});
+
+export const BanneretBoardProject = Schema.Struct({
+  id: ProjectNodeId,
+  host: Schema.String.check(Schema.isMaxLength(255)),
+  statusFieldId: Schema.optional(ProjectNodeId),
+  statusOptions: Schema.Array(ProjectStatusOption).check(Schema.isMaxLength(51)),
+  conversionTarget: Schema.optional(
+    Schema.Struct({
+      repository: Schema.String.check(
+        Schema.isPattern(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/),
+        Schema.isMaxLength(200),
+      ),
+      repositoryId: ProjectNodeId,
+    }),
+  ),
+  takeStatus: Schema.optional(ProjectColumnId),
+  releaseStatus: Schema.optional(ProjectColumnId),
+});
+export type BanneretBoardProject = typeof BanneretBoardProject.Type;
+
+export const BanneretProjectItem = Schema.Struct({
+  id: ProjectNodeId,
+  draftId: Schema.optional(ProjectNodeId),
+  status: Schema.optional(ProjectColumnId),
+  assignee: Schema.optional(BanneretFeedPerson),
+  dueDate: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))),
+});
+export type BanneretProjectItem = typeof BanneretProjectItem.Type;
+
 /** One task on the board. `column` and `status` are open strings the relay computed. */
 export const BanneretBoardCard = Schema.Struct({
   task: BanneretBoardTask,
+  projectItem: Schema.optional(BanneretProjectItem),
   /** Open: `issue`, `pull_request` or `draft`; an unknown kind shows like `issue`. */
   kind: Schema.String,
   column: Schema.String,
@@ -322,12 +361,13 @@ export const BanneretBoard = Schema.Struct({
   notMeasured: Schema.Array(BanneretFeedNotMeasured),
   columns: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
   cards: Schema.Array(BanneretBoardCard),
+  project: Schema.optional(BanneretBoardProject),
 });
 export type BanneretBoard = typeof BanneretBoard.Type;
 
 /**
  * One board of the relay's `boards` index with its own file. `mode` and `source.kind` are open
- * tokens (`dev` and `filter` today). `board` is null while its `board.<id>` file is missing or
+ * tokens (modes `dev` and `status`, sources `filter` and `project`). `board` is null while its `board.<id>` file is missing or
  * unreadable; the rest of the index still shows.
  */
 export const BanneretBoardEntry = Schema.Struct({

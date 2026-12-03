@@ -14,6 +14,7 @@ import { TYPE, toneProps } from "./tokens";
 export function TaskCard(props: {
   readonly title: string;
   readonly status: string;
+  readonly showStatus?: boolean;
   readonly refLabel?: string | undefined;
   /** The ref's number; it never truncates, only `refLabel` before it does. */
   readonly refNumber?: string | undefined;
@@ -65,12 +66,14 @@ export function TaskCard(props: {
       >
         {props.title}
       </span>
-      <StatusPill
-        status={props.status}
-        why={props.why}
-        atWork={props.atWork === true}
-        blockedBy={props.blockedBy}
-      />
+      {props.showStatus !== false && (
+        <StatusPill
+          status={props.status}
+          why={props.why}
+          atWork={props.atWork === true}
+          blockedBy={props.blockedBy}
+        />
+      )}
       {props.lease}
       {props.footer === undefined ? null : <span className={TYPE.meta}>{props.footer}</span>}
     </>

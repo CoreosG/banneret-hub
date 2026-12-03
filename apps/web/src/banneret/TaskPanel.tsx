@@ -38,6 +38,13 @@ import {
   type LastReleaseView,
   type ListedReasons,
 } from "./lease.logic";
+import { projectLeaseContext } from "./ProjectBoardParts";
+import {
+  ProjectStatusNotice,
+  useProjectStatusProblems,
+  type SavedProjectStatus,
+} from "./ProjectStatusNotice";
+import type { BoardLeaseContext } from "./leaseStore";
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem, type LeaseRoute } from "./leaseRoute.logic";
@@ -436,6 +443,8 @@ function TaskHeader(props: {
   /** A company source owns tasks but the relay does not leave claims to it, by title. */
   readonly claimsOff: string | undefined;
   readonly lease: LeaseEntry | undefined;
+  readonly project?: BoardLeaseContext | undefined;
+  readonly savedStatus?: SavedProjectStatus | undefined;
   readonly note: string | null;
 }) {
   const { view } = props;
@@ -491,6 +500,7 @@ function TaskHeader(props: {
             route={props.route}
             entry={props.lease}
             continues={release?.freeToContinue === true}
+            project={props.project}
           />
         ) : null}
       </div>
@@ -500,6 +510,14 @@ function TaskHeader(props: {
         </p>
       )}
       {props.leases ? <LeaseNoticeLine entry={props.lease} source={source} /> : null}
+      {props.project && (
+        <ProjectStatusNotice
+          target={props.target}
+          task={view.task}
+          saved={props.savedStatus}
+          {...props.project.selection}
+        />
+      )}
       <OwnedElsewhere capabilities={["tasks"]} />
       {source !== undefined && props.route.kind === "ready" ? (
         <p className={TYPE.meta} data-testid="lease-source">
@@ -682,7 +700,36 @@ function TaskPanelBody(props: {
     boardClaim?.state,
     boardClaim?.takeover?.deadline,
   ]);
-  const lease = useLeaseCheck(target, taskId, routeMachine(route), claims, takeoverRevision);
+  const projectBoard =
+    !feed.elsewhere?.tasks && leases
+      ? feed.board?.value?.boards.find(
+          ({ id, board }) =>
+            (surface.boardId === undefined || surface.boardId === id) &&
+            board?.project &&
+            board.cards.some((candidate) => candidate.task.id === taskId && candidate.projectItem),
+        )
+      : undefined;
+  const projectCard = projectBoard?.board?.cards.find((candidate) => candidate.task.id === taskId);
+  const project =
+    projectCard &&
+    projectLeaseContext(projectBoard ?? null, projectCard, enrolment?.me?.login ?? "");
+  const savedStatus = useProjectStatusProblems(
+    project ? target : null,
+    feed.board?.fetchedAt ?? null,
+  ).find(
+    (row) =>
+      row.taskId === taskId &&
+      row.projectBoard.boardId === project?.selection.boardId &&
+      row.projectBoard.itemId === project?.selection.itemId,
+  );
+  const lease = useLeaseCheck(
+    target,
+    taskId,
+    routeMachine(route),
+    claims,
+    takeoverRevision,
+    project?.selection,
+  );
   const known = shown !== null || mapTarget !== null;
   const notFound = answer?.notFound === true && shown === null;
   const view: TaskView = {
@@ -757,6 +804,8 @@ function TaskPanelBody(props: {
         claimsOff={tasksOwner?.leases ? tasksOwner.title : undefined}
         trackerTitle={tasksOwner?.title}
         lease={lease}
+        project={project}
+        savedStatus={savedStatus}
         note={note}
       />
       {feed.chatFlags?.includes("reviews") && shown && shown.prs.length > 0 && (

@@ -272,6 +272,10 @@ pages wait; above 99 it reads "99+"; zero shows no badge [apps/web/src/banneret/
 
 - The relay derives every entry from tracker and relay events; a client cannot write one
   [docs/banneret/relay-v1/README.md:745-767].
+- Task-backed entries retain their original task reference and board, project and repository scope when a card
+  disappears. The snapshot and paging calls apply the stored scope and current grants before selecting entries.
+  Task-backed entries with unknown scope are omitted
+  [docs/banneret/relay-v1/README.md, "Feed and graveyard"].
 - The snapshot files hold the latest 100 entries; `GET /feed` and `GET /graveyard` page older ones
   [docs/banneret/relay-v1/README.md:751-755] [relay internal/hub/enrolment/feed.go:19-20].
 - Entry types in plain words: Taken, Released, Lease expired, PR opened, PR merged, Built, Checked, Sent back,

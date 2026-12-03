@@ -2,13 +2,15 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. The Hub and relay contract are implemented in the feature pull request. The live relay adapter is tracked separately.
 
-## Current behaviour
+Mockup approval · 2026-12-03. The board picker follows the Hub menu pattern with keyboard navigation and search. The board uses the current app theme. Failed tracker writes appear on the card with Retry.
+
+## Live relay behaviour
 
 - The relay accepts only source `filter` (repositories plus labels) and mode `dev`
   [relay internal/hub/config/config.go:259-264].
-- No Projects reader exists in the relay; the contract reserves the flag `status_columns` and does not send it
+- The live relay does not yet read Projects or advertise the `status_columns` capability
   [docs/banneret/relay-v1/README.md:409-410].
 - The card `kind` `draft` exists in the contract, but nothing produces it on a live board
   [docs/banneret/relay-v1/README.md:434-435].
@@ -22,7 +24,7 @@ Approved PRD · 2026-12-01. Not built.
 - R3. A board has mode `dev` (today's lifecycle columns) or mode `status`. In mode `status`, the columns are the
   tracker board's status values, in the tracker's order, and each card shows its assignee and due date when the
   tracker has them.
-- R4. The relay advertises `status_columns` on the board section when any board uses mode `status`.
+- R4. The relay advertises `status_columns` on the board section when it publishes a project source in either mode.
 - R5. A draft item (an entry not yet in a repository) is a card of kind `draft`. If the board names a target
   repository, Take first turns the draft into an issue there and then takes the issue. Without a target
   repository, a draft is read-only.
@@ -57,6 +59,11 @@ Approved PRD · 2026-12-01. Not built.
 - Boards from trackers other than GitHub through this PRD; a plugin that owns tasks returns its own boards
   ([docs/banneret/plugins.md:89-99]).
 - Editing tracker board fields other than status.
+
+## Settled points
+
+- Agent decision. A successful claim or release stands if the status write fails. The card reports the lease outcome and offers to retry the status write for that same lease change. Basis: the claim is shared across boards, and undoing it would change who can take the work.
+- Agent decision. The relay publishes one project assignee, selected by its adapter or configuration. The Hub displays that value. Basis: the Hub draws the relay snapshot and has no field-selection policy.
 
 ## Open points
 

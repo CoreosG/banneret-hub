@@ -60,12 +60,16 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderLeases from "../sources/providerLeases.ts";
 import type { TaskHandoff } from "../Orchestrator.ts";
+import * as ProjectBoardLease from "./ProjectBoardLease.ts";
+import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
@@ -81,9 +85,13 @@ const MAX_COMMENT_PAGES = 50;
 const UPDATE_ATTEMPTS = 3;
 
 export interface LeaseServiceShape {
+  readonly projectStatuses?: ProjectStatusStore.ProjectStatusStore;
   readonly check: (
     ref: TaskLeaseRef,
-  ) => Effect.Effect<TaskLeaseStatus & { readonly sandboxAgent?: string }, TaskLeaseError>;
+  ) => Effect.Effect<
+    ProjectBoardLease.LeaseObservation & { readonly sandboxAgent?: string },
+    TaskLeaseError
+  >;
   readonly take: (
     input: TaskLeaseTakeInput,
     person?: boolean,
@@ -136,6 +144,7 @@ interface Snapshot {
   readonly detail: Effect.Success<ReturnType<LeaseTracker.LeaseTracker["Service"]["detail"]>>;
   readonly fold: ReturnType<typeof foldLeaseWithClaim>;
   readonly foldComments: readonly LeaseComment[];
+  readonly leaseGeneration?: string;
   readonly viewer: string | null;
   readonly availability: TaskLeaseStatus["availability"];
   readonly unavailableDetail?: string;
@@ -165,7 +174,36 @@ const describeError = (error: unknown): string => {
     : "The tracker refused the request.";
 };
 
+const projectMembers = Effect.fn("LeaseService.projectMembers")(function* (origin: string) {
+  const enrolment = yield* BanneretEnrolment.BanneretEnrolment;
+  const relay = yield* enrolment.relay(origin);
+  return relay ? (yield* relay.status).me : undefined;
+});
+
+const projectStatusProblems = Effect.fn("LeaseService.projectStatusProblems")(function* (
+  relayOrigin: string,
+) {
+  yield* ProjectBoardLease.requireProjectActions(relayOrigin);
+  if (yield* ProviderLeases.externalTasks(relayOrigin)) return [];
+  const service = yield* LeaseService;
+  const store = service.projectStatuses;
+  const member = yield* projectMembers(relayOrigin);
+  if (!store || !member) return [];
+  const rows = yield* store.list(relayOrigin, member.id);
+  const results = yield* Effect.forEach(rows, (pending) =>
+    Effect.gen(function* () {
+      const context = yield* ProjectBoardLease.readProjectItem(relayOrigin, pending.projectBoard);
+      if (!ProjectBoardLease.scopedPending(context, pending)) return undefined;
+      const ref = yield* ProjectBoardLease.readIssue(context);
+      const status = yield* service.check(ref);
+      return ProjectBoardLease.pendingForRead(context, pending, status);
+    }).pipe(Effect.orElseSucceed(() => undefined)),
+  );
+  return results.filter((row) => row !== undefined);
+});
+
 const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseServiceOptions> = {}) {
+  const projectStatuses = yield* ProjectStatusStore.make;
   const issues = yield* LeaseTracker.LeaseTracker;
   const enrolment = yield* BanneretEnrolment.BanneretEnrolment;
   const commentEdits = yield* CommentEdits.CommentEdits;
@@ -289,15 +327,21 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     const releaseOthersGrant = me.namedPermissions?.includes("leases.releaseOthers")
       ? "leases.releaseOthers"
       : "relay.admin";
-    const fold = foldLeaseWithClaim({
-      comments: foldComments,
-      assignees: detail.assignees.map((actor) => actor.login),
-      labels: detail.labels.map((label) => label.name),
-      // Only the signed-in person's release permission is available to this fold.
-      founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
-      now: DateTime.formatIso(now),
-      ...(takeover && { leaseTakeover: takeover }),
-    });
+    let releaseId: string | undefined;
+    const fold = foldLeaseWithClaim(
+      {
+        comments: foldComments,
+        assignees: detail.assignees.map((actor) => actor.login),
+        labels: detail.labels.map((label) => label.name),
+        // Only the signed-in person's release permission is available to this fold.
+        founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
+        now: DateTime.formatIso(now),
+        ...(takeover && { leaseTakeover: takeover }),
+      },
+      (comment, _holder, release) => {
+        if (release) releaseId = comment.id;
+      },
+    );
     const viewer = detail.viewer;
     const can = detail.capabilities;
     const may = detail.viewerPermissions;
@@ -306,6 +350,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       fold,
       viewer,
       foldComments,
+      ...(fold.claim
+        ? { leaseGeneration: fold.claim.id }
+        : fold.lastRelease && releaseId !== undefined
+          ? { leaseGeneration: releaseId }
+          : {}),
       verifyRelease: takeover !== undefined || attestations.size > 0,
     };
     if (!can.comment || !can.labels || !can.assignees) {
@@ -379,7 +428,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     };
   };
 
-  const statusOf = (snapshot: Snapshot, ref: TaskLeaseRef): TaskLeaseStatus => ({
+  const statusOf = (snapshot: Snapshot, ref: TaskLeaseRef): ProjectBoardLease.LeaseObservation => ({
     availability: snapshot.availability,
     ...(snapshot.unavailableDetail === undefined ? {} : { detail: snapshot.unavailableDetail }),
     viewer: snapshot.viewer,
@@ -388,6 +437,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     ...(snapshot.fold.takeover && { takeover: snapshot.fold.takeover }),
     actions: actionsOf(snapshot),
     busy: operations.has(taskKey(ref)),
+    ...(snapshot.leaseGeneration !== undefined && { leaseGeneration: snapshot.leaseGeneration }),
   });
 
   const requireAvailable = (snapshot: Snapshot) =>
@@ -923,7 +973,163 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     );
   };
 
-  return { check, take, release, finish, withdraw } satisfies LeaseServiceShape;
+  const leaseWrites = new Map<string, { lock: Semaphore.Semaphore; users: number }>();
+
+  function orderLeaseWrites<A, E, R>(
+    ref: TaskLeaseRef,
+    work: Effect.Effect<A, E, R>,
+    project = false,
+  ) {
+    return Effect.suspend(() => {
+      const key = taskKey(ref);
+      const running = leaseWrites.get(key);
+      if (!running && !project) return work;
+      const entry = running ?? { lock: Semaphore.makeUnsafe(1), users: 0 };
+      entry.users++;
+      leaseWrites.set(key, entry);
+      return entry.lock
+        .withPermits(1)(work)
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (--entry.users === 0) leaseWrites.delete(key);
+            }),
+          ),
+        );
+    });
+  }
+
+  const projectSelection = Effect.fn("LeaseService.projectSelection")(function* (
+    input: TaskLeaseRef,
+  ) {
+    if (input.projectBoard) return input.projectBoard;
+    if (!input.taskId) return undefined;
+    const feed = yield* BanneretRelayFeed;
+    const state = Option.getOrUndefined(yield* Stream.runHead(feed.events(input.relayOrigin)));
+    return state?.board?.leases
+      ? ProjectBoardLease.selectionForTask(state.board.value, input.taskId)
+      : undefined;
+  });
+
+  const checkScoped = Effect.fn("LeaseService.checkScoped")(function* (input: TaskLeaseRef) {
+    const selection = yield* projectSelection(input);
+    if (!selection) return yield* check(input);
+    const store = projectStatuses;
+    const member = yield* projectMembers(input.relayOrigin);
+    const pending =
+      store && member
+        ? (yield* store.list(input.relayOrigin, member.id)).find(
+            ({ projectBoard }) =>
+              projectBoard.boardId === selection.boardId &&
+              projectBoard.itemId === selection.itemId,
+          )
+        : undefined;
+    const context = yield* ProjectBoardLease.readProjectItem(
+      input.relayOrigin,
+      pending?.projectBoard ?? selection,
+    );
+    const ref = yield* ProjectBoardLease.resolveIssue(context, input, "read");
+    const status = yield* check(ref);
+    const pendingProjectStatus =
+      pending && ProjectBoardLease.pendingForRead(context, pending, status);
+    return pendingProjectStatus ? { ...status, pendingProjectStatus } : status;
+  });
+
+  const takeScoped = Effect.fn("LeaseService.takeScoped")(function* (
+    input: TaskLeaseTakeInput,
+    person = false,
+  ): Effect.fn.Return<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError> {
+    const selection = yield* projectSelection(input);
+    const store = projectStatuses;
+    if (input.retryProjectStatus && (!selection || !store))
+      return yield* ProjectBoardLease.unavailable();
+    const context =
+      selection && store
+        ? yield* ProjectBoardLease.readProjectItem(input.relayOrigin, selection)
+        : undefined;
+    const ref = context
+      ? yield* ProjectBoardLease.resolveIssue(
+          context,
+          input,
+          input.retryProjectStatus ? "read" : "take",
+        )
+      : input;
+    if (input.retryProjectStatus && context && selection && store) {
+      const change = input.retryProjectStatus;
+      return yield* orderLeaseWrites(
+        ref,
+        ProjectBoardLease.retryStatus(
+          { relayOrigin: input.relayOrigin, projectBoard: selection, change },
+          context,
+          ref,
+          store,
+          check,
+        ),
+        true,
+      );
+    }
+    return yield* orderLeaseWrites(
+      ref,
+      Effect.gen(function* () {
+        const result = yield* take({ ...input, ...ref }, person).pipe(
+          Effect.mapError((error) =>
+            context?.card.kind === "draft"
+              ? new TaskLeaseError({
+                  reason: error.reason,
+                  detail: `Issue ${ref.scope}#${ref.key} exists. ${error.detail}`,
+                })
+              : error,
+          ),
+        );
+        const answer =
+          context && store
+            ? yield* ProjectBoardLease.afterLease(context, ref, result, "take", store, check)
+            : result;
+        return {
+          ...answer,
+          ...(context?.card.kind === "draft" &&
+            result.handoff && { handoff: { ...result.handoff, ref } }),
+        };
+      }),
+      context !== undefined,
+    );
+  });
+
+  const finishOrRelease = Effect.fn("LeaseService.finishOrRelease")(function* (
+    input: TaskLeaseRef,
+    run: (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseResult, TaskLeaseError>,
+  ) {
+    const selection = yield* projectSelection(input);
+    const store = projectStatuses;
+    const context =
+      selection && store
+        ? yield* ProjectBoardLease.readProjectItem(input.relayOrigin, selection)
+        : undefined;
+    const ref = context ? yield* ProjectBoardLease.resolveIssue(context, input, "release") : input;
+    return yield* orderLeaseWrites(
+      ref,
+      Effect.gen(function* () {
+        const result = yield* run(ref);
+        if (!context) return result;
+        if (result.outcome === "released")
+          return yield* ProjectBoardLease.afterLease(context, ref, result, "release", store, check);
+        if (result.outcome === "taken")
+          return yield* ProjectBoardLease.afterLease(context, ref, result, "take", store, check);
+        return result;
+      }),
+      context !== undefined,
+    );
+  });
+
+  return {
+    check: checkScoped,
+    take: takeScoped,
+    release: (input, expectedAgent) =>
+      finishOrRelease(input, (ref) => release({ ...input, ...ref }, expectedAgent)),
+    finish: (ref) => finishOrRelease(ref, finish),
+    withdraw: (ref) => orderLeaseWrites(ref, withdraw(ref)),
+    projectStatuses,
+  } satisfies LeaseServiceShape;
 });
 
 export const layerWith = (options: Partial<LeaseServiceOptions>) =>
@@ -1339,6 +1545,7 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.rpc.take")(function* (
     input: TaskLeaseTakeInput,
   ) {
+    if (input.retryProjectStatus) return yield* takeTask(input, undefined, true);
     if (input.takeover) {
       yield* requireTakeover(input.relayOrigin);
       const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
@@ -1360,6 +1567,8 @@ export const rpcHandlers = {
     return yield* takeTask(input, undefined, true);
   }),
   [TASK_LEASE_WS_METHODS.release]: (input: TaskLeaseReleaseInput) => releaseTask(input),
+  [TASK_LEASE_WS_METHODS.projectProblems]: (input: { readonly relayOrigin: string }) =>
+    projectStatusProblems(input.relayOrigin),
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,
   ) {

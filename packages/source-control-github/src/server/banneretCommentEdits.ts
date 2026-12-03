@@ -1,7 +1,7 @@
 // Banneret Hub: when GitHub issue comments were written and last edited, so the lease fold can
 // ignore an edited `claim:` or `release:` comment. Reads through the driver's own GitHubRest, so
 // it spends the same credential and quota as the issue tracker. The server reads it as the
-// driver instance's `banneretCommentEdits` (apps/server/src/banneret/lease/CommentEdits.ts).
+// driver instance's comment-edit hook (apps/server/src/banneret/lease/CommentEdits.ts).
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

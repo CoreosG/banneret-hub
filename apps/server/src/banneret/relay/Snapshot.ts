@@ -3,6 +3,7 @@
 // The head is read with If-None-Match; a file is fetched only when its hash is new, checked against
 // that hash, and kept in memory while the current head names it. A file that answers 404 has aged
 // out, so the head is read again once. Files are reshaped field by field: relay strings stay data.
+import { BanneretBoardProject, BanneretProjectItem } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 
 import type {
@@ -253,7 +254,7 @@ export const boardTaskRef = (value: unknown): BanneretBoardTask["ref"] | undefin
   const ref = fields(value);
   const tracker = text(ref?.tracker, 32);
   const scope = text(ref?.scope, 200);
-  const key = text(ref?.key, 100);
+  const key = text(ref?.key, 128);
   const url = text(ref?.url, 2048);
   const host = text(ref?.host, 255);
   if (
@@ -312,7 +313,10 @@ const linkedPr = (value: unknown): BanneretBoardPr | undefined => {
   };
 };
 
-const card = (value: unknown): BanneretBoardCard | undefined => {
+const readProject = Schema.decodeUnknownOption(BanneretBoardProject);
+const readProjectItem = Schema.decodeUnknownOption(BanneretProjectItem);
+
+const card = (value: unknown, project = false): BanneretBoardCard | undefined => {
   const source = fields(value);
   const task = boardTask(source?.task);
   const kind = text(source?.kind, 32);
@@ -332,6 +336,10 @@ const card = (value: unknown): BanneretBoardCard | undefined => {
   const released = lastRelease(source?.lastRelease);
   return {
     task,
+    ...optional(
+      "projectItem",
+      project ? Option.getOrUndefined(readProjectItem(source?.projectItem)) : undefined,
+    ),
     kind,
     column,
     status,
@@ -345,12 +353,15 @@ const card = (value: unknown): BanneretBoardCard | undefined => {
 };
 
 /** A `board.<id>` file (SnapshotBoard); undefined when it is not one. */
-export function reshapeBoard(body: unknown): BanneretBoard | undefined {
+export function reshapeBoard(body: unknown, projectSource = false): BanneretBoard | undefined {
   const source = fields(body);
   if (source === undefined || !Array.isArray(source.cards) || !Array.isArray(source.columns)) {
     return undefined;
   }
+  const project = projectSource ? Option.getOrUndefined(readProject(source.project)) : undefined;
+  if (projectSource && project === undefined) return undefined;
   return {
+    ...optional("project", project),
     state: text(source.state, 32) ?? "not_measured",
     notMeasured: defined(list(source.notMeasured, 32).map(notMeasured)),
     columns: defined(
@@ -361,7 +372,7 @@ export function reshapeBoard(body: unknown): BanneretBoard | undefined {
         return id === undefined || title === undefined ? undefined : { id, title };
       }),
     ),
-    cards: defined(list(source.cards, 1000).map(card)),
+    cards: defined(list(source.cards, 1000).map((value) => card(value, projectSource))),
   };
 }
 
@@ -380,6 +391,7 @@ export const boardHeadKeys = (keys: ReadonlyArray<string>): ReadonlyArray<string
 export function reshapeBoards(
   index: unknown,
   files: Readonly<Record<string, unknown>>,
+  statusColumns = false,
 ): BanneretBoards | undefined {
   const source = fields(index);
   if (source === undefined || !Array.isArray(source.boards)) return undefined;
@@ -393,6 +405,8 @@ export function reshapeBoards(
     const sourceKind = text(fields(entry?.source)?.kind, 32);
     if (id === undefined || !ID.test(id) || seen.has(id)) continue;
     if (title === undefined || mode === undefined || sourceKind === undefined) continue;
+    const project =
+      statusColumns && sourceKind === "project" && (mode === "dev" || mode === "status");
     seen.add(id);
     const url = text(fields(entry?.source)?.url, 2048);
     const key = boardFileKey(id);
@@ -402,7 +416,7 @@ export function reshapeBoards(
       mode,
       source: { kind: sourceKind, ...(url === undefined ? {} : { url }) },
       counts: statusCounts(entry?.counts, 51),
-      board: key in files ? (reshapeBoard(files[key]) ?? null) : null,
+      board: key in files ? (reshapeBoard(files[key], project) ?? null) : null,
     });
   }
   return { boards };

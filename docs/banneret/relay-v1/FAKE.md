@@ -140,7 +140,9 @@ The Go test relay offers matching operator commands for the seeds (it also needs
 `board/tracker`): `hub work seed`,
 `hub lease age --task --hours`, `hub feed seed`, `hub graveyard seed --cause` and `hub checked seed --task --by
 <login>` and `hub map seed --file -` (the plan on stdin). The control calls and the commands do the same thing. `board/seed` also accepts
-`preview: {state, url?}` per task, which `GET /tasks/{taskId}` returns.
+`preview: {state, url?}` per task, which `GET /tasks/{taskId}` returns. A project board seed supplies
+`project`, `viewers`, and `mode` on the board, and `projectItem` on each card. Project issues also supply
+`repository`. Both `board/seed` and `checked/seed` reject linked pull requests on project drafts.
 
 Today's Shipped block is `not_measured` (`work_tracker`, `not_configured`) until the first `board/seed`. After that
 it lists one item per merged pull request on the board whose `mergedAt` is after the supplied `since` timestamp (all of them without a filter), newest first, at most 20, each with `pr {number, url, repo}`, the task's `ref` and `live`
@@ -285,3 +287,11 @@ provider. The first decision and stale timestamp are retained for subsequent cal
 
 These conformance cases run against the in-process fake. They skip when `BANNERET_RELAY_URL` is set until the
 external relay ships the capabilities and its test target supplies a matching scan and approval fixture.
+
+### Tracker projects
+
+For `POST /conformance/v1/board/seed`, set a board's `mode` to `dev` or `status`, add a
+`project` shaped like the [example](examples/snapshot-project-board.json), and list its allowed logins in
+`viewers`. Only seeded projects appear. Set `projectItem` on each project task and `repository` on each
+issue. Repository grants use the same project keys as the rest of the fake. A draft belongs to its
+project, and the conversion repository is visible only to viewers with its repository grant.

@@ -3,7 +3,7 @@ import { useFeature } from "./featuresStore";
 // Banneret Hub: Take, Release, Finish and Withdraw for one task, the Release dialog, the machine picker,
 // and the line that says how the last change went. Every button follows the server's `leases.check`
 // answer from the machine the route picked; nothing here decides who may do what.
-import type { EnvironmentId, TaskLeaseStatus } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectLeaseSelection, TaskLeaseStatus } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -54,6 +54,7 @@ import {
   openLeaseConfirm,
   openReleaseDialog,
   runLease,
+  type BoardLeaseContext,
   useLeaseConfirmStore,
   useLeaseEntry,
   useReleaseDialogStore,
@@ -92,6 +93,7 @@ export function useLeaseCheck(
   machine: LeaseMachine | null,
   enabled: boolean,
   boardRevision?: string,
+  project?: ProjectLeaseSelection,
 ): LeaseEntry | undefined {
   const featureOn = useRelayFeature(target.environmentId, target.relayOrigin, "tasksAndLeases");
   const entry = useLeaseEntry(target, taskId);
@@ -104,11 +106,17 @@ export function useLeaseCheck(
   const scope = machine?.ref.scope ?? "";
   const key = machine?.ref.key ?? "";
   const boardTaskId = machine?.ref.taskId;
+  const boardId = project?.boardId;
+  const itemId = project?.itemId;
+  const draftRepository = project?.draftRepository;
+  const currentMachine =
+    machine && project ? { ...machine, ref: { ...machine.ref, projectBoard: project } } : machine;
   const takeoverEnabled = useTakeoverEnabled(target, on);
   const revision = takeoverEnabled ? boardRevision : undefined;
   const previousRevision = useRef(revision);
   const refreshBoardLease = useEffectEvent(() => {
-    if (enabled && machine) void checkLease(target, taskId, machine, { keepNotice: true });
+    if (enabled && currentMachine)
+      void checkLease(target, taskId, currentMachine, { keepNotice: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the tracker's lease when the task is shown
   useEffect(() => {
@@ -122,6 +130,14 @@ export function useLeaseCheck(
         scope,
         key,
         ...(boardTaskId === undefined ? {} : { taskId: boardTaskId }),
+        ...(boardId &&
+          itemId && {
+            projectBoard: {
+              boardId,
+              itemId,
+              ...(draftRepository && { draftRepository }),
+            },
+          }),
       },
     });
   }, [
@@ -137,6 +153,9 @@ export function useLeaseCheck(
     scope,
     key,
     boardTaskId,
+    boardId,
+    itemId,
+    draftRepository,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows changes to the board's takeover status
   useEffect(() => {
@@ -207,6 +226,8 @@ export function startLease(
     readonly title: string;
     readonly route: Extract<LeaseRoute, { kind: "ready" }>;
     readonly openDestination?: boolean;
+    readonly project?: BoardLeaseContext | undefined;
+    readonly triggerId?: string | undefined;
   },
   operation: LeaseOperation,
 ): void {
@@ -214,6 +235,7 @@ export function startLease(
   if (operation === "release") {
     openReleaseDialog({
       relay: target,
+      project: props.project,
       taskId,
       title,
       machines: route.machines,
@@ -227,17 +249,27 @@ export function startLease(
   if (ask) {
     openLeaseConfirm({
       relay: target,
+      project: props.project,
       taskId,
       title,
       operation,
       source: route.source,
+      triggerId: props.triggerId,
       openDestination: props.openDestination,
       machines: operation === "takeover" ? [route.chosen] : route.machines,
       chosen: route.chosen,
     });
     return;
   }
-  void runLease(target, taskId, route.chosen, operation);
+  void runLease(
+    target,
+    taskId,
+    route.chosen,
+    operation,
+    undefined,
+    undefined,
+    operation === "finish" ? props.project?.selection : undefined,
+  );
 }
 
 /** "Take on dev-server" with one machine; "Take…" when the next step asks which. */
@@ -435,6 +467,8 @@ function LeaseConfirmDialog() {
   const takeoverEnabled = useTakeoverEnabled(target.relay, machine.environmentId);
   const takeoverOff = target.operation === "takeover" && !takeoverEnabled;
   const words = CONFIRM_WORDS[target.operation];
+  const draft = target.project?.selection.draftRepository;
+  const triggerId = target.triggerId;
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (takeoverOff) return;
@@ -463,7 +497,12 @@ function LeaseConfirmDialog() {
       machine,
       target.operation,
       undefined,
-      orchestrators && target.operation === "take" && !justClaim ? target.taskId : undefined,
+      !draft && orchestrators && target.operation === "take" && !justClaim
+        ? target.taskId
+        : undefined,
+      target.operation === "take" || target.operation === "finish"
+        ? target.project?.selection
+        : undefined,
     );
     if (target.openDestination && answer.ok && answer.value.orchestratorThreadId)
       void navigate({
@@ -481,12 +520,27 @@ function LeaseConfirmDialog() {
         if (!open) openLeaseConfirm(null);
       }}
     >
-      <DialogPopup className="max-w-md" data-testid="lease-confirm-dialog">
+      <DialogPopup
+        className="max-w-md"
+        data-testid="lease-confirm-dialog"
+        finalFocus={triggerId ? () => document.getElementById(triggerId) : undefined}
+      >
         <DialogHeader>
-          <DialogTitle>{words.title}</DialogTitle>
+          <DialogTitle>{draft ? "Create issue and take" : words.title}</DialogTitle>
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {draft && (
+            <p className="text-sm text-muted-foreground">
+              Create an issue in <strong>{draft}</strong> and take it using your tracker login,{" "}
+              <strong>{target.project?.login}</strong>, on {machine.label}.
+            </p>
+          )}
+          {target.operation === "take" && target.project?.takeStatus && (
+            <p className="text-sm text-muted-foreground">
+              Set the tracker status to {target.project.takeStatus}.
+            </p>
+          )}
           {target.operation === "takeover" && (
             <p className="text-sm text-muted-foreground">
               The current holder can end the request by commenting or releasing the task before the
@@ -495,7 +549,7 @@ function LeaseConfirmDialog() {
           )}
           <MachinePicker
             entry={entry}
-            target={target.operation === "take" ? target.relay : undefined}
+            target={target.operation === "take" && !draft ? target.relay : undefined}
             machines={target.machines}
             value={machine.environmentId}
             onChange={setMachine}
@@ -514,7 +568,7 @@ function LeaseConfirmDialog() {
               </select>
             </label>
           )}
-          {orchestrators && target.operation === "take" && !target.handoffId && (
+          {!draft && orchestrators && target.operation === "take" && !target.handoffId && (
             <label>
               <input
                 type="checkbox"
@@ -529,7 +583,8 @@ function LeaseConfirmDialog() {
           <Button variant="outline" onClick={() => openLeaseConfirm(null)}>
             Cancel
           </Button>
-          {orchestrators &&
+          {!draft &&
+            orchestrators &&
             target.operation === "take" &&
             !target.handoffId &&
             target.source === undefined &&
@@ -564,11 +619,13 @@ function LeaseConfirmDialog() {
             }
             onClick={confirm}
           >
-            {target.handoffId
-              ? "Accept and take on " + machine.label
-              : target.operation === "takeover"
-                ? words.action
-                : `${words.action} on ${machine.label}`}
+            {draft
+              ? "Create issue and take"
+              : target.handoffId
+                ? "Accept and take on " + machine.label
+                : target.operation === "takeover"
+                  ? words.action
+                  : `${words.action} on ${machine.label}`}
           </Button>
           {problem && (
             <div role="alert">
@@ -616,6 +673,7 @@ export function LeaseButtons(props: {
   readonly title: string;
   readonly route: Extract<LeaseRoute, { kind: "ready" }>;
   readonly entry: LeaseEntry | undefined;
+  readonly project?: BoardLeaseContext | undefined;
   /** The last holder left notes for whoever continues: Take reads "Continue". */
   readonly continues: boolean;
 }) {
@@ -911,6 +969,8 @@ function ReleaseDialog() {
       machine,
       "release",
       releaseInput({ ...form, reason: form.reason }),
+      undefined,
+      target.project?.selection,
     );
     if (answer.ok) openReleaseDialog(null);
     else setFailure(answer.message);
@@ -928,6 +988,11 @@ function ReleaseDialog() {
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {target.project?.releaseStatus && (
+            <p className="mb-3 text-sm text-muted-foreground">
+              Set the tracker status to {target.project.releaseStatus}.
+            </p>
+          )}
           {pick ? (
             <div className="mb-4">
               <MachinePicker

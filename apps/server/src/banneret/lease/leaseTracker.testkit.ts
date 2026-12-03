@@ -56,6 +56,7 @@ export interface FakeTracker {
   permissions: { comment: boolean; labels: boolean; assignees: boolean };
   /** Each write of that kind fails while the count is above zero. */
   failComments: number;
+  failDetails: number;
   /** Every comment fails as the tracker's rate limit. */
   rateLimited: boolean;
   failUpdates: number;
@@ -83,6 +84,7 @@ export const newTracker = (overrides: Partial<FakeTracker> = {}): FakeTracker =>
   capabilities: { comment: true, labels: true, assignees: true },
   permissions: { comment: true, labels: true, assignees: true },
   failComments: 0,
+  failDetails: 0,
   rateLimited: false,
   failUpdates: 0,
   failPrLabels: 0,
@@ -224,7 +226,14 @@ export const leaseTrackerLayer = (tracker: FakeTracker) => {
     kind: ref.tracker,
     capabilities: tracker.capabilities,
     getIssue: (target: { cwd: string; scope: string; key: string }) =>
-      target.cwd === "/" && target.scope === ref.scope ? fake.detail() : refused("getIssue"),
+      Effect.suspend(() => {
+        if (target.cwd !== "/" || target.scope !== ref.scope) return refused("getIssue");
+        if (tracker.failDetails > 0) {
+          tracker.failDetails--;
+          return refused("getIssue");
+        }
+        return fake.detail();
+      }),
     getComments: fake.comments,
     comment: fake.comment,
     update: fake.update,

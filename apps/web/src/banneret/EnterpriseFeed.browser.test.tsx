@@ -801,6 +801,7 @@ describe("Enterprise Today and Needs you", () => {
 
   it("opens a known thread here, and names the machine for one elsewhere", async () => {
     using stack = new DisposableStack();
+    pinClock(stack);
     await prepareScreen(stack);
     const { emit, spies } = setup();
     const router = createFeedRouter("/today");

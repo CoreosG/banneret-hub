@@ -56,12 +56,15 @@ them. A company with none turned on sees an office of rooms, people and agents a
 
 - A room is a board. A session goes to the first board, in board order, that holds its task; it matches by task id,
   or by branch and project key [docs/banneret/relay-v1/README.md:784-786].
-- A session that matches no board is in the **hallway** [docs/banneret/relay-v1/README.md:782].
+- A session with no board task is in the **hallway** when its owner is in the viewer's people scope. A session
+  tied to a task needs the same board and repository access as its card. If an explicit task ID cannot be
+  resolved, the relay omits the session because it cannot check access
+  [docs/banneret/relay-v1/README.md:441] [docs/banneret/relay-v1/README.md:939]
+  [packages/banneret-relay-fake/src/fake.ts:2586-2591].
 - A desk belongs to a person with a claim or an agent in that room
   [docs/banneret/relay-v1/README.md:786] [apps/web/src/banneret/offices/office/rooms.ts:56-90]. The Hallway also
-  seats everyone with no desk in any room, and holds the agents whose task is on no board beside their owner, so a
-  person's agents are never hidden. The Hallway is drawn only when it holds someone, or when a relay admin has
-  meeting links on and can add the office link.
+  seats everyone with no desk in any room, and shows their visible hallway agents beside them. The Hallway is
+  drawn only when it holds someone, or when a relay admin has meeting links on and can add the office link.
 - With presence off everyone with a desk is seated, and so is a person who never set a presence. With presence on, a
   person who chose Away or Off leaves the chair empty; available and focusing sit
   [apps/web/src/banneret/offices/office/rooms.ts:29].

@@ -83,10 +83,10 @@ const boardTask = Effect.fn("BanneretProviderLeases.boardTask")(function* (
   const taskId = input.taskId;
   if (taskId !== undefined) {
     const state = Option.getOrUndefined(yield* Stream.runHead(feed.events(input.relayOrigin)));
-    const task =
-      allBoardCards(state?.board?.value).find((card) => card.task.id === taskId)?.task ??
-      (yield* feed.task(input.relayOrigin, taskId)).value?.task;
-    if (task) return task;
+    const card =
+      allBoardCards(state?.board?.value).find((card) => card.task.id === taskId) ??
+      (yield* feed.task(input.relayOrigin, taskId)).value;
+    if (card && card.kind !== "draft") return card.task;
   }
   return yield* unavailable(`This task from ${source.title} is not on your board here.`);
 });
@@ -489,6 +489,10 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   owner: ExternalTasks,
   threadId?: ThreadId,
 ) {
+  if (input.retryProjectStatus || input.projectBoard?.draftRepository)
+    return yield* unavailable(
+      "This task owner does not support project draft conversion or status retry.",
+    );
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
   if (input.handoffTaskId !== undefined && input.handoffTaskId !== input.taskId)

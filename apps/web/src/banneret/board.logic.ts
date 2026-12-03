@@ -126,8 +126,13 @@ const assignedTo = (card: Pick<BanneretBoardCard, "assignees">, login: string): 
   card.assignees.some((person) => sameLogin(person.login, login));
 
 /** Mine: cards whose lease `login` holds, or that name `login` as an assignee. */
-export const isMine = (card: Pick<BanneretBoardCard, "lease" | "assignees">, login: string) =>
-  heldBy(card, login) || assignedTo(card, login);
+export const isMine = (
+  card: Pick<BanneretBoardCard, "lease" | "assignees" | "projectItem">,
+  login: string,
+) =>
+  heldBy(card, login) ||
+  sameLogin(card.projectItem?.assignee?.login, login) ||
+  assignedTo(card, login);
 
 /** Lease states the holder should look at and release: expired, or a take or release left half way. */
 const NEEDS_RELEASE = new Set(["expired", "incomplete"]);

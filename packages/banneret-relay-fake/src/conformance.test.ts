@@ -1,3 +1,4 @@
+import projectBoard from "../../../docs/banneret/relay-v1/examples/snapshot-project-board.json" with { type: "json" };
 import transfer from "../../../docs/banneret/relay-v1/fixtures/lease-fold/takeover-transfer.json" with { type: "json" };
 // @effect-diagnostics nodeBuiltinImport:off - the suite makes random ids with node:crypto.
 import * as NodeCrypto from "node:crypto";
@@ -445,6 +446,273 @@ it.skipIf(external)("advertises and serves pause while chat delivery is off", ()
       companyPaused: false,
     });
     expectError(await call(device, "GET", routes + "deliveries"), 404, "not_found");
+  }),
+);
+
+it.skipIf(!!external)(
+  "scopes tracker project boards, counts, cards, and retained files",
+  async () => {
+    await onOwnFake({}, async () => {
+      const owner = await enrol();
+      const repo = "example-org/example-app";
+      const repoKey = `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repo}`).digest("hex")}`;
+      const viewer = await enrol({ repoKeys: [repoKey] });
+      const target = { repository: "example-org/private-app", repositoryId: "repo_private" };
+      const boards = [
+        {
+          id: "delivery",
+          title: "Delivery",
+          mode: "status",
+          viewers: [owner.login, viewer.login],
+          project: { ...projectBoard.project, conversionTarget: target },
+        },
+        {
+          id: "private",
+          title: "Private project",
+          mode: "dev",
+          viewers: [owner.login],
+          project: { ...projectBoard.project, id: "project_private" },
+        },
+      ];
+      const draftItem = { ...projectBoard.cards[0]!.projectItem, id: "d".repeat(128) };
+      const tasks = [
+        {
+          id: "open",
+          board: "delivery",
+          repository: repo,
+          projectItem: { id: "item_open", status: "ready" },
+        },
+        {
+          id: "restricted",
+          board: "delivery",
+          repository: target.repository,
+          projectItem: { id: "item_restricted", status: "working" },
+        },
+        { id: "draft", board: "delivery", projectItem: draftItem },
+        {
+          id: "private-item",
+          board: "private",
+          repository: repo,
+          projectItem: { id: "item_private", status: "done" },
+        },
+      ];
+      await expect(
+        client.control("/board/seed", {
+          boards,
+          tasks: [{ ...tasks[2], repository: target.repository }],
+        }),
+      ).rejects.toThrow("A project draft has only a project reference.");
+      await client.control("/board/seed", { boards, tasks });
+      const advertised = await call(viewer, "GET", "/relay/v1/capabilities");
+      expect(advertised.body).toMatchObject({
+        sections: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "board",
+            flags: expect.arrayContaining(["status_columns"]),
+          }),
+        ]),
+      });
+      const head = async (machine: Enrolled) => {
+        const result = await call(machine, "GET", "/relay/v1/snapshot/head");
+        expect(result.status).toBe(200);
+        return (result.body as { files: Record<string, string> }).files;
+      };
+      const read = (machine: Enrolled, ref: string) =>
+        call(machine, "GET", `/relay/v1/snapshot/files/${ref.slice(7)}`);
+      const owners = await head(owner);
+      const visible = await head(viewer);
+      expect(visible["board.private"]).toBeUndefined();
+      expect((await readBoardsIndex(viewer, visible))?.boards).toEqual([
+        expect.objectContaining({ id: "delivery", counts: { ready: 2, working: 0, done: 0 } }),
+      ]);
+      const visibleRef = visible["board.delivery"]!;
+      const file = await read(viewer, visibleRef);
+      expectSchema("SnapshotBoard", file.body);
+      expect(file.body).toMatchObject({
+        columns: projectBoard.columns,
+        cards: [
+          { task: { id: "open" } },
+          { task: { id: "draft" }, kind: "draft", projectItem: draftItem },
+        ],
+      });
+      const [draft] = (
+        file.body as { cards: Array<{ task: { id: string; ref: unknown } }> }
+      ).cards.filter(({ task }) => task.id === "draft");
+      expect(draft?.task.ref).toEqual({
+        tracker: "github",
+        host: "github.com",
+        scope: projectBoard.project.id,
+        key: draftItem.id,
+        url: `urn:banneret:project:project_delivery:${draftItem.id}`,
+      });
+      expect((file.body as { project: object }).project).not.toHaveProperty("conversionTarget");
+      expect((await read(owner, owners["board.delivery"]!)).body).toMatchObject({
+        project: { conversionTarget: target },
+      });
+      expectError(await read(viewer, owners["board.private"]!), 404, "not_found");
+      expectError(await read(viewer, owners["board.delivery"]!), 404, "not_found");
+      expectError(await call(viewer, "GET", "/relay/v1/tasks/restricted"), 404, "not_found");
+      expectError(await call(viewer, "GET", "/relay/v1/tasks/private-item"), 404, "not_found");
+
+      const [activity] = (
+        readExample("facts-request.json") as {
+          activity: Array<Record<string, unknown>>;
+        }
+      ).activity;
+      const facts = factsFor(owner);
+      expect(
+        (
+          await call(owner, "POST", "/relay/v1/facts", {
+            ...facts,
+            machine: { ...facts.machine, share: "agents_only" },
+            activity: [
+              { ...activity, sessionId: "public_session", taskId: "open" },
+              { ...activity, sessionId: "restricted_session", taskId: "restricted" },
+              { ...activity, sessionId: "private_session", taskId: "private-item" },
+              { ...activity, sessionId: "unknown_session", taskId: "missing-task" },
+              { ...activity, sessionId: "hallway_session", taskId: undefined },
+            ],
+          })
+        ).status,
+      ).toBe(200);
+      const readRoom = async (machine: Enrolled) => {
+        const files = await head(machine);
+        return (await read(machine, files["team.room.delivery"]!)).body;
+      };
+      expect(await readRoom(owner)).toMatchObject({
+        sessions: expect.arrayContaining([expect.objectContaining({ taskId: "restricted" })]),
+      });
+      expect(await readRoom(viewer)).toMatchObject({
+        sessions: [expect.objectContaining({ id: "public_session", taskId: "open" })],
+      });
+      const hallway = await read(viewer, (await head(viewer))["team.hallway"]!);
+      expect(hallway.body).toMatchObject({ sessions: [{ id: "hallway_session" }] });
+      const heartbeats = await call(
+        viewer,
+        "GET",
+        "/relay/v1/team/heartbeats?sessions=public_session,restricted_session,private_session,unknown_session,hallway_session",
+      );
+      expectSchema("TeamHeartbeats", heartbeats.body);
+      expect(heartbeats.body).toMatchObject({
+        sessions: [{ id: "public_session" }, { id: "hallway_session" }],
+      });
+      const team = await read(viewer, (await head(viewer)).team!);
+      expect(team.body).toMatchObject({
+        rooms: [
+          expect.objectContaining({
+            board: "delivery",
+            counts: {
+              working: 1,
+              waiting: 0,
+              idle: 0,
+              notHeardFrom: 0,
+              stopped: 0,
+            },
+          }),
+        ],
+      });
+
+      const reader = await openEvents(viewer);
+      try {
+        const reply = await call(owner, "PUT", "/relay/v1/team/me", {
+          presence: "focusing",
+          seatBoard: "private",
+        });
+        expect(reply.body).toMatchObject({ seatBoard: "private" });
+        const event = await nextEvent(reader);
+        expect(event.event).toBe("team.changed");
+        expect(event.data).toEqual({
+          person: { id: (reply.body as { id: string }).id, presence: "focusing" },
+        });
+        const directory = await read(viewer, (await head(viewer))["team.people"]!);
+        expect(JSON.stringify(directory.body)).not.toContain('"seatBoard":"private"');
+      } finally {
+        await reader.cancel();
+      }
+
+      await client.control("/board/seed", {
+        boards: [{ ...boards[0], viewers: [owner.login] }, boards[1]],
+        tasks,
+      });
+      expectError(await read(viewer, visibleRef), 404, "not_found");
+      expect((await readBoardsIndex(viewer, await head(viewer)))?.boards).toEqual([]);
+    });
+  },
+);
+
+it.skipIf(!!external)("scopes project repositories and draft conversion by tracker host", () =>
+  onOwnFake({}, async () => {
+    const repository = "example-org/example-app";
+    const repoKey = `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repository}`).digest("hex")}`;
+    const viewer = await enrol({ repoKeys: [repoKey] });
+    const projectOnly = await enrol({ repoKeys: [] });
+    const boards = ["github.com", "github.example"].map((host, index) => ({
+      id: index === 0 ? "public-host" : "private-host",
+      mode: "status",
+      project: {
+        ...projectBoard.project,
+        host,
+        conversionTarget: { repository, repositoryId: "target" },
+      },
+      viewers: [viewer.login, projectOnly.login],
+    }));
+    const tasks = boards.flatMap(({ id }) => [
+      {
+        id: `${id}-issue`,
+        board: id,
+        repository,
+        projectItem: { id: `${id}-issue`, status: "ready" },
+        prs: [{ state: "merged", checks: "passing" }],
+      },
+      {
+        id: `${id}-draft`,
+        board: id,
+        projectItem: { ...projectBoard.cards[0]!.projectItem, id: `${id}-draft` },
+      },
+    ]);
+    await client.control("/board/seed", { boards, tasks });
+    await expect(
+      client.control("/board/seed", {
+        boards,
+        tasks: [{ ...tasks[1], prs: [{ state: "merged", checks: "passing" }] }],
+      }),
+    ).rejects.toThrow("A project draft cannot link pull requests.");
+
+    await expect(client.control("/checked/seed", { taskId: "public-host-draft" })).rejects.toThrow(
+      "A project draft cannot link pull requests.",
+    );
+
+    for (const machine of [viewer, projectOnly]) {
+      const head = await call(machine, "GET", "/relay/v1/snapshot/head");
+      expect(head.status).toBe(200);
+      const { files } = head.body as { files: Record<string, string> };
+      for (const { id } of boards) {
+        const file = await call(
+          machine,
+          "GET",
+          `/relay/v1/snapshot/files/${files[`board.${id}`]!.slice(7)}`,
+        );
+        expectSchema("SnapshotBoard", file.body);
+        const { cards, project } = file.body as { cards: unknown[]; project: object };
+        const hasRepository = machine === viewer && id === "public-host";
+        expect(cards).toEqual([
+          ...(hasRepository
+            ? [expect.objectContaining({ task: expect.objectContaining({ id: `${id}-issue` }) })]
+            : []),
+          expect.objectContaining({
+            kind: "draft",
+            prs: [],
+            task: expect.objectContaining({ id: `${id}-draft` }),
+          }),
+        ]);
+        if (hasRepository)
+          expect(project).toHaveProperty("conversionTarget.repository", repository);
+        else expect(project).not.toHaveProperty("conversionTarget");
+      }
+    }
+    const today = await call(projectOnly, "GET", "/relay/v1/today");
+    expect(today.status).toBe(200);
+    expect(today.body).toMatchObject({ shipped: { state: "ok", items: [] } });
   }),
 );
 
@@ -2114,6 +2382,50 @@ describe("feed, graveyard, tasks and checked", () => {
   const seedTasks = (tasks: ReadonlyArray<Record<string, unknown>>) =>
     client.control("/board/seed", { tasks });
 
+  it.skipIf(!!external)("retains private history scope when a project card disappears", () =>
+    onOwnFake({}, async () => {
+      const owner = await enrol();
+      const member = await enrol({ role: "staff" });
+      const board = {
+        id: "private",
+        mode: "status",
+        project: projectBoard.project,
+        viewers: [owner.login],
+      };
+      const task = {
+        id: "private-item",
+        title: "Private project work",
+        repository: "example-org/example-app",
+        projectItem: { id: "item_private", status: "ready" },
+      };
+      await client.control("/board/seed", { boards: [board], tasks: [task] });
+      await client.control("/feed/seed", { taskId: task.id, count: 2 });
+      await client.control("/graveyard/seed", {
+        taskId: task.id,
+        cause: "Private reason",
+        count: 2,
+      });
+      await client.control("/board/seed", { boards: [board], tasks: [] });
+
+      for (const [kind, schema] of [
+        ["feed", "FeedPage"],
+        ["graveyard", "GraveyardPage"],
+      ] as const) {
+        const page = await call(member, "GET", `/relay/v1/${kind}?limit=1`);
+        expect(page.status).toBe(200);
+        expect(page.body).toEqual({ entries: [], nextCursor: null });
+        expect(await readHeadFile(member, kind, schema)).toEqual(page.body);
+        const visible = await readHeadFile(owner, kind, schema);
+        expect(visible).toMatchObject({
+          entries: [
+            { task: { id: task.id, title: task.title } },
+            { task: { id: task.id, title: task.title } },
+          ],
+        });
+      }
+    }),
+  );
+
   it("advertises the feed and task sections and the checked flag", async () => {
     const machine = await enrol();
     const reply = await call(machine, "GET", "/relay/v1/capabilities");
@@ -3353,8 +3665,10 @@ describe("team", () => {
     const sent = await call(machine, "POST", "/relay/v1/facts", body);
     expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   };
-  const exampleActivity = () =>
-    (readExample("facts-request.json") as { activity: Array<Record<string, unknown>> }).activity;
+  const unassignedActivity = () =>
+    (
+      readExample("facts-request.json") as { activity: Array<Record<string, unknown>> }
+    ).activity.map(({ taskId: _taskId, ...fact }) => fact);
 
   it("advertises the team section and names the team file in the head", async () => {
     const machine = await enrol();
@@ -3390,7 +3704,7 @@ describe("team", () => {
   it("hides sessions when the heartbeat omits sharing", async () => {
     const machine = await enrol();
     const facts = factsFor(machine);
-    await sendFacts(machine, exampleActivity());
+    await sendFacts(machine, unassignedActivity());
     expect(await sessionsOf(machine)).not.toHaveLength(0);
     const { share: _share, ...hidden } = facts.machine as typeof facts.machine & { share: string };
     expect(
@@ -3406,7 +3720,7 @@ describe("team", () => {
     await client.control("/board/seed", {
       tasks: [{ id, title: "Room task", holder: owner.login }],
     });
-    const [lead, helper, stop] = exampleActivity();
+    const [lead, helper, stop] = unassignedActivity();
     const sessions = [
       { ...lead, sessionId: "lead_" + id, taskId: id },
       { ...helper, sessionId: "helper_" + id, parentSessionId: "lead_" + id, taskId: id },
@@ -3534,7 +3848,7 @@ describe("team", () => {
     try {
       const reader = await enrol();
       const prefix = newLogin();
-      const activity = exampleActivity()[0]!;
+      const activity = unassignedActivity()[0]!;
       const taskId = "t_" + randomText(4);
       await client.control("/board/seed", { tasks: [{ id: taskId, title: "Platform task" }] });
       for (let index = 0; index < 500; index++) {
@@ -3601,7 +3915,7 @@ describe("team", () => {
       expect((await call(founder, "PUT", target, { meetingUrl: null })).status).toBe(204);
     }
     const id = "s_" + randomText(5);
-    await sendFacts(founder, [{ ...exampleActivity()[0], sessionId: id }]);
+    await sendFacts(founder, [{ ...unassignedActivity()[0], sessionId: id }]);
     const heard = await call(staff, "GET", "/relay/v1/team/heartbeats?sessions=" + id);
     expectSchema("TeamHeartbeats", heard.body);
     expect(heard.body).toMatchObject({ sessions: [{ id }] });
@@ -3647,7 +3961,7 @@ describe("team", () => {
   it("lists every live session with its parent, retains stopped sessions, and carries no titles or branches", async () => {
     const machine = await enrol();
     const other = await enrol({ role: "staff" });
-    await sendFacts(machine, exampleActivity());
+    await sendFacts(machine, unassignedActivity());
     const sessions = await sessionsOf(machine, other);
     expect(sessions?.map((session) => [session.id, session.state])).toEqual([
       ["s_q8Lm2Vx", "working"],
@@ -3686,7 +4000,7 @@ describe("team", () => {
   });
 
   it("lists only working and waiting agents in Today's working block, each with when it entered its state", async () => {
-    const template = exampleActivity()[0]!;
+    const template = unassignedActivity()[0]!;
     const byLogin = new Map<string, string>();
     const send = async (state: string, extra: Record<string, unknown> = {}) => {
       const machine = await enrol();
@@ -3726,7 +4040,7 @@ describe("team", () => {
 
   it("keeps since while the state holds, and moves it when the state changes", async () => {
     const machine = await enrol();
-    const working = exampleActivity().slice(0, 1);
+    const working = unassignedActivity().slice(0, 1);
     await sendFacts(machine, working);
     // A minute back, still heard from: the state's start moves back with it.
     await client.control("/machines/age", { machineId: machine.machineId, seconds: 60 });
@@ -3743,7 +4057,7 @@ describe("team", () => {
 
   it("marks sessions not heard from after 90 seconds, and drops them after 24 hours", async () => {
     const machine = await enrol();
-    await sendFacts(machine, exampleActivity());
+    await sendFacts(machine, unassignedActivity());
     await client.control("/machines/age", { machineId: machine.machineId, seconds: 120 });
     const unheard = await sessionsOf(machine);
     expect(unheard.map((s) => s.state).sort()).toEqual([
