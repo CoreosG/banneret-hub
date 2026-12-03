@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partial. The Hub implements person-claim takeovers behind the relay capability. Activation and agent-claim takeovers remain open.
 
 ## Current behaviour
 
@@ -77,9 +77,14 @@ Approved PRD · 2026-12-01. Not built.
   objection.
 - With a 5-minute agent heartbeat, the start-up grace stays three heartbeat periods.
 
+- Agent decision, pending approval. The relay attests to the exact requester-authored comment
+  after checking tracker rights and `leases.takeover`. It stores the acceptance policy and
+  deadline with the comment ID. This follows R6's requirement to preserve the requester's
+  tracker login and R10's requirement that every reader reach the same result.
+
 ## Open points
 
-- Whether a heartbeat alone counts as an objection, or only a tracker comment.
+- Whether a heartbeat alone counts as an objection remains open. Agent takeover also needs the same signal history in every reader to judge eligibility at the time of the notice. This change limits takeover to person claims.
 
 ## Folds into
 

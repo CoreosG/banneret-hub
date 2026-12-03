@@ -46,7 +46,7 @@ function LeaseItems(props: {
     );
   }
   const running = entry?.phase.kind === "running" || status.busy;
-  const run = (operation: "take" | "release" | "finish" | "withdraw") =>
+  const run = (operation: "take" | "takeover" | "release" | "finish" | "withdraw") =>
     startLease(
       {
         target,
@@ -63,6 +63,9 @@ function LeaseItems(props: {
         ? // Continue shows the last holder's note first, in the Task dialog, then takes from there.
           { id: "continue", label: "Continue…", act: () => props.onOpen(card.task) }
         : { id: "take", label: takeLabel(route, false), act: () => run("take") }
+      : null,
+    status.actions.takeover
+      ? { id: "takeover", label: "Request takeover…", act: () => run("takeover") }
       : null,
     status.actions.release
       ? {

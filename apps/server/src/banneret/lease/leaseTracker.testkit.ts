@@ -1,6 +1,9 @@
 // @effect-diagnostics globalDate:off globalDateInEffect:off - the fake tracker writes ISO comment times.
 import {
   type IssueComment,
+  type LeaseTakeoverAttestation,
+  type LeaseClockPolicy,
+  takeoverRequestId,
   type IssueDetail,
   type IssueRef,
   IssueOperationError,
@@ -302,9 +305,13 @@ export const enrolledAs = (
   login: string,
   permissions: ReadonlyArray<string> = [],
   namedPermissions?: ReadonlyArray<string>,
+  signedTakeover?: BanneretEnrolment.RelayEnrolment["signedTakeover"],
 ) =>
   Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
     ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
+    ...(signedTakeover && {
+      relay: () => Effect.succeed({ signedTakeover } as BanneretEnrolment.RelayEnrolment),
+    }),
     status: (relayOrigin: string) =>
       Effect.succeed({
         state: "configured" as const,
@@ -320,6 +327,27 @@ export const enrolledAs = (
         },
       }),
   });
+
+export const takeoverRelay = (tracker: FakeTracker, policy: LeaseClockPolicy) => {
+  const history: LeaseTakeoverAttestation[] = [];
+  const attest = (notice: IssueComment) => {
+    const commentId = notice.url!.split("#issuecomment-")[1]!;
+    const acceptedAt = notice.createdAt;
+    history.push({
+      commentId,
+      acceptedAt,
+      policy,
+      deadline: new Date(Date.parse(acceptedAt) + policy.objectionSeconds * 1000).toISOString(),
+    });
+  };
+  const signedTakeover: BanneretEnrolment.RelayEnrolment["signedTakeover"] = (_ref, requestId) =>
+    Effect.sync(() => {
+      if (requestId !== undefined)
+        attest(tracker.comments.find((entry) => takeoverRequestId(entry.body) === requestId)!);
+      return { status: 200, etag: undefined, body: history, bytes: new Uint8Array() };
+    });
+  return { attest, signedTakeover };
+};
 
 /** The relay's shipped workflow document as far as take and release read it: the shipped reasons, `paused`. */
 export const SHIPPED_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: "paused" };

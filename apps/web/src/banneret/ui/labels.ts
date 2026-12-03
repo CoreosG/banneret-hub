@@ -20,12 +20,12 @@ export interface ToneLabel {
 // RelativeTime can describe an agent session or a work event. Never use it to show
 // when a person was active. Claims and leases show state only, without ages.
 export function leaseLabel(
-  lease: { readonly state: string; readonly staleAt: string },
+  lease: { readonly state: string; readonly staleAt: string | null },
   nowMs: number,
 ): ToneLabel {
   switch (lease.state) {
     case "active":
-      return nowMs < Date.parse(lease.staleAt)
+      return lease.staleAt === null || nowMs < Date.parse(lease.staleAt)
         ? { label: "live", tone: "muted" }
         : { label: "quiet", tone: "warn" };
     case "stale":

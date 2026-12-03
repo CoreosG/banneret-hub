@@ -606,6 +606,74 @@ with `freeToContinue` as written. Every reader of the protocol runs all of them:
 (`packages/contracts/src/leaseProtocol.ts`, run by the fake relay's tests) and the Go relay. Time-based states
 (`stale`, `expired`) are applied after the fold and are not in the fixtures.
 
+### Optional lease takeover
+
+A signed board section with `lease_takeover` in its flags supplies `params.leaseTakeover`. Its
+`objectionSeconds` counts elapsed seconds. Its optional `agent` clock gives `heartbeatSeconds`,
+`staleSeconds` and `expirySeconds`. Its optional `person` clock gives `staleDays`, `expiryDays`, ISO
+`weekdays` (Monday is 1) and an IANA `timeZone`. Clock values are positive whole numbers, expiry
+exceeds stale, and a missing pair disables ageing. A working day ends at the signal's local wall time
+on the next configured working date. Across a clock change, use the earlier instant for repeated
+times and move forward by the gap for skipped times. All readers use the same effective policy.
+For tracker-backed claims, `lease_takeover` requires `lease_takeover_history`. Keep the history
+flag and its endpoint available to task readers after disabling new takeovers. Keep new takeovers
+off until every reader passes the shared fold fixtures.
+
+A person claim uses `person` or `person-<machine>` as its suffix on a takeover-enabled board.
+A bare claim or the suffix `hub` also reads as a person claim. The agent tool and sandbox suffixes
+continue to identify agent claims. A suffix that could be either an old machine label or a custom
+provider has no clock until a recognized claim is written. A person clock starts at the
+claim or their latest tracker comment. Agent clocks use elapsed time and the relay's heartbeat
+facts. Heartbeat objections and eligibility for agent takeovers need a shared historical signal,
+so readers ignore attempts on agent claims for now.
+
+The requester posts an unedited tracker comment on their own login. Its first line is
+`takeover: <login>/person` and its second line is `Takeover request: <uuid>`. The Hub then calls
+the signed `POST /relay/v1/leases/takeover` with `{ref: {tracker, host, scope, key}, requestId}`.
+
+Agent decision, pending approval. The relay attests to the exact tracker comment in its own
+history. This preserves the requester's authorship and lets readers verify authorization
+without evaluating the requester's current grants.
+
+The relay resolves the task and finds the request ID among unedited notice comments by the
+enrolled caller. The login on line one must match that caller. At acceptance the relay checks
+the caller's tracker rights to comment, label and assign, plus the relay's `leases.takeover`
+grant. It accepts a request only for a consistent, stale or expired sole person claim held by
+someone else, with no pending notice. It serializes acceptance per task and stores one immutable
+record for the tracker comment. Retrying an accepted request returns the same record.
+
+The record contains `commentId` (the same protocol ID used for ordering), `acceptedAt`,
+`policy` (the effective lease clock policy at acceptance) and `deadline` (`acceptedAt` plus
+the policy's `objectionSeconds`). The same endpoint with `requestId` omitted returns the
+task's accepted records to an enrolled reader with access to the task. An empty array confirms
+that the task has no attestations. The Hub reads history when the relay advertises it, including
+when the tracker snapshot has no notice. If a record names a comment missing from the snapshot,
+the Hub re-reads the tracker once. Unavailable history or a record still missing its comment
+fails the read and blocks holder-dependent writes.
+
+The fold joins the records to unedited tracker comments by comment ID within the task. It
+ignores a notice without a matching relay record. It replays accepted notices at `acceptedAt`
+using the bound policy and deadline. Present-day policy only ages the current claim. Tracker
+comments and notice acceptances are ordered by their effective timestamp, then comment ID.
+Without a takeover policy or attested notices, ordinary claims and releases keep that order
+even when a tracker timestamp is ahead of the reader's clock.
+
+| State | Input | Result |
+| --- | --- | --- |
+| Standing claim | Attested, eligible notice | Show the requester and deadline in the lease's optional `takeover`. |
+| Pending | Holder comment, withdrawal or release before the deadline | End the request and apply the comment normally. |
+| Pending | Another takeover notice | Keep the first notice. |
+| Pending | Deadline reached | Start one claim for the requester at the deadline, replacing any ordinary claim they posted in the window. Then read any comments at that instant. |
+| Any | Reader restarts or policy changes | Read the attested history and replay the recorded deadline. |
+
+The takeover ends the incumbent's claim without writing a release or changing tracker
+assignments or labels. The new claim stands on the attested notice. A board with the takeover
+policy or an attested takeover history ignores releases that attempt to end another person's claim.
+
+The three transitions produce feed entries and lines in the linked task thread
+(`takeover_notice`, `takeover_objection`, `takeover_completed`). The feed and thread use the task,
+notice comment ID and event type to publish each occurrence once.
+
 ### How the Hub writes
 
 Not part of the relay contract; it explains the states a relay sees. The Hub's `LeaseService`
@@ -1118,8 +1186,8 @@ Admission is either `member` (org membership) or `outside` (an approved named gr
 
 Channel permissions have the `channels.` prefix. The Hub reads enabled names from `me.permissions`. A valued permission includes its value after a colon, for example `dm.start:shared_channel` or one `scope.boards:<id>` per allowed board. Ignore unfamiliar permissions.
 
-The Founder template grants all nine flags below. Staff grants only `usage.seeShared` from this list.
-Contractor and Outside collaborator omit all nine. Set a flag to `true` to grant it. Omit it on a role write
+The Founder template grants all the flags below. Staff grants only `usage.seeShared` from this list.
+Contractor and Outside collaborator omit these flags. Set a flag to `true` to grant it. Omit it on a role write
 to clear it.
 
 In authenticated capabilities, `me.namedPermissions` lists the named delegation keys the relay enforces,
@@ -1131,6 +1199,7 @@ The Hub falls back to `relay.admin` on older relays.
 |---|---|
 | `enrolment.approve` | Approve or decline a new person's pairing. |
 | `leases.releaseOthers` | Release a task someone else holds. Holders can release their own leases. |
+| `leases.takeover` | Request a takeover when the tracker also allows the caller to take the task. |
 | `requests.approve` | Approve or decline approval requests that require this permission. |
 | `pool.manage` | Manage pool limits, workspace requests and host pairings. |
 | `alarms.critical` | Receive critical alarms when the recipient list is omitted. |
@@ -1645,6 +1714,9 @@ detail". It produces the exact list from the relay's code.
 |---|---|---|---|
 | `task_linked` | Opening a task with no thread makes its first message | The person who opened it | `title`: the task's title |
 | `lease_taken` | A counted take | The person who took the task | |
+| `takeover_notice` | A counted takeover notice | The person who requested the takeover | |
+| `takeover_objection` | The holder ends a pending request | The holder who commented or released | |
+| `takeover_completed` | The objection window ends and the claim transfers | The person who takes over | |
 | `lease_released` | A counted release | Who released it, either the holder or someone with `leases.releaseOthers` | `reason`: what the releaser typed, or else the release reason code, such as `done` |
 | `lease_handed_over` | A counted release with the reason `handing_over` | The same | `reason`: the same |
 | `member_joined` | A directory administrator joins a channel they could not read | Who joined | |

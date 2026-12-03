@@ -13,11 +13,20 @@ import {
   BANNERET_POOL_TOOLS,
   foldLease,
   parseLeaseLine,
+  takeoverRequestId,
+  readLeaseTakeoverAttestation,
   type LeaseComment,
   type LeaseFoldResult,
 } from "@t3tools/contracts/leaseProtocol";
 
 import {
+  clockState,
+  leaseClock,
+  readLeaseClockPolicy,
+  LEASE_TAKEOVER_FLAG,
+  LEASE_TAKEOVER_HISTORY_FLAG,
+  LEASE_TAKEOVER_PERMISSION,
+  type LeaseClockPolicy,
   AGENT_ASK_POLICY_PATCH_FLAG,
   BANNERET_MULTI_MAP_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
@@ -292,7 +301,11 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources"> 
   readonly healthSources?: readonly HealthSource[];
   readonly criticalRecipients?: readonly string[];
   readonly dashboards?: ReadonlyArray<{ id: string; title: string; url: string; group?: string }>;
-  readonly board?: { staleSeconds: number; expirySeconds: number };
+  readonly board?: {
+    staleSeconds: number;
+    expirySeconds: number;
+    leaseTakeover?: LeaseClockPolicy;
+  };
   /** Today's Stuck cutoff in seconds; unset sends none, so a client folds nothing. */
   readonly stuckFoldSeconds?: number;
   readonly alarmDatabase?: string;
@@ -519,8 +532,10 @@ interface TrackerIssue {
   comments: Array<LeaseComment>;
   assignees: Array<string>;
   labels: Array<string>;
+  readonly writers: ReadonlyArray<string>;
   /** How many counted releases already made a feed entry. */
   releasesFed: number;
+  readonly takeoverEventsFed: Set<string>;
 }
 
 interface GraveyardRecord {
@@ -1078,6 +1093,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     )
   )
     throw new Error("Invalid stuck cutoff.");
+  const takeoverPolicy = readLeaseClockPolicy(board.leaseTakeover);
+  if (board.leaseTakeover !== undefined && !takeoverPolicy)
+    throw new Error("Invalid takeover clocks.");
+  let takeoverHistoryAvailable = takeoverPolicy !== undefined;
+  const clock = takeoverPolicy && leaseClock(takeoverPolicy);
   const leaseStaleMs = board.staleSeconds * 1000;
   const leaseExpiryMs = board.expirySeconds * 1000;
   const dashboards = options.dashboards ?? [];
@@ -2022,6 +2042,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           .filter((person) => !person.removed && has(person, "leases.releaseOthers"))
           .map((person) => person.login),
         now: iso(now),
+        ...(takeoverPolicy && { leaseTakeover: takeoverPolicy }),
       },
       onTransition,
     );
@@ -2042,7 +2063,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             expiresAt: iso(task.lastSignalAt + leaseExpiryMs),
           };
     }
-    const folded = foldTracker(task.tracker, now).lease;
+    const result = foldTracker(task.tracker, now);
+    const folded = result.lease;
     if (folded === null) return undefined;
     const holder = folded.holder;
     const claim = task.tracker.comments.find(
@@ -2052,7 +2074,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         c.updatedAt === c.createdAt,
     );
     const line = claim && parseLeaseLine(claim.body);
-    const suffix = line?.kind === "claim" ? line.agent : undefined;
+    const agent = result.timing?.agent ?? (line?.kind === "claim" ? line.agent : undefined);
+    const suffix = takeoverPolicy ? agent?.replace(/^person-/, "") : agent;
     const named =
       suffix &&
       liveMachines().some(
@@ -2069,6 +2092,27 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       .reduce((latest, comment) => Math.max(latest, Date.parse(comment.createdAt)), 0);
     const since = folded.since === null ? task.since : Date.parse(folded.since);
     const lastSignalAt = Math.max(latestComment, task.lastSignalAt, since);
+    if (takeoverPolicy) {
+      const timing = result.timing;
+      const signal =
+        timing?.kind === "agent"
+          ? Math.max(timing.lastSignalAt, task.lastSignalAt)
+          : (timing?.lastSignalAt ?? since);
+      const deadlines = timing && clock?.(timing.kind, signal);
+      return {
+        holder: personRefFor(holder),
+        claim: holder + "/" + (named ? suffix : "private"),
+        state:
+          folded.state === "active" || folded.state === "stale" || folded.state === "expired"
+            ? clockState(now, deadlines)
+            : folded.state,
+        since: iso(since),
+        lastSignalAt: iso(signal),
+        staleAt: deadlines ? iso(deadlines.staleAt) : null,
+        expiresAt: deadlines ? iso(deadlines.expiresAt) : null,
+        ...(result.takeover && { takeover: result.takeover }),
+      };
+    }
     const age = now - lastSignalAt;
     return {
       holder: personRefFor(holder),
@@ -3763,6 +3807,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return false;
   }
   function sweepWork() {
+    if (takeoverPolicy) {
+      const at = Date.now();
+      let changed = false;
+      for (const task of boardTasks) changed = feedReleases(task, at) || changed;
+      if (changed) refreshAllHeads();
+    }
     for (const m of messages.values()) {
       if (!m.ask || !activeAsk(m.ask)) continue;
       const a = m.ask,
@@ -4267,7 +4317,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               id: "board",
               kind: "board",
               version: 2,
-              flags: ["leases", "checked", "boards"],
+              flags: [
+                "leases",
+                "checked",
+                "boards",
+                ...(takeoverHistoryAvailable ? [LEASE_TAKEOVER_HISTORY_FLAG] : []),
+                ...(takeoverPolicy ? [LEASE_TAKEOVER_FLAG] : []),
+              ],
               params: board,
             },
             ...(multiplePlans !== null || stagePlan !== null
@@ -4420,6 +4476,77 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       body,
       isPool && (route.startsWith("/pool/hosts/") || !!statePath),
     );
+    if (method === "POST" && route === "/leases/takeover") {
+      const { ref, requestId } = parseJson(body, "LeaseTakeoverRequest") as {
+        ref: { tracker: string; host: string; scope: string; key: string };
+        requestId?: string;
+      };
+      const task = boardTasks.find((candidate, i) => {
+        const taskRef = taskRefView(candidate, i).ref;
+        return (
+          taskRef.tracker === ref.tracker &&
+          taskRef.host === ref.host &&
+          taskRef.scope === ref.scope &&
+          taskRef.key === ref.key
+        );
+      });
+      const tracker = task?.tracker;
+      const person = caller.person;
+      if (!task || !taskAllowed(person, task))
+        throw new RelayError("not_found", "Unknown tracked task.");
+      if (requestId !== undefined) {
+        if (!takeoverPolicy) throw new RelayError("forbidden", "Task takeovers are disabled.");
+        if (!tracker) throw new RelayError("not_found", "Unknown tracked task.");
+        const notice = tracker.comments.find(
+          (entry) =>
+            entry.author !== null &&
+            sameText(entry.author, person.login) &&
+            takeoverRequestId(entry.body) === requestId &&
+            parseLeaseLine(entry.body)?.kind === "takeover",
+        );
+        if (!notice?.takeoverAttestation) {
+          const at = Date.now();
+          const before = foldTracker(tracker, at);
+          if (
+            !notice ||
+            !tracker.writers.some((login) => sameText(login, person.login)) ||
+            !has(person, LEASE_TAKEOVER_PERMISSION) ||
+            before.takeover ||
+            (before.lease?.state !== "stale" && before.lease?.state !== "expired")
+          )
+            throw new RelayError("forbidden", "You cannot request a takeover on this claim.");
+          const attested = {
+            ...notice,
+            takeoverAttestation: {
+              commentId: notice.id,
+              acceptedAt: iso(at),
+              deadline: iso(at + takeoverPolicy.objectionSeconds * 1000),
+              policy: takeoverPolicy,
+            },
+          };
+          const comments = tracker.comments.map((entry) => (entry === notice ? attested : entry));
+          const after = foldTracker({ ...tracker, comments }, at);
+          if (
+            !after.takeoverEvents?.some(
+              (event) => event.id === notice.id && event.kind === "takeover_notice",
+            )
+          )
+            throw new RelayError("forbidden", "The notice does not match the standing claim.");
+          tracker.comments = comments;
+          feedReleases(task, at);
+          refreshAllHeads();
+        }
+      }
+      sendJson(
+        response,
+        200,
+        "LeaseTakeoverHistory",
+        tracker?.comments.flatMap((entry) =>
+          entry.takeoverAttestation ? [entry.takeoverAttestation] : [],
+        ) ?? [],
+      );
+      return;
+    }
     if (route === "/approval-requests" || route.startsWith("/approval-requests/")) {
       if (!approvalRequestsEnabled)
         throw new RelayError("not_found", "Approval requests are disabled.");
@@ -7270,7 +7397,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const head = snapshotHeads.get(caller.person.id)?.at(-1);
       sendJson(response, 200, "FactsResponse", {
         acceptedAt: iso(caller.machine.lastHeardAt),
-        heartbeatSeconds: HEARTBEAT_SECONDS,
+        heartbeatSeconds: Math.max(5, takeoverPolicy?.agent?.heartbeatSeconds ?? HEARTBEAT_SECONDS),
         capabilitiesVersion: capabilitiesVersion(),
         ...(head === undefined ? {} : { snapshotEtag: head.etag }),
       });
@@ -7403,15 +7530,26 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const edited = entry.updatedAt === undefined ? at : Date.parse(String(entry.updatedAt));
       if (!Number.isFinite(edited))
         throw new RelayError("malformed", "updatedAt must be a timestamp.");
+      const takeoverAttestation = readLeaseTakeoverAttestation(entry.takeoverAttestation);
+      if (entry.takeoverAttestation !== undefined && !takeoverAttestation)
+        throw new RelayError("malformed", "Invalid takeover attestation fixture.");
       return {
         id: entry.id === undefined ? String(1000 + offset + index) : String(entry.id),
         author: entry.author,
         createdAt: iso(at),
         updatedAt: iso(edited),
         body: entry.body,
+        ...(takeoverAttestation && { takeoverAttestation }),
       };
     });
   };
+  const advertiseSeededTakeoverHistory = (comments: ReadonlyArray<LeaseComment>) => {
+    if (takeoverHistoryAvailable || !comments.some((comment) => comment.takeoverAttestation))
+      return;
+    takeoverHistoryAvailable = true;
+    bumpCapabilities();
+  };
+
   // `board/seed` may name the boards; without `boards` the fake keeps its two (Platform and Ops).
   const seedBoards = (value: unknown): ReadonlyArray<BoardConfig> => {
     if (value === undefined) return DEFAULT_BOARDS;
@@ -7435,7 +7573,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           comments: seedComments(raw.comments, now, 0),
           assignees: raw.assignees === undefined ? [] : seedNames(raw.assignees, "assignees"),
           labels: raw.labels === undefined ? [] : seedNames(raw.labels, "labels"),
+          writers:
+            raw.trackerWriters === undefined ? [] : seedNames(raw.trackerWriters, "trackerWriters"),
           releasesFed: 0,
+          takeoverEventsFed: new Set(),
         };
   // The company's list names the words for a reason, and they are shown exactly as the list gives them; a token it
   // does not name is shown as written.
@@ -7446,9 +7587,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     other: "other",
   };
   // Every counted release becomes one `released` feed entry, newest first; withdrawals make none.
-  const feedReleases = (task: BoardTask) => {
-    if (task.tracker === null) return;
-    const { releases } = foldTracker(task.tracker, Date.now());
+  const feedReleases = (task: BoardTask, at = Date.now()) => {
+    if (task.tracker === null) return false;
+    const { releases, takeoverEvents } = foldTracker(task.tracker, at);
     const fresh = releases.slice(task.tracker.releasesFed);
     task.tracker.releasesFed = releases.length;
     for (const release of fresh) {
@@ -7471,7 +7612,33 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         },
       });
     }
-    feedRecords.sort((left, right) => right.at - left.at);
+    let changed = fresh.length > 0;
+    for (const event of takeoverEvents ?? []) {
+      const key = `${event.id}:${event.kind}`;
+      if (task.tracker.takeoverEventsFed.has(key)) continue;
+      task.tracker.takeoverEventsFed.add(key);
+      changed = true;
+      const action = {
+        takeover_notice: "requested a takeover",
+        takeover_objection: "ended the takeover request",
+        takeover_completed: "took over the task",
+      }[event.kind];
+      const message = `${event.by} ${action}.`;
+      const actor = personRefFor(event.by);
+      feedRecords.unshift({
+        id: randomId("f"),
+        type: event.kind,
+        at: Date.parse(event.at),
+        author: actor,
+        importance: "normal",
+        summary: message,
+        taskId: task.id,
+        status: task.status,
+      });
+      echoLease(task, { event: event.kind, text: message, detail: { actor } });
+    }
+    if (changed) feedRecords.sort((left, right) => right.at - left.at);
+    return changed;
   };
 
   const handleControl = async (
@@ -7677,7 +7844,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       });
       boards = seededBoards;
       boardPartial = input.partial === true;
-      for (const task of boardTasks) feedReleases(task);
+      for (const task of boardTasks) {
+        if (task.tracker) advertiseSeededTakeoverHistory(task.tracker.comments);
+        feedReleases(task);
+      }
       boardSeeded = true;
       settleApprovals();
       refreshAllHeads();
@@ -7696,6 +7866,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const now = Date.now();
       const comments = seedComments(input.comments, now, task.tracker.comments.length);
       task.tracker.comments.push(...comments);
+      advertiseSeededTakeoverHistory(comments);
       if (input.assignees !== undefined)
         task.tracker.assignees = seedNames(input.assignees, "assignees");
       if (input.labels !== undefined) task.tracker.labels = seedNames(input.labels, "labels");

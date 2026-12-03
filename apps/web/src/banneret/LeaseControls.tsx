@@ -5,7 +5,7 @@ import { useFeature } from "./featuresStore";
 import type { EnvironmentId, TaskLeaseStatus } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { OfferButton } from "./chat/HandoffCards";
 import { Ending } from "./chat/AgentAskCards";
@@ -64,6 +64,7 @@ import { toneProps } from "./ui/tokens";
 
 const RUNNING_WORDS: Readonly<Record<LeaseOperation, string>> = {
   take: "Taking… confirming who claimed first.",
+  takeover: "Posting the takeover notice…",
   release: "Releasing…",
   finish: "Finishing…",
   withdraw: "Withdrawing…",
@@ -72,6 +73,13 @@ const RUNNING_WORDS: Readonly<Record<LeaseOperation, string>> = {
 /** The machine a ready route runs on, or null when it cannot run. */
 export const routeMachine = (route: LeaseRoute): LeaseMachine | null =>
   route.kind === "ready" ? route.chosen : null;
+
+function useTakeoverEnabled(target: RelayTarget, environmentId: EnvironmentId | null) {
+  const feed = useEnvironmentFeed(target);
+  const workspaceId = useEnrolmentView(environmentId, target.relayOrigin)?.workspaceId ?? null;
+  const enabled = useFeature(environmentId, workspaceId, "leaseTakeover");
+  return feed.leaseTakeover === true && enabled;
+}
 
 /**
  * Reads the lease when the task is shown, on the route's machine; the tracker may have changed since
@@ -82,6 +90,7 @@ export function useLeaseCheck(
   taskId: string,
   machine: LeaseMachine | null,
   enabled: boolean,
+  boardRevision?: string,
 ): LeaseEntry | undefined {
   const entry = useLeaseEntry(target, taskId);
   const { environmentId, relayOrigin } = target;
@@ -93,6 +102,12 @@ export function useLeaseCheck(
   const scope = machine?.ref.scope ?? "";
   const key = machine?.ref.key ?? "";
   const boardTaskId = machine?.ref.taskId;
+  const takeoverEnabled = useTakeoverEnabled(target, on);
+  const revision = takeoverEnabled ? boardRevision : undefined;
+  const previousRevision = useRef(revision);
+  const refreshBoardLease = useEffectEvent(() => {
+    if (enabled && machine) void checkLease(target, taskId, machine, { keepNotice: true });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the tracker's lease when the task is shown
   useEffect(() => {
     if (!enabled || on === null || tracker === null || host === null) return;
@@ -120,7 +135,59 @@ export function useLeaseCheck(
     key,
     boardTaskId,
   ]);
-  return entry;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows changes to the board's takeover status
+  useEffect(() => {
+    const changed = previousRevision.current !== revision;
+    previousRevision.current = revision;
+    if (changed && revision !== undefined) refreshBoardLease();
+  }, [revision]);
+  const deadline = takeoverEnabled ? entry?.status?.takeover?.deadline : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads the tracker when a posted notice reaches its deadline
+  useEffect(() => {
+    if (!enabled || !deadline || on === null || tracker === null || host === null) return;
+    const at = Date.parse(deadline);
+    if (!Number.isFinite(at)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      const remaining = at - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(refresh, Math.min(remaining, 2_147_483_647));
+        return;
+      }
+      void checkLease({ environmentId, relayOrigin }, taskId, {
+        environmentId: on,
+        label,
+        ref: {
+          tracker,
+          host,
+          scope,
+          key,
+          ...(boardTaskId === undefined ? {} : { taskId: boardTaskId }),
+        },
+      });
+    };
+    timer = setTimeout(refresh, Math.max(0, Math.min(at - Date.now(), 2_147_483_647)));
+    return () => clearTimeout(timer);
+  }, [
+    enabled,
+    deadline,
+    on,
+    tracker,
+    host,
+    environmentId,
+    relayOrigin,
+    taskId,
+    label,
+    scope,
+    key,
+    boardTaskId,
+  ]);
+  return !takeoverEnabled && entry?.status?.actions.takeover
+    ? {
+        ...entry,
+        status: { ...entry.status, actions: { ...entry.status.actions, takeover: false } },
+      }
+    : entry;
 }
 
 /**
@@ -149,7 +216,8 @@ export function startLease(
     });
     return;
   }
-  const ask = operation === "take" || (route.machines.length > 1 && !route.held);
+  const ask =
+    operation === "takeover" || operation === "take" || (route.machines.length > 1 && !route.held);
   if (ask) {
     openLeaseConfirm({
       relay: target,
@@ -158,7 +226,7 @@ export function startLease(
       operation,
       source: route.source,
       openDestination: props.openDestination,
-      machines: route.machines,
+      machines: operation === "takeover" ? [route.chosen] : route.machines,
       chosen: route.chosen,
     });
     return;
@@ -322,6 +390,7 @@ function MachinePicker(props: {
 
 const CONFIRM_WORDS = {
   take: { title: "Take task", action: "Take", running: "Taking…" },
+  takeover: { title: "Request a takeover", action: "Post notice", running: "Posting…" },
   finish: { title: "Finish the change", action: "Finish", running: "Finishing…" },
   withdraw: { title: "Withdraw your claim", action: "Withdraw", running: "Withdrawing…" },
 } as const;
@@ -352,9 +421,12 @@ function LeaseConfirmDialog() {
   const [requestId] = useState(randomUUID);
   const [sending, setSending] = useState(false);
   const [destination, setDestination] = useState<Awaited<ReturnType<typeof sandboxHandoff>>>(null);
+  const takeoverEnabled = useTakeoverEnabled(target.relay, machine.environmentId);
+  const takeoverOff = target.operation === "takeover" && !takeoverEnabled;
   const words = CONFIRM_WORDS[target.operation];
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
+    if (takeoverOff) return;
     if (target.handoffId) {
       if (!orchestrators) return;
       setSending(true);
@@ -404,6 +476,12 @@ function LeaseConfirmDialog() {
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {target.operation === "takeover" && (
+            <p className="text-sm text-muted-foreground">
+              The current holder can end the request by commenting or releasing the task before the
+              deadline. If they do neither, the claim passes to you.
+            </p>
+          )}
           <MachinePicker
             entry={entry}
             target={target.operation === "take" ? target.relay : undefined}
@@ -470,12 +548,16 @@ function LeaseConfirmDialog() {
               </Button>
             ))}
           <Button
-            disabled={sending || !!destination || (!!target.handoffId && !orchestrators)}
+            disabled={
+              takeoverOff || sending || !!destination || (!!target.handoffId && !orchestrators)
+            }
             onClick={confirm}
           >
             {target.handoffId
               ? "Accept and take on " + machine.label
-              : `${words.action} on ${machine.label}`}
+              : target.operation === "takeover"
+                ? words.action
+                : `${words.action} on ${machine.label}`}
           </Button>
           {problem && (
             <div role="alert">
@@ -498,6 +580,13 @@ function unavailableLine(status: TaskLeaseStatus): string | null {
 function situationLine(status: TaskLeaseStatus): string | null {
   const lease = status.lease;
   const viewer = status.viewer?.toLowerCase() ?? "";
+  if (status.takeover) {
+    const { by, deadline } = status.takeover;
+    const when = new Date(deadline).toLocaleString();
+    return lease?.holder.toLowerCase() === viewer
+      ? `${by} requested a takeover. Comment or release the task before ${when} to end the request.`
+      : `${by} requested a takeover. It transfers after ${when} if the holder does not respond.`;
+  }
   if (lease === null || viewer === "") return null;
   const mine = (login: string) => login.toLowerCase() === viewer;
   if (lease.state === "conflict" && !mine(lease.holder) && lease.claimants.some(mine)) {
@@ -552,6 +641,11 @@ export function LeaseButtons(props: {
           {running === "take" ? "Taking…" : takeLabel(props.route, props.continues)}
         </Button>
       ) : null}
+      {status.actions.takeover && (
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => run("takeover")}>
+          Request takeover…
+        </Button>
+      )}
       {status.actions.release && props.route.source === undefined && (
         <OfferButton
           target={{ ...props.target, environmentId: props.route.chosen.environmentId }}

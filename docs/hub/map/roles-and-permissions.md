@@ -106,17 +106,18 @@ the caller's grants in `me.permissions`.
 [relay-v1/examples/roles.json](../../banneret/relay-v1/examples/roles.json)
 [packages/banneret-relay-fake/src/roles.ts](../../../packages/banneret-relay-fake/src/roles.ts)
 
-| Flag                   | Catalog group   | Operation                                                      | Template grants |
-| ---------------------- | --------------- | -------------------------------------------------------------- | --------------- |
-| `enrolment.approve`    | Relay           | Decide new-person pairings                                     | Founder         |
-| `leases.releaseOthers` | Work and people | Release a lease someone else holds                             | Founder         |
-| `requests.approve`     | Work and people | Decide approval requests                                       | Founder         |
-| `pool.manage`          | Relay           | Manage the pool queue, limits and host pairings                | Founder         |
-| `alarms.critical`      | Relay           | Receive critical alarm needs when the recipient list is absent | Founder         |
-| `health.details`       | Hub pages       | See backup and server details and items marked not measured    | Founder         |
-| `usage.seeShared`      | Hub pages       | See usage colleagues choose to share                           | Founder, Staff  |
-| `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     | Founder         |
-| `board.signOff`        | Work and people | Mark a task checked                                            | Founder         |
+| Flag                   | Catalog group   | Operation                                                      | Template grants  |
+| ---------------------- | --------------- | -------------------------------------------------------------- | ---------------- |
+| `enrolment.approve`    | Relay           | Decide new-person pairings                                     | Founder          |
+| `leases.releaseOthers` | Work and people | Release a lease someone else holds                             | Founder          |
+| `leases.takeover`      | Work and people | Request a task takeover with the required tracker rights       | Founder template |
+| `requests.approve`     | Work and people | Decide approval requests                                       | Founder          |
+| `pool.manage`          | Relay           | Manage the pool queue, limits and host pairings                | Founder          |
+| `alarms.critical`      | Relay           | Receive critical alarm needs when the recipient list is absent | Founder          |
+| `health.details`       | Hub pages       | See backup and server details and items marked not measured    | Founder          |
+| `usage.seeShared`      | Hub pages       | See usage colleagues choose to share                           | Founder, Staff   |
+| `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     | Founder          |
+| `board.signOff`        | Work and people | Mark a task checked                                            | Founder          |
 
 Contractor and Outside collaborator hold none of these flags. Banneret Hub uses the advertised
 `leases.releaseOthers` for tracker lease folding. To show pool management, the app needs both

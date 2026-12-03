@@ -1,0 +1,86 @@
+{
+  "name": "takeover-notice",
+  "description": "The incumbent holds through the objection window.",
+  "input": {
+    "comments": [
+      {
+        "id": "1",
+        "author": "holder",
+        "createdAt": "2026-03-06T23:00:00Z",
+        "body": "claim: holder/person"
+      },
+      {
+        "id": "2",
+        "author": "taker",
+        "createdAt": "2026-03-12T00:00:00Z",
+        "body": "takeover: taker/person",
+        "takeoverAttestation": {
+          "commentId": "2",
+          "acceptedAt": "2026-03-12T00:00:00Z",
+          "deadline": "2026-03-13T00:00:00.000Z",
+          "policy": {
+            "agent": {
+              "heartbeatSeconds": 300,
+              "staleSeconds": 1200,
+              "expirySeconds": 7200
+            },
+            "person": {
+              "staleDays": 3,
+              "expiryDays": 7,
+              "weekdays": [1, 2, 3, 4, 5],
+              "timeZone": "America/New_York"
+            },
+            "objectionSeconds": 86400
+          }
+        }
+      }
+    ],
+    "assignees": ["holder"],
+    "labels": ["claimed"],
+    "founders": ["other"],
+    "now": "2026-03-12T02:00:00Z",
+    "leaseTakeover": {
+      "agent": {
+        "heartbeatSeconds": 300,
+        "staleSeconds": 1200,
+        "expirySeconds": 7200
+      },
+      "person": {
+        "staleDays": 3,
+        "expiryDays": 7,
+        "weekdays": [1, 2, 3, 4, 5],
+        "timeZone": "America/New_York"
+      },
+      "objectionSeconds": 86400
+    }
+  },
+  "expected": {
+    "lease": {
+      "holder": "holder",
+      "state": "stale",
+      "since": "2026-03-06T23:00:00Z",
+      "claimants": ["holder"]
+    },
+    "lastRelease": null,
+    "releases": [],
+    "timing": {
+      "kind": "person",
+      "agent": "person",
+      "lastSignalAt": 1772838000000,
+      "staleAt": 1773266400000,
+      "expiresAt": 1773784800000
+    },
+    "takeoverEvents": [
+      {
+        "id": "2",
+        "kind": "takeover_notice",
+        "by": "taker",
+        "at": "2026-03-12T00:00:00Z"
+      }
+    ],
+    "takeover": {
+      "by": "taker",
+      "deadline": "2026-03-13T00:00:00.000Z"
+    }
+  }
+}

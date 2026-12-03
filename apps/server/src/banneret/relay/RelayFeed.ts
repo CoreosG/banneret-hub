@@ -697,7 +697,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let since: string | null = null;
   let sections: ReadonlyArray<string> = [];
   let sectionsKnown = false;
-  let dashboardSettings: Pick<BanneretFeedState, "dashboards" | "leaseClocks"> = {};
+  let dashboardSettings: Pick<BanneretFeedState, "dashboards" | "leaseClocks" | "leaseTakeover"> =
+    {};
   let mcpTools: ReadonlyArray<RelayMcpTool> = [];
   // Capability owners: null until read, and for a relay without `owners`. A failed reread keeps the last.
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
@@ -940,7 +941,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         Effect.suspend(() => {
           if (!stillJoined(key)) return Effect.void;
           elsewhere = elsewhereOwners(reply.body);
-          setWorkflow(readWorkflow(reply.body));
+          const workflow = readWorkflow(reply.body);
+          setWorkflow(workflow);
           ownership = elsewhere && {
             key,
             owners: elsewhere,
@@ -1003,7 +1005,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             expirySeconds > staleSeconds
               ? { staleSeconds, expirySeconds }
               : undefined;
-          dashboardSettings = { dashboards, ...optional("leaseClocks", clocks) };
+          dashboardSettings = {
+            dashboards,
+            ...optional("leaseClocks", clocks),
+            ...(workflow.leaseTakeover && { leaseTakeover: true }),
+          };
           sectionsVersion = reply.etag;
           mcpTools = mcpToolsOf(reply.body);
           // A tracker Banneret does not own keeps its own claims, so Banneret's leases are off. With a

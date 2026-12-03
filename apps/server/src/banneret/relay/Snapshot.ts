@@ -197,8 +197,10 @@ const lease = (value: unknown): BanneretBoardLease | undefined => {
   const state = text(source?.state, 32);
   const since = text(source?.since, 64);
   const lastSignalAt = text(source?.lastSignalAt, 64);
-  const staleAt = text(source?.staleAt, 64);
-  const expiresAt = text(source?.expiresAt, 64);
+  const staleAt = source?.staleAt === null ? null : text(source?.staleAt, 64);
+  const expiresAt = source?.expiresAt === null ? null : text(source?.expiresAt, 64);
+  const by = text(fields(source?.takeover)?.by, 100);
+  const deadline = text(fields(source?.takeover)?.deadline, 64);
   if (
     login === undefined ||
     state === undefined ||
@@ -217,6 +219,7 @@ const lease = (value: unknown): BanneretBoardLease | undefined => {
     lastSignalAt,
     staleAt,
     expiresAt,
+    ...(by && deadline && { takeover: { by, deadline } }),
   };
 };
 

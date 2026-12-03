@@ -366,6 +366,75 @@
       "createdAt": "2026-11-28T12:14:00Z",
       "deleted": false,
       "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line16",
+      "conversationId": "c_general",
+      "seq": 16,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "takeover_notice",
+      "detail": {
+        "actor": {
+          "id": "p_requester",
+          "login": "requester"
+        }
+      },
+      "text": "requester requested a takeover.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:15:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line17",
+      "conversationId": "c_general",
+      "seq": 17,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "takeover_objection",
+      "detail": {
+        "actor": {
+          "id": "p_holder",
+          "login": "holder"
+        }
+      },
+      "text": "holder ended the takeover request.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:16:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
+    },
+    {
+      "id": "m_line18",
+      "conversationId": "c_general",
+      "seq": 18,
+      "author": {
+        "kind": "system"
+      },
+      "kind": "system",
+      "systemEvent": "takeover_completed",
+      "detail": {
+        "actor": {
+          "id": "p_requester",
+          "login": "requester"
+        }
+      },
+      "text": "requester took over the task.",
+      "mentions": [],
+      "replyCount": 0,
+      "reactions": [],
+      "createdAt": "2026-11-28T12:17:00Z",
+      "deleted": false,
+      "threadRootId": "m_line01"
     }
   ],
   "nextCursor": null

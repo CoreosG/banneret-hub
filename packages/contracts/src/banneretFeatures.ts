@@ -5,6 +5,7 @@ import { EnvironmentAuthorizationError } from "./auth.ts";
 export const BanneretFeature = Schema.Literals([
   "orchestrators",
   "pause",
+  "leaseTakeover",
   "today",
   "pinnedChats",
   "teamOffice",

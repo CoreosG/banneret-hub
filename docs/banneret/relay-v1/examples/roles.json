@@ -270,6 +270,13 @@
       "outsideAllowed": false
     },
     {
+      "id": "leases.takeover",
+      "type": "flag",
+      "label": "Request task takeovers",
+      "group": "Work and people",
+      "outsideAllowed": false
+    },
+    {
       "id": "requests.approve",
       "type": "flag",
       "label": "Approve requests",

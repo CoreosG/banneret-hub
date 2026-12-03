@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - Unique tracker claim marker.
+// @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import * as NodeCrypto from "node:crypto";
+import { makePauseStore } from "../PauseStore.ts";
 import { featureEnabled } from "../Features.ts";
 import { workflowHandlers } from "../memory/workflowHandlers.ts";
 import { knowledgeConfigured } from "../memory/KbIndex.ts";
@@ -26,6 +27,11 @@ import {
   foldLeaseWithClaim,
   BANNERET_POOL_TOOLS,
   formatClaimLine,
+  formatTakeoverComment,
+  readLeaseTakeoverAttestation,
+  type LeaseTakeoverAttestation,
+  LEASE_TAKEOVER_PERMISSION,
+  leaseHolderKind,
   formatReleaseComment,
   formatWithdrawLine,
   checkReleaseComment,
@@ -52,6 +58,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
@@ -78,6 +86,7 @@ export interface LeaseServiceShape {
   ) => Effect.Effect<TaskLeaseStatus & { readonly sandboxAgent?: string }, TaskLeaseError>;
   readonly take: (
     input: TaskLeaseTakeInput,
+    person?: boolean,
   ) => Effect.Effect<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError>;
   readonly release: (
     input: TaskLeaseReleaseInput,
@@ -114,6 +123,8 @@ const taskKey = (ref: TaskLeaseRef) =>
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+const trackerRef = ({ tracker, host, scope, key }: TaskLeaseRef) => ({ tracker, host, scope, key });
+
 /**
  * The numeric comment id every reader of the protocol breaks a same-second tie with: on GitHub the
  * `#issuecomment-<databaseId>` of the url, on GitLab the `#note_<id>` (or the note id itself).
@@ -128,6 +139,8 @@ interface Snapshot {
   readonly viewer: string | null;
   readonly availability: TaskLeaseStatus["availability"];
   readonly unavailableDetail?: string;
+  readonly mayTakeover?: boolean;
+  readonly verifyRelease: boolean;
 }
 
 const isTrackerError = Schema.is(IssueTrackerError);
@@ -168,18 +181,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
   const workflowOf = (ref: TaskLeaseRef) =>
     Effect.sync(() => workflowDocuments.get(ref.relayOrigin));
 
-  const read = Effect.fn("LeaseService.read")(function* (ref: TaskLeaseRef) {
-    const { relayOrigin } = ref;
-    const view = yield* enrolment.status(relayOrigin);
-    const me = view.me;
-    // A call for a company this machine has not joined has no person to check the login against, so
-    // it is refused before the tracker is asked anything.
-    if (view.state !== "configured" || me === undefined) {
-      return yield* new TaskLeaseError({
-        reason: "unavailable",
-        detail: `This machine has not joined the company at ${relayOrigin}.`,
-      });
-    }
+  const readTracker = Effect.fn("LeaseService.readTracker")(function* (ref: TaskLeaseRef) {
     const detail = yield* issues.detail(ref).pipe(Effect.mapError(failed));
     const comments = [...detail.comments];
     let cursor = detail.commentsCursor;
@@ -194,8 +196,60 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       comments.push(...next.comments);
       cursor = next.nextCursor;
     }
-    // Edit times are read after every comment page, so an edit made before a body was read shows.
+    return { detail, comments };
+  });
+
+  const read = Effect.fn("LeaseService.read")(function* (ref: TaskLeaseRef) {
+    const { relayOrigin } = ref;
+    const view = yield* enrolment.status(relayOrigin);
+    const me = view.me;
+    // A call for a company this machine has not joined has no person to check the login against, so
+    // it is refused before the tracker is asked anything.
+    if (view.state !== "configured" || me === undefined) {
+      return yield* new TaskLeaseError({
+        reason: "unavailable",
+        detail: `This machine has not joined the company at ${relayOrigin}.`,
+      });
+    }
+    let { detail, comments } = yield* readTracker(ref);
+    const document = yield* workflowOf(ref);
+    const takeover = document?.leaseTakeover;
+    const attestations = new Map<string, LeaseTakeoverAttestation>();
+    if (
+      document?.leaseTakeoverHistory ||
+      (document === null &&
+        comments.some((comment) => parseLeaseLine(comment.body)?.kind === "takeover"))
+    ) {
+      const relay = yield* enrolment.relay(relayOrigin);
+      const historyUnavailable = new TaskLeaseError({
+        reason: "unavailable",
+        detail: "Takeover history could not be verified. Open the task again to retry.",
+      });
+      if (document === null || !relay) return yield* historyUnavailable;
+      const reply = yield* relay
+        .signedTakeover(trackerRef(ref))
+        .pipe(Effect.mapError(() => historyUnavailable));
+      if (!Array.isArray(reply.body)) return yield* historyUnavailable;
+      for (const raw of reply.body) {
+        const attestation = readLeaseTakeoverAttestation(raw);
+        if (!attestation || attestations.has(attestation.commentId))
+          return yield* historyUnavailable;
+        attestations.set(attestation.commentId, attestation);
+      }
+      const hasAttestedComments = (snapshot: ReadonlyArray<IssueComment>) => {
+        const ids = new Set(snapshot.map(protocolCommentId));
+        return [...attestations.keys()].every((id) => ids.has(id));
+      };
+      // Acceptance can land after the tracker pages were read. Retry the tracker once before folding.
+      if (attestations.size > 0 && !hasAttestedComments(comments)) {
+        ({ detail, comments } = yield* readTracker(ref).pipe(
+          Effect.mapError(() => historyUnavailable),
+        ));
+        if (!hasAttestedComments(comments)) return yield* historyUnavailable;
+      }
+    }
     const leaseLines = comments.filter((comment) => parseLeaseLine(comment.body) !== null);
+    // Edit times are read after every comment page and the relay history.
     const edits = yield* commentEdits
       .read({
         tracker: detail.tracker,
@@ -221,12 +275,14 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         if (times.edited) continue;
         if (Date.parse(times.updatedAt) > Date.parse(times.createdAt)) updatedAt = times.updatedAt;
       }
+      const takeoverAttestation = attestations.get(id);
       foldComments.push({
         id,
         author: comment.author?.login ?? null,
         createdAt: comment.createdAt,
         updatedAt,
         body: comment.body,
+        ...(takeoverAttestation && { takeoverAttestation }),
       });
     }
     const now = yield* DateTime.now;
@@ -240,11 +296,18 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       // Only the signed-in person's release permission is available to this fold.
       founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
       now: DateTime.formatIso(now),
+      ...(takeover && { leaseTakeover: takeover }),
     });
     const viewer = detail.viewer;
     const can = detail.capabilities;
     const may = detail.viewerPermissions;
-    const base = { detail, fold, viewer, foldComments };
+    const base = {
+      detail,
+      fold,
+      viewer,
+      foldComments,
+      verifyRelease: takeover !== undefined || attestations.size > 0,
+    };
     if (!can.comment || !can.labels || !can.assignees) {
       return {
         ...base,
@@ -274,7 +337,14 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         unavailableDetail: `Signed in as ${viewer}. You need triage access on ${detail.scope} to take tasks there. Ask someone who can grant it.`,
       } satisfies Snapshot;
     }
-    return { ...base, availability: "available" } satisfies Snapshot;
+    return {
+      ...base,
+      availability: "available",
+      mayTakeover:
+        document?.leaseTakeoverHistory === true &&
+        takeover !== undefined &&
+        me.permissions.includes(LEASE_TAKEOVER_PERMISSION),
+    } satisfies Snapshot;
   });
 
   /** The last counted release, when it ended the viewer's own claim and nothing stands after it. */
@@ -298,6 +368,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     const incomplete = lease?.state === "incomplete" && same(lease.holder, viewer);
     return {
       take: lease === null,
+      ...(snapshot.mayTakeover &&
+        !snapshot.fold.takeover &&
+        position < 0 &&
+        snapshot.fold.timing?.kind === "person" &&
+        (lease?.state === "stale" || lease?.state === "expired") && { takeover: true }),
       release: position === 0 && lease?.state !== "incomplete",
       finish: incomplete && (position === 0 || ownRelease(snapshot) !== null),
       withdraw: incomplete || position > 0,
@@ -310,6 +385,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     viewer: snapshot.viewer,
     lease: snapshot.fold.lease,
     lastRelease: snapshot.fold.lastRelease,
+    ...(snapshot.fold.takeover && { takeover: snapshot.fold.takeover }),
     actions: actionsOf(snapshot),
     busy: operations.has(taskKey(ref)),
   });
@@ -557,7 +633,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     };
   });
 
-  const take: LeaseServiceShape["take"] = (input) => {
+  const take = (
+    input: TaskLeaseTakeInput,
+    person = false,
+  ): ReturnType<LeaseServiceShape["take"]> => {
     const ref = input;
     return exclusive(
       ref,
@@ -565,6 +644,37 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       Effect.gen(function* () {
         const before = yield* read(ref);
         const viewer = yield* requireAvailable(before);
+        if (input.takeover) {
+          const relay = yield* enrolment.relay(ref.relayOrigin);
+          if (!relay || !actionsOf(before).takeover)
+            return yield* new TaskLeaseError({
+              reason: "refused",
+              detail: "You cannot request a takeover on this claim.",
+            });
+          const requestId = NodeCrypto.randomUUID();
+          yield* comment(ref, formatTakeoverComment(viewer, requestId)).pipe(
+            Effect.mapError(failed),
+          );
+          yield* relay.signedTakeover(trackerRef(ref), requestId).pipe(Effect.mapError(failed));
+          const after = yield* result(ref, "takeover_pending").pipe(Effect.result);
+          if (after._tag === "Success")
+            return {
+              ...after.success,
+              ...(after.success.status.takeover?.by.toLowerCase() !== viewer.toLowerCase() && {
+                detail:
+                  "The notice was posted. The tracker did not show a pending takeover for you.",
+              }),
+            };
+          return {
+            outcome: "takeover_pending",
+            detail: "The notice was posted. Open the task again to check its status.",
+            status: {
+              ...statusOf(before, ref),
+              busy: false,
+              actions: { ...actionsOf(before), takeover: false },
+            },
+          };
+        }
         const lease = before.fold.lease;
         if (lease !== null) {
           if (lease.claimants[0] !== undefined && same(lease.claimants[0], viewer)) {
@@ -586,7 +696,16 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 : `${lease.holder} holds this task.`,
           });
         }
-        const body = `${formatClaimLine(viewer, input.agent ?? "hub")}\n\nClaim ID: ${NodeCrypto.randomUUID()}`;
+        const label = input.agent ?? "hub";
+        const policy = (yield* workflowOf(ref))?.leaseTakeover;
+        const agent = !policy
+          ? label
+          : person
+            ? `person-${label}`.slice(0, 64)
+            : input.agent && leaseHolderKind(label) !== "agent"
+              ? `agent-${label}`.slice(0, 64)
+              : label;
+        const body = `${formatClaimLine(viewer, agent)}\n\nClaim ID: ${NodeCrypto.randomUUID()}`;
         const matches = (snapshot: Snapshot) =>
           snapshot.foldComments.some(
             (comment) => comment.id === snapshot.fold.claim?.id && comment.body === body,
@@ -694,7 +813,25 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           });
         if (claimants[0] !== undefined && same(claimants[0], viewer)) {
           yield* comment(ref, formatReleaseComment(written)).pipe(Effect.mapError(failed));
-          return yield* settleRelease(ref, viewer, claimants.length > 1);
+          if (!before.verifyRelease) return yield* settleRelease(ref, viewer, claimants.length > 1);
+          const checked = yield* read(ref).pipe(Effect.result);
+          if (checked._tag === "Failure")
+            return {
+              outcome: "incomplete",
+              detail: "The release comment was posted. Open the task again to check who holds it.",
+              status: { ...statusOf(before, ref), busy: false },
+            };
+          const after = checked.success;
+          const counted = after.fold.releases
+            .slice(before.fold.releases.length)
+            .some((release) => same(release.holder, viewer) && same(release.by, viewer));
+          if (!counted)
+            return {
+              outcome: "lost",
+              detail: "The tracker did not count your release. Check who holds the task now.",
+              status: { ...statusOf(after, ref), busy: false },
+            };
+          return yield* settleRelease(ref, viewer, (after.fold.lease?.claimants.length ?? 0) > 0);
         }
         // A retry of a release whose comment already landed: finish it without a second comment.
         if (ownRelease(before) !== null)
@@ -804,10 +941,10 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
 });
 
 export const takeTask = Effect.fn("LeaseService.takeTask")(
-  function* (input: TaskLeaseTakeInput, threadId?: ThreadId) {
+  function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false) {
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
     if (owner) return yield* ProviderLeases.take(input, owner, threadId);
-    const { handoff, ...answer } = yield* (yield* LeaseService).take(input);
+    const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person);
     if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
     return yield* Orchestrator.routeTake(input, handoff, answer);
   },
@@ -835,6 +972,24 @@ const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadI
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
   if (!access.orchestrator) return yield* unavailable();
   return access;
+});
+
+const checkTakeover = Effect.fn("LeaseService.checkTakeover")(function* (origin: string) {
+  const policy = (yield* WorkflowDocuments).get(origin)?.leaseTakeover;
+  if (!policy || !(yield* featureEnabled("leaseTakeover", origin))) return false;
+  const enrolment = yield* BanneretEnrolment.BanneretEnrolment;
+  const relay = yield* enrolment.relay(origin);
+  if (!relay) return false;
+  const { me } = yield* relay.status;
+  if (!me?.permissions.includes(LEASE_TAKEOVER_PERMISSION)) return false;
+  return relay;
+});
+
+const takeoverPause = Effect.fn("LeaseService.takeoverPause")(function* () {
+  const database = yield* Effect.serviceOption(SqlClient.SqlClient);
+  return Option.isSome(database)
+    ? yield* makePauseStore.pipe(Effect.provideService(SqlClient.SqlClient, database.value))
+    : undefined;
 });
 
 export const rpcHandlers = {
@@ -1116,8 +1271,38 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
-  [TASK_LEASE_WS_METHODS.check]: checkTask,
-  [TASK_LEASE_WS_METHODS.take]: (input: TaskLeaseTakeInput) => takeTask(input),
+  [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
+    input: TaskLeaseRef,
+  ) {
+    const status = yield* checkTask(input);
+    if (!status.actions.takeover) return status;
+    const relay = yield* checkTakeover(input.relayOrigin);
+    const pause = relay && (yield* takeoverPause());
+    const allowed = relay && pause && (yield* pause.admissionState(relay)).kind === "running";
+    return allowed ? status : { ...status, actions: { ...status.actions, takeover: false } };
+  }),
+  [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.rpc.take")(function* (
+    input: TaskLeaseTakeInput,
+  ) {
+    if (input.takeover) {
+      const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+      const relay = yield* checkTakeover(input.relayOrigin);
+      const refused = new TaskLeaseError({
+        reason: "refused",
+        detail: "Task takeovers are unavailable here.",
+      });
+      const pause = relay && (yield* takeoverPause());
+      if (!relay || !pause) return yield* refused;
+      const service = yield* LeaseService;
+      const work = owner
+        ? ProviderLeases.takeover(input, owner).pipe(
+            Effect.map((result): TaskLeaseResult => result),
+          )
+        : service.take(input, true);
+      return yield* pause.whenRunning(work, Effect.fail(refused), relay);
+    }
+    return yield* takeTask(input, undefined, true);
+  }),
   [TASK_LEASE_WS_METHODS.release]: (input: TaskLeaseReleaseInput) => releaseTask(input),
   [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
     input: TaskLeaseRef,

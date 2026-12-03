@@ -1,6 +1,10 @@
 // Banneret Hub: a task as a company's task source answers it (docs/banneret/plugins.md, "Tasks"). Only
 // the fields the Hub uses are read; the rest is ignored, as the contract asks.
-import { BanneretBoardTaskRef, type BanneretBoardTask } from "@t3tools/contracts";
+import {
+  TaskLeaseTakeoverNotice,
+  BanneretBoardTaskRef,
+  type BanneretBoardTask,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,6 +21,8 @@ const ProviderCard = Schema.Struct({
       machineLabel: Schema.optional(Schema.String),
       state: Schema.String,
       since: Schema.optional(Schema.String),
+      takeover: Schema.optional(TaskLeaseTakeoverNotice),
+      takeoverAllowed: Schema.optional(Schema.Boolean),
     }),
   ),
   lastRelease: Schema.optional(

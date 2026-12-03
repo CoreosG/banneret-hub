@@ -203,6 +203,6 @@ export const openSource = Effect.fn("BanneretSources.open")(function* (
     return result!.structuredContent;
   });
 
-  return { call };
+  return { call, offers: (name: string) => listed.has(name) };
 });
 export type SourceSession = Effect.Success<ReturnType<typeof openSource>>;

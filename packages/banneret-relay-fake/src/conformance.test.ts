@@ -1,7 +1,10 @@
+import transfer from "../../../docs/banneret/relay-v1/fixtures/lease-fold/takeover-transfer.json" with { type: "json" };
 // @effect-diagnostics nodeBuiltinImport:off - the suite makes random ids with node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import type {
+  BanneretBoardLease,
+  BanneretBoardTask,
   NamedRolePermission,
   RelayOwners,
   RelaySource,
@@ -2312,10 +2315,10 @@ describe("lease protocol", () => {
     readonly note?: string;
   }
   interface Card {
-    readonly task: { readonly id: string };
+    readonly task: BanneretBoardTask;
     readonly column: string;
     readonly status: string;
-    readonly lease?: { readonly holder: { readonly login: string }; readonly state: string };
+    readonly lease?: BanneretBoardLease;
     readonly lastRelease?: LastRelease;
     readonly assignees: ReadonlyArray<{ readonly id: string; readonly login: string }>;
   }
@@ -2348,6 +2351,150 @@ describe("lease protocol", () => {
     ((await headFile(machine, "feed", "FeedPage")) as { entries: FeedEntry[] }).entries.filter(
       (entry) => entry.type === "released" && entry.task?.id === taskId,
     );
+
+  it.skipIf(external)(
+    "agrees with the transfer fixture for two readers and records each event once",
+    () =>
+      onOwnFake(
+        {
+          board: {
+            staleSeconds: 21600,
+            expirySeconds: 86400,
+            leaseTakeover: transfer.input.leaseTakeover,
+          },
+        },
+        async () => {
+          const first = await enrol();
+          const second = await enrol();
+          const task = id();
+          const capabilities = await call(first, "GET", "/relay/v1/capabilities");
+          expectSchema("Capabilities", capabilities.body);
+          const board = (capabilities.body as { sections: { kind: string }[] }).sections.find(
+            (section) => section.kind === "board",
+          );
+          expect(board).toMatchObject({
+            flags: expect.arrayContaining(["lease_takeover"]),
+            params: { leaseTakeover: transfer.input.leaseTakeover },
+          });
+          const { comments, labels, assignees } = transfer.input;
+          await client.control("/board/seed", {
+            tasks: [{ id: task, title: "A transferred task", comments, labels, assignees }],
+          });
+          for (const reader of [first, second]) {
+            const card = await cardFor(reader, task);
+            expect(card?.lease?.holder.login).toBe(transfer.expected.lease.holder);
+            expect(card?.assignees.map(({ login }) => login)).toEqual(assignees);
+            const feed = (await headFile(reader, "feed", "FeedPage")) as { entries: FeedEntry[] };
+            expect(
+              feed.entries.filter((event) => event.task?.id === task).map((event) => event.type),
+            ).toEqual(["takeover_completed", "takeover_notice"]);
+          }
+        },
+      ),
+  );
+
+  it.skipIf(external)("attests a notice only with both the tracker rights and relay grant", () =>
+    onOwnFake(
+      {
+        board: {
+          staleSeconds: 21600,
+          expirySeconds: 86400,
+          leaseTakeover: transfer.input.leaseTakeover,
+        },
+      },
+      async () => {
+        const requester = await enrol({ login: newLogin() });
+        const noGrant = await enrol({ role: "staff" });
+        const noTrackerRights = await enrol();
+        const task = id();
+        const unrelated = id();
+        const holder = "holder";
+        const requestId = "936e9e9a-b03b-439a-8fb0-2b341efd9dbb";
+        const comments = [
+          transfer.input.comments[0],
+          ...[noGrant, noTrackerRights, requester].map(({ login }, index) => ({
+            id: String(1001 + index),
+            author: login,
+            body: `takeover: ${login}/person\nTakeover request: ${requestId}`,
+          })),
+        ];
+        await client.control("/board/seed", {
+          tasks: [
+            {
+              id: task,
+              title: "Quiet task",
+              assignees: [holder],
+              labels: ["claimed"],
+              trackerWriters: [requester.login, noGrant.login],
+              comments,
+            },
+            {
+              id: unrelated,
+              title: "Another quiet task",
+              assignees: [holder],
+              labels: ["claimed"],
+              trackerWriters: [requester.login],
+              comments,
+            },
+          ],
+        });
+        const card = (await cardFor(requester, task))!;
+        expect(card.lease?.holder.login).toBe(holder);
+        expect(card.lease?.takeover).toBeUndefined();
+        const { tracker, host, scope, key } = card.task.ref;
+        const ref = { tracker, host, scope, key };
+        const target = "/relay/v1/leases/takeover";
+        for (const denied of [noGrant, noTrackerRights]) {
+          expect((await call(denied, "POST", target, { ref, requestId })).status).toBe(403);
+          expect((await call(denied, "POST", target, { ref })).body).toEqual([]);
+        }
+        const accepted = await call(requester, "POST", target, { ref, requestId });
+        expect(accepted.status).toBe(200);
+        expectSchema("LeaseTakeoverHistory", accepted.body);
+        expect(accepted.body).toEqual([
+          expect.objectContaining({ commentId: "1003", policy: transfer.input.leaseTakeover }),
+        ]);
+        expect((await call(requester, "POST", target, { ref, requestId })).body).toEqual(
+          accepted.body,
+        );
+        expect((await call(noGrant, "POST", target, { ref })).body).toEqual(accepted.body);
+        expect((await call(noGrant, "POST", target, { ref, requestId })).status).toBe(403);
+        expect((await cardFor(noGrant, task))?.lease?.takeover?.by).toBe(requester.login);
+
+        const otherCard = (await cardFor(requester, unrelated))!;
+        expect(otherCard.lease?.holder.login).toBe(holder);
+        expect(otherCard.lease?.takeover).toBeUndefined();
+        const { key: otherKey } = otherCard.task.ref;
+        const otherHistory = await call(requester, "POST", target, {
+          ref: { ...ref, key: otherKey },
+        });
+        expect(otherHistory.status).toBe(200);
+        expect(otherHistory.body).toEqual([]);
+      },
+    ),
+  );
+
+  it.skipIf(external)("keeps a person-laptop machine name with takeover disabled", async () => {
+    const machine = await enrol();
+    const facts = factsFor(machine);
+    await call(machine, "POST", "/relay/v1/facts", {
+      ...facts,
+      machine: { ...facts.machine, label: "person-laptop", share: "agents_and_name" },
+    });
+    const task = id();
+    await client.control("/board/seed", {
+      tasks: [
+        {
+          id: task,
+          title: "Claim on person-laptop",
+          assignees: [machine.login],
+          labels: ["claimed"],
+          comments: [{ author: machine.login, body: `claim: ${machine.login}/person-laptop` }],
+        },
+      ],
+    });
+    expect((await cardFor(machine, task))?.lease?.claim).toBe(`${machine.login}/person-laptop`);
+  });
 
   it("holds a task from its claim comment, assignee and claimed label", async () => {
     const machine = await enrol();
@@ -4113,11 +4260,12 @@ describe("chat access and role administration", () => {
     }
   });
   it.skipIf(external !== undefined)(
-    "offers all nine named flags and applies grants and removals to current sessions",
+    "offers named flags and applies grants and removals to current sessions",
     async () => {
       const flags = [
         "enrolment.approve",
         "leases.releaseOthers",
+        "leases.takeover",
         "requests.approve",
         "pool.manage",
         "alarms.critical",

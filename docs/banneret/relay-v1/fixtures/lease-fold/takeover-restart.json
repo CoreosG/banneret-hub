@@ -1,0 +1,85 @@
+{
+  "name": "takeover-restart",
+  "description": "A reader with verified history and no current policy still reconstructs the transferred holder.",
+  "input": {
+    "comments": [
+      {
+        "id": "1",
+        "author": "holder",
+        "createdAt": "2026-03-06T23:00:00Z",
+        "body": "claim: holder/person"
+      },
+      {
+        "id": "2",
+        "author": "taker",
+        "createdAt": "2026-03-12T00:00:00Z",
+        "body": "takeover: taker/person",
+        "takeoverAttestation": {
+          "commentId": "2",
+          "acceptedAt": "2026-03-12T00:00:00Z",
+          "deadline": "2026-03-13T00:00:00.000Z",
+          "policy": {
+            "agent": {
+              "heartbeatSeconds": 300,
+              "staleSeconds": 1200,
+              "expirySeconds": 7200
+            },
+            "person": {
+              "staleDays": 3,
+              "expiryDays": 7,
+              "weekdays": [1, 2, 3, 4, 5],
+              "timeZone": "America/New_York"
+            },
+            "objectionSeconds": 86400
+          }
+        }
+      },
+      {
+        "id": "3",
+        "author": "other",
+        "createdAt": "2026-03-12T01:00:00Z",
+        "body": "takeover: other/person"
+      },
+      {
+        "id": "4",
+        "author": "holder",
+        "createdAt": "2026-03-13T00:00:00.000Z",
+        "body": "Still working."
+      },
+      {
+        "id": "5",
+        "author": "other",
+        "createdAt": "2026-03-13T00:30:00Z",
+        "body": "release: done"
+      }
+    ],
+    "assignees": ["holder"],
+    "labels": ["claimed"],
+    "founders": ["other"],
+    "now": "2026-03-13T01:00:00Z"
+  },
+  "expected": {
+    "lease": {
+      "holder": "taker",
+      "state": "active",
+      "since": "2026-03-13T00:00:00.000Z",
+      "claimants": ["taker"]
+    },
+    "lastRelease": null,
+    "releases": [],
+    "takeoverEvents": [
+      {
+        "id": "2",
+        "kind": "takeover_notice",
+        "by": "taker",
+        "at": "2026-03-12T00:00:00Z"
+      },
+      {
+        "id": "2",
+        "kind": "takeover_completed",
+        "by": "taker",
+        "at": "2026-03-13T00:00:00.000Z"
+      }
+    ]
+  }
+}

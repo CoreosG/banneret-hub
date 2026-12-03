@@ -153,6 +153,13 @@ lease. Its `active` lease ages from the holder's latest comment or heartbeat; `c
 The card carries `lastRelease` from the fold, and `GET /tasks/{taskId}` the same. `feed/seed` with `type` `released`
 gives each entry `reason` `done` and `freeToContinue` false.
 
+The fake advertises attested history when a takeover policy is configured or a fixture seeds an attestation.
+Task readers can read seeded history even with takeovers disabled.
+On a takeover-enabled fixture board, `trackerWriters` on a seeded task lists logins that can
+comment, assign and label. The fake requires those rights and `leases.takeover` to attest a
+notice. The fixture controls can seed a comment with its trusted `takeoverAttestation` record
+so readers can replay past acceptances.
+
 The fake computes lease state from age on every read: by default, under 6 h `active`, from 6 h `stale`, from 24 h `expired`. A
 held card with a stale or expired lease is in Stuck, never Free. A fact with a matching `taskId`, or a matching
 `branch` (and `projectKey`, when the task has one), sets `lastSignalAt` to now and returns the lease to `active`.

@@ -11,7 +11,7 @@ import {
   RelayClient,
 } from "@t3tools/banneret-relay-fake";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { type BanneretEnrolmentView, EnvironmentId } from "@t3tools/contracts";
+import { type BanneretBoard, type BanneretEnrolmentView, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -26,8 +26,10 @@ import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { makePauseStore } from "../PauseStore.ts";
+import { addCommentAt, leases, ME, newTracker, OTHER, ref } from "../lease/leaseTracker.testkit.ts";
 import * as Enrolment from "./Enrolment.ts";
 import * as Facts from "./Facts.ts";
+import { readWorkflow } from "./WorkflowDocument.ts";
 import { focus, type Forwarder, type Recorded, withFake } from "./relayHarness.testkit.ts";
 
 const FAST: Partial<Enrolment.EnrolmentOptions> = {
@@ -192,6 +194,86 @@ const requestsDuring = (relay: Forwarder, windowMs = 500) =>
   });
 
 describe("BanneretEnrolment", () => {
+  it.live("keeps the fake board and Hub on the transferred holder with takeovers off", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay, { ...ADA, login: ME });
+        const tracker = newTracker({ assignees: [OTHER], labels: ["claimed"] });
+        const now = Date.UTC(2026, 2, 20);
+        const day = 86_400_000;
+        const requestedAt = now - 2 * day;
+        const requestId = "936e9e9a-b03b-439a-8fb0-2b341efd9dbb";
+        addCommentAt(tracker, OTHER, `claim: ${OTHER}/person`, now - 12 * day);
+        addCommentAt(
+          tracker,
+          ME,
+          `takeover: ${ME}/person\nTakeover request: ${requestId}`,
+          requestedAt,
+        );
+        const client = new RelayClient(fake.url);
+        yield* Effect.promise(() =>
+          client.control("/board/seed", {
+            boards: [{ id: "lease", title: "Lease" }],
+            tasks: [
+              {
+                id: "transferred",
+                assignees: tracker.assignees,
+                labels: tracker.labels,
+                trackerWriters: [ME],
+                comments: tracker.comments.map((comment, index) => ({
+                  id: String(5000 + index),
+                  author: comment.author!.login,
+                  body: comment.body,
+                  createdAt: comment.createdAt,
+                  ...(index === 1 && {
+                    takeoverAttestation: {
+                      commentId: "5001",
+                      acceptedAt: new Date(requestedAt).toISOString(),
+                      deadline: new Date(requestedAt + day).toISOString(),
+                      policy: {
+                        person: {
+                          staleDays: 3,
+                          expiryDays: 7,
+                          weekdays: [1, 2, 3, 4, 5],
+                          timeZone: "UTC",
+                        },
+                        objectionSeconds: day / 1000,
+                      },
+                    },
+                  }),
+                })),
+              },
+            ],
+          }),
+        );
+        yield* Effect.promise(() => client.rebuildSnapshot(ME));
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const connection = (yield* enrolment.relay(relay.origin))!;
+        const capabilities = yield* connection.signedGet("/relay/v1/capabilities");
+        const workflow = readWorkflow(capabilities.body);
+        expect(workflow.leaseTakeover).toBeUndefined();
+        const head = yield* connection.signedGet("/relay/v1/snapshot/head");
+        const boardRef = (head.body as { files: Record<string, string> }).files["board.lease"]!;
+        const board = yield* connection.signedGet(`/relay/v1/snapshot/files/${boardRef.slice(7)}`);
+        const boardHolder = (board.body as BanneretBoard).cards[0]?.lease?.holder.login;
+        const hub = yield* leases(
+          tracker,
+          Layer.succeed(Enrolment.BanneretEnrolment, enrolment),
+          undefined,
+          workflow,
+        );
+        const task = { ...ref, relayOrigin: relay.origin, key: "1" };
+        const status = yield* hub.check(task);
+        expect(boardHolder).toBe(ME);
+        expect(status.lease?.holder).toBe(boardHolder);
+        expect(status.actions.takeover).toBeUndefined();
+        const newRequestId = "10a90ade-9286-4f20-9d23-ef9f3b2b363f";
+        const request = yield* connection.signedTakeover(task, newRequestId).pipe(Effect.result);
+        expect(request._tag).toBe("Failure");
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live(
     "joins through confirmPairing, writes the workspace, and keeps every secret on the server",
     () =>

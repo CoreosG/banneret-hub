@@ -650,7 +650,6 @@ function TaskPanelBody(props: {
   const source = tasksOwner && !tasksOwner.leases ? tasksOwner.title : undefined;
   const claims = feed.elsewhere?.tasks ? source !== undefined : leases;
   const route = useLeaseRoute(target, surface.task);
-  const lease = useLeaseCheck(target, taskId, routeMachine(route), claims);
 
   // A thread's panel has no page following the feed, so the tab follows it while shown.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the server's relay feed while the Task tab is shown
@@ -670,6 +669,13 @@ function TaskPanelBody(props: {
   const answer = read.kind === "done" ? read.read : null;
   const relayTask = answer?.value ?? null;
   const shown = card ?? relayTask;
+  const boardClaim = shown?.lease;
+  const takeoverRevision = JSON.stringify([
+    boardClaim?.holder.login,
+    boardClaim?.state,
+    boardClaim?.takeover?.deadline,
+  ]);
+  const lease = useLeaseCheck(target, taskId, routeMachine(route), claims, takeoverRevision);
   const known = shown !== null || mapTarget !== null;
   const notFound = answer?.notFound === true && shown === null;
   const view: TaskView = {

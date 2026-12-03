@@ -46,6 +46,7 @@ import { Features } from "../Features.ts";
 import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
+import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { environmentId, external, inThread, makeHub, ORIGIN, shellOf } from "./company.testkit.ts";
 import * as ProviderLeases from "./providerLeases.ts";
 import { REQUIRED } from "./filters.ts";
@@ -121,6 +122,12 @@ const tracker = Effect.gen(function* () {
         state.claimsApplied += 1;
         answer = { status: "claimed" };
       }
+    } else if (name === "tasks_takeover") {
+      card.lease = {
+        ...card.lease,
+        takeover: { by: actor, deadline: "2026-11-21T10:00:00Z" },
+      };
+      answer = { status: "pending" };
     } else if (holder(card)?.login !== actor) answer = { status: "not_holder" };
     else {
       delete card.lease;
@@ -184,7 +191,11 @@ const tracker = Effect.gen(function* () {
             const structuredContent = run(
               name,
               rpc.params.arguments,
-              authorization === "Bearer second-token" ? "second-member" : "member-a",
+              authorization === "Bearer requester-token"
+                ? "requester"
+                : authorization === "Bearer second-token"
+                  ? "second-member"
+                  : "member-a",
             );
             if (name === "tasks_claim") state.afterClaim?.();
             if (state.silent > 0 && (name === "tasks_claim" || name === "tasks_release")) {
@@ -372,6 +383,47 @@ const run = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
   );
 
 describe("take and release against a company's tracker", () => {
+  it.live("uses the source's advertised takeover tool and reads the notice back", () =>
+    run(
+      "provider-takeover",
+      Effect.gen(function* () {
+        const { company, signIn } = yield* setUp("provider-takeover");
+        yield* signIn("requester-token");
+        company.state.cards[0]!.lease = {
+          holder: { login: "holder" },
+          state: "stale",
+          takeoverAllowed: true,
+        };
+        const owner = yield* ProviderLeases.externalTasks(ORIGIN);
+        if (!owner) throw new Error("Missing task source");
+        expect((yield* ProviderLeases.check(input("r1"), owner)).actions.takeover).toBeUndefined();
+        company.state.offers.push("tasks_takeover");
+        expect((yield* ProviderLeases.check(input("r1"), owner)).actions.takeover).toBe(true);
+        const result = yield* ProviderLeases.takeover(input("r1"), owner);
+        expect(result).toMatchObject({
+          outcome: "takeover_pending",
+          status: { lease: { holder: "holder" }, takeover: { by: "requester" } },
+        });
+        expect(company.state.calls.filter(({ name }) => name === "tasks_takeover")).toEqual([
+          {
+            name: "tasks_takeover",
+            args: { taskId: "T1", idempotencyKey: expect.any(String) },
+            authorization: "Bearer requester-token",
+          },
+        ]);
+      }).pipe(
+        Effect.provideService(WorkflowDocuments, {
+          get: () => ({
+            releaseReasons: null,
+            pauseLabel: null,
+            leaseTakeover: { objectionSeconds: 86400 },
+          }),
+          set: () => {},
+        }),
+      ),
+    ),
+  );
+
   it.live("takes and releases with the person's own sign-in, never through Banneret's leases", () =>
     run(
       "provider-take",
