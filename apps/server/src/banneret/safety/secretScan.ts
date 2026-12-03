@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Policy fingerprints persist across server restarts.
+import * as NodeCrypto from "node:crypto";
 import { MAX_CHAT_SECRET_PATTERNS, type ChatSecretPattern } from "@t3tools/contracts";
 import { RE2JS } from "re2js";
 import patterns from "./patterns.json" with { type: "json" };
@@ -49,7 +51,10 @@ export function compileSecretPatterns(patterns: readonly ChatSecretPattern[]) {
     return redacted;
   }
 
-  return { has, redactAll };
+  const version = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(patterns.map(({ pattern, ignoreCase }) => [pattern, ignoreCase])))
+    .digest("hex");
+  return { version, has, redactAll };
 }
 
 export type SecretScanner = ReturnType<typeof compileSecretPatterns>;
