@@ -766,6 +766,7 @@ export function planSetup(
     const after = afterByPath.get(path)!;
     return [
       {
+        ...write,
         file: { ...write.file, after },
         change: { ...write.change, after: { path, text: after } },
       },

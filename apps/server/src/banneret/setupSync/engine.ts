@@ -537,8 +537,12 @@ export function makeSetupSync(
             )
               return true;
             const native = current!.scan[source];
+            const target = current!.scan[change.provider];
             const entry = native.items.get(change.id);
             const [kind, name] = change.id.split(":");
+            const destination = target.items.get(change.id) ?? target.items.get(kind!);
+            if (destination && "reason" in destination && destination.reason === "protected")
+              throw new Error("protected");
             return (
               (kind === "server" &&
                 serverRestriction(
@@ -551,7 +555,7 @@ export function makeSetupSync(
               (kind === "permission" &&
                 !permissionTranslatable(current!, source, change.provider, change.id)) ||
               native.blocked.has(kind!) ||
-              current!.scan[change.provider].blocked.has(kind!) ||
+              target.blocked.has(kind!) ||
               (entry && "reason" in entry) ||
               current!.active.some(
                 (provider) =>
