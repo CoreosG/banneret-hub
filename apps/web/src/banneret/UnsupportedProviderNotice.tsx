@@ -1,8 +1,11 @@
-import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  providerIntegration,
+  type ProviderDriverKind,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { InfoIcon } from "lucide-react";
 import { create } from "zustand";
-import { providerIntegration } from "../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 
 import { resolveComposerProviderSelection } from "../components/ChatView.logic";
 import type { ChatComposerProps } from "../components/chat/ChatComposer";

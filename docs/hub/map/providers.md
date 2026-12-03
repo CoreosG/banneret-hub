@@ -73,9 +73,9 @@ this agent runs on neither." [apps/web/src/banneret/chat/askEnding.ts:35-36].
 
 In the chat composer, the Hub shows the selected provider’s missing
 features before its first turn or before a switch to an unsupported driver. The notice uses the driver kind,
-so accounts on the same driver share it. The profile registry gives each driver its integration
+so accounts on the same driver share it. The integration registry gives each driver its support
 status. Cursor has a profile and Solo plugins. Its notice lists the missing features below.
-Claude and Codex skip the notice. [packages/banneret-plugin-kit/src/providerProfile/builtIn.ts]
+Claude and Codex skip the notice. [packages/contracts/src/banneretProviderIntegration.ts]
 
 | Composer state                                                                    | What the person sees                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |

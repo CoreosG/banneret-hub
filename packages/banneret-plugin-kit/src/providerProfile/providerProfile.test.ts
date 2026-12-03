@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { providerIntegration } from "./builtIn.ts";
 import claudeAgent from "./profiles/claudeAgent.json" with { type: "json" };
 import codex from "./profiles/codex.json" with { type: "json" };
 import {
@@ -48,13 +47,8 @@ describe.each([...builtInProviderProfileIds, "someAcpAgent"])("conformance: %s",
 });
 
 describe("registry", () => {
-  it("lists profiles and distinguishes supported and partial integrations", () => {
+  it("ships profiles for Claude Code, Codex and Cursor", () => {
     expect(builtInProviderProfileIds).toEqual(["claudeAgent", "codex", "cursor"]);
-    expect(providerIntegration("claudeAgent")).toBe("supported");
-    expect(providerIntegration("codex")).toBe("supported");
-    expect(providerIntegration("cursor")).toBe("partial");
-    expect(providerIntegration("opencode")).toBe("unsupported");
-    expect(providerIntegration("constructor")).toBe("unsupported");
   });
   it.each(["fx", "constructor", "toString"])(
     "gives %s the unknown profile, never another provider's",
