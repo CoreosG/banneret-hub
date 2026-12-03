@@ -15,8 +15,12 @@ export const layer = Layer.effect(
     return ManagedProjectFolders.ManagedProjectFolders.of({
       ...folders,
       scratchRoot: Effect.succeedNone,
-      isScratchProject: () => Effect.succeed(false),
-      folderForThread: () => Effect.succeedNone,
+      isScratchProject: Effect.fn("Banneret.ManagedScratch.isScratchProject")(() =>
+        Effect.succeed(false),
+      ),
+      folderForThread: Effect.fn("Banneret.ManagedScratch.folderForThread")(
+        () => Effect.succeedNone,
+      ),
       ensureScratchProject: Effect.fail(
         new ManagedProjectFolders.ScratchUnavailableError({ baseDir }),
       ),
