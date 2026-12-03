@@ -1382,14 +1382,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             const tasks = new Set(defined(items.map((item) => item.task?.id)));
             const live = files.work === undefined ? [] : liveTaskIds(files.work);
             const atWork = live.filter((id) => tasks.has(id));
-            const mapRefs = maps?.map(({ id, map }) => [id, refs[`map.${id}`], map !== null]);
-            const signature = JSON.stringify([
-              refs[indexKey],
-              mapRefs,
-              atWork,
-              restsOn,
-              mapChecked,
-            ]);
+            const mapRefs = maps
+              ?.map(({ id, map }) => `${id}=${refs[`map.${id}`] ?? ""}:${map !== null}`)
+              .join(",");
+            const signature = `${refs[indexKey]} ${mapRefs ?? ""} ${atWork.join(",")} ${restsOn} ${mapChecked}`;
             if (signature === mapSignature && mapRead !== null && mapRead.problem === undefined) {
               mapRead = { ...mapRead, fetchedAt: at };
             } else {

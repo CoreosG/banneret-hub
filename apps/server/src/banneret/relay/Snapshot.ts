@@ -135,7 +135,7 @@ export function makeSnapshotReader(get: SnapshotGet) {
         const file = yield* readFile(hex).pipe(
           Effect.catchIf(
             (error) => error.code !== "not_configured" && (!retryMissing || error.status !== 404),
-            () => Effect.succeed(undefined),
+            () => Effect.undefined,
           ),
         );
         if (file !== undefined) files[key] = file;

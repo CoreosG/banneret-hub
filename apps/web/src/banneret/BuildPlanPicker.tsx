@@ -59,7 +59,7 @@ export function BuildPlanPicker(props: {
       <ComboboxTrigger
         aria-label={`Build plan: ${props.selected.title}`}
         render={<Button variant="outline" size="sm" />}
-        className="min-w-0 max-w-36 lg:max-w-56"
+        className="min-w-0 max-w-28 lg:max-w-56"
       >
         <PlanHealth plan={props.selected} />
         <span className="min-w-0 truncate">{props.selected.title}</span>

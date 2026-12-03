@@ -407,6 +407,17 @@ export function MapPage() {
     return task === undefined ? undefined : () => openTask(task);
   };
 
+  const filter =
+    hasItems && active === "list" ? (
+      <FilterBox
+        className={plans.length > 1 ? "w-40" : undefined}
+        label="Filter the map"
+        placeholder="Filter the map"
+        value={query}
+        onChange={(q) => updateMap(state, q, true)}
+      />
+    ) : null;
+
   let body: ReactNode;
   if (read?.maps?.length === 0) {
     body = <BuildPlanSetup />;
@@ -510,14 +521,24 @@ export function MapPage() {
         />
       );
     }
+    const legend = (
+      <StatusLegend
+        counts={map.counters.byStatus}
+        statuses={statuses}
+        atWorkCount={map.items.filter((item) => isAtWork(item, atWork)).length}
+      />
+    );
     body = (
       <>
         {selected === undefined && mapNotMeasured(map) ? <NotMeasuredNote map={map} /> : null}
-        <StatusLegend
-          counts={map.counters.byStatus}
-          statuses={statuses}
-          atWorkCount={map.items.filter((item) => isAtWork(item, atWork)).length}
-        />
+        {plans.length > 1 && filter !== null ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {legend}
+            {filter}
+          </div>
+        ) : (
+          legend
+        )}
         {view}
       </>
     );
@@ -535,15 +556,7 @@ export function MapPage() {
         }
         summary={hasItems ? mapSummary(map, mapStages(map).length) : undefined}
       >
-        {hasItems && active === "list" ? (
-          <FilterBox
-            className={read?.maps === undefined ? undefined : "w-32 lg:w-44"}
-            label="Filter the map"
-            placeholder="Filter the map"
-            value={query}
-            onChange={(q) => updateMap(state, q, true)}
-          />
-        ) : null}
+        {plans.length <= 1 ? filter : null}
         {hasItems ? (
           <ToggleGroup
             aria-label="Map views"

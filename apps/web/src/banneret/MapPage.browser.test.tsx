@@ -27,6 +27,7 @@ import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { MapPage } from "./MapPage";
 import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
+import { setCompanySearchAvailable, useCompanySearchStore } from "./companySearchStore";
 import { FILTER_MEMORY_KEY } from "./filterMemory";
 import { TaskDialogHost } from "./TaskDialog";
 import { openTaskDialog } from "./taskStore";
@@ -251,6 +252,11 @@ async function openMap(
   if (size) await page.viewport(size.width, size.height);
   // The page saves its view and filters.
   stack.use(keepBrowserStorage());
+  if (size === null) {
+    const { available } = useCompanySearchStore.getState();
+    setCompanySearchAvailable(true);
+    stack.defer(() => setCompanySearchAvailable(available));
+  }
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
