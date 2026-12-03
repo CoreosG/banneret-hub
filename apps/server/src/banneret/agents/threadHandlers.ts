@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { featureEnabled } from "../Features.ts";
-import { selection } from "../Orchestrator.ts";
+import { selection, threadDesignation } from "../Orchestrator.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
@@ -105,7 +105,7 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
     readonly moveIn?: boolean | undefined;
   },
 ) {
-  yield* assertOwnCaller(caller);
+  if (input.action !== "get") yield* assertOwnCaller(caller);
   const scope = yield* ownScope(caller);
   if (!scope || (input.workspace !== undefined && input.workspace.trim() !== scope.key))
     return yield* outside(scope);
@@ -117,7 +117,12 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const base = scope.relayOrigin === undefined ? {} : { relayOrigin: scope.relayOrigin };
   const target = input.threadId ?? caller;
   const slot = input.projectId ? { projectId: input.projectId } : {};
-  if (input.action === "get") return yield* selection({ ...base, action: "get" });
+  if (input.action === "get") {
+    const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(caller, []);
+    if (thread.linkOrigin || thread.guestShare)
+      return yield* threadDesignation(scope, caller, thread.projectId);
+    return yield* selection({ ...base, action: "get" });
+  }
   // A person who said they don't want one is not asked again by an agent: only their own row sets it up.
   const declined = Effect.fn("BanneretAgents.declined")(function* () {
     if ((yield* selection({ ...base, action: "get" })).choice === "declined")

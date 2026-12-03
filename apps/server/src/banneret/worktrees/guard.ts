@@ -2,6 +2,7 @@
 // Banneret Hub: what automatic cleanup never removes, whatever its settings say. Storage cleanup
 // asks while it picks what to remove, again under the workspace lease, and right before
 // `git clean` or deleting a scratch folder.
+import type { WorktreeKeepWhen } from "@t3tools/contracts";
 import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -97,3 +98,19 @@ export const UPSTREAM_TEST_GUARD: Guard = {
   folder: () => Effect.succeed(null),
   cleanFlags: "-ffdx",
 };
+
+export const cleanBeforeRemoval = <E>(
+  git: Git,
+  clean: (cwd: string, args: string[], command: string) => Effect.Effect<void, E>,
+) =>
+  Effect.fn("BanneretWorktrees.cleanBeforeRemoval")(function* (
+    cwd: string,
+    rules: { readonly worktreeKeepWhen: WorktreeKeepWhen },
+    submodules: { readonly force: boolean },
+  ) {
+    if (rules.worktreeKeepWhen !== "tracked-changes" || submodules.force) return null;
+    const guard = yield* AutomaticRemovalGuard;
+    const reason = yield* guard.worktree(git, cwd);
+    if (reason === null) yield* clean(cwd, ["clean", guard.cleanFlags], "git clean");
+    return reason;
+  });

@@ -65,7 +65,7 @@ import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { AutomaticRemovalGuard } from "./banneret/worktrees/guard.ts";
+import { AutomaticRemovalGuard, cleanBeforeRemoval } from "./banneret/worktrees/guard.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
 
@@ -1115,6 +1115,8 @@ const make = Effect.gen(function* () {
       });
   });
 
+  const cleanCheckout = cleanBeforeRemoval(git, cleanupGit);
+
   // Git deletes a checkout before its metadata under `<repository>/.git/worktrees`. When the
   // metadata then cannot be deleted, no checkout is left for a sweep to find and Git may no longer
   // list the worktree, so the leftover is written down here and retried until it is gone.
@@ -1305,12 +1307,8 @@ const make = Effect.gen(function* () {
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
-        if (rules.worktreeKeepWhen === "tracked-changes" && !submodules.force) {
-          const guard = yield* AutomaticRemovalGuard;
-          const unsaved = yield* guard.worktree(git, checkoutPath);
-          if (unsaved !== null) return { keep: unsaved, force: false, bytes };
-          yield* cleanupGit(checkoutPath, ["clean", guard.cleanFlags], "git clean");
-        }
+        const unsaved = yield* cleanCheckout(checkoutPath, rules, submodules);
+        if (unsaved !== null) return { keep: unsaved, force: false, bytes };
         return {
           keep:
             submodules.reason ??
@@ -1926,12 +1924,8 @@ const make = Effect.gen(function* () {
             }
             const repository = yield* worktreeRepository(worktreePath);
             // Forced removal already discards local files; do not widen its final-check window.
-            if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force) {
-              const guard = yield* AutomaticRemovalGuard;
-              const unsaved = yield* guard.worktree(git, worktreePath);
-              if (unsaved !== null) return keep(unsaved);
-              yield* cleanupGit(worktreePath, ["clean", guard.cleanFlags], "git clean");
-            }
+            const unsaved = yield* cleanCheckout(worktreePath, settings, submodules);
+            if (unsaved !== null) return keep(unsaved);
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",

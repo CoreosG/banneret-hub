@@ -117,7 +117,7 @@ function SetupRow(props: {
   readonly id: string;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 border-t px-1 py-2 first:border-t-0">
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-center gap-x-3 gap-y-0.5 border-t px-1 py-2 first:border-t-0">
       <label htmlFor={props.id} className="min-w-0 font-medium text-sm">
         {props.title}
       </label>
@@ -362,11 +362,11 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
           <>
             <DialogHeader>
               <DialogTitle>
-                <span className="block truncate">{title}</span>
+                <span className="block wrap-anywhere">{title}</span>
               </DialogTitle>
             </DialogHeader>
             <DialogPanel>
-              <div className="grid gap-3">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
                 {error ? (
                   <p role="alert" className="text-destructive-foreground text-sm">
                     <span className="font-medium">{error.lead} </span>
@@ -419,6 +419,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                                 shown.model,
                               )}
                               triggerAriaLabel="Model"
+                              triggerClassName="w-full max-w-56 shrink"
                               disabled={busy !== null}
                               onInstanceModelChange={(instanceId, next) =>
                                 setModel({ instanceId, model: next })
@@ -503,7 +504,8 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                     {editing ? null : (
                       <Button
                         variant="outline"
-                        className="justify-between"
+                        size="multiline"
+                        className="flex-wrap justify-between text-start"
                         disabled={busy !== null}
                         onClick={() => setView("pick")}
                       >
@@ -613,7 +615,7 @@ function Picker(props: {
     <>
       <DialogHeader>
         <DialogTitle>
-          <span className="block truncate">
+          <span className="block wrap-anywhere">
             {project ? `Pick the orchestrator of ${project.title}` : "Use an existing thread"}
           </span>
         </DialogTitle>

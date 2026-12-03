@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../../test/render";
 import { MemoryStrip } from "../MemoryStrip";
+import { expectNoDragControls } from "../test/dragRegions";
 import { PauseHost, pauseKey, usePause } from "../Pause";
 import { useFeatureChoices } from "../featuresStore";
 import { useWorkspacesStore } from "../workspacesStore";
@@ -18,6 +19,7 @@ import { useEnrolmentStore } from "../enrolmentStore";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { keepBrowserStorage } from "../test/browserStorage";
 import {
+  expectClickable,
   expectInside,
   expectNoOverlap,
   expectNoPageScroll,
@@ -27,6 +29,7 @@ import {
 import { chatRpc } from "./client";
 import { ChatHeader, EmbeddedThreadTitle } from "./ThreadHeader";
 import "~/index.css";
+import "../tabs/tabsFrame.css";
 
 const fixture = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -324,6 +327,8 @@ it("opens empty Memory, shows its chip and restores conversation focus from eith
   const close = memoryPanel().getByRole("button", { name: "Close Memory" });
   await expect.element(close).toHaveFocus();
   await expect.element(memoryChip()).toBeVisible();
+  expectNoDragControls(memoryPanel().element());
+  expectClickable(close.element(), "Close Memory");
   await close.click();
   const conversation = page.getByRole("region", { name: "Conversation" });
   await expect.element(conversation).toHaveFocus();
@@ -628,6 +633,7 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
     expectInside(element, header, label);
     expect(getComputedStyle(element).getPropertyValue("-webkit-app-region"), label).toBe("no-drag");
   }
+  expectNoDragControls(title().element().closest("header")!);
   expectNoOverlap(controls);
   const titleEnd = controls.title.getBoundingClientRect().right;
   const firstChip = controls.paused.getBoundingClientRect().left;
@@ -642,6 +648,7 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
   await title().click();
   await expect.element(item("Stop all…")).toBeVisible();
   expectInside(menu().element(), windowRect(), "thread menu");
+  expectNoDragControls(menu().element());
   await at.screenshot();
   for (const [action, popup] of [
     ["Tool access…", dialog("Tool access")],
@@ -651,6 +658,7 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
     await item(action).click();
     await expect.element(popup).toBeVisible();
     expectInside(popup.element(), windowRect(), action);
+    expectNoDragControls(popup.element());
     if (action === "Stop all…")
       await expect.element(popup.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
@@ -670,6 +678,7 @@ for (const memory of ["empty", "populated"] as const) {
       .toBeVisible();
     const composer = page.getByRole("textbox", { name: "Message" }).element();
     expectInside(memoryPanel().element(), windowRect(), "Memory");
+    expectNoDragControls(memoryPanel().element());
     expectInside(composer, windowRect(), "composer");
     expectNoOverlap({ memory: memoryPanel().element(), composer });
     expectNoPageScroll();

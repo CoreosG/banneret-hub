@@ -297,7 +297,7 @@ it.effect("A deferred answer does not stop an agent that its person asked to set
     yield* w.run(
       Effect.gen(function* () {
         yield* choose({}, "deferred");
-        expect((yield* orchestratorHandler(mine, { action: "set" })).main).toBe(mine);
+        expect(yield* orchestratorHandler(mine, { action: "set" })).toMatchObject({ main: mine });
       }),
       dir,
     );

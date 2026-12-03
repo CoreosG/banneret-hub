@@ -13,10 +13,7 @@ export const layer = Layer.effectContext(
     const projects = yield* ProjectService;
     const classify = yield* makeLegacyScratchClassifier;
     const classifyOne = <E>(shell: Effect.Effect<Option.Option<OrchestrationProjectShell>, E>) =>
-      shell.pipe(
-        Effect.flatMap((project) => classify(Option.toArray(project))),
-        Effect.map((result) => Option.fromNullishOr(result[0])),
-      );
+      shell.pipe(Effect.map(Option.map(classify)));
     return Context.make(
       ProjectStoreV2,
       ProjectStoreV2.of({
@@ -25,7 +22,7 @@ export const layer = Layer.effectContext(
           classifyOne(store.getShell(id)),
         ),
         listShells: Effect.fn("BanneretProjectStore.listShells")((options) =>
-          store.listShells(options).pipe(Effect.flatMap(classify)),
+          store.listShells(options).pipe(Effect.map((shells) => shells.map(classify))),
         ),
       }),
     ).pipe(

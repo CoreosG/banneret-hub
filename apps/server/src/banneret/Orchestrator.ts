@@ -29,7 +29,7 @@ import {
   saveDesignations,
 } from "./OrchestratorState.ts";
 import { Features, featureEnabled } from "./Features.ts";
-import { loadScopes } from "./OrchestratorScope.ts";
+import { loadScopes, PERSONAL_KEY, type DesignationScope } from "./OrchestratorScope.ts";
 import { setLevel, toolkitSource } from "./plugins/levels.ts";
 import { moveLocked } from "./ThreadMove.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
@@ -167,6 +167,64 @@ const configureThread = Effect.fn("BanneretOrchestrator.configureThread")(functi
         ),
       );
 });
+const activeThread = Effect.fn("BanneretOrchestrator.activeThread")(function* (id: ThreadId) {
+  const thread = yield* (yield* ThreadManagementService).getThreadShell(id);
+  return thread &&
+    !thread.archivedAt &&
+    !thread.deletedAt &&
+    !thread.settledAt &&
+    thread.settledOverride !== "settled"
+    ? thread
+    : null;
+});
+
+const companyOrchestratorView = Effect.fn("BanneretOrchestrator.companyView")(function* (
+  relayOrigin: string,
+) {
+  const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
+  if (view.state !== "configured" || !view.me)
+    return yield* unavailable("Join this company on this machine first.");
+  return view;
+});
+
+const readThreadDesignation = Effect.fn("BanneretOrchestrator.readThreadDesignation")(function* (
+  scope: DesignationScope,
+  caller: ThreadId,
+  projectId: ProjectId,
+) {
+  if (scope.relayOrigin !== undefined) yield* companyOrchestratorView(scope.relayOrigin);
+  const all = yield* readDesignations;
+  const state = all[scope.key] ?? emptyDesignations;
+  const holder = state.projects[projectId];
+  const personalMain = all[PERSONAL_KEY]?.main;
+  const visibleHolder = holder === personalMain && holder !== caller ? undefined : holder;
+  const projectOrchestratorThreadId =
+    visibleHolder && (yield* activeThread(visibleHolder))?.projectId === projectId
+      ? visibleHolder
+      : null;
+  return {
+    isMainOrchestrator: state.main === caller && (yield* activeThread(caller)) !== null,
+    isProjectOrchestrator: projectOrchestratorThreadId === caller,
+    projectOrchestratorThreadId:
+      projectOrchestratorThreadId === personalMain ? null : projectOrchestratorThreadId,
+  };
+});
+
+export const threadDesignation = (
+  scope: DesignationScope,
+  caller: ThreadId,
+  projectId: ProjectId,
+) =>
+  designationLock
+    .withPermits(1)(readThreadDesignation(scope, caller, projectId))
+    .pipe(
+      Effect.mapError((error) =>
+        isTaskLeaseError(error)
+          ? error
+          : unavailable("Could not read the thread's orchestrator designation."),
+      ),
+    );
+
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
   input: OrchestratorSelection,
   asker: "person" | "agent" = "person",
@@ -179,28 +237,14 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     });
   const scopes = yield* loadScopes();
   const company = relayOrigin !== undefined;
-  let displayName: string | undefined;
-  if (company) {
-    const view = yield* (yield* BanneretEnrolment).status(relayOrigin);
-    if (view.state !== "configured" || !view.me)
-      return yield* unavailable("Join this company on this machine first.");
-    displayName = view.displayName;
-  }
+  const displayName = company
+    ? (yield* companyOrchestratorView(relayOrigin)).displayName
+    : undefined;
   const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
   if (!scope) return yield* unavailable("Choose a company workspace.");
   const threads = yield* ThreadManagementService;
   const projects = yield* (yield* ProjectService).listShells();
   const folders = yield* ManagedProjectFolders;
-  const active = Effect.fn(function* (id: ThreadId) {
-    const thread = yield* threads.getThreadShell(id);
-    return thread &&
-      !thread.archivedAt &&
-      !thread.deletedAt &&
-      !thread.settledAt &&
-      thread.settledOverride !== "settled"
-      ? thread
-      : null;
-  });
   // The place a thread is: No project, or a project of this workspace.
   const inside = Effect.fn(function* (projectId: ProjectId) {
     if (yield* folders.isScratchProject(projectId)) return true;
@@ -208,7 +252,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     return project !== undefined && scope.contains(project);
   });
   const valid = Effect.fn(function* (id: ThreadId, projectId?: string) {
-    const thread = yield* active(id);
+    const thread = yield* activeThread(id);
     if (!thread) return false;
     if (!projectId) return yield* inside(thread.projectId);
     return thread.projectId === projectId && (yield* inside(thread.projectId));
@@ -232,7 +276,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   let old: ThreadId | null = null;
   if (input.action === "set" && input.threadId) {
     const id = input.threadId;
-    const thread = yield* active(id);
+    const thread = yield* activeThread(id);
     const slotHolder = input.projectId ? currentProjects[input.projectId] : main;
     old = slotHolder && slotHolder !== id ? slotHolder : null;
     if (!(yield* valid(id, input.projectId))) {

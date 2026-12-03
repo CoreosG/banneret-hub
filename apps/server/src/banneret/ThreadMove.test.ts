@@ -671,11 +671,10 @@ it.effect("an agent's orchestrator tool acts in its own workspace, named by its 
         "own workspace (Company)",
       );
       const set = yield* asCompany({ action: "set", workspace: "company" });
-      expect(set.main).toBe(id("in-company"));
+      expect(set).toMatchObject({ main: id("in-company") });
       expect(
-        (yield* orchestratorHandler(id("in-personal"), { action: "get", workspace: "personal" }))
-          .main,
-      ).toBeNull();
+        yield* orchestratorHandler(id("in-personal"), { action: "get", workspace: "personal" }),
+      ).toMatchObject({ main: null });
     }),
   );
 });

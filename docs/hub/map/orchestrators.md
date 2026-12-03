@@ -175,6 +175,8 @@ confirms:
 | Tool access     | None, Read, Read and write                                                           | Read and write                     | `create` or `configure`: the thread's Banneret tools level |
 | Memory          | A switch for the whole machine (a fact with a pointer to Settings in the edit card)  | as the machine has it              | The machine's memory setting, right after `create`         |
 
+At narrow widths, the setup card wraps the workspace title and keeps the model picker and Memory switch inside the card. The model picker shows the full name in its tooltip.
+
 Its actions are **Create my main orchestrator**, **Use an existing thread…** (the active threads of the workspace and
 No project, one Back, and with none one action, **Create one instead**), **Not now** and **I don't want one**. The
 edit card has **Cancel** and **Save changes**, enabled once a value differs. A section **Also check: Project
@@ -227,11 +229,15 @@ project or **No project** row is checked and disabled. Projects on another machi
 machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
 on the thread's machine.
 
-The server marks a project with `legacyScratch` when its resolved folder equals the resolved
-`.t3/scratch` under that server account's home. The comparison uses exact paths. The sidebar and
-**Move to…** include it in the machine's **No project** row with the current scratch project.
-Classification leaves thread, folder and scheduled task bindings in place.
-An explicit move follows the same rules as other moves. [apps/server/src/banneret/legacyScratch.ts]
+**Agent decision, pending approval.** The server marks a project with `legacyScratch` when its normalized saved
+path exactly matches the `scratch` folder under the server account’s `.t3` directory. The server recognizes
+the directory by its home-relative path and its canonical path, even when `scratch` is missing. Discovery
+skips those roots and their descendants before probing them and uses the same exact comparison for resolved
+paths. Case differences preserve ordinary projects on every platform, including when a separate volume
+contains both spellings. The sidebar and **Move to…** show saved scratch threads under **No project**.
+The scratch service refuses to create a **No project** folder or record when its configured base is the
+account’s `.t3` directory or any of its descendants. This includes paths through symlinks and descendants
+that have yet to be created.
 
 An ordinary project named No project appears as **No project (project)** in the picker and in the confirmation.
 A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates
@@ -335,11 +341,16 @@ one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts
 | `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                           | `plan`, `move` and `copy` of "Moving a thread"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get` (with the person's `choice`); `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it; `create` makes the main orchestrator thread with the defaults and is refused when a main is set; the thread is recorded as made by an agent. `create` and `set` of the main are refused after the person's "I don't want one" ("They said they don't want one; they can set one up from the Set up orchestrator row."). An agent never records the person's answer. Both only at the person's request. `replace` can only be keep: an agent never settles a thread, its person does |
 
-The `get` action reads the caller's workspace without an approval. Its access checks read existing thread
-and run records without importing pending transcripts. It returns `main: null` for an empty
+The `get` action reads without approval or importing pending transcripts. Same-machine local threads receive
+the full designation view for their workspace. It returns `main: null` for an empty
 slot, including after archive, and returns a stale main as deferred in memory. A single three-second deadline
 covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
-orchestrator in time." The `set`, `clear` and `create` actions go through exact-call approval.
+orchestrator in time." The `set`, `clear` and `create` actions go through exact-call approval. Linked or shared
+threads receive `capability_denied` when they try to change a designation or use the thread move tool.
+**Agent decision, pending approval.** Linked and shared reads return `isMainOrchestrator`,
+`isProjectOrchestrator`, and `projectOrchestratorThreadId` for the caller's own thread and project. The project
+thread ID is null for an empty slot or when the holder is the host's Personal main. Restricting the read to the
+caller's project protects the host's Personal main thread ID and other projects' designations.
 [apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/plugins/approvals.ts]
 
 An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
