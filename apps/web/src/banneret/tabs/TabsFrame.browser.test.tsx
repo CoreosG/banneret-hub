@@ -371,6 +371,7 @@ describe("open tabs", () => {
   it("closes the inactive page tabs of a workspace deleted elsewhere", async () => {
     await vi.waitFor(() => expect(tabTitles()).toContain("Today · Beta"));
     await userEvent.dblClick(tabs().find((tab) => tab.textContent === "Today · Beta")!);
+    await act(() => useWorkspacesStore.setState({ activeId: null }));
     await go(threadPath(THREAD.id));
     using _deleted = answerRpc(BANNERET_WORKSPACES_WS_METHODS.list, () =>
       Effect.succeed({ workspaces: [ALPHA] }),

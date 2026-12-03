@@ -470,6 +470,9 @@ describe("Workspaces tabs", () => {
     );
     await selectTab("Personal", apiDraft);
     await selectTab("Banneret App", threadPath(SETTLED.id));
+    await expect
+      .element(page.getByText(`Answer 1 for ${SETTLED.id}.`, { exact: true }))
+      .toBeVisible();
   });
 
   it("open Today when the last chat was archived", async () => {
@@ -583,7 +586,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("keep the page under a tab click still deciding from taking input", async () => {
-    await go(apiDraft);
+    await selectTab("Personal", apiDraft);
     const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
     expect(body().inert).toBe(false);
     await act(() => useWorkspaceTabsStore.setState({ selecting: 1 }));
@@ -652,6 +655,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("put the cursor in the composer when a tab click lands on a chat", async () => {
+    await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(THREAD.id)));
     await selectTab("Personal", apiDraft);
@@ -667,6 +671,7 @@ describe("Workspaces tabs", () => {
 
   // Keep last: it also leaves this browser storage as the next test file expects it.
   it("leaves the chats tabs when switched back to Chats", async () => {
+    await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await chooseTabsShow("Chats");
     await vi.waitFor(() => expect(tablist("Open tabs")).not.toBeNull());

@@ -61,8 +61,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-// Opening a chat of a project that belongs to another workspace switches to that workspace, so the
-// chat's project (render) belongs to the one under test.
+// These layout cases start in the workspace that already owns the chat.
 const workspace = (id: string, name: string, projectKeys: string[] = []): BanneretWorkspace => ({
   id,
   name,
@@ -85,6 +84,7 @@ __setClientSettingsForTests({
 });
 
 async function mountApp(stack: AsyncDisposableStack, path: string) {
+  setActiveWorkspace(SHORT.id);
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await within(router.load(), `loading ${path}`, 30_000);
   const container = document.createElement("div");
@@ -143,8 +143,8 @@ it.each([
     await page.viewport(700, 800);
     stack.defer(() => page.viewport(1400, 900));
     const router = await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
-    await act(() => setActiveWorkspace(OTHER.id));
     for (const kind of pages) {
+      if (kind.startsWith("/")) await act(() => setActiveWorkspace(OTHER.id));
       const path =
         kind === "thread"
           ? `/${ENVIRONMENT_ID}/${THREAD.id}`
@@ -180,13 +180,17 @@ it("changes the workspace without opening the sidebar", async () => {
   stack.defer(() => asFound[Symbol.dispose]());
   await page.viewport(700, 800);
   stack.defer(() => page.viewport(1400, 900));
-  await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
+  const router = await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
   const trigger = page.getByRole("button", { name: /^Switch workspace/ });
   await expect.element(trigger).toBeVisible();
   await trigger.click();
   await page.getByRole("menuitemradio", { name: /^Side work/ }).click();
-  await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(OTHER.id));
+  await vi.waitFor(() => {
+    expect(useWorkspacesStore.getState().activeId).toBe(OTHER.id);
+    expect(router.state.location.pathname).toBe("/");
+  });
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   // The sheet stays shut.
   expect(
     document.querySelector('[data-slot="sidebar"][data-mobile]:not([data-closed])'),
