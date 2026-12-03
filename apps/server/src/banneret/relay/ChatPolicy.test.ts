@@ -70,6 +70,7 @@ it.each([
   { version: undefined },
   { version: 2 },
   { kind: "team" },
+  { flags: ["configurable_limit", CHAT_ANSWER_MODE_FLAG] },
   { flags: [CHAT_LIMITS_FLAG, CHAT_ANSWER_MODE_FLAG, CHAT_LIMITS_FLAG] },
 ])("rejects a malformed chat section %j without changing the saved policy", (patch) => {
   const policies = makeChatPolicy();

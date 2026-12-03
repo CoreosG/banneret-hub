@@ -1121,6 +1121,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const postsPerHour = limits?.rate.postsPerHour ?? 120;
   const answerMode = agentAsksEnabled ? cfg?.answerMode : undefined;
   const reviewPolicy = chatConfig?.reviewPolicy;
+  const chatPolicyEnabled = reviewPolicy !== undefined;
   const maxText = limits?.maxTextBytes ?? 16384;
   const askLimits = {
     ...(answerMode && { answerMode }),
@@ -1306,11 +1307,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const peopleAllowed = (p: Person, id: string) =>
     id === p.id || roleOf(p).permissions["scope.people"] === "all" || shared(p.id, id);
   const admitToDefaultChannels = (person: Person) => {
-    if (person.removed || person.admission !== "member" || !has(person, "channels.seePublic")) return;
+    if (person.removed || person.admission !== "member" || !has(person, "channels.seePublic"))
+      return;
     for (const channel of defaultChannels) {
       if (channel.members.has(person.id)) continue;
       if (channel.members.size >= maxMembers) {
-        log(`Skipped automatic admission to #${channel.name} for ${person.login}: channel is full.`);
+        log(
+          `Skipped automatic admission to #${channel.name} for ${person.login}: channel is full.`,
+        );
         continue;
       }
       channel.members.add(person.id);
@@ -3170,7 +3174,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const takePost = (ownerId: string) => {
     const now = Date.now();
     const hour = (agentPostTimes.get(ownerId) ?? []).filter((at) => at > now - 3600000);
-    if (hour.length >= postsPerHour || hour.filter((at) => at > now - 60000).length >= postsPerMinute)
+    if (
+      hour.length >= postsPerHour ||
+      hour.filter((at) => at > now - 60000).length >= postsPerMinute
+    )
       throw new RelayError("rate_limited", "Too many agent posts. Wait before posting again.");
     agentPostTimes.set(ownerId, [...hour, now]);
   };
@@ -3184,8 +3191,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     | Exclude<ChatChange, MessageChange>
     | { seq: number; kind: MessageChange["kind"]; messageId: string };
   const changes: { channel: Channel; person?: string; value: StoredChange }[] = [];
-  const follows = new Map<string, Set<string>>();
-  const wakeFollows = new Map<string, Set<string>>();
+  // Cross-owner mentions create a follow that may deliver replies but cannot wake.
+  const follows = new Map<string, Map<string, boolean>>();
   const reactions = new Map<string, Map<string, Set<string>>>();
   // README, "Who may read task content": every read judges by the reader's current role. A hidden task line or
   // ask, and any reply under it, is gone. A chip and the counts leave no trace of it.
@@ -3362,7 +3369,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       (c) => !c.dmKey && !c.archived && c.members.has(a) && c.members.has(b),
     );
   const dmAllowed = (sender: Person, ids: Set<string>) => {
-    if (ids.size > 2 && ((!reviewPolicy && sender.admission === "outside") || !has(sender, "dm.group")))
+    if (
+      ids.size > 2 &&
+      ((!reviewPolicy && sender.admission === "outside") || !has(sender, "dm.group"))
+    )
       return false;
     const participants = [...ids].map(
       (id) => people.get(id) ?? people.get(handles.get(id)?.view.owner.id ?? ""),
@@ -6225,7 +6235,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                     ? r.from.person.id === person.id
                     : "agent" in r.from
                       ? r.from.agent === h.id
-                      : (reviewPolicy || !roleOf(person).forOutside) && r.from.role.id === person.role),
+                      : (reviewPolicy || !roleOf(person).forOutside) &&
+                        r.from.role.id === person.role),
               );
           } else if (outside(person.id) && to.id !== person.id) {
             // An outsider's agent asks only whom its owner could DM, within the ask limits.
@@ -6460,7 +6471,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ? mayAutoAcceptFrom(people.get(from.person.id))
               : "agent" in from
                 ? mayAutoAcceptFrom(people.get(handles.get(from.agent)?.view.owner.id ?? ""))
-                : role && (!role.forOutside || (reviewPolicy && role.permissions["agents.autoAccepted"]));
+                : role &&
+                  (!role.forOutside || (reviewPolicy && role.permissions["agents.autoAccepted"]));
           if (!allowed) badSource();
         };
         const setDmReads = (allowed: boolean) => {
@@ -7311,8 +7323,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }
         }
         const threadId = root?.id ?? m.id;
-        const subscribers = follows.get(threadId) ?? new Set<string>();
-        const activeFollowers = wakeFollows.get(threadId) ?? new Set<string>();
+        const subscribers = follows.get(threadId) ?? new Map<string, boolean>();
         for (const [hid, target] of handles) {
           if (
             hid === actor ||
@@ -7320,23 +7331,21 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             (!visible(c, target.view.owner.id) && !(c.dmKey && c.members.has(hid)))
           )
             continue;
-          const dm = !h && !!c.dmKey && c.members.has(hid);
           const reason = answered.has(hid)
             ? "answer"
-            : reviewPolicy && dm
-              ? "dm"
-              : mentions.some((t) => t.id === hid)
-                ? "mention"
-                : dm
-                  ? "dm"
-                  : !h && root && subscribers.has(hid)
-                    ? "follow"
-                    : undefined;
+            : mentions.some((t) => t.id === hid)
+              ? "mention"
+              : !h && c.dmKey && c.members.has(hid)
+                ? "dm"
+                : !h && root && subscribers.has(hid)
+                  ? "follow"
+                  : undefined;
           if (!reason) continue;
           const sameOwner = target.view.owner.id === person.id;
           const canWake =
-            reviewPolicy && reason === "mention" ? sameOwner :
-            reviewPolicy && reason === "follow" ? activeFollowers.has(hid) : true;
+            !reviewPolicy ||
+            ((reason !== "mention" || sameOwner) &&
+              (reason !== "follow" || subscribers.get(hid) === true));
           const wakes =
             !held(target.view.owner.id) &&
             // The agent asked and waits for this, so its wake setting does not apply.
@@ -7344,7 +7353,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ? mayWake(person.id, target.view.owner.id)
               : canWake &&
                 target.view.wake !== "nobody" &&
-                ((sameOwner && (!h || reviewPolicy)) ||
+                ((sameOwner && (!h || chatPolicyEnabled)) ||
                   (!h &&
                     target.view.wake === "everyone" &&
                     (reviewPolicy || person.admission !== "outside") &&
@@ -7382,15 +7391,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   "\n\n",
               );
         }
-        subscribers.add(actor);
-        if (h && reviewPolicy) activeFollowers.add(actor);
-        for (const mention of mentions) {
-          subscribers.add(mention.id);
-          if (reviewPolicy && handles.get(mention.id)?.view.owner.id === person.id)
-            activeFollowers.add(mention.id);
+        subscribers.set(actor, true);
+        for (const { id } of mentions) {
+          if (handles.get(id)?.view.owner.id === person.id) subscribers.set(id, true);
+          else if (!subscribers.has(id)) subscribers.set(id, false);
         }
         follows.set(threadId, subscribers);
-        if (activeFollowers.size) wakeFollows.set(threadId, activeFollowers);
         postKeys.set(key, m.id);
         if (root)
           messages.set(root.id, {
@@ -7479,8 +7485,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ) {
         const root = messageFor(id);
         if (root.threadRootId) throw new RelayError("malformed", "Choose the thread root.");
-        const ids = follows.get(id) ?? new Set<string>();
-        if (method === "PUT") ids.add(person.id);
+        const ids = follows.get(id) ?? new Map<string, boolean>();
+        if (method === "PUT") ids.set(person.id, true);
         else ids.delete(person.id);
         follows.set(id, ids);
         response.writeHead(204).end();

@@ -31,10 +31,37 @@ const chatSection = Schema.decodeUnknownOption(
     id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
     kind: Schema.Literal("chat"),
     version: Schema.Literal(1),
-    flags: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_.]{0,63}$/))).check(
-      Schema.isMaxLength(32),
-      Schema.isUnique(),
-    ),
+    flags: Schema.Array(
+      Schema.Literals([
+        "agent_asks",
+        "agent_ask_policy_patch",
+        "handoffs",
+        "reviews",
+        "agent_pause",
+        "channel_access",
+        "join_requests",
+        "agent_inbox",
+        "channels",
+        "private_channels",
+        "dms",
+        "group_dms",
+        "threads",
+        "agents",
+        "agent_dms",
+        "agent_owner_dm_read",
+        "others_agents",
+        "asks",
+        "task_links",
+        "reactions",
+        "search",
+        "promote",
+        "pins",
+        "secret_scan",
+        CHAT_LIMITS_FLAG,
+        CHAT_POLICY_FLAG,
+        CHAT_ANSWER_MODE_FLAG,
+      ]),
+    ).check(Schema.isUnique()),
   }),
 );
 const decodeLimits = Schema.decodeUnknownOption(ConfigurableChatLimits);
@@ -87,8 +114,9 @@ function readPolicy(
     ({ id, kind, flags }) =>
       kind === "chat" ||
       id === "chat" ||
-      flags.some((flag) =>
-        flag === CHAT_LIMITS_FLAG || flag === CHAT_POLICY_FLAG || flag === CHAT_ANSWER_MODE_FLAG,
+      flags.some(
+        (flag) =>
+          flag === CHAT_LIMITS_FLAG || flag === CHAT_POLICY_FLAG || flag === CHAT_ANSWER_MODE_FLAG,
       ),
   );
   if (chatSections.length > 1 || (chatSections.length === 0 && chat !== undefined)) return;

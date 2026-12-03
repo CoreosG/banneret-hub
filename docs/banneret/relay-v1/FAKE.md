@@ -76,6 +76,11 @@ With chat on, the fake advertises `agent_ask_policy_patch` and supports scoped s
 without scoped ask edits. The fake accepts preference-only requests with either capability.
 The scoped settings conformance cases run only against the fake.
 
+Set `chat.configurableLimits` when starting the fake to advertise configurable limits. Invalid values stop
+startup and name the offending key. The fake enforces the posting defaults without an override. Set
+`chat.reviewPolicy` to advertise `chat_policy` and use its wake rules, role templates and deletion details.
+The conformance cases for these extensions and answer mode use their own fake and skip external relays.
+
 ## Run the conformance suite
 
 ```sh
