@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import {
   AuthEnvironmentMaintainScope,
   type EnvironmentId,
@@ -88,7 +89,9 @@ export const scratchWorkspaceForMcpLaunch = Effect.fn("Banneret.scratchWorkspace
   ) {
     if (!caller || !(yield* (yield* ManagedProjectFolders).isScratchProject(target)))
       return undefined;
-    return (yield* threadWorkspace(caller.id, caller.projectId, environmentId))?.owner?.id;
+    return (yield* threadWorkspace(caller.id, caller.projectId, environmentId).pipe(
+      Effect.provide(NodePath.layer),
+    ))?.owner?.id;
   },
 );
 
