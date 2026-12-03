@@ -9,12 +9,12 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { build } from "vite-plus";
+import { build, normalizePath } from "vite-plus";
 
 import { banneretBrandPlugin } from "./brand.mjs";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
-const serverRoot = NodePath.join(repoRoot, "apps/server");
+const serverRoot = normalizePath(NodePath.join(repoRoot, "apps/server"));
 // Inside apps/server, so the server's own dependencies resolve from the output.
 const outDir = NodePath.join(serverRoot, "node_modules/.cache", `banneret-identity-${process.pid}`);
 const scratch = NodePath.join(outDir, "home");
@@ -102,6 +102,7 @@ const cli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
       env: {
         ...clean,
         HOME: scratch,
+        USERPROFILE: scratch,
         XDG_CONFIG_HOME: NodePath.join(scratch, ".config"),
         XDG_CACHE_HOME: NodePath.join(scratch, ".cache"),
         ...env,
@@ -131,10 +132,10 @@ describe("the built command", () => {
     const official = NodePath.join(scratch, ".t3");
     const custom = NodePath.join(scratch, "custom");
     expect(cli(["trace", "summary"], { T3CODE_HOME: official })).toContain(
-      `${NodePath.join(scratch, ".banneret")}/userdata/logs/server.trace.ndjson`,
+      NodePath.join(scratch, ".banneret", "userdata", "logs", "server.trace.ndjson"),
     );
     expect(cli(["trace", "summary"], { T3CODE_HOME: official, BANNERET_HOME: custom })).toContain(
-      `${custom}/userdata/logs/server.trace.ndjson`,
+      NodePath.join(custom, "userdata", "logs", "server.trace.ndjson"),
     );
     expect(cli(["__service-launcher"], { T3CODE_HOME: official })).toContain(
       "BANNERET_HOME is required",
