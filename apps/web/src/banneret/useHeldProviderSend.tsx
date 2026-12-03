@@ -1,5 +1,4 @@
-import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import { InfoIcon } from "lucide-react";
 import {
   useEffect,
@@ -10,6 +9,9 @@ import {
   type RefObject,
 } from "react";
 
+import type { ComposerSubmissionIntent } from "../composer-logic";
+import { composerTargetKey } from "../composerDraftStore";
+import type { ChatComposerProps } from "../components/chat/ChatComposer";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
@@ -37,18 +39,34 @@ function takeRequest(request: RefObject<HeldSend | null>) {
 }
 
 export function useHeldProviderSend(
-  environmentId: EnvironmentId,
-  draftKey: string,
+  {
+    canOperateThread,
+    composerDraftTarget,
+    environmentId,
+    environmentUnavailable,
+    promptRef,
+    providerCatalogKnown,
+  }: Pick<
+    ChatComposerProps,
+    | "canOperateThread"
+    | "composerDraftTarget"
+    | "environmentId"
+    | "environmentUnavailable"
+    | "promptRef"
+    | "providerCatalogKnown"
+  >,
   prompt: string,
-  promptRef: RefObject<string>,
-  providerTurn: boolean,
-  catalogPending: boolean,
+  submissionTarget: "provider-turn" | "pending-user-input",
   noProviderAvailable: boolean,
-  connection: EnvironmentConnectionPresentation | undefined,
 ) {
   const request = useRef<HeldSend | null>(null);
   const [notice, setNotice] = useState<{ owner: string; status: Status } | null>(null);
-  const owner = providerTurn ? JSON.stringify([environmentId, draftKey, prompt]) : null;
+  const owner =
+    submissionTarget === "provider-turn"
+      ? JSON.stringify([environmentId, composerTargetKey(composerDraftTarget), prompt])
+      : null;
+  const catalogPending = noProviderAvailable && !providerCatalogKnown;
+  const connection = environmentUnavailable?.connection;
   const connectionFailed =
     connection !== undefined &&
     (connection.phase === "offline" || (connection.error !== null && !connection.awaitingApproval));
@@ -115,8 +133,24 @@ export function useHeldProviderSend(
       : null;
 
   return {
-    offer(eligible: boolean, submit: () => void) {
-      if (owner === null || !catalogPending || !eligible || request.current) return;
+    offer(
+      intent: ComposerSubmissionIntent | undefined,
+      hasMessageToSend: boolean,
+      dispatchMode: ComposerDispatchMode | undefined,
+      submitRef: RefObject<
+        (mode?: ComposerDispatchMode, intent?: ComposerSubmissionIntent) => void
+      >,
+    ) {
+      if (
+        owner === null ||
+        !catalogPending ||
+        !intent ||
+        !hasMessageToSend ||
+        !canOperateThread ||
+        request.current
+      ) {
+        return;
+      }
       if (connectionFailed) {
         setNotice({ owner, status: "failed" });
         return;
@@ -124,7 +158,12 @@ export function useHeldProviderSend(
       const timer = setTimeout(() => {
         if (takeRequest(request)) setNotice({ owner, status: "timedOut" });
       }, PROVIDER_WAIT_MS);
-      request.current = { owner, submit, connected: connection === undefined, timer };
+      request.current = {
+        owner,
+        submit: () => submitRef.current(dispatchMode, intent),
+        connected: connection === undefined,
+        timer,
+      };
       setNotice({ owner, status: "waiting" });
     },
     acceptDirectSend() {

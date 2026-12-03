@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, render } from "../../test/render";
+import { DraftId } from "../composerDraftStore";
 import { useHeldProviderSend } from "./useHeldProviderSend";
 
 function Composer({
@@ -16,19 +17,23 @@ function Composer({
 }) {
   const prompt = "Keep this draft.";
   const promptRef = useRef(prompt);
+  const submitRef = useRef(submit);
   const held = useHeldProviderSend(
-    EnvironmentId.make("local"),
-    draft,
+    {
+      canOperateThread: true,
+      environmentId: EnvironmentId.make("local"),
+      composerDraftTarget: DraftId.make(draft),
+      environmentUnavailable: null,
+      promptRef,
+      providerCatalogKnown: !catalogPending,
+    },
     prompt,
-    promptRef,
-    true,
+    "provider-turn",
     catalogPending,
-    catalogPending,
-    undefined,
   );
   return (
     <>
-      <button type="button" onClick={() => held.offer(true, submit)}>
+      <button type="button" onClick={() => held.offer("foreground", true, undefined, submitRef)}>
         Send
       </button>
       {held.banners([]).map((banner) => (

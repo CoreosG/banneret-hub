@@ -15,7 +15,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
-import { banneretWebPlugins } from "../../scripts/banneret/webPlugins.mjs";
+import { banneretBrandPlugin } from "../../scripts/banneret/brand.mjs";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { banneretBrowserCommands } from "./vite/banneretBrowserCommands";
 import { tailwindPlugins } from "./vite/tailwind";
@@ -296,7 +296,7 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
-      banneretWebPlugins(),
+      banneretBrandPlugin({ vite: true }),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),

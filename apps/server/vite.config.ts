@@ -8,7 +8,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
-import { banneretServerConfig } from "../../scripts/banneret/serverPack.ts";
+import { banneretServerPack } from "../../scripts/banneret/serverPack.ts";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
 // NSIS install time tracks file count, not bytes.
@@ -97,7 +97,7 @@ export default mergeConfig(
         },
       },
     },
-    ...banneretServerConfig(packExecutable, {
+    pack: banneretServerPack(packExecutable, {
       plugins: [
         {
           // Every server module reads its version from this manifest import.
