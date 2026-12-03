@@ -13,7 +13,7 @@ import { ENROLMENT_POLL_MS, refreshEnrolment } from "./enrolmentStore";
 import { TaskDialogHost } from "./TaskDialog";
 import { useRouteProject, type RouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
-import { ensureLocalApi } from "../localApi";
+import { requestConfirmDialog } from "../confirmDialog";
 import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
 import {
   effectiveWorkspaceId,
@@ -86,9 +86,9 @@ export function useWorkspaceRouteDecision(routed: RouteProject | null) {
 
 /** Every thread route shares this confirmation, including links and widened palette searches. */
 function useWorkspaceSwitchConfirmation() {
-  const { routed, targetId, decision, activeId } = useWorkspaceRouteDecision(useRouteProject());
+  const { routed, decision, activeId } = useWorkspaceRouteDecision(useRouteProject());
   const routeKey = routed?.key ?? null;
-  const decided = useRef<string | null>(null);
+  const admitted = useRef<string | null>(null);
   const previous = useRef("/");
   const current = useRouterState({
     select: (state) =>
@@ -100,41 +100,43 @@ function useWorkspaceSwitchConfirmation() {
   const router = useRouter();
   const name = decision?.name;
   const nextId = decision?.id;
+  const inWorkspace = decision === null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks once when a newly routed thread's workspace is known
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a workspace confirmation tied to its pending route
   useEffect(() => {
     if (current === null) return;
     if (routeKey === null) {
-      decided.current = null;
-      if (!routed) {
-        const matches = router.state.matches.at(-1)?.params;
-        if (!matches || (!("threadId" in matches) && !("draftId" in matches)))
-          previous.current = current;
+      const match = router.state.matches.at(-1)?.params;
+      if (!match || (!("threadId" in match) && !("draftId" in match))) {
+        previous.current = current;
+        admitted.current = null;
       }
       return;
     }
-    if (targetId === undefined) return;
-    if (decision === null) {
+    if (inWorkspace) {
       previous.current = current;
-      decided.current = routeKey;
+      admitted.current = routeKey;
       return;
     }
-    if (decided.current === routeKey) return;
-    decided.current = routeKey;
-    if (name === undefined || nextId === undefined) return;
-    void ensureLocalApi()
-      .dialogs.confirm(`This thread is in ${name}. Switch workspace?`)
-      .then((accepted) => {
-        if (
-          router.state.location.href === current &&
-          useWorkspacesStore.getState().activeId === activeId &&
-          decided.current === routeKey
-        ) {
-          if (accepted) setActiveWorkspace(nextId);
-          else void router.navigate({ href: previous.current, replace: true });
-        }
-      });
-  }, [activeId, current, decision, name, nextId, routeKey, routed, router, targetId]);
+    if (admitted.current === routeKey || name === undefined || nextId === undefined) return;
+    const pending = new AbortController();
+    const confirmation = requestConfirmDialog(
+      `This thread is in ${name}. Switch workspace?`,
+      undefined,
+      pending.signal,
+    );
+    void confirmation?.then((accepted) => {
+      if (
+        pending.signal.aborted ||
+        router.state.location.href !== current ||
+        useWorkspacesStore.getState().activeId !== activeId
+      )
+        return;
+      if (accepted) setActiveWorkspace(nextId);
+      else void router.navigate({ href: previous.current, replace: true });
+    });
+    return () => pending.abort();
+  }, [activeId, current, inWorkspace, name, nextId, routeKey, router]);
 }
 
 /**

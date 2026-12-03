@@ -65,7 +65,9 @@ export function subscribeConfirmDialogHost(listener: () => void): () => void {
 export function requestConfirmDialog(
   message: string,
   options?: ConfirmDialogOptions,
+  signal?: AbortSignal,
 ): Promise<boolean> | undefined {
+  if (signal?.aborted) return Promise.resolve(false);
   if (listeners.size === 0) return undefined;
 
   const confirmation = new Promise<boolean>((resolve) => {
@@ -73,8 +75,20 @@ export function requestConfirmDialog(
       message,
       variant: options?.variant ?? "default",
       initialFocus: options?.initialFocus,
-      resolve,
+      resolve: (confirmed) => {
+        signal?.removeEventListener("abort", abort);
+        resolve(confirmed);
+      },
     } satisfies PendingConfirmation;
+    const abort = () => {
+      if (activeConfirmation === pending) {
+        respondToConfirmDialog(false);
+        return;
+      }
+      queuedConfirmations = queuedConfirmations.filter((confirmation) => confirmation !== pending);
+      pending.resolve(false);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     if (activeConfirmation || state.status === "closing") {
       queuedConfirmations.push(pending);
       return;

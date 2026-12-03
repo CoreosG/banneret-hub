@@ -364,6 +364,13 @@ describe("WorkspaceSwitcher", () => {
 
     expect(useWorkspacesStore.getState().activeId).toBeNull();
     await expect.element(personalRow).toBeVisible();
+
+    await act(() => router.navigate({ href: "/local/company" }));
+    await expect.element(confirmation).toBeVisible();
+    // Programmatic navigation, such as a browser Back action, must close the old prompt.
+    await act(() => router.navigate({ href: "/local/personal" }));
+    await expect.element(confirmation).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("personal");
   });
 
   it("uses a generic notification body for a scratch thread owned by another workspace", () => {
