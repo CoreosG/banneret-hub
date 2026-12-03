@@ -6,11 +6,11 @@ Approved PRD · 2026-12-01. The Hub and relay contract are implemented in the fe
 
 Mockup approval · 2026-12-03. The board picker follows the Hub menu pattern with keyboard navigation and search. The board uses the current app theme. Failed tracker writes appear on the card with Retry.
 
-## Current behaviour
+## Live relay behaviour
 
 - The relay accepts only source `filter` (repositories plus labels) and mode `dev`
   [relay internal/hub/config/config.go:259-264].
-- No Projects reader exists in the relay; the contract reserves the flag `status_columns` and does not send it
+- The live relay does not yet read Projects or advertise the `status_columns` capability
   [docs/banneret/relay-v1/README.md:409-410].
 - The card `kind` `draft` exists in the contract, but nothing produces it on a live board
   [docs/banneret/relay-v1/README.md:434-435].
