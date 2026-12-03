@@ -33,6 +33,7 @@ const scopedThreadManagement = Layer.effect(
         const caller = yield* WorkspaceListCaller;
         const listed = yield* threads.listProjectThreads(input);
         if (caller === undefined) return listed;
+        if (caller.thread === undefined && caller.client?.linked) return [];
         const parent =
           caller.thread === undefined
             ? undefined
