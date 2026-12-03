@@ -7,6 +7,7 @@ repository's `AGENTS.md` still applies unless this page says otherwise.
 
 - New behaviour goes in new files under `apps/*/src/banneret/`, `packages/banneret-*` and `scripts/banneret/`,
   with one-line hooks into upstream files. Read [maintaining.md](maintaining.md) before touching an upstream file.
+- Use source edits for upstream call sites. Build-time and test-time source substitutions are reserved for the existing brand plugin.
 - Keep T3 Code's visual identity.
 
 ## The documents are the product's system map
