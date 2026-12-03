@@ -392,7 +392,8 @@ async function openTeam(
   return { ...harness, router, screen };
 }
 
-const poolExample = Schema.decodeUnknownSync(PoolResources)(rawPool);
+const decodePoolResources = Schema.decodeUnknownSync(PoolResources);
+const poolExample = decodePoolResources(rawPool);
 const founderExample = Schema.decodeUnknownSync(PoolFounderView)(rawFounder);
 const ALL = ["today", "board", "team"];
 const sidebar = () => page.getByRole("navigation", { name: "Sidebar" });
@@ -639,6 +640,25 @@ describe("Team page", () => {
     await expect.element(page.getByText(/Place in line: 2/)).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Cancel sandbox" }));
     await expect.element(page.getByText("Sandbox sb1: ended")).toBeVisible();
+  });
+
+  it("shows host queue counts while names are off", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    const pool = decodePoolResources({
+      ...rawPool,
+      hosts: rawPool.hosts.map((host) => ({
+        ...host,
+        showNames: "off",
+        heldCount: 2,
+        waitingCount: 3,
+      })),
+    });
+    vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({ ok: true, value: pool });
+    const { emit, screen } = await openTeam(stack, "/pool");
+    await using _screen = screen;
+    await emit(state(["pool"], null));
+    await expect.element(page.getByText("2 sandbox slots held · 3 waiting")).toBeVisible();
   });
 
   it("requests a seat on the selected company host and shows the receipt", async () => {

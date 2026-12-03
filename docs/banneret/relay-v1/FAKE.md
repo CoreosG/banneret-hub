@@ -101,7 +101,9 @@ For the shared machine cases, set the config key `pool` to the contents of `exam
 Both `workspaces` and `showNames` require the relay and host to report `on`. The fake refuses
 seat requests and approvals with 403 `not_offered` when workspaces are off. It returns counts
 without holder or queue identities when showNames is off. Effective sizes are the shared names,
-with individually clamped capacities and slot counts. These cases run only against the fake.
+with individually clamped capacities and slot counts. Zero CPU on either side removes the size
+from the offer. Seat-request Needs items name only the host. The `pool.manage` response and host protocol
+retain the person IDs they need. The shared-machine cases skip external relays.
 Host pairings always wait for founder confirmation, including on an auto-approving fake.
 
 That relay must run with the network identity check off, and it must expose the control surface below.

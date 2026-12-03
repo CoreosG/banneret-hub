@@ -160,7 +160,8 @@ class Bookings:
     def facts(self, facts, configured):
         for size, slots in configured.items():
             count = sum(j["size"] == size for j in self.jobs.values())
-            facts["contention"]["freeSlots"][size] = max(0, slots-count)
+            cpu = self.config["sizes"].get(size, {}).get("cpu", 0)
+            facts["contention"]["freeSlots"][size] = max(0, slots-count) if cpu > 0 else 0
         facts["running"] = [j["id"] for j in self.jobs.values() if j["phase"]=="running"]
 
     def send(self, j, state, **extra):

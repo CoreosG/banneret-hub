@@ -107,7 +107,8 @@ def main():
                 if bookings and config.get("runner"):
                     for size, free in facts["contention"]["freeSlots"].items():
                         if (free <= 0 or facts["contention"]["busy"]
-                                or effective["limits"]["sandbox_slots"].get(size, 0) <= 0):
+                                or effective["limits"]["sandbox_slots"].get(size, 0) <= 0
+                                or effective["sizes"].get(size, {}).get("cpu", 0) <= 0):
                             continue
                         pull = post(state, "next", {"size":size}, enrolled=True)
                         directives = pull["directives"]

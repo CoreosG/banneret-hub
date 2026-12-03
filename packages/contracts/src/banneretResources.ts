@@ -107,6 +107,8 @@ export const PoolResources = S.Struct({
       hostId: S.String,
       reporting: S.Boolean,
       ...poolSwitches,
+      heldCount: S.Natural,
+      waitingCount: S.Natural,
       policy: S.NullOr(
         S.Struct({
           warnings: WarningPolicy,

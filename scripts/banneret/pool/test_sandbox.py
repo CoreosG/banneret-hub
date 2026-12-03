@@ -67,6 +67,7 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.report.call_args.args[1]["reason"],"host_restarted")
         self.assertEqual(self.report.call_args.args[1]["state"],"cleanup_failed")
         facts={"contention":{"freeSlots":{}}}
+        self.jobs.config["sizes"]["large"] = self.policy["sizes"]["gpu"]
         self.jobs.facts(facts,{"gpu":1,"large":1})
         self.assertEqual(facts["contention"]["freeSlots"],{"gpu":0,"large":1})
         self.runtime.clean.side_effect=None
@@ -81,6 +82,18 @@ class SandboxTest(unittest.TestCase):
         self.runtime.start.assert_not_called()
         self.runtime.clean.assert_not_called()
         self.assertEqual(self.report.call_args.args[1]["reason"],"member_account_missing")
+
+    def test_zero_cpu_reports_no_slots_and_cannot_start(self):
+        zero = dict(self.policy["sizes"]["gpu"], cpu=0)
+        disabled_policy = dict(self.policy, sizes={"gpu": zero})
+        self.jobs.accept(self.offer, "gpu", disabled_policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+        self.jobs.config["sizes"] = {"gpu": zero}
+        self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+        facts = {"contention": {"freeSlots": {}}}
+        self.jobs.facts(facts, {"gpu": 1})
+        self.assertEqual(facts["contention"]["freeSlots"], {"gpu": 0})
 
     def test_idle_timeout_is_local(self):
         key=self.accept()

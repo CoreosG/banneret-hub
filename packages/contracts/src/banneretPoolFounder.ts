@@ -7,7 +7,7 @@ export const poolSwitches = {
   showNames: S.Literals(["on", "off"]),
 };
 
-const size = S.Struct({ cpu: S.Number, memory: S.String, disk: S.String });
+const size = S.Struct({ cpu: S.Natural, memory: S.String, disk: S.String });
 export const PoolCeilings = S.Struct({
   limits: S.Struct({
     id: S.String,
@@ -40,7 +40,15 @@ export const PoolFounderView = S.Struct({
     S.Struct({
       requested: PoolCeilings,
       local: S.NullOr(PoolCeilings),
-      effective: S.NullOr(PoolCeilings),
+      effective: S.NullOr(
+        S.Struct({
+          ...PoolCeilings.fields,
+          sizes: S.Record(
+            poolSizeName,
+            S.Struct({ ...size.fields, cpu: S.Int.check(S.isGreaterThan(0)) }),
+          ),
+        }),
+      ),
     }),
   ),
   requests: S.Array(

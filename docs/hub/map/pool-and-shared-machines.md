@@ -86,10 +86,15 @@ microsecond counter. Pool calls have no query string, and a non-canonical target
 - The reply is the **effective policy**. Each host switch is on only if both the relay request and the
   host file say on. The policy includes only sandbox size names from both sides. For shared names,
   each size ceiling and slot count is the lower of the two, and a missing slot entry counts as zero.
+  A size with zero effective CPU is absent from both effective maps and requests for it return 403 `not_offered`.
   The reply also includes configured warnings and pending directives
   [relay-v1/README.md](../../banneret/relay-v1/README.md#shared-machines).
-- The Pool view includes holder and queue counts. When the effective `showNames` switch is off,
-  both lists are empty. When on, the lists include person IDs.
+- The Pool card shows holder and queue counts. The relay returns empty holder and queue lists when the
+  effective `showNames` switch is off. When on, the lists include person IDs.
+- The host protocol carries person IDs in seat reports and sandbox offers regardless of `showNames`.
+  Member-facing seat and booking responses carry only the caller's own status and omit person IDs.
+  Seat-request Needs items name the host. The pool management response includes the requester ID so
+  an approver can identify the request and prepare the seat.
 - The host caches the reply in `/var/lib/banneret-pool/policy.json` [scripts/banneret/pool/banneret:105-106].
 - A host is `reporting` for 2 minutes after its last report. A host that never reported has null policy and
   contention [relay internal/hub/pool/view.go:41] [relay-v1/README.md:1828-1831].

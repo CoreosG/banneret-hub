@@ -264,7 +264,7 @@ Every failure has one shape:
 ```
 
 The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (400); `unauthenticated`, `token_revoked`,
-`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable` (403); `not_found` (404); `too_large` (413);
+`bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable`, `not_offered` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only.
 
@@ -2261,7 +2261,10 @@ Numeric seat ceilings are under `workspaceLimits`.
 
 `sizes` is an open map of nonempty names to CPU, memory and disk ceilings. Intersect the relay and
 host size names first, then take the lower resource and `sandbox_slots` limits per name. A missing slot
-entry is zero. A host independently verifies its switches, capacity and image list before accepting work.
+entry is zero. Requested and reported CPU ceilings may be zero. Omit a size from the effective
+size and slot maps if either CPU ceiling is zero, refuse new bookings for it with 403 `not_offered`,
+and never offer it to a host. A host independently verifies its switches, capacity and image list
+before accepting work.
 Size suffixes K, M and G are binary. A schema change starts with an empty pool store.
 
 Host enrolment uses the existing signed start and poll bodies at `/pool/hosts/enroll/start` and
@@ -2276,7 +2279,12 @@ and contention are null and both effective switches are off. After two minutes w
 `reporting:false`. The running array is the complete set of running sandbox IDs. The relay filters workspace
 rows by authenticated person ID before constructing `me.workspaces`. When `showNames` is on, the host row
 includes slot holders and the queue with person IDs. When off, `holders` and `line` are empty and both counts
-remain available. Ended bookings belong to the owner.
+remain available. Member-facing seat receipts and owner booking responses carry no person IDs or names.
+An owner can still read their own seat status, quota and booking state. Seat-request Needs items
+are visible only to callers with `pool.manage` and identify the host without naming the requester.
+The machine-to-machine host protocol is outside `showNames`: host facts carry person IDs to bind
+seats to owners and sandbox offers carry person IDs so the runner can select the local account.
+Ended bookings belong to the owner.
 
 Disk and memory values are bytes. PID and inode values are counts. A null limit is unlimited.
 A null sample is unavailable. Use UTC measurement times for host-wide and local samples only.
@@ -2360,12 +2368,14 @@ Unknown, closed and non-host pairings return 404.
 Each configured host row has requested, local and effective ceilings (limits and sizes).
 Local and effective are null before the first facts report. POST
 `{action:"limits",requested:{limits,sizes}}` to replace that host's requested ceilings.
-Require a report and keep the host ID fixed. Reject excess capacity for shared sizes or seats,
+Require a report and keep the host ID fixed. Reject excess capacity for mutually offered sizes or seats,
 or a memory floor above its maximum, with 409 `pool_limit_reached`. Compare sizes in bytes.
 Recompute effective switches and ceilings immediately and on every report.
 Warnings continue to come from the pool configuration.
 
-Workspace request rows identify the request, host, person and state (asked or approved).
+Workspace request rows identify the request, host, requester and state (asked or approved).
+Only the management response exposes the seat requester's `personId`, which is required even if
+`showNames` is off so a `pool.manage` caller can approve the right request and prepare the seat.
 POST `{action:"approve",requestId}` to reserve a workspace within effective capacity.
 Repeating approval succeeds while reserved and workspaces are offered. Keep approval visible until host facts
 report the seat. The host administrator chooses an unused login, UID and port and

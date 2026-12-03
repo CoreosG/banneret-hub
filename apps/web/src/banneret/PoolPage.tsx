@@ -74,6 +74,10 @@ function HostCard({
           (60s pressure)
         </p>
       )}
+      <p>
+        {host.heldCount} sandbox {host.heldCount === 1 ? "slot" : "slots"} held ·{" "}
+        {host.waitingCount} waiting
+      </p>
       {state && <p role="status">Your workspace: {labels[state]}</p>}
       {quota && (
         <div className="grid gap-3 sm:grid-cols-2">

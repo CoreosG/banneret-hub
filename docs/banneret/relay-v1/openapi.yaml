@@ -3143,7 +3143,7 @@ components:
     Error:
       description: |
         Any failure. 400 malformed, search_query_too_long; 401 unauthenticated, token_revoked, bad_signature, signature_invalid,
-        clock_skew, counter_reused; 403 forbidden, network_identity_mismatch; 404 not_found; 413 too_large; 429 rate_limited,
+        clock_skew, counter_reused; 403 forbidden, network_identity_mismatch, not_offered; 404 not_found; 413 too_large; 429 rate_limited,
         capacity (with `Retry-After`); 503 unavailable (with `Retry-After`); 500 internal.
       headers:
         Retry-After:
@@ -3156,17 +3156,29 @@ components:
     PoolSizeName:
       type: string
       minLength: 1
+    PoolSizeCeiling:
+      type: object
+      additionalProperties: false
+      required: [cpu, memory, disk]
+      properties:
+        cpu: {type: integer, minimum: 0}
+        memory: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
+        disk: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
+    PoolSizeCeilings:
+      description: Requested or reported sandbox ceilings. Zero CPU disables a size.
+      type: object
+      propertyNames: { $ref: '#/components/schemas/PoolSizeName' }
+      additionalProperties: { $ref: '#/components/schemas/PoolSizeCeiling' }
     PoolSizes:
+      description: Effective sandbox sizes. A zero CPU ceiling on either side excludes that size.
       type: object
       propertyNames: { $ref: '#/components/schemas/PoolSizeName' }
       additionalProperties:
-        type: object
-        additionalProperties: false
-        required: [cpu, memory, disk]
-        properties:
-          cpu: {type: integer, minimum: 0}
-          memory: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
-          disk: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
+        allOf:
+        - $ref: '#/components/schemas/PoolSizeCeiling'
+        - type: object
+          properties:
+            cpu: {type: integer, minimum: 1}
     PoolDirectives:
       type: array
       maxItems: 100
@@ -3213,7 +3225,13 @@ components:
         limits:
           $ref: '#/components/schemas/PoolHostLimits'
         sizes:
-          $ref: '#/components/schemas/PoolSizes'
+          $ref: '#/components/schemas/PoolSizeCeilings'
+    PoolEffectiveCeilings:
+      type: object
+      allOf:
+      - $ref: '#/components/schemas/PoolCeilings'
+      - properties:
+          sizes: { $ref: '#/components/schemas/PoolSizes' }
     PoolFounderAction:
       oneOf:
       - type: object
@@ -3269,6 +3287,7 @@ components:
           requested:
             $ref: '#/components/schemas/PoolCeilings'
     PoolFounderView:
+      description: Pool management view for callers with pool.manage.
       type: object
       additionalProperties: false
       required:
@@ -3307,7 +3326,7 @@ components:
                 - type: 'null'
               effective:
                 anyOf:
-                - $ref: '#/components/schemas/PoolCeilings'
+                - $ref: '#/components/schemas/PoolEffectiveCeilings'
                 - type: 'null'
         requests:
           type: array
@@ -3326,6 +3345,7 @@ components:
                 $ref: '#/components/schemas/Id'
               personId:
                 $ref: '#/components/schemas/Id'
+                description: Seat requester. Always present in this pool.manage response, regardless of showNames.
               state:
                 type: string
                 enum:
@@ -3415,7 +3435,7 @@ components:
           additionalProperties: false
           required: [sizes, time_limit, idle_limit, extend, per_person, images]
           properties:
-            sizes: { $ref: "#/components/schemas/PoolSizes" }
+            sizes: { $ref: "#/components/schemas/PoolSizeCeilings" }
             time_limit: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
             idle_limit: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
             extend: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
@@ -3683,12 +3703,13 @@ components:
         image: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
         taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
     PoolHostFacts:
+      description: Authenticated host report. The relay uses seat person IDs to associate quotas regardless of showNames.
       type: object
       additionalProperties: false
       required: [limits, sizes, contention, workspaces, running]
       properties:
         limits: {$ref: '#/components/schemas/PoolHostLimits'}
-        sizes: { $ref: "#/components/schemas/PoolSizes" }
+        sizes: { $ref: "#/components/schemas/PoolSizeCeilings" }
         contention: {$ref: '#/components/schemas/HostContention'}
         workspaces:
           type: array
@@ -3709,6 +3730,7 @@ components:
       required: [size]
       properties: {size: { $ref: '#/components/schemas/PoolSizeName' }}
     PoolOffer:
+      description: Offer to an authenticated host. It includes the owner person ID regardless of showNames so the runner can select the local account.
       anyOf:
       - type: object
         additionalProperties: false
@@ -6310,7 +6332,7 @@ components:
               description: |
                 Open set. Known values: `malformed`, `search_query_too_long`, `too_large`, `unauthenticated`, `token_revoked`,
                 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused`, `forbidden`,
-                `network_identity_mismatch`, `feature_unavailable`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
+                `network_identity_mismatch`, `feature_unavailable`, `not_offered`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
                 Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
@@ -7130,6 +7152,11 @@ components:
         login: { $ref: "#/components/schemas/Login" }
     NeedsItem:
       allOf:
+      - if: { properties: { kind: { const: workspace_request } } }
+        then:
+          propertyNames: { enum: [id, kind, title, createdAt, updatedAt] }
+          properties:
+            title: { type: string, pattern: '^Workspace requested on [A-Za-z0-9_-]{1,64}$' }
       - if: { properties: { kind: { const: approval_request } } }
         then:
           propertyNames: { enum: [id, kind, title, createdAt, updatedAt] }
@@ -7200,7 +7227,7 @@ components:
           $ref: '#/components/schemas/Id'
         kind:
           description: 'Open set. Known values: `chat_ask`, `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
-            `waiting_for_approver`, `founder_question`, `approval_request`,
+            `waiting_for_approver`, `founder_question`, `approval_request`, `workspace_request`,
 
             `promotion`, `health`, `mention`, `agent_message`, `persona_ask`, `suggestion`, `other` (class 5, the explicit
 
@@ -7221,6 +7248,8 @@ components:
             `review_request` is `Review requested by <agent>`, `handoff_offer` is `Hand-off offered by <login>`
             and `handoff_stalled` is `Hand-off waiting on <login>`. The required `ask` of a `chat_ask` item,
             the `ask` of a `review_request` and `goal` hold that text: a client never passes them to an agent.
+            A `workspace_request` names only the host. The requester's person ID is available through
+            the pool management view to callers with `pool.manage`.
             See "Chat items have neutral titles" in the README.
           type: string
           maxLength: 300

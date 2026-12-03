@@ -74,7 +74,11 @@ export function createPool(
     const configured = requested.limits;
     const each = local.workspaceLimits.each;
     const specified = configured.workspaceLimits.each;
-    const names = Object.keys(facts.sizes).filter((name) => Object.hasOwn(requested.sizes, name));
+    const names = Object.keys(facts.sizes).filter(
+      (name) =>
+        Object.hasOwn(requested.sizes, name) &&
+        Math.min(facts.sizes[name]!.cpu, requested.sizes[name]!.cpu) > 0,
+    );
     const sizes = Object.fromEntries(
       names.map((name) => {
         const hostSize = facts.sizes[name]!;
@@ -240,14 +244,14 @@ export function createPool(
       return { hostId, state: mine.get(hostId)!.state };
     },
     needs() {
-      return [...workspaces].flatMap(([owner, requests]) =>
+      return [...workspaces.values()].flatMap((requests) =>
         [...requests.values()]
           .filter((w) => w.state === "asked")
           .map((w) => ({
             id: w.id,
             createdAt: w.createdAt,
             kind: "workspace_request",
-            title: `Workspace on ${w.hostId} requested by ${owner}`,
+            title: `Workspace requested on ${w.hostId}`,
           })),
       );
     },
