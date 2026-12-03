@@ -15,7 +15,7 @@ import type {
   MemoryReviewAction,
   MemoryReviewNote,
 } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Section } from "./ui/Section";
 
 type Apply = (action: MemoryReviewAction) => Promise<void>;
@@ -258,6 +258,7 @@ function ProposalCard({
   lockedSkills: readonly string[] | undefined;
   writable: boolean;
 }) {
+  const rowsId = useId();
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -286,7 +287,7 @@ function ProposalCard({
           </Button>
         )}
       </header>
-      <ul className="mt-3 divide-y border-y">
+      <ul id={rowsId} className="mt-3 divide-y border-y">
         {notes.slice(0, expanded ? notes.length : 5).map((note) => (
           <li key={note.key + ":" + note.version} className="min-w-0 py-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -342,8 +343,9 @@ function ProposalCard({
         <Button
           size="xs"
           variant="ghost"
+          aria-controls={rowsId}
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => setExpanded((current) => !current)}
         >
           {expanded ? "Show fewer" : `+${notes.length - 5} more`}
         </Button>

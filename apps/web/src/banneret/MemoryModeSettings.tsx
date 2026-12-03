@@ -14,6 +14,13 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -35,6 +42,10 @@ const providerImport = createEnvironmentRpcCommand(connectionAtomRuntime, {
 const pickerClass =
   "h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground disabled:opacity-50";
 const layeredNotice = "Banneret notes stay, and provider memory resumes from the next session.";
+
+const layeredItem = { value: "layered", label: "Layered" } as const;
+const banneretOnlyItem = { value: "banneret_only", label: "Banneret-only" } as const;
+const memoryOffNotice = "Turn on Banneret memory to choose Banneret-only.";
 
 type Source = MemoryProviderImport["provider"];
 type ImportFile = MemoryProviderImport["files"][number];
@@ -258,10 +269,10 @@ function ModeRow({
     },
     JSON.stringify([enabled, revision]),
   );
-  const reason =
-    state.value?.unavailable ||
-    (!enabled ? "Banneret-only is unavailable while built-in memory is off." : undefined);
-  const mode = state.value?.mode;
+  const unavailable = state.value?.unavailable;
+  const notice = !enabled ? memoryOffNotice : savedLayered ? layeredNotice : unavailable;
+  const mode = enabled ? state.value?.mode : layeredItem.value;
+  const items = enabled ? [layeredItem, banneretOnlyItem] : [layeredItem];
 
   async function save(next: MemoryMode) {
     setSaving(true);
@@ -287,24 +298,32 @@ function ModeRow({
       <SettingsRow
         title="Memory mode"
         description="Banneret-only turns off the provider’s learned memory for future Hub sessions. Instruction files still load. Sessions outside the Hub keep their provider memory."
-        status={error || state.error || (savedLayered ? layeredNotice : reason)}
+        status={error || state.error || notice}
         control={
-          <select
-            aria-label="Memory mode"
-            className={pickerClass}
-            value={mode ?? ""}
-            disabled={!mode || !writable || saving || offering}
-            onChange={(event) => {
-              if (event.currentTarget.value === "banneret_only") offerImport(true);
-              else void save("layered");
+          <Select
+            items={items}
+            value={mode ?? null}
+            disabled={!state.value || !writable || saving || offering}
+            onValueChange={(next) => {
+              if (next === "banneret_only" && enabled && !unavailable) offerImport(true);
+              if (next === "layered" && mode !== next) void save(next);
             }}
           >
-            {!mode && <option value="">Loading…</option>}
-            <option value="layered">Layered</option>
-            <option value="banneret_only" disabled={!!reason}>
-              Banneret-only
-            </option>
-          </select>
+            <SelectTrigger aria-label="Memory mode">
+              <SelectValue placeholder="Loading…" />
+            </SelectTrigger>
+            <SelectPopup>
+              {items.map(({ value, label }) => (
+                <SelectItem
+                  key={value}
+                  value={value}
+                  disabled={value === "banneret_only" && !!unavailable}
+                >
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
         }
       />
       {offering && (

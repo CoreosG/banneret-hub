@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { MemoryContradictionCard } from "./MemoryContradictionCard";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import { MemoryNotes, useMemoryProposalReview } from "./MemoryReview";
@@ -69,7 +69,19 @@ it("reviews restrictions, expands in place and offers a quick dismissal", async 
   await expect.element(card.getByText("apps/web/**")).toBeVisible();
   await expect.element(card.getByText("codex")).toBeVisible();
   expect(card.getByText("Proposal 8").query()).toBeNull();
-  await card.getByRole("button", { name: "+3 more" }).click();
+  const more = card.getByRole("button", { name: "+3 more" });
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+  await expect.element(more).toHaveAttribute("aria-controls", card.getByRole("list").element().id);
+  (more.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const fewer = card.getByRole("button", { name: "Show fewer" });
+  await expect.element(fewer).toHaveAttribute("aria-expanded", "true");
+  await expect.element(fewer).toHaveFocus();
+  await expect.element(card.getByText("Proposal 8")).toBeVisible();
+  await userEvent.keyboard(" ");
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+  await expect.element(card.getByText("Proposal 8")).not.toBeInTheDocument();
+  await more.click();
   await expect.element(card.getByText("Proposal 8")).toBeVisible();
   await card.getByRole("button", { name: "Dismiss proposal-8" }).click();
   expect(apply).toHaveBeenCalledWith(pending[7], { kind: "dismiss" });
@@ -153,6 +165,8 @@ forEachViewport("memory proposal card and controls", async ({ screenshot }) => {
     </div>,
   );
   const card = screen.getByRole("region", { name: "Memory proposals" });
+  await card.getByRole("button", { name: "+3 more" }).click();
+  await expect.element(card.getByText("Proposal 8")).toBeVisible();
   const html = document.documentElement;
   const original = html.classList.contains("dark");
   try {
@@ -161,6 +175,11 @@ forEachViewport("memory proposal card and controls", async ({ screenshot }) => {
       await expect.element(card.getByRole("button", { name: "Confirm all 8" })).toBeVisible();
       expectInside(card.element(), windowRect(), "proposal card");
       expectUnclipped(card.element(), "proposal card", "x");
+      expectUnclipped(
+        card.getByRole("button", { name: "Show fewer" }).element(),
+        "collapse button",
+        "both",
+      );
     }
     await screenshot();
   } finally {

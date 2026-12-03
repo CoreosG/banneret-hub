@@ -120,7 +120,8 @@ gate, including its access and secret checks.
 | Codex                                                                                 | Native start, fork and resume after unload use thread-level `memories.use_memories=false` and `memories.generate_memories=false`. A resume that reattaches to a loaded thread keeps its launch mode. |
 | Cursor, OpenCode, Pi, Muse Code, Antigravity, Grok, Kiro, fx, ACP Registry and Replay | The adapter leaves memory settings alone because it has no supported switch for learned memory.                                                                                                      |
 
-In Settings → Chat → Memory, the person picks a workspace on a machine and chooses its mode. Choosing
+In Settings → Chat → Memory, the person picks a workspace on a machine and chooses its mode. The
+mode picker offers only Layered while the machine's **Use Banneret memory** switch is off. Choosing
 Banneret-only opens an import offer. Cancel keeps Layered, and Skip import saves Banneret-only without
 reading files. The person can explicitly choose Markdown files and identify their provider. The preview
 shows each accepted proposal with its provider and source file. Files caught by the secret scanner are
@@ -188,7 +189,8 @@ Who may review [apps/server/src/banneret/memory/store.ts:341-412], [apps/server/
 
 Every review surface puts its pending proposals in one group, including notes from agents, provider
 capture, imports and repeated corrections. A note from another thread shows **From** and the thread title.
-The group shows five rows until expanded. **Review** opens one proposal to inspect or edit, and **×**
+The group shows five rows. **+N more** expands the remaining rows in place, and **Show fewer**
+collapses them. **Review** opens one proposal to inspect or edit, and **×**
 dismisses that row. The individual dismissal confirmation opens above the popover. Closing the popover
 returns focus to the composer.
 
