@@ -69,8 +69,9 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
 
 - The relay scopes the index, counts and board files to the viewer's project and repository access. Search draws
   from those same files. Team sessions and their counts follow card scope. Presence events include a seat only
-  for viewers who can see its board. Draft references identify the project and item. A conversion target is
-  visible only to viewers who can access its repository.
+  for viewers who can see its board. Repository grants use the project tracker host and repository path.
+  Draft references identify the project and item. Drafts carry an empty PR list and contribute no items to
+  Today's Shipped block. A conversion target is visible only to viewers who can access its repository on that host.
 - The board picker is searchable and takes keyboard input. It sits in the empty state when a project has no
   visible cards. Status options appear in the tracker's order and empty columns collapse. A development board
   shows the tracker status on the card. Project cards show the supplied assignee and due date.
@@ -85,7 +86,9 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
   that company, member and project item. The board, task panel, Needs you and agent tools offer Retry for the
   status alone. Retry checks that the same claim or release and mapping still apply. The machine orders status
   writes with lease changes for the same issue. When a remote lease change overlaps a status write, it checks
-  the lease again and applies the current generation’s mapped status.
+  the lease again and applies the current generation’s mapped status. If the follow-up read fails, the machine
+  retains the need to reconcile. The next successful read resolves Retry to the current lease generation and
+  mapped status.
   [docs/banneret/relay-v1/README.md, "Project sources"].
 
 ### Board files and limits

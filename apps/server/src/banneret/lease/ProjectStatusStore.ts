@@ -8,6 +8,7 @@ const StoredStatus = Schema.Struct({
   ...PendingProjectStatus.fields,
   projectId: Schema.String,
   ref: TaskLeaseRef,
+  reconcile: Schema.optionalKey(Schema.Literal(true)),
 });
 export type StoredStatus = typeof StoredStatus.Type;
 const Row = Schema.fromJsonString(StoredStatus);

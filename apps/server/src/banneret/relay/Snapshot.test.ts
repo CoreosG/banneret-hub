@@ -20,6 +20,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TaskLeaseError,
+  TASK_LEASE_WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -35,7 +36,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-import { checkTask, LeaseService } from "../lease/LeaseService.ts";
+import { checkTask, LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
 import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
 import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -443,7 +444,7 @@ describe("BanneretRelayFeed board from the snapshot", () => {
     ),
   );
 
-  it.live.each(["local", "remote"] as const)(
+  it.live.each(["local", "remote", "remote with read failure"] as const)(
     "reconciles a slow mapped take after a %s release",
     (location) =>
       withFake((fake, relay) =>
@@ -476,6 +477,8 @@ describe("BanneretRelayFeed board from the snapshot", () => {
                   yield* Deferred.await(unblock);
                 }
                 options.push(option);
+                if (option === "option_working" && location === "remote with read failure")
+                  tracker.failDetails = 1;
               }),
           };
           const command = {
@@ -490,7 +493,7 @@ describe("BanneretRelayFeed board from the snapshot", () => {
           yield* Effect.gen(function* () {
             const taking = yield* Effect.forkChild(service.take(command, true));
             yield* Deferred.await(working);
-            if (location === "remote") {
+            if (location !== "local") {
               const otherMachine = yield* leases(tracker, enrolledAs(login));
               const { projectBoard: _project, ...remoteRelease } = release;
               expect((yield* otherMachine.release(remoteRelease)).outcome).toBe("released");
@@ -503,6 +506,28 @@ describe("BanneretRelayFeed board from the snapshot", () => {
               expect((yield* Fiber.join(releasing)).outcome).toBe("released");
             }
             yield* Fiber.join(taking);
+            if (location === "remote with read failure") {
+              expect(options).toEqual(["option_working"]);
+              const reloaded = yield* leases(tracker, enrolledAs(login));
+              const status = yield* reloaded.check(command);
+              expect(status.lease).toBeNull();
+              expect(status.pendingProjectStatus?.change).toMatchObject({
+                action: "release",
+                optionId: "option_ready",
+              });
+              const problems = rpcHandlers[TASK_LEASE_WS_METHODS.projectProblems]({
+                relayOrigin: relay.origin,
+              }).pipe(Effect.provideService(LeaseService, reloaded));
+              expect(yield* problems).toEqual([status.pendingProjectStatus]);
+              const leaseWrites = [...tracker.writes];
+              yield* reloaded.take({
+                ...command,
+                retryProjectStatus: status.pendingProjectStatus!.change,
+              });
+              expect(tracker.writes).toEqual(leaseWrites);
+              expect((yield* reloaded.check(command)).pendingProjectStatus).toBeUndefined();
+              expect(yield* problems).toEqual([]);
+            }
             expect(options).toEqual(["option_working", "option_ready"]);
             expect((yield* service.check(command)).lease).toBeNull();
             expect((yield* service.finish(command)).outcome).toBe("released");
@@ -520,7 +545,10 @@ describe("BanneretRelayFeed board from the snapshot", () => {
               projects,
             })),
           );
-        }).pipe(onFreshHub({ threads: [], reads: 0 })),
+        }).pipe(
+          Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+          onFreshHub({ threads: [], reads: 0 }),
+        ),
       ),
   );
 

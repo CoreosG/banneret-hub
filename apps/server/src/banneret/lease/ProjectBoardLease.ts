@@ -231,7 +231,7 @@ export const scopedPending = (context: ProjectItem, pending: StoredStatus) =>
     : same(context.card.task.ref.scope, pending.ref.scope) &&
       context.card.task.ref.key === pending.ref.key);
 
-export const pendingView = (
+const pendingView = (
   context: ProjectItem,
   { change, message }: StoredStatus,
 ): PendingProjectStatus => ({
@@ -264,11 +264,20 @@ const sameChange = (
   a.optionId === b.optionId &&
   a.generation === b.generation;
 
-export const isCurrent = (
+const pendingChange = (context: ProjectItem, pending: StoredStatus, status: LeaseObservation) => {
+  const change = currentChange(context, status);
+  return change && (pending.reconcile || sameChange(change, pending.change)) ? change : undefined;
+};
+
+export const pendingForRead = (
   context: ProjectItem,
-  change: PendingProjectStatus["change"],
+  pending: StoredStatus,
   status: LeaseObservation,
-) => sameChange(currentChange(context, status), change);
+) => {
+  if (!scopedPending(context, pending)) return undefined;
+  const change = pendingChange(context, pending, status);
+  return change ? pendingView(context, { ...pending, change }) : undefined;
+};
 
 export const readIssue = (context: ProjectItem) =>
   context.card.kind === "draft"
@@ -297,8 +306,9 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
   store: ProjectStatusStore,
   check: CheckLease,
   initial: LeaseObservation,
-  retry = false,
+  retry?: StoredStatus,
 ) {
+  let reconcile = retry?.reconcile === true;
   const pendingFor = (change: PendingProjectStatus["change"], message: string): StoredStatus => ({
     taskId: context.card.task.id,
     projectBoard: context.selection,
@@ -306,7 +316,9 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
     ref,
     change,
     message,
+    ...(reconcile && { reconcile: true }),
   });
+  const save = (pending: StoredStatus) => store.save(context.relayOrigin, context.member, pending);
   let status = initial;
   for (let attempt = 0; attempt < 3; attempt++) {
     const change = currentChange(context, status);
@@ -315,23 +327,29 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
       return undefined;
     }
     const pending = pendingFor(change, "Could not update the project status.");
-    yield* store.save(context.relayOrigin, context.member, pending);
+    yield* save(pending);
     const before = yield* check(ref).pipe(Effect.result);
-    if (before._tag === "Failure") return pending;
+    if (before._tag === "Failure" || before.success.availability !== "available") return pending;
     if (!sameGeneration(before.success, status)) {
       if (retry && attempt === 0) return yield* notCurrent();
       status = before.success;
       continue;
     }
-    if (before.success.availability !== "available") return pending;
+    // A write can land just before the read fails or the machine stops.
+    const unverified = { ...pending, reconcile: true } satisfies StoredStatus;
+    yield* save(unverified);
     const written = yield* writeStatus(context, ref, change.optionId).pipe(Effect.result);
     const after = yield* check(ref).pipe(Effect.result);
-    if (after._tag === "Failure") return pending;
+    if (after._tag === "Failure" || after.success.availability !== "available") return unverified;
     if (sameGeneration(after.success, status)) {
-      if (written._tag === "Failure") return pending;
+      if (written._tag === "Failure") {
+        yield* save(pending);
+        return pending;
+      }
       yield* clear(store, context);
       return undefined;
     }
+    reconcile = true;
     status = after.success;
   }
   const change = currentChange(context, status);
@@ -340,7 +358,7 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
     return undefined;
   }
   const pending = pendingFor(change, "The claim changed while the project status was updating.");
-  yield* store.save(context.relayOrigin, context.member, pending);
+  yield* save(pending);
   return pending;
 }, Effect.uninterruptible);
 
@@ -382,11 +400,11 @@ export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* 
   const pending = (yield* store.list(context.relayOrigin, context.member)).find((row) =>
     scopedPending(context, row),
   );
-  if (!pending || !sameChange(pending.change, input.change)) return yield* notCurrent();
+  if (!pending) return yield* notCurrent();
   const status = yield* check(ref);
-  if (status.busy || !sameChange(currentChange(context, status), input.change))
+  if (status.busy || !sameChange(pendingChange(context, pending, status), input.change))
     return yield* notCurrent();
-  const failed = yield* syncStatus(context, ref, store, check, status, true);
+  const failed = yield* syncStatus(context, ref, store, check, status, pending);
   if (failed) return yield* new TaskLeaseError({ reason: "failed", detail: failed.message });
   return { outcome: input.change.action === "take" ? "taken" : "released", status };
 });

@@ -626,6 +626,82 @@ it.skipIf(!!external)(
   },
 );
 
+it.skipIf(!!external)("scopes project repositories and draft conversion by tracker host", () =>
+  onOwnFake({}, async () => {
+    const repository = "example-org/example-app";
+    const repoKey = `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repository}`).digest("hex")}`;
+    const viewer = await enrol({ repoKeys: [repoKey] });
+    const projectOnly = await enrol({ repoKeys: [] });
+    const boards = ["github.com", "github.example"].map((host, index) => ({
+      id: index === 0 ? "public-host" : "private-host",
+      mode: "status",
+      project: {
+        ...projectBoard.project,
+        host,
+        conversionTarget: { repository, repositoryId: "target" },
+      },
+      viewers: [viewer.login, projectOnly.login],
+    }));
+    const tasks = boards.flatMap(({ id }) => [
+      {
+        id: `${id}-issue`,
+        board: id,
+        repository,
+        projectItem: { id: `${id}-issue`, status: "ready" },
+        prs: [{ state: "merged", checks: "passing" }],
+      },
+      {
+        id: `${id}-draft`,
+        board: id,
+        projectItem: { ...projectBoard.cards[0]!.projectItem, id: `${id}-draft` },
+      },
+    ]);
+    await client.control("/board/seed", { boards, tasks });
+    await expect(
+      client.control("/board/seed", {
+        boards,
+        tasks: [{ ...tasks[1], prs: [{ state: "merged", checks: "passing" }] }],
+      }),
+    ).rejects.toThrow("A project draft cannot link pull requests.");
+
+    await expect(client.control("/checked/seed", { taskId: "public-host-draft" })).rejects.toThrow(
+      "A project draft cannot link pull requests.",
+    );
+
+    for (const machine of [viewer, projectOnly]) {
+      const head = await call(machine, "GET", "/relay/v1/snapshot/head");
+      expect(head.status).toBe(200);
+      const { files } = head.body as { files: Record<string, string> };
+      for (const { id } of boards) {
+        const file = await call(
+          machine,
+          "GET",
+          `/relay/v1/snapshot/files/${files[`board.${id}`]!.slice(7)}`,
+        );
+        expectSchema("SnapshotBoard", file.body);
+        const { cards, project } = file.body as { cards: unknown[]; project: object };
+        const hasRepository = machine === viewer && id === "public-host";
+        expect(cards).toEqual([
+          ...(hasRepository
+            ? [expect.objectContaining({ task: expect.objectContaining({ id: `${id}-issue` }) })]
+            : []),
+          expect.objectContaining({
+            kind: "draft",
+            prs: [],
+            task: expect.objectContaining({ id: `${id}-draft` }),
+          }),
+        ]);
+        if (hasRepository)
+          expect(project).toHaveProperty("conversionTarget.repository", repository);
+        else expect(project).not.toHaveProperty("conversionTarget");
+      }
+    }
+    const today = await call(projectOnly, "GET", "/relay/v1/today");
+    expect(today.status).toBe(200);
+    expect(today.body).toMatchObject({ shipped: { state: "ok", items: [] } });
+  }),
+);
+
 describe("capabilities", () => {
   it("decodes the enrolled response served before capability ownership", () => {
     const legacy = readExample("capabilities.json");
@@ -2291,6 +2367,50 @@ describe("feed, graveyard, tasks and checked", () => {
   };
   const seedTasks = (tasks: ReadonlyArray<Record<string, unknown>>) =>
     client.control("/board/seed", { tasks });
+
+  it.skipIf(!!external)("retains private history scope when a project card disappears", () =>
+    onOwnFake({}, async () => {
+      const owner = await enrol();
+      const member = await enrol({ role: "staff" });
+      const board = {
+        id: "private",
+        mode: "status",
+        project: projectBoard.project,
+        viewers: [owner.login],
+      };
+      const task = {
+        id: "private-item",
+        title: "Private project work",
+        repository: "example-org/example-app",
+        projectItem: { id: "item_private", status: "ready" },
+      };
+      await client.control("/board/seed", { boards: [board], tasks: [task] });
+      await client.control("/feed/seed", { taskId: task.id, count: 2 });
+      await client.control("/graveyard/seed", {
+        taskId: task.id,
+        cause: "Private reason",
+        count: 2,
+      });
+      await client.control("/board/seed", { boards: [board], tasks: [] });
+
+      for (const [kind, schema] of [
+        ["feed", "FeedPage"],
+        ["graveyard", "GraveyardPage"],
+      ] as const) {
+        const page = await call(member, "GET", `/relay/v1/${kind}?limit=1`);
+        expect(page.status).toBe(200);
+        expect(page.body).toEqual({ entries: [], nextCursor: null });
+        expect(await readHeadFile(member, kind, schema)).toEqual(page.body);
+        const visible = await readHeadFile(owner, kind, schema);
+        expect(visible).toMatchObject({
+          entries: [
+            { task: { id: task.id, title: task.title } },
+            { task: { id: task.id, title: task.title } },
+          ],
+        });
+      }
+    }),
+  );
 
   it("advertises the feed and task sections and the checked flag", async () => {
     const machine = await enrol();

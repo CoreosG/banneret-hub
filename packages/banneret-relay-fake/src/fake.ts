@@ -42,6 +42,7 @@ import type {
   ApprovalDecisionInput,
   BanneretMapIndexEntry,
   BanneretBoardProject,
+  BanneretBoardTask,
   BanneretProjectItem,
   ApprovalRequest,
   ApprovalRequestInput,
@@ -512,6 +513,12 @@ interface CheckedRecord {
   readonly ignoredReason?: string;
 }
 
+interface HistoryScope {
+  readonly board: BoardConfig;
+  readonly projectKey: string | null;
+  readonly draft: boolean;
+}
+
 interface FeedRecord {
   readonly id: string;
   readonly type: string;
@@ -519,7 +526,8 @@ interface FeedRecord {
   readonly author: PersonView | null;
   readonly importance: string;
   readonly summary: string;
-  readonly taskId: string | null;
+  readonly task: BanneretBoardTask | null;
+  readonly scope: HistoryScope | null | undefined;
   readonly status: string | null;
   /** Only on `released` entries (README, Lease protocol). */
   readonly release?: {
@@ -542,8 +550,8 @@ interface TrackerIssue {
 }
 
 interface GraveyardRecord {
-  readonly taskId: string;
-  readonly title: string;
+  readonly task: BanneretBoardTask;
+  readonly scope: HistoryScope | null | undefined;
   readonly cause: string;
   readonly ruledAt: number;
   readonly by: PersonView | null;
@@ -1216,10 +1224,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     roleOf(p).permissions["scope.boards"] === "all" && !p.repoKeys && p.admission !== "outside";
   const repoAllowed = (p: Person, key: string | null) =>
     (!p.repoKeys && p.admission !== "outside") || (!!key && !!p.repoKeys?.includes(key));
+  const boardInScope = (p: Person, board: string | undefined) => {
+    const scope = roleOf(p).permissions["scope.boards"];
+    return !!board && (scope === "all" || (Array.isArray(scope) && scope.includes(board)));
+  };
   const boardAllowed = (p: Person, board: string | undefined) => {
     const config = boards.find((entry) => entry.id === board);
-    const scope = roleOf(p).permissions["scope.boards"];
-    const inScope = !!board && (scope === "all" || (Array.isArray(scope) && scope.includes(board)));
+    const inScope = boardInScope(p, board);
     if (config?.project) return inScope && config.viewers?.includes(p.login) === true;
     return (
       unrestricted(p) ||
@@ -1760,7 +1771,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               id: sha256Hex(Buffer.from(JSON.stringify([kind, task.id, pr.number]))),
               kind,
               title: `#${pr.number} ${task.title}`.slice(0, 300),
-              url: prUrl(pr.number),
+              url: prUrl(task, pr.number),
               createdAt: iso(task.openedAt),
             },
           ];
@@ -1895,7 +1906,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const ref = taskRefView(task, index).ref;
         return {
           task: { id: task.id, title: task.title, url: ref.url },
-          pr: { number: pr.number, url: prUrl(pr.number), repo: ref.scope },
+          pr: { number: pr.number, url: prUrl(task, pr.number), repo: ref.scope },
           ref,
           summary: `${task.title} merged.`.slice(0, 300),
           mergedAt: iso(mergedAt),
@@ -1976,14 +1987,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       closedAt: task.closedAt === null ? null : iso(task.closedAt),
     };
   };
-  const prUrl = (number: number) => `https://github.com/example-org/example-app/pull/${number}`;
+  const prUrl = (task: BoardTask, number: number) => {
+    const host = boards.find(({ id }) => id === task.board)?.project?.host ?? "github.com";
+    return `https://${host}/${task.repository ?? "example-org/example-app"}/pull/${number}`;
+  };
 
   const approvalTask = ({ taskId, projectKey }: ApprovalRequestInput) =>
     boardTasks.find((task) => task.id === taskId && task.projectKey === projectKey);
   const approvalTaskUrl = (task: BoardTask) =>
     task.taskUrl ?? taskRefView(task, boardTasks.indexOf(task)).ref.url;
   const approvalChange = (task: BoardTask, url: string) =>
-    task.prs.find((change) => change.state === "open" && prUrl(change.number) === url);
+    task.prs.find((change) => change.state === "open" && prUrl(task, change.number) === url);
   const canSeeApproval = (viewer: Person, record: StoredApproval) => {
     const task = approvalTask(record);
     return !viewer.removed && approvalTypes.has(record.type) && !!task && taskAllowed(viewer, task);
@@ -2208,7 +2222,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const canApprove = candidates(pr);
         return {
           number: pr.number,
-          url: prUrl(pr.number),
+          url: prUrl(task, pr.number),
           state: pr.state,
           ...(pr.headSha && { headSha: pr.headSha }),
           baseBranch: pr.baseBranch,
@@ -2251,9 +2265,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const project = config.project;
         const target = project?.conversionTarget;
         const targetVisible =
-          target &&
-          (repoAllowed(viewer, githubProjectKey(target.repository)) ||
-            repoAllowed(viewer, target.repository));
+          project && target && repoAllowed(viewer, repositoryKey(target.repository, project.host));
         const { conversionTarget: _target, ...details } = project ?? {};
         return {
           entry: {
@@ -2276,8 +2288,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       });
   };
 
-  const githubProjectKey = (repo: string) =>
-    `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repo.toLowerCase()}`).digest("hex")}`;
+  const repositoryKey = (repository: string, host = "github.com") =>
+    `sha256:${NodeCrypto.createHash("sha256").update(`${host}/${repository}`.toLowerCase()).digest("hex")}`;
 
   // README, Map and the stage plan.
   const unblocked = (status: string, merged: boolean) =>
@@ -2297,7 +2309,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const visiblePlans = multiplePlans?.filter(({ location }) => {
       if (showAll) return true;
       if (location.source === "file") return false;
-      const key = githubProjectKey(location.repo);
+      const key = repositoryKey(location.repo);
       if (roleOf(viewer).permissions["scope.boards"] === "all" && viewer.repoKeys) {
         return viewer.repoKeys.includes(key) || viewer.repoKeys.includes(location.repo);
       }
@@ -2463,56 +2475,59 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   });
 
   // README, Feed and graveyard. Entries are stored newest first and paged by offset, like the other lists.
-  const feedEntryView = (record: FeedRecord) => {
-    const index = boardTasks.findIndex((candidate) => candidate.id === record.taskId);
-    const task = index < 0 ? undefined : boardTasks[index];
-    return {
-      id: record.id,
-      type: record.type,
-      at: iso(record.at),
-      ...(record.author === null ? {} : { author: record.author }),
-      importance: record.importance,
-      summary: record.summary,
-      ...(task === undefined
-        ? {}
-        : {
-            link: taskRefView(task, index).ref.url,
-            task: taskRefView(task, index),
-          }),
-      ...(record.status === null ? {} : { status: record.status }),
-      ...record.release,
-    };
-  };
-  const graveyardEntryView = (record: GraveyardRecord) => {
-    const index = boardTasks.findIndex((candidate) => candidate.id === record.taskId);
-    const seeded = index < 0 ? undefined : boardTasks[index];
-    const task = taskRefView(
-      seeded ?? {
-        id: record.taskId,
-        title: record.title,
-        openedAt: record.ruledAt - 24 * 3_600_000,
-        closedAt: record.ruledAt,
-      },
-      index < 0 ? 99 : index,
+  const historyScope = (task: BoardTask): HistoryScope | undefined => {
+    const board = boards.find(({ id }) => id === task.board);
+    return (
+      board && {
+        board,
+        projectKey: task.projectKey,
+        draft: task.projectItem?.draftId !== undefined,
+      }
     );
-    return {
-      task,
-      cause: record.cause,
-      ruledAt: iso(record.ruledAt),
-      ...(record.by === null ? {} : { by: record.by }),
-      link: task.ref.url,
-    };
   };
+  const historyAllowed = (viewer: Person, scope: HistoryScope | null | undefined) => {
+    if (scope === null) return unrestricted(viewer);
+    if (!scope || !boardInScope(viewer, scope.board.id)) return false;
+    const current = boards.find(({ id }) => id === scope.board.id);
+    if (!current || (current.project && !current.viewers?.includes(viewer.login))) return false;
+    const project = scope.board.project;
+    if (
+      project &&
+      (current.project?.id !== project.id ||
+        current.project.host.toLowerCase() !== project.host.toLowerCase() ||
+        !scope.board.viewers?.includes(viewer.login))
+    )
+      return false;
+    return scope.draft || repoAllowed(viewer, scope.projectKey);
+  };
+  const feedEntryView = (record: FeedRecord) => ({
+    id: record.id,
+    type: record.type,
+    at: iso(record.at),
+    ...(record.author === null ? {} : { author: record.author }),
+    importance: record.importance,
+    summary: record.summary,
+    ...(record.task === null ? {} : { link: record.task.ref.url, task: record.task }),
+    ...(record.status === null ? {} : { status: record.status }),
+    ...record.release,
+  });
+  const graveyardEntryView = (record: GraveyardRecord) => ({
+    task: record.task,
+    cause: record.cause,
+    ruledAt: iso(record.ruledAt),
+    ...(record.by === null ? {} : { by: record.by }),
+    link: record.task.ref.url,
+  });
   const SNAPSHOT_FEED_MAX = 100;
   const feedFile = (viewer: Person) =>
     page(
-      feedRecords.filter((r) => recordAllowed(viewer, r.taskId)).map(feedEntryView),
+      feedRecords.filter((r) => historyAllowed(viewer, r.scope)).map(feedEntryView),
       0,
       SNAPSHOT_FEED_MAX,
     );
   const graveyardFile = (viewer: Person) =>
     page(
-      graveyardRecords.filter((r) => recordAllowed(viewer, r.taskId)).map(graveyardEntryView),
+      graveyardRecords.filter((r) => historyAllowed(viewer, r.scope)).map(graveyardEntryView),
       0,
       SNAPSHOT_FEED_MAX,
     );
@@ -2922,7 +2937,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     for (let index = 0; index < count; index += 1) {
       const name = `example-org/repo-${repositories.length + 1}`;
       repositories.push({
-        projectKey: githubProjectKey(name),
+        projectKey: repositoryKey(name),
         name,
         url: `https://github.com/${name}`,
       });
@@ -7497,7 +7512,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (method === "GET" && (route === "/feed" || route === "/graveyard")) {
       const { offset, limit } = pageParams(query);
       const records = (route === "/feed" ? feedRecords : graveyardRecords).filter((r) =>
-        recordAllowed(caller.person, r.taskId),
+        historyAllowed(caller.person, r.scope),
       );
       const slice = records.slice(offset, offset + limit);
       const next = offset + limit < records.length ? encodeCursor(offset + limit) : null;
@@ -7682,6 +7697,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const feedReleases = (task: BoardTask, at = Date.now()) => {
     if (task.tracker === null) return false;
     const { releases, takeoverEvents } = foldTracker(task.tracker, at);
+    const scope = historyScope(task);
+    const taskView = taskRefView(task, boardTasks.indexOf(task));
     const fresh = releases.slice(task.tracker.releasesFed);
     task.tracker.releasesFed = releases.length;
     for (const release of fresh) {
@@ -7694,7 +7711,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         summary:
           `${release.by} released ${task.title}: ${REASON_WORDS[release.reason] ?? release.reason}` +
           (release.freeToContinue ? ", free to continue." : "."),
-        taskId: task.id,
+        task: taskView,
+        scope,
         status: task.status,
         release: {
           reason: release.reason,
@@ -7724,7 +7742,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         author: actor,
         importance: "normal",
         summary: message,
-        taskId: task.id,
+        task: taskView,
+        scope,
         status: task.status,
       });
       echoLease(task, { event: event.kind, text: message, detail: { actor } });
@@ -7925,6 +7944,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           )
             throw new RelayError("malformed", "Choose a status on this project.");
         }
+        const prs = seedPrs(raw.prs, now);
+        if (projectItem?.draftId !== undefined && prs.length > 0)
+          throw new RelayError("malformed", "A project draft cannot link pull requests.");
         return {
           id: String(raw.id),
           title: String(raw.title ?? raw.id),
@@ -7940,7 +7962,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           column: String(raw.column ?? "free"),
           status: String(raw.status ?? "planned"),
           holder: login === null || holderId === null ? null : { id: holderId, login },
-          prs: seedPrs(raw.prs, now),
+          prs,
           openedAt: raw.openedAt === undefined ? now : seedTime(raw.openedAt, "openedAt"),
           closedAt:
             raw.closedAt === undefined || raw.closedAt === null
@@ -7956,7 +7978,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           tracker,
           branch: raw.branch === undefined ? null : String(raw.branch),
           projectKey: repository
-            ? githubProjectKey(repository)
+            ? repositoryKey(repository, config.project?.host)
             : raw.projectKey === undefined
               ? null
               : String(raw.projectKey),
@@ -8116,6 +8138,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const task = taskId === null ? undefined : boardTasks.find((c) => c.id === taskId);
       if (taskId !== null && task === undefined) throw new RelayError("not_found", "No such task.");
       const now = Date.now();
+      const taskView = task ? taskRefView(task, boardTasks.indexOf(task)) : null;
+      const scope = task ? historyScope(task) : null;
       feedRecords = Array.from({ length: count }, (_, index) => ({
         id: randomId("f"),
         type: String(input.type ?? "built"),
@@ -8124,7 +8148,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         author: input.by === undefined ? null : personRefFor(String(input.by)),
         importance: String(input.importance ?? "normal"),
         summary: `Feed entry ${index + 1} of ${count}.`,
-        taskId,
+        task: taskView,
+        scope,
         status: task?.status ?? null,
         ...(String(input.type ?? "built") === "released"
           ? { release: { reason: "done", freeToContinue: false } }
@@ -8145,13 +8170,28 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const task = taskId === null ? undefined : boardTasks.find((c) => c.id === taskId);
       if (taskId !== null && task === undefined) throw new RelayError("not_found", "No such task.");
       const now = Date.now();
-      graveyardRecords = Array.from({ length: count }, (_, index) => ({
-        taskId: task?.id ?? randomId("t"),
-        title: task?.title ?? `Ruled dead task ${index + 1}`,
-        cause,
-        ruledAt: now - index * 60_000,
-        by: input.by === undefined ? null : personRefFor(String(input.by)),
-      }));
+      const taskView = task ? taskRefView(task, boardTasks.indexOf(task)) : null;
+      const scope = task ? historyScope(task) : null;
+      graveyardRecords = Array.from({ length: count }, (_, index) => {
+        const ruledAt = now - index * 60_000;
+        return {
+          task:
+            taskView ??
+            taskRefView(
+              {
+                id: randomId("t"),
+                title: `Ruled dead task ${index + 1}`,
+                openedAt: ruledAt - 24 * 3_600_000,
+                closedAt: ruledAt,
+              },
+              99,
+            ),
+          scope,
+          cause,
+          ruledAt,
+          by: input.by === undefined ? null : personRefFor(String(input.by)),
+        };
+      });
       refreshAllHeads();
       reply({ entries: graveyardRecords.length });
       return;
@@ -8159,6 +8199,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (request.method === "POST" && route === "/checked/seed") {
       const task = boardTasks.find((candidate) => candidate.id === String(input.taskId));
       if (task === undefined) throw new RelayError("not_found", "No such task.");
+      if (task.projectItem?.draftId !== undefined)
+        throw new RelayError("malformed", "A project draft cannot link pull requests.");
       const by = String(input.by ?? "");
       if (by === "") throw new RelayError("malformed", "by must be a person id.");
       const checker = people.get(by);

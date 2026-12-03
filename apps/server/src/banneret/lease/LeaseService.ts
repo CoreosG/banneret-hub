@@ -196,9 +196,7 @@ const projectStatusProblems = Effect.fn("LeaseService.projectStatusProblems")(fu
       if (!ProjectBoardLease.scopedPending(context, pending)) return undefined;
       const ref = yield* ProjectBoardLease.readIssue(context);
       const status = yield* service.check(ref);
-      return ProjectBoardLease.isCurrent(context, pending.change, status)
-        ? ProjectBoardLease.pendingView(context, pending)
-        : undefined;
+      return ProjectBoardLease.pendingForRead(context, pending, status);
     }).pipe(Effect.orElseSucceed(() => undefined)),
   );
   return results.filter((row) => row !== undefined);
@@ -1032,11 +1030,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     );
     const ref = yield* ProjectBoardLease.resolveIssue(context, input, "read");
     const status = yield* check(ref);
-    return pending &&
-      ProjectBoardLease.scopedPending(context, pending) &&
-      ProjectBoardLease.isCurrent(context, pending.change, status)
-      ? { ...status, pendingProjectStatus: ProjectBoardLease.pendingView(context, pending) }
-      : status;
+    const pendingProjectStatus =
+      pending && ProjectBoardLease.pendingForRead(context, pending, status);
+    return pendingProjectStatus ? { ...status, pendingProjectStatus } : status;
   });
 
   const takeScoped = Effect.fn("LeaseService.takeScoped")(function* (

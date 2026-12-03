@@ -432,11 +432,15 @@ protocol"). The relay has no write endpoint for them.
 
 **Project sources.** Valid source and mode pairs are `filter/dev`, `project/dev`, and `project/status`.
 The GitHub reader uses Projects read access. It only reads configured projects. Before publishing a head or file,
-the relay checks the viewer's access to the project, then to each item's repository. A draft has project access
-only. Its reference identifies the visible project and item, with a project link or item URN. Publish the conversion target only if the viewer can see its repository. Build counts from those same
-visible cards. A viewer who loses access cannot fetch a previously scoped file by hash. Search uses the same
-viewer-scoped cards. Team room sessions and counts use the same card scope. Presence events include a seat only
-for viewers with access to its board. Without `status_columns`, clients draw the board as plain columns.
+the relay checks the viewer's access to the project, then to each item's repository. Repository grants for cards
+and conversion targets use the project tracker host and repository path. The key is `sha256:` plus the SHA-256
+hex digest of the lowercased `host/owner/repository`. A draft needs project access only. Its reference identifies
+the visible project and item, with a project link or item URN. Its `prs` array is empty, it carries no PR checks,
+and it contributes no items to Today's Shipped block. Publish the conversion target only if the viewer can see
+its repository on that host. Build counts from those same visible cards. A viewer who loses access cannot fetch
+a previously scoped file by hash. Search uses the same viewer-scoped cards. Team room sessions and counts use
+the same card scope. Presence events include a seat only for viewers with access to its board. Without
+`status_columns`, clients draw the board as plain columns.
 
 A project board file adds `project {id, host, statusFieldId?, statusOptions[], conversionTarget?,
 takeStatus?, releaseStatus?}`. The options are ordered `{id, title, optionId?}` values. `id` is a board column
@@ -457,7 +461,10 @@ to the existing issue before trying to take it. Claims and releases use the exis
 mapped lease change, the Hub writes the project status on the same machine and account. A failed write leaves the
 lease change in place. The machine saves the pending status update and offers a status-only retry while the
 same lease generation and mapping still apply. The machine orders status writes with lease changes for the
-same issue and checks the current lease again after a write.
+same issue and checks the current lease again after a write. If the read confirms a newer lease generation, the
+machine applies that generation's mapped status. Until the machine can verify the write against the lease
+generation, it retains a reconciliation record for the item. On the next successful read, Retry uses the current
+lease generation and status mapping. Retry rechecks both and writes only the project status.
 The tracker account needs project write access for draft conversion and mapped status writes, and the normal
 repository permissions for taking or releasing an issue.
 
@@ -897,6 +904,12 @@ unless capabilities carry the section.
 - **Paging.** `GET /feed?cursor=` and `GET /graveyard?cursor=` are signed and cursor-paged like `GET /needs`
   (`cursor`, `limit` 1 to 100, 400 `malformed` for a cursor the relay did not issue). The file's `nextCursor`
   continues in the call. A cursor is opaque, and a page can shift when new entries arrive.
+- **Visibility.** The relay stores the task reference and its board, project and repository visibility scope with
+  each task-backed entry when it writes the entry, including text-only summaries. Snapshot and paged reads
+  enforce that scope with the viewer's current grants. For project history, the viewer must have been in the
+  project scope when the entry was written and must still have access to the same project on the same host.
+  Removing the card leaves the entry's scope in place. Omit a task-backed entry when its scope cannot be
+  established. Apply these rules before selecting entries for either page.
 - **Derived only.** The relay builds entries from tracker and relay events. A client cannot write one; written
   entries (comments, announcements) wait for a later minor version.
 - **Feed entry.** `{id, type, at, author?{id, login}, importance, summary, link?, task?{id, title, ref, openedAt, closedAt}, status?, reason?, freeToContinue?, reasonText?, note?}`.
