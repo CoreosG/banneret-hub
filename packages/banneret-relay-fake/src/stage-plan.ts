@@ -77,7 +77,7 @@ const findCycle = (plan: StagePlan): ReadonlyArray<string> | undefined => {
  * The structure (stage-plan.schema.json) plus the rules a schema cannot express: unique ids, `stageId` and `restsOn`
  * references that exist, and no cycle. `detail` is one plain sentence naming the first failure.
  */
-export const checkStagePlan = (value: unknown): StagePlanCheck => {
+export const checkStagePlan = (value: unknown, multiMap = false): StagePlanCheck => {
   if (!validateSchema(value)) {
     const first = validateSchema.errors?.[0];
     return {
@@ -99,13 +99,14 @@ export const checkStagePlan = (value: unknown): StagePlanCheck => {
         ok: false,
         detail: `Item ${item.id} is in stage ${item.stageId}, which does not exist.`,
       };
+    if (multiMap) continue;
     for (const target of item.restsOn ?? []) {
       if (!itemIds.has(target))
         return { ok: false, detail: `Item ${item.id} rests on ${target}, which does not exist.` };
       if (target === item.id) return { ok: false, detail: `Item ${item.id} rests on itself.` };
     }
   }
-  const cycle = findCycle(plan);
+  const cycle = multiMap ? undefined : findCycle(plan);
   if (cycle !== undefined)
     return { ok: false, detail: `The plan has a cycle: ${cycle.join(" rests on ")}.` };
   return { ok: true, plan };

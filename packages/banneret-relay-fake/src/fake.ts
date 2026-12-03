@@ -19,6 +19,7 @@ import {
 
 import {
   AGENT_ASK_POLICY_PATCH_FLAG,
+  BANNERET_MULTI_MAP_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
   CHAT_SECRET_SCAN_FLAG,
   APPROVAL_REQUESTS_FLAG,
@@ -29,6 +30,7 @@ import {
 } from "@t3tools/contracts";
 import type {
   ApprovalDecisionInput,
+  BanneretMapIndexEntry,
   ApprovalRequest,
   ApprovalRequestInput,
   ChatSecretPattern,
@@ -80,6 +82,7 @@ import { openAlarmStore, type Alarm } from "./alarms.ts";
 import { rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
 import { loadSpec, offersOwnedTool, ownershipError, readExample, type SchemaName } from "./spec.ts";
 import { checkStagePlan, type StagePlan } from "./stage-plan.ts";
+import { mapGraph, resolveMapStatuses, type PlanItem } from "./map-graph.ts";
 
 /**
  * A fake /relay/v1 relay: a test double and conformance target. By default everything lives in
@@ -534,6 +537,7 @@ type StagePlanSource =
       readonly kind: "ok";
       readonly plan: StagePlan;
       readonly statuses: ReadonlyMap<string, string>;
+      readonly partial: boolean;
     }
   | {
       readonly kind: "broken";
@@ -1173,6 +1177,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   let graveyardRecords: GraveyardRecord[] = [];
   /** The configured stage plan; null means none is configured, so the map is not advertised. */
   let stagePlan: StagePlanSource | null = null;
+  let multiplePlans: ReadonlyArray<
+    BanneretMapIndexEntry & { readonly source: StagePlanSource }
+  > | null = null;
+  let plansSince = startedAt;
   const holderIds = new Map<string, string>();
   let capabilitiesRevision = 1;
   const capabilitiesVersion = () => `c-${capabilitiesRevision}`;
@@ -2175,147 +2183,172 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       });
   };
 
+  const githubProjectKey = (repo: string) =>
+    `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repo.toLowerCase()}`).digest("hex")}`;
+
   // README, Map and the stage plan.
-  const BLOCKING = new Set(["needs_you", "sent_back", "ruled_dead", "blocked"]);
-  const STATUS_WORD: Readonly<Record<string, string>> = {
-    needs_you: "needs you",
-    sent_back: "was sent back",
-    ruled_dead: "was ruled dead",
-    blocked: "is blocked",
-  };
-  // README, Map: a card's `blocked` comes from the board's own rests-on row; the map applies its own `restsOn`, so
-  // the item starts from the status the card has without that row. A seeded `blocked` is treated the same way.
   const unblocked = (status: string, merged: boolean) =>
     status === "blocked" ? (merged ? "built" : "planned") : status;
-  const mapView = (viewer: Person) => {
-    if (stagePlan === null)
-      throw new Error("the map is built only when a stage plan is configured");
-    if (stagePlan.kind === "broken") {
-      return {
-        state: "not_measured",
-        notMeasured: [
-          {
-            source: "stage_plan",
-            reason: stagePlan.reason,
-            since: iso(stagePlan.since),
-            detail: stagePlan.detail.slice(0, 240),
-          },
-        ],
-        stages: [],
-        items: [],
-        counters: { byStatus: {}, byStage: {} },
-      };
-    }
-    const { plan, statuses } = stagePlan;
-    const now = Date.now();
-    // The join: the plan's task names tracker, host, scope and key; a board card is found by its ref.
-    const cards = boardTasks.map((task, index) => ({
-      allowed: taskAllowed(viewer, task),
-      view: cardView(task, index, now),
-      ref: taskRefView(task, index),
-    }));
-    const findCard = (item: StagePlan["items"][number]) =>
-      item.task === undefined
-        ? undefined
-        : cards.find(
-            ({ ref, allowed }) =>
-              allowed &&
-              ref.ref.tracker === item.task?.tracker &&
-              ref.ref.host === item.task.host &&
-              ref.ref.scope === item.task.scope &&
-              ref.ref.key === item.task.key,
-          );
-    const scopedItems = unrestricted(viewer)
-      ? plan.items
-      : plan.items.filter((item) => findCard(item));
-    const planned = new Map(scopedItems.map((item) => [item.id, item] as const));
-    type Resolved = { status: string; statusWhy: string; blockedBy: ReadonlyArray<string> };
-    const resolved = new Map<string, Resolved>();
-    const resolve = (id: string): Resolved => {
-      const known = resolved.get(id);
-      if (known !== undefined) return known;
-      const item = planned.get(id);
-      if (item === undefined) throw new Error(`unknown item ${id}`);
-      const card = findCard(item);
-      const ownOf = (status: string) => ({
-        status,
-        statusWhy: STATUS_WHY[status] ?? STATUS_WHY.planned ?? "",
-      });
-      let own: { status: string; statusWhy: string } =
-        card !== undefined
-          ? card.view.status === "blocked"
-            ? ownOf(
-                unblocked(
-                  "blocked",
-                  card.view.prs.some((pr) => pr.state === "merged"),
-                ),
-              )
-            : { status: card.view.status, statusWhy: card.view.statusWhy }
-          : item.task !== undefined
-            ? { status: "planned", statusWhy: "The tracker issue is not on the board yet." }
-            : ownOf(unblocked(statuses.get(item.id) ?? "planned", false));
-      // Direct blockers only: each dependency's own final status, never the root cause behind it.
-      const blockedBy = [...new Set(item.restsOn ?? [])].filter(
-        (target) => planned.has(target) && BLOCKING.has(resolve(target).status),
+
+  const mapFiles = (viewer: Person): ReadonlyArray<readonly [string, SchemaName, unknown]> => {
+    const sources = new Map(
+      multiplePlans === null
+        ? stagePlan === null
+          ? []
+          : [["", stagePlan] as const]
+        : multiplePlans.map(({ id, source }) => [id, source] as const),
+    );
+    if (sources.size === 0 && multiplePlans === null) return [];
+
+    const showAll = unrestricted(viewer);
+    const visiblePlans = multiplePlans?.filter(({ location }) => {
+      if (showAll) return true;
+      if (location.source === "file") return false;
+      const key = githubProjectKey(location.repo);
+      if (roleOf(viewer).permissions["scope.boards"] === "all" && viewer.repoKeys) {
+        return viewer.repoKeys.includes(key) || viewer.repoKeys.includes(location.repo);
+      }
+      return boardTasks.some(
+        (task) =>
+          (task.projectKey === key || task.projectKey === location.repo) &&
+          taskAllowed(viewer, task),
       );
-      const first = blockedBy[0];
-      if (first !== undefined && (own.status === "built" || own.status === "planned")) {
-        own = {
-          status: "blocked",
-          statusWhy:
-            `Blocked by "${planned.get(first)?.title ?? first}", which ${STATUS_WORD[resolve(first).status] ?? "is blocked"}.`.slice(
-              0,
-              240,
-            ),
+    });
+    const visibleIds = new Set(visiblePlans?.map(({ id }) => id) ?? [""]);
+
+    const graph = mapGraph(
+      new Map([...sources].map(([id, source]) => [id, source.kind === "ok" ? source.plan : null])),
+    );
+    const now = Date.now();
+    const refKey = (ref: NonNullable<PlanItem["task"]>) =>
+      JSON.stringify([ref.tracker, ref.host, ref.scope, ref.key]);
+    const cards = new Map<string, ReturnType<typeof cardView>>();
+    for (const [index, task] of boardTasks.entries()) {
+      if (!taskAllowed(viewer, task)) continue;
+      const view = cardView(task, index, now);
+      const ref = view.task.ref;
+      const key = refKey({ ...ref, host: ref.host ?? "" });
+      if (!cards.has(key)) cards.set(key, view);
+    }
+    const findCard = (item: PlanItem): ReturnType<typeof cardView> | undefined =>
+      item.task === undefined ? undefined : cards.get(refKey(item.task));
+    const ownOf = (status: string) => ({
+      status,
+      statusWhy: STATUS_WHY[status] ?? STATUS_WHY.planned ?? "",
+    });
+    const resolve = resolveMapStatuses(graph.order, (planId, item) => {
+      if (!visibleIds.has(planId)) return undefined;
+      const card = findCard(item);
+      if (card !== undefined) {
+        return card.status === "blocked"
+          ? ownOf(
+              unblocked(
+                card.status,
+                card.prs.some((pr) => pr.state === "merged"),
+              ),
+            )
+          : { status: card.status, statusWhy: card.statusWhy };
+      }
+      if (!showAll) return undefined;
+      if (item.task !== undefined)
+        return { status: "planned", statusWhy: "The tracker issue is not on the board yet." };
+      const source = sources.get(planId);
+      return ownOf(
+        unblocked(
+          source?.kind === "ok" ? (source.statuses.get(item.id) ?? "planned") : "planned",
+          false,
+        ),
+      );
+    });
+
+    const fileFor = (id: string, source: StagePlanSource) => {
+      const badLink = graph.malformed.get(id);
+      if (source.kind === "broken" || badLink !== undefined) {
+        const reason = source.kind === "broken" ? source.reason : "malformed";
+        const detail = source.kind === "broken" ? source.detail : (badLink ?? "");
+        return {
+          state: "not_measured",
+          notMeasured: [
+            {
+              source: "stage_plan",
+              reason,
+              since: iso(source.kind === "broken" ? source.since : plansSince),
+              detail:
+                showAll || reason === "unreachable"
+                  ? detail.slice(0, 240)
+                  : "The stage plan breaks a rule.",
+            },
+          ],
+          stages: [],
+          items: [],
+          counters: { byStatus: {}, byStage: {} },
         };
       }
-      const result = { ...own, blockedBy };
-      resolved.set(id, result);
-      return result;
+      const { plan } = source;
+      const stages = plan.stages.toSorted((a, b) => a.order - b.order);
+      const stageRank = new Map(stages.map((stage, index) => [stage.id, index]));
+      const items = plan.items
+        .toSorted((a, b) => (stageRank.get(a.stageId) ?? 0) - (stageRank.get(b.stageId) ?? 0))
+        .flatMap((item) => {
+          const resolved = resolve(id, item.id);
+          if (resolved === undefined) return [];
+          const { status, statusWhy, restsOn, blockedBy } = resolved;
+          return [
+            {
+              id: item.id,
+              stageId: item.stageId,
+              title: item.title,
+              status,
+              statusWhy,
+              ...(item.task === undefined
+                ? {}
+                : { task: findCard(item)?.task ?? refOnlyTask(item.task, item.title) }),
+              restsOn,
+              blockedBy,
+            },
+          ];
+        });
+      const byStatus: Record<string, number> = Object.create(null);
+      const byStage: Record<string, Record<string, number>> = Object.fromEntries(
+        stages.map((stage) => [stage.id, Object.create(null)]),
+      );
+      for (const item of items) {
+        byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
+        const stage = byStage[item.stageId]!;
+        stage[item.status] = (stage[item.status] ?? 0) + 1;
+      }
+      const partial = [
+        ...(source.partial
+          ? [{ source: "tracker_issues", reason: "unreachable", since: iso(plansSince) }]
+          : []),
+        ...(graph.partial.has(id)
+          ? [{ source: "stage_plan", reason: "unreachable", since: iso(plansSince) }]
+          : []),
+      ];
+      return {
+        state: partial.length > 0 ? "partial" : "ok",
+        notMeasured: partial,
+        stages,
+        items,
+        counters: { byStatus, byStage },
+      };
     };
-    const stages = plan.stages.toSorted((a, b) => a.order - b.order);
-    const stageRank = new Map(stages.map((stage, index) => [stage.id, index] as const));
-    const items = scopedItems
-      .map((item, position) => ({ item, position }))
-      .toSorted(
-        (a, b) =>
-          (stageRank.get(a.item.stageId) ?? 0) - (stageRank.get(b.item.stageId) ?? 0) ||
-          a.position - b.position,
-      )
-      .map(({ item }) => {
-        const { status, statusWhy, blockedBy } = resolve(item.id);
-        const card = findCard(item);
-        return {
-          id: item.id,
-          stageId: item.stageId,
-          title: item.title,
-          status,
-          statusWhy,
-          // README, Map: an item with a plan `task` always carries `task`, card or no card.
-          ...(item.task === undefined
-            ? {}
-            : { task: card?.ref ?? refOnlyTask(item.task, item.title) }),
-          restsOn: (item.restsOn ?? []).filter((id) => planned.has(id)),
-          blockedBy: [...blockedBy],
-        };
-      });
-    const byStatus: Record<string, number> = {};
-    const byStage: Record<string, Record<string, number>> = Object.fromEntries(
-      stages.map((stage) => [stage.id, {}]),
-    );
-    for (const item of items) {
-      byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
-      const stage = byStage[item.stageId] ?? {};
-      stage[item.status] = (stage[item.status] ?? 0) + 1;
-      byStage[item.stageId] = stage;
-    }
-    return {
-      state: "ok",
-      notMeasured: [],
-      stages: stages.map(({ id, title, order }) => ({ id, title, order })),
-      items,
-      counters: { byStatus, byStage },
-    };
+    return [
+      ...(visiblePlans === undefined
+        ? []
+        : [
+            [
+              "maps",
+              "SnapshotMaps",
+              { maps: visiblePlans.map(({ id, title, location }) => ({ id, title, location })) },
+            ] as const,
+          ]),
+      ...[...sources].flatMap(([id, source]) =>
+        visibleIds.has(id)
+          ? [[id ? `map.${id}` : "map", "SnapshotMap", fileFor(id, source)] as const]
+          : [],
+      ),
+    ];
   };
 
   // README, Task: the card plus the preview and the sign-off record.
@@ -2659,9 +2692,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ),
         ] as ReadonlyArray<readonly [string, SchemaName, unknown]>;
       })(),
-      ...(stagePlan === null
-        ? []
-        : [["map", "SnapshotMap", mapView(person)] as readonly [string, SchemaName, unknown]]),
+      ...mapFiles(person),
       ["feed", "FeedPage", entriesPage(feedFile(person))],
       ["graveyard", "GraveyardPage", entriesPage(graveyardFile(person))],
       ...sharedTeam,
@@ -2797,7 +2828,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     for (let index = 0; index < count; index += 1) {
       const name = `example-org/repo-${repositories.length + 1}`;
       repositories.push({
-        projectKey: `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${name}`).digest("hex")}`,
+        projectKey: githubProjectKey(name),
         name,
         url: `https://github.com/${name}`,
       });
@@ -4239,9 +4270,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               flags: ["leases", "checked", "boards"],
               params: board,
             },
-            ...(stagePlan === null
-              ? []
-              : [{ id: "map", kind: "map", version: 1, flags: ["rests_on"] }]),
+            ...(multiplePlans !== null || stagePlan !== null
+              ? [
+                  {
+                    id: "map",
+                    kind: "map",
+                    version: 1,
+                    flags: [
+                      "rests_on",
+                      ...(multiplePlans === null ? [] : [BANNERET_MULTI_MAP_FLAG]),
+                    ],
+                  },
+                ]
+              : []),
             { id: "feed", kind: "feed", version: 1, flags: ["graveyard"] },
             { id: "task", kind: "task", version: 1, flags: [] },
             ...(has(caller.person, "hub.team")
@@ -7687,39 +7728,84 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       return;
     }
     if (request.method === "POST" && route === "/map/seed") {
-      // The whole body is a stage plan, or `{plan, statuses?}`. `plan: null` removes the plan.
-      const wrapped = "plan" in input;
-      const plan: unknown = wrapped ? input.plan : input;
-      const had = stagePlan !== null;
-      const statusInput = wrapped ? input.statuses : undefined;
-      const statuses = new Map<string, string>();
-      if (typeof statusInput === "object" && statusInput !== null) {
-        for (const [id, status] of Object.entries(statusInput)) statuses.set(id, String(status));
-      } else if (statusInput !== undefined) {
-        throw new RelayError("malformed", "statuses must map item ids to statuses.");
-      }
-      if (plan === null) {
+      const mode = () =>
+        multiplePlans !== null ? "multi" : stagePlan !== null ? "single" : "none";
+      const before = mode();
+      const since = Date.now();
+      const readPlan = (
+        plan: unknown,
+        statusInput: unknown,
+        multiMap: boolean,
+        partial = false,
+      ): StagePlanSource => {
+        const statuses = new Map<string, string>();
+        if (
+          typeof statusInput === "object" &&
+          statusInput !== null &&
+          !Array.isArray(statusInput)
+        ) {
+          for (const [id, status] of Object.entries(statusInput)) statuses.set(id, String(status));
+        } else if (statusInput !== undefined) {
+          throw new RelayError("malformed", "Statuses must map item ids to statuses.");
+        }
+        if (
+          typeof plan === "object" &&
+          plan !== null &&
+          (plan as { unreadable?: unknown }).unreadable === true
+        ) {
+          return {
+            kind: "broken",
+            reason: "unreachable",
+            detail: "The stage plan file could not be read.",
+            since,
+          };
+        }
+        const checked = checkStagePlan(plan, multiMap);
+        return checked.ok
+          ? { kind: "ok", plan: checked.plan, statuses, partial }
+          : { kind: "broken", reason: "malformed", detail: checked.detail, since };
+      };
+      if ("maps" in input) {
+        if (!Array.isArray(input.maps) || input.maps.length > 50)
+          throw new RelayError("malformed", "Maps must be a list of up to 50 plans.");
+        const entries: BanneretMapIndexEntry[] = input.maps.map((raw: BanneretMapIndexEntry) => ({
+          id: raw?.id,
+          title: raw?.title,
+          location: raw?.location,
+        }));
+        const problem = spec.check("SnapshotMaps", { maps: entries });
+        if (problem !== null || new Set(entries.map(({ id }) => id)).size !== entries.length)
+          throw new RelayError("malformed", "Each map needs a unique id, title and location.");
+        multiplePlans = entries.map((entry, index) => {
+          const raw = (
+            input.maps as ReadonlyArray<{
+              plan?: unknown;
+              statuses?: unknown;
+              partial?: unknown;
+            }>
+          )[index]!;
+          return { ...entry, source: readPlan(raw.plan, raw.statuses, true, raw.partial === true) };
+        });
         stagePlan = null;
-      } else if (
-        typeof plan === "object" &&
-        (plan as { unreadable?: unknown }).unreadable === true
-      ) {
-        stagePlan = {
-          kind: "broken",
-          reason: "unreachable",
-          detail: "The stage plan file could not be read.",
-          since: Date.now(),
-        };
       } else {
-        const checked = checkStagePlan(plan);
-        stagePlan = checked.ok
-          ? { kind: "ok", plan: checked.plan, statuses }
-          : { kind: "broken", reason: "malformed", detail: checked.detail, since: Date.now() };
+        const wrapped = "plan" in input;
+        const plan = wrapped ? input.plan : input;
+        stagePlan =
+          plan === null ? null : readPlan(plan, wrapped ? input.statuses : undefined, false);
+        multiplePlans = null;
       }
+      plansSince = since;
       refreshAllHeads();
-      if (had !== (stagePlan !== null)) bumpCapabilities();
+      if (before !== mode()) bumpCapabilities();
       reply({
-        state: stagePlan === null ? "none" : stagePlan.kind === "ok" ? "ok" : "not_measured",
+        state:
+          multiplePlans !== null
+            ? "multi_map"
+            : stagePlan === null
+              ? "none"
+              : stagePlan.kind === "ok"
+                ? "ok"
+                : "not_measured",
       });
       return;
     }

@@ -1,0 +1,22 @@
+{
+  "maps": [
+    {
+      "id": "accounts",
+      "title": "Accounts",
+      "location": {
+        "source": "knowledge",
+        "repo": "example-org/accounts",
+        "path": "docs/plan.json"
+      }
+    },
+    {
+      "id": "reports",
+      "title": "Reports",
+      "location": {
+        "source": "knowledge",
+        "repo": "example-org/reports",
+        "path": "docs/plan.json"
+      }
+    }
+  ]
+}

@@ -22,8 +22,6 @@ live progress without a second status store.
 ## Boundaries
 
 - An "Unplanned" lane and orchestrator-proposed plan changes are open ideas, not part of this decision.
-- Not built: several plans, cross-plan links and the setup guide; see
-  [PRD-TASK-build-maps](../prd/PRD-TASK-build-maps.md).
 - Who sees which items follows role scope ([roles](../map/roles-and-permissions.md)).
 
 ## Rejected options and why

@@ -1160,6 +1160,69 @@ describe("BanneretRelayFeed map from the snapshot", () => {
     ),
   );
 
+  it.live("keeps the index and healthy plans when a plan snapshot file cannot be read", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const events = yield* subscribe;
+        const accounts = {
+          id: "accounts",
+          title: "Accounts",
+          location: { source: "file", path: "/plans/accounts.json" },
+        };
+        const reports = {
+          id: "reports",
+          title: "Reports",
+          location: { source: "file", path: "/plans/reports.json" },
+        };
+        const blockedRef = "accounts:profile-blocks";
+        const reportsPlan = {
+          ...MAP_PLAN,
+          items: [{ id: "access", stageId: "s1", title: "Reports access", restsOn: [blockedRef] }],
+        };
+        let reportHash: string | undefined;
+        relay.rewrite = (request, body) => {
+          if (isHead(request.url) && body !== "") {
+            reportHash = (JSON.parse(body) as { files: Record<string, string> }).files[
+              "map.reports"
+            ]?.slice(7);
+          }
+          return body;
+        };
+        relay.intercept = (request) =>
+          reportHash && request.url === `/relay/v1/snapshot/files/${reportHash}`
+            ? { status: 503, body: "{}" }
+            : undefined;
+        yield* control(fake, "/board/seed", MAP_BOARD);
+        yield* control(fake, "/map/seed", {
+          maps: [
+            { ...accounts, plan: MAP_PLAN },
+            { ...reports, plan: reportsPlan },
+          ],
+        });
+        yield* join(fake, relay);
+        const first = yield* events.next(
+          (event) => event.map?.maps?.length === 2,
+          "the index with one unreadable file",
+        );
+        expect(first.map?.problem).toBeUndefined();
+        expect(first.map?.maps?.map(({ id, map }) => [id, map?.state])).toEqual([
+          ["accounts", "ok"],
+          ["reports", undefined],
+        ]);
+
+        relay.intercept = undefined;
+        const recovered = yield* events.next(
+          (event) => event.map?.maps?.[1]?.map?.state === "ok",
+          "the same file after a successful retry",
+        );
+        expect(recovered.map?.maps?.[1]?.map?.items[0]).toMatchObject({
+          status: "blocked",
+          blockedBy: [blockedRef],
+        });
+      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+    ),
+  );
+
   it.live("shows the map when a plan appears after joining, and drops it when the plan goes", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

@@ -6,6 +6,7 @@ import {
   type BanneretFeedState,
   type BanneretMap,
   type BanneretMapItem,
+  type BanneretMapEntry,
   type BanneretWorkspace,
 } from "@t3tools/contracts";
 import {
@@ -20,12 +21,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
-import { SidebarProvider } from "../components/ui/sidebar";
+import { Sidebar, SidebarProvider } from "../components/ui/sidebar";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { MapPage } from "./MapPage";
 import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
+import { setCompanySearchAvailable, useCompanySearchStore } from "./companySearchStore";
 import { FILTER_MEMORY_KEY } from "./filterMemory";
 import { TaskDialogHost } from "./TaskDialog";
 import { openTaskDialog } from "./taskStore";
@@ -220,12 +222,21 @@ function setup() {
   return { emit, subscribe };
 }
 
-function Shell() {
+function Shell({ layout = false }: { readonly layout?: boolean }) {
+  const links = (
+    <nav aria-label="Sidebar">
+      <EnterpriseSidebarRows />
+    </nav>
+  );
   return (
     <SidebarProvider>
-      <nav aria-label="Sidebar">
-        <EnterpriseSidebarRows />
-      </nav>
+      {layout ? (
+        <Sidebar collapsible="none" className="shrink-0">
+          {links}
+        </Sidebar>
+      ) : (
+        links
+      )}
       <Outlet />
       <TaskDialogHost />
     </SidebarProvider>
@@ -241,12 +252,17 @@ async function openMap(
   if (size) await page.viewport(size.width, size.height);
   // The page saves its view and filters.
   stack.use(keepBrowserStorage());
+  if (size === null) {
+    const { available } = useCompanySearchStore.getState();
+    setCompanySearchAvailable(true);
+    stack.defer(() => setCompanySearchAvailable(available));
+  }
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
   const harness = setup();
-  const root = createRootRoute({ component: Shell });
+  const root = createRootRoute({ component: () => <Shell layout={size === null} /> });
   const router = createRouter({
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: "/", component: () => <p>Home</p> }),
@@ -308,56 +324,6 @@ async function pick(title: string) {
 
 const mapMain = () => document.querySelector('[role="main"]')!;
 const mapPage = () => mapMain().querySelector('[data-layout="page"]')!;
-
-forEachViewport("the Map lays out its stage list", async (at) => {
-  using stack = new DisposableStack();
-  const { emit, screen } = await openMap(stack, "/map", null);
-  await using _screen = screen;
-  await emit(state(["today", "map"], mapRead(MAP())));
-  await expect.element(page.getByText("Old idea")).toBeVisible();
-  expectCentred(mapPage(), mapMain(), "the map page");
-  expect(mapPage().getBoundingClientRect().width).toBeLessThanOrEqual(1200);
-  expectNoOverlap(
-    Object.fromEntries(
-      [...document.querySelectorAll("li[data-stage-id]")].map((row) => [
-        `stage ${row.getAttribute("data-stage-id")}`,
-        row,
-      ]),
-    ),
-  );
-  expectNoOverlap(
-    Object.fromEntries(
-      [...document.querySelectorAll("li[data-stage-id] [data-slot=map-item]")].map(
-        (card, index) => [`item ${index}`, card],
-      ),
-    ),
-  );
-  for (const card of document.querySelectorAll("[data-slot=map-item]")) {
-    expectUnclipped(card, `item ${card.textContent}`, "x");
-  }
-  expectUnclipped(legend(), "the status legend", "x");
-  expectClickable(viewToggle("Neighbourhood").element(), "the Neighbourhood switch");
-  expectReadableLines(mapPage(), "the map page");
-  await at.screenshot();
-});
-
-forEachViewport("the Map lays out the neighbourhood", async (at) => {
-  using stack = new DisposableStack();
-  const { emit, screen } = await openMap(stack, "/map?view=neighbourhood&item=rate-limits", null);
-  await using _screen = screen;
-  await emit(state(["map"], mapRead(MAP())));
-  await vi.waitFor(() => expect(centre()?.getAttribute("data-item-id")).toBe("rate-limits"));
-  expectCentred(mapPage(), mapMain(), "the map page");
-  const nodes = [...document.querySelectorAll("[data-slot=graph-node]")];
-  await vi.waitFor(() =>
-    expectNoOverlap(
-      Object.fromEntries(nodes.map((entry) => [entry.getAttribute("data-item-id")!, entry])),
-    ),
-  );
-  expectClickable(picker().element(), "the item picker");
-  expectClickable(centre()!, "the centre node");
-  await at.screenshot();
-});
 
 describe("Enterprise build map", () => {
   it("narrows the map to the items a text filter matches, kept in the URL", async () => {
@@ -906,4 +872,302 @@ describe("Enterprise build map", () => {
     expect(document.querySelector('[role="main"] a')).toBeNull();
     expect((window as { __pwned?: unknown }).__pwned).toBeUndefined();
   });
+});
+
+const emptyPlan: BanneretMap = {
+  state: "ok",
+  notMeasured: [],
+  stages: [],
+  items: [],
+  counters: { byStatus: {}, byStage: {} },
+};
+
+const planEntries = (): BanneretMapEntry[] => {
+  const entry = (id: string, title: string, map: BanneretMap | null): BanneretMapEntry => ({
+    id,
+    title,
+    location: { source: "file", path: `/plans/${id}.json` },
+    map,
+  });
+  const blocker = "accounts:sign-in";
+  return [
+    entry("accounts", "Accounts", {
+      ...emptyPlan,
+      stages: [{ id: "s1", title: "Access", order: 1 }],
+      items: [item("sign-in", "s1", "Sign-in screen", "needs_you", "Needs a decision.")],
+      counters: { byStatus: { needs_you: 1 }, byStage: { s1: { needs_you: 1 } } },
+    }),
+    entry("reports", "Reports", {
+      ...emptyPlan,
+      stages: [{ id: "s1", title: "Reports access", order: 1 }],
+      items: [
+        item("permissions", "s1", "Report permissions", "blocked", "Waiting for sign-in.", {
+          restsOn: [blocker],
+          blockedBy: [blocker],
+        }),
+      ],
+      counters: { byStatus: { blocked: 1 }, byStage: { s1: { blocked: 1 } } },
+    }),
+    entry("billing", "Billing", {
+      ...emptyPlan,
+      state: "not_measured",
+      notMeasured: [
+        {
+          source: "stage_plan",
+          reason: "malformed",
+          detail: "Item costs rests on accounts:missing.",
+          since: "2026-11-26T10:00:00Z",
+        },
+      ],
+    }),
+    entry("delivery", "Delivery", null),
+    entry("help", "Help", {
+      ...emptyPlan,
+      state: "partial",
+      notMeasured: [
+        { source: "tracker_issues", reason: "unreachable", since: "2026-11-26T10:00:00Z" },
+      ],
+      stages: [{ id: "s1", title: "Help pages", order: 1 }],
+      items: [item("guide", "s1", "Quick guide", "planned", "Planned.")],
+      counters: { byStatus: { planned: 1 }, byStage: { s1: { planned: 1 } } },
+    }),
+  ];
+};
+const multi = (maps: BanneretMapEntry[]) => state(["map"], mapRead(null, { maps }));
+const buildPicker = () => page.getByRole("combobox", { name: /^Build plan:/ });
+
+describe("Several build maps", () => {
+  it("searches plans with the keyboard, labels health and follows a blocker into the other plan", async () => {
+    using stack = new DisposableStack();
+    const { emit, router, screen } = await openMap(stack);
+    await using _screen = screen;
+    await emit(multi(planEntries()));
+    await expect.element(buildPicker()).toHaveAccessibleName("Build plan: Accounts");
+    await expect.element(buildPicker()).toHaveAccessibleDescription("OK");
+    (buildPicker().element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const search = page.getByRole("combobox", { name: "Search plans" });
+    await expect.element(search).toHaveFocus();
+    const options = page.getByRole("option");
+    expect(options.elements().map((option) => option.textContent)).toEqual([
+      "Accounts",
+      "Reports",
+      "Billing",
+      "Delivery",
+      "Help",
+    ]);
+    await expect
+      .element(page.getByRole("option", { name: /Accounts/ }).getByRole("img", { name: "OK" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /Billing/ }).getByRole("img", { name: "Broken" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /Help/ }).getByRole("img", { name: "Partial" }))
+      .toBeVisible();
+
+    await userEvent.keyboard("zz");
+    await expect.element(page.getByText("No plans match.")).toBeVisible();
+    await userEvent.fill(search, "report");
+    await vi.waitFor(() => expect(options.elements()).toHaveLength(1));
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(buildPicker()).toHaveAccessibleName("Build plan: Reports");
+    await expect.element(page.getByText("Blocked by Sign-in screen · Accounts")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: /^Report permissions/ }));
+    await userEvent.click(
+      page.getByRole("button", { name: "Blocked by Sign-in screen · Accounts", exact: true }),
+    );
+    await expect
+      .element(page.getByRole("region", { name: "Neighbourhood of Sign-in screen" }))
+      .toBeVisible();
+    expect(router.state.location.search).toMatchObject({ plan: "accounts", item: "sign-in" });
+    await expect.element(buildPicker()).toHaveAccessibleName("Build plan: Accounts");
+  });
+
+  it("keeps the picker available through broken, unreadable and partial reads", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openMap(stack, "/map?plan=billing");
+    await using _screen = screen;
+    await emit(multi(planEntries()));
+    await expect.element(page.getByText(/accounts:missing/)).toBeVisible();
+    expect(document.querySelectorAll("[data-slot=map-item]")).toHaveLength(0);
+    const select = async (label: string) => {
+      await userEvent.click(buildPicker());
+      await userEvent.click(page.getByRole("option", { name: new RegExp(label) }));
+    };
+    await select("Delivery");
+    await expect.element(page.getByText("This build plan could not be read.")).toBeVisible();
+    expect(document.querySelectorAll("[data-slot=map-item]")).toHaveLength(0);
+    await select("Help");
+    await expect
+      .element(page.getByText("Some tasks could not be read. The plan is still visible."))
+      .toBeVisible();
+    await expect.element(page.getByText("Quick guide")).toBeVisible();
+    // A repaired file with the same id updates the current plan in place.
+    const healthy = planEntries().find(({ id }) => id === "help")!;
+    await emit(multi([{ ...healthy, map: { ...healthy.map!, state: "ok", notMeasured: [] } }]));
+    await expect.element(page.getByText("Quick guide")).toBeVisible();
+    expect(page.getByText(/Some tasks could not be read/).elements()).toHaveLength(0);
+    expect(buildPicker().elements()).toHaveLength(0);
+  });
+
+  it("shows a partial read with no available cards without calling the plan empty", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openMap(stack);
+    await using _screen = screen;
+    const partial = planEntries().find(({ id }) => id === "help")!;
+    await emit(
+      multi([
+        {
+          ...partial,
+          map: { ...emptyPlan, state: "partial", notMeasured: partial.map!.notMeasured },
+        },
+      ]),
+    );
+    await expect
+      .element(page.getByText("Some tasks could not be read. The plan is still visible."))
+      .toBeVisible();
+    expect(page.getByText("This relay has no build plan yet.").elements()).toHaveLength(0);
+  });
+
+  it("restores the plan on return, falls back on removal and shows setup only for an empty index", async () => {
+    using stack = new DisposableStack();
+    const { emit, router, screen } = await openMap(stack);
+    await using _screen = screen;
+    const plans = planEntries();
+    await emit(multi(plans));
+    await userEvent.click(buildPicker());
+    await userEvent.click(page.getByRole("option", { name: /Reports/ }));
+    await expect.element(page.getByText("Report permissions")).toBeVisible();
+    await act(() => router.navigate({ to: "/" }));
+    await userEvent.click(sidebar().getByRole("button", { name: "Map" }));
+    await expect.element(buildPicker()).toHaveAccessibleName("Build plan: Reports");
+
+    await emit(multi(plans.filter((plan) => plan.id !== "reports")));
+    await expect.element(buildPicker()).toHaveAccessibleName("Build plan: Accounts");
+
+    await emit(multi([{ ...plans[0]!, map: emptyPlan }]));
+    await expect.element(page.getByText("This relay has no build plan yet.")).toBeVisible();
+    expect(buildPicker().elements()).toHaveLength(0);
+
+    await emit(multi([]));
+    await expect
+      .element(page.getByText("Add a plan file to see the stages of your build here."))
+      .toBeVisible();
+    await userEvent.click(page.getByText("Set up a plan"));
+    const schema = page.getByRole("link", { name: "stage plan schema" });
+    await expect.element(schema).toBeVisible();
+    expect(schema.element().getAttribute("href")).toMatch(/stage-plan\.schema\.json$/);
+    expect(page.getByRole("link", { name: "example plan" }).element().getAttribute("href")).toMatch(
+      /stage-plan\.json$/,
+    );
+    expect(buildPicker().elements()).toHaveLength(0);
+
+    await emit(state([], mapRead(null, { maps: plans })));
+    await expect.element(page.getByText(/does not offer a build map/)).toBeVisible();
+    expect(buildPicker().elements()).toHaveLength(0);
+  });
+});
+
+forEachViewport("the Map lays out its stage list", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openMap(stack, "/map", null);
+  await using _screen = screen;
+  await emit(state(["today", "map"], mapRead(MAP())));
+  await expect.element(page.getByText("Old idea")).toBeVisible();
+  expectCentred(mapPage(), mapMain(), "the map page");
+  expect(mapPage().getBoundingClientRect().width).toBeLessThanOrEqual(1200);
+  expectNoOverlap(
+    Object.fromEntries(
+      [...document.querySelectorAll("li[data-stage-id]")].map((row) => [
+        `stage ${row.getAttribute("data-stage-id")}`,
+        row,
+      ]),
+    ),
+  );
+  expectNoOverlap(
+    Object.fromEntries(
+      [...document.querySelectorAll("li[data-stage-id] [data-slot=map-item]")].map(
+        (card, index) => [`item ${index}`, card],
+      ),
+    ),
+  );
+  for (const card of document.querySelectorAll("[data-slot=map-item]")) {
+    expectUnclipped(card, `item ${card.textContent}`, "x");
+  }
+  expectUnclipped(legend(), "the status legend", "x");
+  expectClickable(viewToggle("Neighbourhood").element(), "the Neighbourhood switch");
+  expectReadableLines(mapPage(), "the map page");
+  await at.screenshot();
+});
+
+forEachViewport("the Map lays out the neighbourhood", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openMap(stack, "/map?view=neighbourhood&item=rate-limits", null);
+  await using _screen = screen;
+  await emit(state(["map"], mapRead(MAP())));
+  await vi.waitFor(() => expect(centre()?.getAttribute("data-item-id")).toBe("rate-limits"));
+  expectCentred(mapPage(), mapMain(), "the map page");
+  const nodes = [...document.querySelectorAll("[data-slot=graph-node]")];
+  await vi.waitFor(() =>
+    expectNoOverlap(
+      Object.fromEntries(nodes.map((entry) => [entry.getAttribute("data-item-id")!, entry])),
+    ),
+  );
+  expectClickable(picker().element(), "the item picker");
+  expectClickable(centre()!, "the centre node");
+  await at.screenshot();
+});
+
+forEachViewport("the Map header fits several plans beside the view controls", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openMap(stack, "/map?plan=reports", null);
+  await using _screen = screen;
+  await emit(multi(planEntries()));
+  await expect.element(page.getByText("Blocked by Sign-in screen · Accounts")).toBeVisible();
+  expectCentred(mapPage(), mapMain(), "the map page");
+  expect(mapPage().getBoundingClientRect().width).toBeLessThanOrEqual(1200);
+  const title = page.getByRole("heading", { name: "Build map" }).element();
+  const header = title.closest("header")!;
+  expectUnclipped(header, "the map header", "x");
+  expectClickable(buildPicker().element(), "the plan picker");
+  expectUnclipped(
+    page.getByText("Blocked by Sign-in screen · Accounts").element(),
+    "the cross-plan blocker",
+    "x",
+  );
+  expectClickable(viewToggle("Neighbourhood").element(), "the Neighbourhood switch");
+  expectNoOverlap({
+    title,
+    picker: buildPicker().element(),
+    views: viewToggle("Neighbourhood").element(),
+  });
+  const titleGroup = title.parentElement!.parentElement!.getBoundingClientRect();
+  const viewsBox = viewToggle("Neighbourhood").element().getBoundingClientRect();
+  expect(viewsBox.top).toBeLessThan(titleGroup.bottom);
+  await at.screenshot();
+});
+
+forEachViewport("the Map setup guide fits", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openMap(stack, "/map", null);
+  await using _screen = screen;
+  await emit(multi([]));
+  await userEvent.click(page.getByText("Set up a plan"));
+  const link = page.getByRole("link", { name: "stage plan schema" });
+  await expect.element(link).toBeVisible();
+  expectCentred(mapPage(), mapMain(), "the map page");
+  expectClickable(link.element(), "the schema link");
+  expectReadableLines(mapPage(), "the setup guide");
+  await at.screenshot();
+});
+
+forEachViewport("the single-map relay without a configured plan", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openMap(stack, "/map", null);
+  await using _screen = screen;
+  await emit(state([], null));
+  await expect.element(page.getByText(/does not offer a build map/)).toBeVisible();
+  expectCentred(mapPage(), mapMain(), "the map page");
+  await at.screenshot();
 });

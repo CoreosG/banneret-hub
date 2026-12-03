@@ -7,6 +7,7 @@ import {
   type BanneretBoardCard,
   type BanneretEnrolmentView,
   type BanneretFeedState,
+  type BanneretMapEntry,
   type BanneretMapItem,
   type BanneretTask,
   type BanneretTaskRead,
@@ -502,6 +503,56 @@ describe("Task tab", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/map"));
     expect(router.state.location.search).toEqual({ view: "neighbourhood", item: "i_1" });
   });
+
+  it.each(["single map", "different plans"] as const)(
+    "opens a prerequisite's map neighbourhood in %s",
+    async (mode) => {
+      const { emit } = setup();
+      const shown = card("2", "Guild invites", { restsOn: ["t_1"] });
+      const blocker = card("1", "Rate limits");
+      const mapItem = (card: BanneretBoardCard, id: string): BanneretMapItem => ({
+        id,
+        stageId: "s_1",
+        title: card.task.title,
+        status: "planned",
+        statusWhy: "Open.",
+        task: card.task,
+        restsOn: [],
+        blockedBy: [],
+      });
+      const feed = withMap(state(["board", "map"], [shown, blocker]), mapItem(blocker, "i_1"));
+      let shownFeed = feed;
+      if (mode === "different plans") {
+        const shownMap = withMap(feed, mapItem(shown, "i_2")).map!;
+        const plan = (id: string, map: BanneretMapEntry["map"]): BanneretMapEntry => ({
+          id,
+          title: id,
+          location: { source: "file", path: `/plans/${id}.json` },
+          map,
+        });
+        shownFeed = {
+          ...feed,
+          map: {
+            ...feed.map!,
+            value: null,
+            maps: [plan("invites", shownMap.value), plan("limits", feed.map!.value)],
+          },
+        };
+      }
+      await using panel = await openPanel(taskSurface(RELAY, shown.task));
+      await emit(shownFeed);
+      const link = () => header().querySelector<HTMLButtonElement>('[data-map-link="i_1"]');
+      await vi.waitFor(() => expect(link()?.textContent).toBe("Rate limits"));
+      await userEvent.click(link()!);
+      const router = panel.screen.router!;
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/map"));
+      expect(router.state.location.search).toEqual({
+        view: "neighbourhood",
+        item: "i_1",
+        ...(mode === "different plans" && { plan: "limits" }),
+      });
+    },
+  );
 
   it("does not read a relay that does not offer the task section", async () => {
     const { emit, read } = setup();

@@ -1,0 +1,36 @@
+{
+  "state": "ok",
+  "notMeasured": [],
+  "stages": [
+    {
+      "id": "access",
+      "title": "Access",
+      "order": 10
+    }
+  ],
+  "items": [
+    {
+      "id": "report-access",
+      "stageId": "access",
+      "title": "Report permissions",
+      "status": "blocked",
+      "statusWhy": "Blocked by \"Sign-in page\", which needs you.",
+      "restsOn": [
+        "accounts:sign-in"
+      ],
+      "blockedBy": [
+        "accounts:sign-in"
+      ]
+    }
+  ],
+  "counters": {
+    "byStatus": {
+      "blocked": 1
+    },
+    "byStage": {
+      "access": {
+        "blocked": 1
+      }
+    }
+  }
+}

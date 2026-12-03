@@ -459,6 +459,29 @@ export const BanneretMap = Schema.Struct({
 });
 export type BanneretMap = typeof BanneretMap.Type;
 
+export const BANNERET_MULTI_MAP_FLAG = "multi_map";
+
+export const BanneretMapLocation = Schema.Union([
+  Schema.Struct({ source: Schema.Literal("knowledge"), repo: Schema.String, path: Schema.String }),
+  Schema.Struct({ source: Schema.Literal("file"), path: Schema.String }),
+]);
+export type BanneretMapLocation = typeof BanneretMapLocation.Type;
+
+export const BanneretMapIndexEntry = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  location: BanneretMapLocation,
+});
+export type BanneretMapIndexEntry = typeof BanneretMapIndexEntry.Type;
+
+export const BanneretMapsIndex = Schema.Struct({ maps: Schema.Array(BanneretMapIndexEntry) });
+
+export const BanneretMapEntry = Schema.Struct({
+  ...BanneretMapIndexEntry.fields,
+  map: Schema.NullOr(BanneretMap),
+});
+export type BanneretMapEntry = typeof BanneretMapEntry.Type;
+
 /**
  * The map as last read from the relay's snapshot, kept with its age when the relay is away.
  * `atWork` are task ids with a live agent session in the `work` file (the ring); `restsOn` is the
@@ -466,6 +489,8 @@ export type BanneretMap = typeof BanneretMap.Type;
  */
 export const BanneretFeedMapRead = Schema.Struct({
   value: Schema.NullOr(BanneretMap),
+  /** Present when the relay publishes a readable multi-map index. Order comes from the relay. */
+  maps: Schema.optional(Schema.Array(BanneretMapEntry)),
   fetchedAt: Schema.NullOr(Schema.String),
   atWork: Schema.Array(Schema.String),
   restsOn: Schema.Boolean,

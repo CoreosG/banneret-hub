@@ -398,6 +398,7 @@ What the files hold, and who sees what, is the same as the live calls:
 | boards | none (snapshot only) | board and repository scope |
 | `board.<id>` | none (snapshot only) | board and repository scope |
 | map | none (snapshot only) | board and repository scope |
+| maps, `map.<id>` | none (snapshot only) | board and repository scope |
 | feed | `GET /feed` | board and repository scope |
 | graveyard | `GET /graveyard` | board and repository scope |
 | team files | Team paging calls | people and board scope, hub.team |
@@ -671,6 +672,43 @@ the section. Like the board, the map is snapshot-only: the relay computes it and
   with `reason` `unreachable` (the file could not be read) or `malformed` (it broke a rule below) and a one-sentence
   `detail` naming the rule. `stages` and `items` are empty. The Hub never shows a broken plan as an empty one.
 
+### Several build maps
+
+A relay that supports several plans adds `multi_map` to the `map` section's flags. With this flag, the
+snapshot head names `maps` and one `map.<id>` per indexed plan, including a file for each broken plan.
+It does not name `map`. `maps` is an object with a `maps` array of `{id, title, location}` in configured
+order. It can be empty, which tells the Hub to show setup help. The files are read through the
+same snapshot head and file endpoints as the single map.
+
+Configure `stagePlans` as an ordered list of up to 50 entries. Each uses a stable, unique id of 1–64
+ASCII letters, digits, underscores or hyphens and a title of 1–200 characters. Use one of these locations:
+
+- `{source: "knowledge", repo, path}` reads a path in any repository the relay can read.
+- `{source: "file", path}` reads an absolute local path.
+
+The path is 1–2,048 characters and the repository name is 1–200 characters. Apply the same visibility
+rule to each index entry and its `map.<id>` file. A company member with access to all boards and no
+repository restriction sees every plan, including local files. Other callers see repository-backed
+plans only. A caller with access to all boards and explicit repository grants sees plans from those
+repositories. For other scoped callers, a repository is visible when it has a task the caller can
+read. Apply task scope to items and dependencies within visible plans. Clients use the location as
+data and do not read it directly.
+
+A local `restsOn` reference names an item in the current plan. A qualified reference
+`planId:itemId` names an item in another plan. An exact local item id takes precedence, including
+an id containing a colon. Split other qualified references at the first colon. In the snapshot, emit
+local links as item ids and links to other plans as qualified references.
+
+Validate the graph across all plans before computing statuses. An unknown plan or item makes the plan
+that references it `malformed` and the diagnostic names the link. A cycle makes every plan with an
+item in the cycle `malformed`. Other plans can still be read. When a plan depends on a configured
+plan whose graph could not be used, its map is `partial` with a `stage_plan` diagnostic. A failed
+tracker read also makes the affected map `partial`, with a `tracker_issues` diagnostic. Partial
+maps keep their available items. Omit links to items outside the viewer's scope, and keep diagnostics
+within that scope. Apply blocking dependencies first across the measured graph using the same task
+read for each board and map. See [the plan index example](examples/snapshot-maps.json) and
+[the second plan's file](examples/stage-plan-reports.json).
+
 **The file.** `SnapshotMap` is `{state, notMeasured, stages[{id, title, order}], items[{id, stageId, title, status,
 statusWhy, task?{id, title, ref, openedAt, closedAt}, restsOn[itemId], blockedBy[itemId]}], counters{byStatus{<status>:
 n}, byStage{<stageId>: {<status>: n}}}}`. Objects are closed, like the board's.
@@ -714,9 +752,7 @@ n}, byStage{<stageId>: {<status>: n}}}}`. Objects are closed, like the board's.
 
 ## Stage plan file
 
-The relay never parses prose. It reads one machine-readable file, the **stage plan**, and builds the map from it. The
-format is public: any company can produce one. Banneret generates its own from its knowledge base (`docs/spec/stages.json`
-there, never edited by hand). `stage-plan.schema.json` (JSON Schema 2020-12) is the structure, and
+The relay builds each map from a machine-readable **stage plan** file. The format is public. `stage-plan.schema.json` (JSON Schema 2020-12) is the structure, and
 `examples/stage-plan.json` is an example. Where the relay finds the file is the relay's configuration: a repository path
 read through its knowledge adapter, or a local file.
 
@@ -740,7 +776,7 @@ read through its knowledge adapter, or a local file.
 
 - `version` is `1`. A relay refuses a version it does not know.
 - `generatedAt` is a timestamp. `source` is optional plain text saying where the file came from.
-- `stages[]` is `{id, title, order}`. `items[]` is `{id, stageId, title, restsOn?[itemId], task?{tracker, host, scope,
+- `stages[]` is `{id, title, order}`. `items[]` is `{id, stageId, title, restsOn?[itemReference], task?{tracker, host, scope,
   key}}`.
 - Ids are stable strings (`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`) that never change when a title does. Titles are plain
   text. There are no prose fields beyond titles, and unknown fields are refused.

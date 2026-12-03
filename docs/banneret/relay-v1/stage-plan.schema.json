@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://relay-v1.invalid/stage-plan.schema.json",
   "title": "Stage plan",
-  "description": "The one machine-readable file a relay reads to build the map. Any company can produce it. The structure is checked here; the rules a schema cannot express (unique ids, restsOn and stageId references that exist, no cycles) are in README.md, \"Stage plan file\", and are applied by the relay.",
+  "description": "A machine-readable file a relay reads to build one map. The structure is checked here; the rules a schema cannot express (unique ids, restsOn and stageId references that exist, no cycles) are in README.md, \"Stage plan file\", and are applied by the relay.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "generatedAt", "stages", "items"],
@@ -36,6 +36,11 @@
       "description": "A stable string. It never changes when the title does.",
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "reference": {
+      "description": "A local item id or a qualified planId:itemId reference.",
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9._:-]{0,63}|[A-Za-z0-9_-]{1,64}:[A-Za-z0-9][A-Za-z0-9._:-]{0,63})$"
     },
     "title": {
       "description": "Plain text. No markup, no prose beyond a title.",
@@ -71,7 +76,7 @@
           "type": "array",
           "maxItems": 100,
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/id" }
+          "items": { "$ref": "#/$defs/reference" }
         },
         "task": {
           "description": "The tracker issue behind the item, so the relay can join it to the board's computed status.",

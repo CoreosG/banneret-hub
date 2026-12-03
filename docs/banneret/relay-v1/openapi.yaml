@@ -3001,7 +3001,7 @@ paths:
           description: |
             The file. Its schema is the one its head key names: `needs` is SnapshotNeeds, `health` is HealthBlock,
             `work` is SnapshotWork, `machines` is SnapshotMachines, `repositories` is SnapshotRepositories, `boards` is
-            SnapshotBoards, each `board.<id>` is SnapshotBoard, `map` is SnapshotMap, `feed` is FeedPage, `graveyard` is GraveyardPage. The head key decides the schema, not the body (an empty list matches more than one branch, hence `anyOf`).
+            SnapshotBoards, each `board.<id>` is SnapshotBoard, `maps` is SnapshotMaps, `map` and each `map.<id>` are SnapshotMap, `feed` is FeedPage, `graveyard` is GraveyardPage. The head key decides the schema, not the body (an empty list matches more than one branch, hence `anyOf`).
           headers:
             ETag:
               schema: { type: string, pattern: '^"sha256:[0-9a-f]{64}"$' }
@@ -3018,6 +3018,7 @@ paths:
                   - { $ref: "#/components/schemas/SnapshotRepositories" }
                   - { $ref: "#/components/schemas/SnapshotBoards" }
                   - { $ref: "#/components/schemas/SnapshotBoard" }
+                  - { $ref: "#/components/schemas/SnapshotMaps" }
                   - { $ref: "#/components/schemas/SnapshotMap" }
                   - { $ref: "#/components/schemas/FeedPage" }
                   - { $ref: "#/components/schemas/GraveyardPage" }
@@ -7357,7 +7358,10 @@ components:
                 Each board in it has its own key `board.<id>` below.
               allOf: [{ $ref: "#/components/schemas/FileRef" }]
             map:
-              description: Present when the relay advertises the `map` section, that is, when a stage plan is configured.
+              description: A single plan when the map section lacks the `multi_map` flag.
+              allOf: [{ $ref: "#/components/schemas/FileRef" }]
+            maps:
+              description: The ordered plan index (SnapshotMaps), present when the map section advertises `multi_map`, including for an empty list.
               allOf: [{ $ref: "#/components/schemas/FileRef" }]
             feed:
               description: Present when the relay advertises the `feed` section. The latest 100 entries.
@@ -7372,6 +7376,9 @@ components:
             team.hallway: { $ref: "#/components/schemas/FileRef" }
           patternProperties:
             '^team\.room\.[A-Za-z0-9_-]{1,64}$': { $ref: "#/components/schemas/FileRef" }
+            '^map\.[A-Za-z0-9_-]{1,64}$':
+              description: One SnapshotMap per indexed plan, including plans that cannot be measured.
+              allOf: [{ $ref: "#/components/schemas/FileRef" }]
             "^board\\.[A-Za-z0-9_-]{1,64}$":
               description: |
                 One board (SnapshotBoard), named by the `id` it has in the `boards` index. One key per board in the
@@ -7673,6 +7680,38 @@ components:
       required: [state]
       properties:
         state: { description: "Open string; known: `passing`, `failing`, `pending`.", allOf: [{ $ref: "#/components/schemas/OpenToken" }] }
+    SnapshotMaps:
+      description: Plans visible to the caller, in relay configuration order.
+      type: object
+      additionalProperties: false
+      required: [maps]
+      properties:
+        maps:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/MapIndexEntry" }
+    MapIndexEntry:
+      type: object
+      additionalProperties: false
+      required: [id, title, location]
+      properties:
+        id: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        location:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [source, repo, path]
+              properties:
+                source: { const: knowledge }
+                repo: { type: string, minLength: 1, maxLength: 200 }
+                path: { type: string, minLength: 1, maxLength: 2048 }
+            - type: object
+              additionalProperties: false
+              required: [source, path]
+              properties:
+                source: { const: file }
+                path: { type: string, minLength: 1, maxLength: 2048, pattern: "^/" }
     SnapshotMap:
       description: |
         The caller's build map: the stages of a stage plan (README, "Stage plan file") with each
@@ -7709,6 +7748,10 @@ components:
       description: A stable id from the stage plan.
       type: string
       pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    MapReference:
+      description: A local item id or, with `multi_map`, a qualified item reference in the form `planId:itemId`.
+      type: string
+      pattern: "^(?:[A-Za-z0-9][A-Za-z0-9._:-]{0,63}|[A-Za-z0-9_-]{1,64}:[A-Za-z0-9][A-Za-z0-9._:-]{0,63})$"
     MapItem:
       description: |
         A `blocked` item always has a non-empty `blockedBy`. `blockedBy` may also be non-empty on an item whose own
@@ -7738,10 +7781,10 @@ components:
           description: The task behind the item. Always present when the plan item has a `task` ref, card or no card; absent only when it has none. Without a board card the relay builds it from the ref, and `GET /tasks/{taskId}` may answer 404 for its id.
           allOf: [{ $ref: "#/components/schemas/BoardTask" }]
         restsOn:
-          description: Ids of the items this one rests on (item ids, not task ids).
+          description: References to the items this one rests on.
           type: array
           maxItems: 100
-          items: { $ref: "#/components/schemas/MapId" }
+          items: { $ref: "#/components/schemas/MapReference" }
         blockedBy:
           description: |
             The direct blockers: the entries of `restsOn` whose final status is `needs_you`, `sent_back`,
@@ -7750,7 +7793,7 @@ components:
           type: array
           maxItems: 100
           uniqueItems: true
-          items: { $ref: "#/components/schemas/MapId" }
+          items: { $ref: "#/components/schemas/MapReference" }
     MapCounters:
       description: Every item counted once by its final status.
       type: object

@@ -694,7 +694,3 @@ export function mapViewPatch(
 
 /** The search a link to one item's neighbourhood carries. */
 export const neighbourhoodSearch = (itemId: string) => ({ view: "neighbourhood", item: itemId });
-
-/** The item a task id resolves to on the map, if any. */
-export const mapItemForTask = (map: BanneretMap | null, taskId: string) =>
-  map?.items.find((item) => item.task?.id === taskId) ?? null;

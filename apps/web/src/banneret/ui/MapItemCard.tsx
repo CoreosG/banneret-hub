@@ -15,6 +15,7 @@ export function MapItemCard(props: {
   readonly number?: number | string | undefined;
   readonly why?: string | undefined;
   readonly note?: string | undefined;
+  readonly wrapNote?: boolean;
   readonly atWork?: boolean;
   readonly onBoard?: boolean;
   readonly onOpen?: (() => void) | undefined;
@@ -24,12 +25,32 @@ export function MapItemCard(props: {
   const onBoard = props.onBoard ?? props.onOpen !== undefined;
   const clickable = props.onOpen !== undefined;
   const className = cn(
-    "inline-flex h-7.5 min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 text-left text-xs",
+    "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 text-left text-xs",
+    props.wrapNote ? "min-h-7.5 py-1.5" : "h-7.5",
     onBoard ? "bg-card" : "border-dashed text-muted-foreground",
     clickable &&
       "cursor-pointer outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     props.className,
   );
+  const title = (
+    <span
+      className={cn(props.wrapNote ? "wrap-anywhere" : "truncate", view.struck && "line-through")}
+    >
+      {props.title}
+    </span>
+  );
+  const note =
+    props.note === undefined ? null : (
+      <span
+        data-slot="map-item-note"
+        className={cn(
+          "min-w-0 text-muted-foreground",
+          props.wrapNote ? "wrap-anywhere" : "truncate",
+        )}
+      >
+        {props.note}
+      </span>
+    );
   const content = (
     <>
       {props.atWork === true ? (
@@ -42,11 +63,16 @@ export function MapItemCard(props: {
       ) : (
         <StatusIcon status={props.status} />
       )}
-      <span className={cn("truncate", view.struck && "line-through")}>{props.title}</span>
-      {props.note === undefined ? null : (
-        <span data-slot="map-item-note" className="min-w-0 truncate text-muted-foreground">
-          {props.note}
+      {props.wrapNote ? (
+        <span className="flex min-w-0 flex-col gap-0.5">
+          {title}
+          {note}
         </span>
+      ) : (
+        <>
+          {title}
+          {note}
+        </>
       )}
       {props.number === undefined ? null : (
         <span className="shrink-0 text-muted-foreground tabular-nums">#{props.number}</span>

@@ -2,9 +2,11 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. The Hub and fake relay changes are in review. Deployment depends on a relay that publishes the multi-map snapshot.
 
-## Current behaviour
+Design approval · 2026-12-03. The build plan picker uses the Hub’s searchable keyboard menu and marks each plan as OK, broken or partial with an accessible label.
+
+## Behaviour before this PR
 
 - The relay reads **one** stage plan, from `stagePlan {source, repo?, path}` in its config. `knowledge` requires
   `repo` to be one of the relay's own `repos` [relay internal/hub/config/config.go:323-329, 490-515].
@@ -29,9 +31,9 @@ Approved PRD · 2026-12-01. Partly built.
   other. A task's own status (before the blocked row) is the same on every board and map that shows it; `blocked`
   is computed per graph, so a board and a map may differ on it.
 - R6. (Removed: already ships; see [map/boards-and-maps.md](../map/boards-and-maps.md), "Map state".)
-- R7. **No plan, no map.** When no plan is configured (no map section and no map file, as today), the Map page
-  shows a setup guide instead of a dead end: what a plan file is, a link to the
-  public schema and example, and the config keys a relay operator sets.
+- R7. **Setup help.** When the relay publishes an empty `maps` index, the Map page shows what a plan
+  file is, links to the public schema and example, and lists the configuration keys a relay operator sets.
+  When the relay omits the map section, the page shows "<company> does not offer a build map."
 - R8. A plan's file format stays the public stage-plan schema, extended only by the cross-plan id form in R3.
 
 ## Acceptance criteria
@@ -41,7 +43,8 @@ Approved PRD · 2026-12-01. Partly built.
 3. Plan B naming `A:missing` shows plan B as not measured, `malformed`, with a detail naming the bad link; plan A
    still shows.
 4. A cycle that runs through two plans fails both with `malformed`.
-5. A relay with no plan shows the setup guide on the Map page, and the guide links the schema.
+5. An empty `maps` index shows the setup guide with a link to the schema. When the relay omits the map
+   section, the Map page shows "<company> does not offer a build map."
 6. One task in two plans and on one board shows the same own status in all three; `blocked` follows each graph's
    rests-on links.
 

@@ -9,8 +9,6 @@ import {
   ThreadId,
   type BanneretBoardCard,
   type BanneretBoardPr,
-  type BanneretMap,
-  type BanneretMapItem,
   type BanneretTask,
   type IssueRef,
   type ScopedThreadRef,
@@ -44,9 +42,10 @@ import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem, type LeaseRoute } from "./leaseRoute.logic";
 import type { LeaseEntry } from "./leaseStore";
 import { blockedByName } from "./map.logic";
-import { mapItemForTask, neighbourhoodSearch } from "./mapGraph.logic";
+import { neighbourhoodSearch } from "./mapGraph.logic";
+import { mapTargetForTask, readableMaps } from "./mapChoice";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
-import { safeLinkOut } from "./relayFeed.logic";
+import { offersSection, safeLinkOut } from "./relayFeed.logic";
 import { checkedView, previewStateLabel, restsOnItems, trackerName } from "./task.logic";
 import { openTaskDialog, useTaskRead } from "./taskStore";
 import { decodeTaskSurface, type TaskIdentity, type TaskSurface } from "./taskSurface";
@@ -199,17 +198,17 @@ function LastReleaseValue(props: {
 
 /** A fact that opens a map item's neighbourhood, or plain text when there is none to open. */
 function MapLink(props: {
-  readonly itemId: string | null;
-  readonly showOnMap: ((itemId: string) => void) | null;
+  readonly target: MapTaskTarget | null;
+  readonly showOnMap: ((target: MapTaskTarget) => void) | null;
   readonly children: ReactNode;
 }) {
-  const { itemId, showOnMap } = props;
-  if (itemId === null || showOnMap === null) return <>{props.children}</>;
+  const { target, showOnMap } = props;
+  if (target === null || showOnMap === null) return <>{props.children}</>;
   return (
     <button
       type="button"
-      data-map-link={itemId}
-      onClick={() => showOnMap(itemId)}
+      data-map-link={target.item.id}
+      onClick={() => showOnMap(target)}
       className="cursor-pointer text-left underline decoration-border underline-offset-2 hover:decoration-foreground"
     >
       {props.children}
@@ -217,11 +216,12 @@ function MapLink(props: {
   );
 }
 
+type MapTaskTarget = NonNullable<ReturnType<typeof mapTargetForTask>>;
+
 interface TaskView {
   readonly task: TaskIdentity;
   readonly card: BanneretBoardCard | BanneretTask | null;
-  readonly mapItem: BanneretMapItem | null;
-  readonly map: BanneretMap | null;
+  readonly mapTarget: MapTaskTarget | null;
   readonly relayTask: BanneretTask | null;
   readonly cards: ReadonlyArray<BanneretBoardCard>;
   /** The relay answered 404 and no board card holds the task. */
@@ -237,14 +237,15 @@ function taskFacts(
     readonly signOff: boolean;
     readonly lease: LeaseEntry | undefined;
     /** Opens a map item's neighbourhood; null when the relay offers none. */
-    readonly showOnMap: ((itemId: string) => void) | null;
+    readonly showOnMap: ((target: MapTaskTarget) => void) | null;
+    readonly plans: ReturnType<typeof readableMaps>;
     readonly reasons: ListedReasons;
   },
 ): ReadonlyArray<Fact> {
-  const { card, mapItem, map, relayTask } = view;
+  const { card, mapTarget, relayTask } = view;
+  const mapItem = mapTarget?.item ?? null;
   const dated = card?.task ?? mapItem?.task ?? null;
-  const stage =
-    mapItem === null ? null : (map?.stages.find((entry) => entry.id === mapItem.stageId) ?? null);
+  const stage = mapTarget?.plan.map.stages.find((entry) => entry.id === mapItem?.stageId);
   const restsOn = card === null ? [] : restsOnItems(card.restsOn, view.cards);
   const preview = relayTask?.preview;
   const prs = (relayTask ?? card)?.prs ?? [];
@@ -361,8 +362,8 @@ function taskFacts(
       label: "Stage",
       empty: "Not on the map",
       value:
-        stage === null || mapItem === null ? undefined : (
-          <MapLink itemId={mapItem.id} showOnMap={options.showOnMap}>
+        stage === undefined ? undefined : (
+          <MapLink target={mapTarget} showOnMap={options.showOnMap}>
             {stage.title}
           </MapLink>
         ),
@@ -387,7 +388,7 @@ function taskFacts(
             {restsOn.map((item) => (
               <span key={item.id} data-rests-on={item.id} className="break-words">
                 <MapLink
-                  itemId={mapItemForTask(map, item.id)?.id ?? null}
+                  target={mapTargetForTask(options.plans, item.id)}
                   showOnMap={options.showOnMap}
                 >
                   {item.title ?? item.id}
@@ -437,13 +438,12 @@ function TaskHeader(props: {
   readonly note: string | null;
 }) {
   const { view } = props;
-  const { card, mapItem } = view;
+  const { card, mapTarget } = view;
+  const mapItem = mapTarget?.item ?? null;
   const status = card?.status ?? mapItem?.status ?? null;
   const why = card?.statusWhy ?? (view.notFound ? undefined : mapItem?.statusWhy);
   const blockedBy =
-    card !== null || mapItem === null || view.map === null
-      ? null
-      : blockedByName(view.map, mapItem);
+    card !== null || mapTarget === null ? null : blockedByName(mapTarget.plan.map, mapTarget.item);
   const ref = taskRef({ ...view.task, openedAt: "", closedAt: null });
   const href = safeLinkOut(view.task.ref.url);
   const tracker = props.trackerTitle ?? trackerName(view.task.ref.tracker);
@@ -660,7 +660,8 @@ function TaskPanelBody(props: {
   const boardCards = allBoardCards(feed.board?.value);
   const card = boardCards.find((candidate) => candidate.task.id === taskId) ?? null;
   // The map carries every planned task, closed issues included, that the relay may not serve.
-  const mapItem = feed.map?.value?.items.find((item) => item.task?.id === taskId) ?? null;
+  const plans = offersSection(feed, "map") ? readableMaps(feed.map) : [];
+  const mapTarget = mapTargetForTask(plans, taskId);
   // Only a relay that advertises the section serves the read; any other relay answers 404 for a task
   // that exists.
   const offered = feed.joined && feed.sectionsKnown && feed.sections.includes("task");
@@ -669,13 +670,12 @@ function TaskPanelBody(props: {
   const answer = read.kind === "done" ? read.read : null;
   const relayTask = answer?.value ?? null;
   const shown = card ?? relayTask;
-  const known = shown !== null || mapItem !== null;
+  const known = shown !== null || mapTarget !== null;
   const notFound = answer?.notFound === true && shown === null;
   const view: TaskView = {
     task: surface.task,
     card: shown,
-    mapItem,
-    map: feed.map?.value ?? null,
+    mapTarget,
     relayTask,
     cards: boardCards,
     notFound,
@@ -713,9 +713,10 @@ function TaskPanelBody(props: {
   }
   const showOnMap =
     feed.map?.restsOn === true
-      ? (itemId: string) => {
+      ? ({ plan, item }: MapTaskTarget) => {
           openTaskDialog(null);
-          void navigate({ to: "/map", search: neighbourhoodSearch(itemId) } as never);
+          const search = { ...neighbourhoodSearch(item.id), ...(plan.id && { plan: plan.id }) };
+          void navigate({ to: "/map", search } as never);
         }
       : null;
   const facts = taskFacts(view, {
@@ -724,6 +725,7 @@ function TaskPanelBody(props: {
     signOff: enrolment?.me?.permissions.includes("relay.admin") ?? false,
     lease,
     showOnMap,
+    plans,
     reasons: feed.releaseReasons,
   });
   return (
