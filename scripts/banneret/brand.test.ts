@@ -7,7 +7,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 
-import { ENV_RENAMES, SCHEME_RULES, rebrandText, titleServerEntry } from "./brand.mjs";
+import {
+  ENV_RENAMES,
+  SCHEME_RULES,
+  rebrandSource,
+  rebrandText,
+  titleServerEntry,
+} from "./brand.mjs";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
 const read = (file: string) => NodeFS.readFileSync(NodePath.join(repoRoot, file), "utf8");
@@ -19,6 +25,23 @@ const trackedSources = (...paths: string[]) =>
     .split("\n")
     .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
     .filter((file) => !/\.test\.|\/test\/|testUtils|testkit|__tests__/.test(file));
+
+it("ships Banneret identity in the desktop SSH templates and release defaults", () => {
+  const transform = (file: string) => rebrandSource(read(file), NodePath.join(repoRoot, file));
+  const tunnel = transform("packages/ssh/src/tunnel.ts");
+  expect(tunnel).toContain("$HOME/.banneret/ssh-launch/");
+  expect(tunnel).toContain("$HOME/.banneret/runtime/versions/");
+  expect(tunnel).toContain("readlink .banneret)");
+  expect(tunnel).toContain("command -v banneret ");
+  expect(tunnel).toContain('"banneret v$T3_ARCHIVE_VERSION"');
+  expect(tunnel).toContain(
+    "install banneret %s on it with https://github.com/CoreosG/banneret-hub/releases/latest/download/install.sh (BANNERET_VERSION=%s; BANNERET_RELEASE_BASE_URL selects a mirror)",
+  );
+  expect(tunnel).not.toMatch(/t3\.codes\/install\.sh|\$HOME\/\.t3\b|command -v t3\b/);
+  expect(transform("packages/shared/src/cliRelease.ts")).toContain(
+    'const CLI_RELEASE_REPOSITORY = "CoreosG/banneret-hub";',
+  );
+});
 
 describe("command name", () => {
   const cli = (text: string) => rebrandText(text, { cli: true });

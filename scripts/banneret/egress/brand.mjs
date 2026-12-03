@@ -62,6 +62,16 @@ const rules = {
   "packages/shared/src/cliRelease.ts": [
     ["baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL", "CLI_RELEASE_DEFAULT_BASE_URL"],
   ],
+  "packages/ssh/src/tunnel.ts": [
+    ["$HOME/.t3", "$HOME/.banneret"],
+    ["readlink .t3)", "readlink .banneret)"],
+    ["command -v t3 ", "command -v banneret "],
+    ['"t3 v$T3_ARCHIVE_VERSION"', '"banneret v$T3_ARCHIVE_VERSION"'],
+    [
+      "install t3 %s on it with https://t3.codes/install.sh",
+      "install banneret %s on it with " + repo + "/releases/latest/download/install.sh",
+    ],
+  ],
   "apps/web/src/components/desktopUpdate.logic.ts": [
     ["import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY", '"CoreosG/banneret-hub"'],
   ],

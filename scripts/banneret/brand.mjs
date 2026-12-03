@@ -146,6 +146,10 @@ export function rebrandText(text, { cli = false } = {}) {
   return result;
 }
 
+export function rebrandSource(text, file, options) {
+  return rebrandText(brandEgress(text, file), options);
+}
+
 function rebrandValue(value) {
   if (typeof value === "string") return rebrandText(value);
   if (Array.isArray(value)) return value.map(rebrandValue);
@@ -272,7 +276,7 @@ export function banneretBrandPlugin({ vite = false, cli = false } = {}) {
     transform(code, id) {
       const file = id.split("?")[0];
       if (!SOURCE_PATTERN.test(file) || file.includes("node_modules")) return null;
-      const text = rebrandText(brandEgress(code, file), { cli });
+      const text = rebrandSource(code, file, { cli });
       const rebranded = cli ? titleServerEntry(text, file) : text;
       return rebranded === code ? null : { code: rebranded, map: null };
     },

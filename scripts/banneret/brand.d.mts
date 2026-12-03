@@ -11,6 +11,11 @@ export declare const CLI_NAME: string;
 export declare const ENV_RENAMES: Readonly<Record<string, string>>;
 export declare function titleServerEntry(code: string, file: string): string;
 export declare function rebrandText(text: string, options?: { readonly cli?: boolean }): string;
+export declare function rebrandSource(
+  text: string,
+  file: string,
+  options?: { readonly cli?: boolean },
+): string;
 export declare function hashCatalogSource(source: unknown, dataFormat: "ICU" | "JSX"): string;
 export declare function catalogKeyRenames(
   englishCatalog: Record<string, unknown>,
