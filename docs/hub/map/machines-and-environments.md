@@ -97,14 +97,14 @@ Open it from the workspace switcher in an Enterprise workspace: **Machines…** 
 
 - **Your machines** lists every connected environment with its join state for this relay. Each row offers
   **Join**, **View join…** (pending, with its confirm code) or **Leave** [MachinesDialog.tsx:80-139].
-- A row says "Update Banneret Hub on <label>." when that server is too old for the relay calls
-  [MachinesDialog.tsx:82-101].
+- A row says "Update Banneret Hub on <label>." when that server is too old for the relay calls or lacks the
+  status call. The disk line is hidden while this notice is shown [MachinesDialog.tsx:82-115].
 - A joined row states the sharing choice: name and agents visible, agents only, or hidden
   [MachinesDialog.tsx:104-113]. The office sharing default applies when the person set none.
 - **Company machines** lists the relay's machine records with owner, kind, hostname and status, plus live
   resources for the viewer's own machines [MachinesDialog.tsx:162-302].
 - **Remove** asks once more ("Remove for good") before it revokes [MachinesDialog.tsx:273-285].
-- Each **Your machines** row has one disk line: what that machine's worktrees use, and the free space on the disk
+- The disk line in **Your machines** shows what that machine's worktrees use and the free space on the disk
   that holds the current worktree folder [apps/web/src/banneret/WorktreeDiskLine.tsx:26-46] [apps/web/src/banneret/MachinesDialog.tsx:115].
 - **Settings → Worktrees → Disk use** shows the same line for every connected machine, also in a Personal
   workspace, which has no Machines dialog. A connected machine whose disk read fails shows
