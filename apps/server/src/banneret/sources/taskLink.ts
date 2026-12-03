@@ -142,8 +142,8 @@ export const followClaim = Effect.fn("BanneretTaskLink.follow")(function* (input
     readonly structuredContent?: { readonly status?: unknown } | null;
   } | null;
   if (!verb || !result || result.isError === true) return undefined;
-  const status = result.structuredContent?.status;
-  if (status !== (verb === "claim" ? "claimed" : "released")) return undefined;
+  const status = verb === "claim" ? "claimed" : "released";
+  if (result.structuredContent?.status !== status) return undefined;
   const missed = (why: string) =>
     `Banneret Hub did not ${verb === "claim" ? "link this chat to" : "unlink this chat from"} the ${source.title} task: ${why}`;
   const taskId = input.args.taskId;

@@ -333,9 +333,9 @@ its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/sr
 - Take and Release appear in the board card menu and on the Task tab. They use the sign-in on the chosen
   connected machine, where the relay knows the same person. A successful claim follows the Take routing table.
   The card menu opens the receiving orchestrator. **Just claim it** skips sending.
-- The plugin decides who holds the task and settles concurrent claims. The Hub checks a fresh task read before
-  Release. A release of another person's claim needs the relay to advertise and grant
-  `leases.releaseOthers`; the plugin also checks the release.
+- The plugin decides who holds the task and settles concurrent claims. Release checks who holds the task on a
+  fresh read. Releasing another person's claim requires `leases.releaseOthers` in the relay's advertised
+  permissions and in the caller's permissions. The plugin also checks the release.
 - When the relay offers the common task and lease tools, agents and orchestrators can check, take and release
   by relay task ID. A Take from an agent or orchestrator links the calling thread.
 - `owners.tasks` set to `off`, or an external source without `leases: provider`, turns Take and Release off

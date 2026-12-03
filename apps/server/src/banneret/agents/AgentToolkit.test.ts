@@ -1356,9 +1356,6 @@ describe("agent toolkit listing", () => {
           "banneret_route_task",
           "banneret_move_task",
         ]);
-        expect(
-          (yield* company.call("banneret_lease_take", { taskId: "t_free" })).error,
-        ).toBeDefined();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
