@@ -929,15 +929,19 @@ describe("agent toolkit listing", () => {
           const hostMain = ThreadId.make("host-main");
           const otherHolder = ThreadId.make("other-project-orchestrator");
           const otherProject = project("other-project", "/work/other");
+          let hostMainReadFails = false;
           const designationThreads = ThreadManagementService.ThreadManagementService.of({
             ...threads,
-            getThreadShell: (id) =>
-              id === hostMain || id === otherHolder
+            getThreadShell: (id) => {
+              if (hostMainReadFails && id === hostMain)
+                return Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId: id }));
+              return id === hostMain || id === otherHolder
                 ? Effect.succeed({
                     ...liveThreadShell(id),
                     projectId: id === hostMain ? ProjectId.make("scratch") : otherProject.id,
                   })
-                : threads.getThreadShell(id),
+                : threads.getThreadShell(id);
+            },
           });
           const { readOrchestrators, setPersonalDesignations } = yield* serveAgents({
             projectShells: [otherProject],
@@ -972,6 +976,18 @@ describe("agent toolkit listing", () => {
           expect(yield* legacy.pendingThreadCount).toBe(1);
 
           if (origin !== "local") {
+            hostMainReadFails = true;
+            yield* setPersonalDesignations({
+              ...hostDesignations,
+              projects: { scratch: hostMain },
+            });
+            const redacted = yield* personal.call("banneret_orchestrator", { action: "get" });
+            expect(redacted.result?.structuredContent).toEqual({
+              isMainOrchestrator: false,
+              isProjectOrchestrator: false,
+              projectOrchestratorThreadId: null,
+            });
+
             yield* setPersonalDesignations({ ...hostDesignations, main: threadId });
             const designated = yield* personal.call("banneret_orchestrator", { action: "get" });
             expect(designated.result?.structuredContent).toEqual({

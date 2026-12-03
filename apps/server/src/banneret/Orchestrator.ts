@@ -196,13 +196,17 @@ const readThreadDesignation = Effect.fn("BanneretOrchestrator.readThreadDesignat
   const all = yield* readDesignations;
   const state = all[scope.key] ?? emptyDesignations;
   const holder = state.projects[projectId];
+  const personalMain = all[PERSONAL_KEY]?.main;
+  const visibleHolder = holder === personalMain && holder !== caller ? undefined : holder;
   const projectOrchestratorThreadId =
-    holder && (yield* activeThread(holder))?.projectId === projectId ? holder : null;
+    visibleHolder && (yield* activeThread(visibleHolder))?.projectId === projectId
+      ? visibleHolder
+      : null;
   return {
     isMainOrchestrator: state.main === caller && (yield* activeThread(caller)) !== null,
     isProjectOrchestrator: projectOrchestratorThreadId === caller,
     projectOrchestratorThreadId:
-      projectOrchestratorThreadId === all[PERSONAL_KEY]?.main ? null : projectOrchestratorThreadId,
+      projectOrchestratorThreadId === personalMain ? null : projectOrchestratorThreadId,
   };
 });
 
@@ -213,7 +217,13 @@ export const threadDesignation = (
 ) =>
   designationLock
     .withPermits(1)(readThreadDesignation(scope, caller, projectId))
-    .pipe(Effect.mapError((error) => unavailable(error.message)));
+    .pipe(
+      Effect.mapError((error) =>
+        isTaskLeaseError(error)
+          ? error
+          : unavailable("Could not read the thread's orchestrator designation."),
+      ),
+    );
 
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
   input: OrchestratorSelection,
