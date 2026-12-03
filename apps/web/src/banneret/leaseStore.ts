@@ -349,7 +349,7 @@ export async function runLease(
               ...(projectBoard && { projectBoard }),
             });
       case "finish":
-        return leaseRpc.finish(where, ref);
+        return leaseRpc.finish(where, projectBoard ? { ...ref, projectBoard } : ref);
       case "withdraw":
         return leaseRpc.withdraw(where, ref);
     }

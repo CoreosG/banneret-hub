@@ -1099,9 +1099,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     );
   });
 
-  const releaseScoped = Effect.fn("LeaseService.releaseScoped")(function* (
-    input: TaskLeaseReleaseInput,
-    expectedAgent?: string,
+  const finishOrRelease = Effect.fn("LeaseService.finishOrRelease")(function* (
+    input: TaskLeaseRef,
+    run: (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseResult, TaskLeaseError>,
   ) {
     const selection = yield* projectSelection(input);
     const store = projectStatuses;
@@ -1113,10 +1113,13 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     return yield* orderLeaseWrites(
       ref,
       Effect.gen(function* () {
-        const result = yield* release({ ...input, ...ref }, expectedAgent);
-        return context && store
-          ? yield* ProjectBoardLease.afterLease(context, ref, result, "release", store, check)
-          : result;
+        const result = yield* run(ref);
+        if (!context) return result;
+        if (result.outcome === "released")
+          return yield* ProjectBoardLease.afterLease(context, ref, result, "release", store, check);
+        if (result.outcome === "taken")
+          return yield* ProjectBoardLease.afterLease(context, ref, result, "take", store, check);
+        return result;
       }),
       context !== undefined,
     );
@@ -1125,8 +1128,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
   return {
     check: checkScoped,
     take: takeScoped,
-    release: releaseScoped,
-    finish: (ref) => orderLeaseWrites(ref, finish(ref)),
+    release: (input, expectedAgent) =>
+      finishOrRelease(input, (ref) => release({ ...input, ...ref }, expectedAgent)),
+    finish: (ref) => finishOrRelease(ref, finish),
     withdraw: (ref) => orderLeaseWrites(ref, withdraw(ref)),
     projectStatuses,
   } satisfies LeaseServiceShape;

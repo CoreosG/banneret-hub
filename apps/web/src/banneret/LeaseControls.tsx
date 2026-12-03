@@ -255,7 +255,15 @@ export function startLease(
     });
     return;
   }
-  void runLease(target, taskId, route.chosen, operation);
+  void runLease(
+    target,
+    taskId,
+    route.chosen,
+    operation,
+    undefined,
+    undefined,
+    operation === "finish" ? props.project?.selection : undefined,
+  );
 }
 
 /** "Take on dev-server" with one machine; "Take…" when the next step asks which. */
@@ -481,7 +489,9 @@ function LeaseConfirmDialog() {
       !draft && orchestrators && target.operation === "take" && !justClaim
         ? target.taskId
         : undefined,
-      target.operation === "take" ? target.project?.selection : undefined,
+      target.operation === "take" || target.operation === "finish"
+        ? target.project?.selection
+        : undefined,
     );
     if (target.openDestination && answer.ok && answer.value.orchestratorThreadId)
       void navigate({

@@ -505,6 +505,9 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             yield* Fiber.join(taking);
             expect(options).toEqual(["option_working", "option_ready"]);
             expect((yield* service.check(command)).lease).toBeNull();
+            expect((yield* service.finish(command)).outcome).toBe("released");
+            expect(options.at(-1)).toBe("option_ready");
+            expect(options).toHaveLength(3);
           }).pipe(
             Effect.provideService(LeaseService, service),
             Effect.provideService(Trackers, () => ({
