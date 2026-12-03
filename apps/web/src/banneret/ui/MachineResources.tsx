@@ -33,7 +33,7 @@ export function useReadingOutcome<T>(key: string | null, read: () => Promise<Rel
   return key !== null && last?.key === key ? last.outcome : null;
 }
 
-export function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
+function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>) {
   const outcome = useReadingOutcome(key, read);
   return outcome?.ok ? outcome.value : null;
 }

@@ -75,16 +75,14 @@ it("lists linked machines and reads disk use only when connected", async () => {
     }),
   );
   using names = vi.spyOn(peerLinkEnvironment, "names").mockReturnValue(links as never);
-  using disk = vi
-    .spyOn(worktreeDiskRpc, "disk")
-    .mockImplementation(async (id) =>
-      id === connectedPeer
-        ? { ok: false, message: "Disk read failed" }
-        : {
-            ok: true,
-            value: { freeBytes: 41 * 2 ** 30, worktreesBytes: 2 ** 30, measuring: false },
-          },
-    );
+  using disk = vi.spyOn(worktreeDiskRpc, "disk").mockImplementation(async (id) =>
+    id === connectedPeer
+      ? { ok: false, message: "Disk read failed" }
+      : {
+          ok: true,
+          value: { freeBytes: 41 * 2 ** 30, worktreesBytes: 2 ** 30, measuring: false },
+        },
+  );
   using _environments = vi.mocked(useEnvironments).mockReturnValue({
     environments: [{ environmentId: connectedPeer, connection: { phase: "connected" } }],
   } as never);

@@ -17,6 +17,6 @@ export function useHeldProviderSend(loading: boolean, draftKey: string, prompt: 
   }, [loading, draftKey, prompt]);
 
   return useStableCallback((submit: () => void) => {
-    request.current ??= { draftKey, prompt, submit };
+    if (request.current === null) request.current = { draftKey, prompt, submit };
   });
 }

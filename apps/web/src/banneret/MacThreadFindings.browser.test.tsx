@@ -3,6 +3,7 @@ import "../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { Persistence } from "@t3tools/client-runtime/platform";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -13,9 +14,10 @@ import {
   type OrchestrationV2ThreadLaunchResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -79,6 +81,24 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
       })),
   };
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
+});
+
+vi.mock(import("~/connection/storage"), async (importOriginal) => {
+  const storage = await importOriginal();
+  return {
+    ...storage,
+    layer: Layer.effectContext(
+      Effect.map(Layer.build(storage.layer), (context) => {
+        const cache = Context.get(context, Persistence.EnvironmentCacheStore);
+        // Fixtures publish their own shell and catalog, even after another test warmed the cache.
+        return Context.add(context, Persistence.EnvironmentCacheStore, {
+          ...cache,
+          loadShell: () => Effect.succeedNone,
+          loadServerConfig: () => Effect.succeedNone,
+        });
+      }),
+    ),
+  };
 });
 
 function openRoute(
@@ -177,6 +197,8 @@ it("asks a plain question in a saved No project draft", async () => {
 it("starts exactly one turn on first Return while a No project draft loads providers", async () => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
+  appAtomRegistry.reset();
+  stack.defer(() => appAtomRegistry.reset());
   stack.defer(
     subscribeDraftThreadPromotion({
       registry: appAtomRegistry,
