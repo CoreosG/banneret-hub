@@ -195,6 +195,10 @@ const primaryText = {
   proposal: "Apply proposal",
 };
 
+function approvalItem(id: string) {
+  return id.startsWith("skill:") ? "skill" : id.startsWith("prompt:") ? "command" : "hook";
+}
+
 export function SetupSyncPanel({
   view,
   machine,
@@ -227,9 +231,7 @@ export function SetupSyncPanel({
     mode?.kind === "conflict"
       ? "Choose which version to use"
       : reviewingHook
-        ? mode.hook.id.startsWith("skill:")
-          ? "Approve synced skill?"
-          : "Approve synced hook?"
+        ? `Approve synced ${approvalItem(mode.hook.id)}?`
         : mode?.kind === "preview" && preview
           ? dialogTitle[preview.kind]
           : mode?.kind === "instructions"
@@ -248,7 +250,10 @@ export function SetupSyncPanel({
     setFailed(updated === null);
     if (updated && next !== undefined) {
       setMode(
-        updated.hooks.length > 0 && !updated.preview?.changes.length && next?.kind === "preview"
+        updated.hooks.length > 0 &&
+          updated.preview?.kind !== "first" &&
+          !updated.preview?.changes.length &&
+          next?.kind === "preview"
           ? { kind: "details" }
           : next,
       );
@@ -384,7 +389,7 @@ export function SetupSyncPanel({
         />
         <SettingsRow
           title="Cursor"
-          description="Skills, commands, MCP servers and supported hook events"
+          description="Portable text skills, plain commands, portable MCP entries, and a limited sessionStart hook"
           control={<span className="text-sm">Supported</span>}
         />
       </SettingsSection>
@@ -522,7 +527,7 @@ export function SetupSyncPanel({
                         )
                       }
                     >
-                      {mode.hook.id.startsWith("skill:") ? "Approve skill" : "Approve hook"}
+                      {`Approve ${approvalItem(mode.hook.id)}`}
                     </Button>
                   </DialogFooter>
                 </>
@@ -560,8 +565,8 @@ export function SetupSyncPanel({
                     {preview.kind === "first" && (
                       <p className="text-sm">
                         Later additions and edits can apply after a 30-second preview. Deletions and
-                        new or changed server commands and addresses need confirmation. New or
-                        changed hooks need approval.
+                        new or changed server commands and addresses need confirmation. Changes to
+                        hooks, commands, and skill companion files need separate approval.
                       </p>
                     )}
                   </DialogPanel>
@@ -639,9 +644,9 @@ export function SetupSyncPanel({
                           key={hook.id + hook.provider}
                           title={providers[hook.provider]}
                           description={
-                            hook.id.startsWith("skill:")
-                              ? "Skill change awaits approval."
-                              : "Hook inactive until you approve it."
+                            approvalItem(hook.id) === "hook"
+                              ? "Hook inactive until you approve it."
+                              : `This ${approvalItem(hook.id)} change awaits approval.`
                           }
                           control={
                             <Button
@@ -649,7 +654,7 @@ export function SetupSyncPanel({
                               size="sm"
                               onClick={() => setMode({ kind: "hook", hook, token: preview.token })}
                             >
-                              {hook.id.startsWith("skill:") ? "Review skill" : "Review hook"}
+                              {`Review ${approvalItem(hook.id)}`}
                             </Button>
                           }
                         />

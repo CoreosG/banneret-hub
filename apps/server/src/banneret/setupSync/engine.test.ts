@@ -133,13 +133,19 @@ describe("agent setup sync", () => {
     await f.write(NodePath.join(f.home, ".claude", "commands", "review.md"), "Review the links.");
     const preview = await engine.run("p", f.project, { kind: "preview" });
     expect(preview.enabled).toBe(false);
-    expect(preview.preview?.changes.map((change) => change.id)).toEqual([
-      "server:docs",
-      "skill:review",
-      "skill:review",
-    ]);
+    expect(preview.preview?.changes.map((change) => change.id)).toEqual(["server:docs"]);
     expect(await f.read(f.skill(".agents"))).toBeNull();
-    await engine.run("p", f.project, { kind: "apply", token: preview.preview!.token });
+    const enabled = await engine.run("p", f.project, {
+      kind: "apply",
+      token: preview.preview!.token,
+    });
+    expect(await f.read(f.skill(".agents"))).toBeNull();
+    expect(enabled.hooks).toHaveLength(2);
+    await engine.run("p", f.project, {
+      kind: "approveHook",
+      token: enabled.preview!.token,
+      id: "skill:review",
+    });
     expect(await f.read(f.skill(".agents"))).toContain("Check the links");
     expect(
       await f.read(NodePath.join(NodePath.dirname(f.skill(".agents")), "examples.md")),
@@ -183,7 +189,16 @@ describe("agent setup sync", () => {
     const globalFiles = nativeFiles(null, "linux");
     expect(await globalFiles.read(destination)).toBeNull();
     const personal = await engine.run("global", null, { kind: "preview" });
-    await engine.run("global", null, { kind: "apply", token: personal.preview!.token });
+    const enabled = await engine.run("global", null, {
+      kind: "apply",
+      token: personal.preview!.token,
+    });
+    expect(await globalFiles.read(destination)).toBeNull();
+    await engine.run("global", null, {
+      kind: "approveHook",
+      token: enabled.preview!.token,
+      id: "prompt:review",
+    });
     expect((await globalFiles.read(destination))?.text).toBe("Check the links.");
   });
 
@@ -616,7 +631,8 @@ describe("agent setup sync", () => {
       expect(seen.join("")).not.toContain(f.home);
       const target = NodePath.join(f.home, ".codex/prompts/review.md");
       expect(await f.read(target)).toBeNull();
-      await run({ kind: "apply", token: preview.preview!.token });
+      await expect(run({ kind: "apply", token: preview.preview!.token })).rejects.toThrow("stale");
+      await run({ kind: "approveHook", token: preview.preview!.token, id: "prompt:review" });
       expect(await f.read(target)).toBe("Check headings.");
     } finally {
       server.closeAllConnections();
@@ -680,7 +696,7 @@ describe("setup sync write safety", () => {
     expect(await f.read(target)).toBe(original);
   });
 
-  it("requires hook approval to undo a companion edit after a local hook starts using it", async () => {
+  it("requires hook approval before editing and undoing an executable skill companion", async () => {
     const f = await fixture();
     const engine = f.make();
     const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
@@ -695,10 +711,6 @@ describe("setup sync write safety", () => {
     const first = await run({ kind: "preview" });
     await run({ kind: "apply", token: first.preview!.token });
     await f.write(source, updated);
-    const edit = await run({ kind: "syncNow" });
-    await run({ kind: "apply", token: edit.preview!.token });
-    expect(await f.read(target)).toBe(updated);
-
     await f.write(
       NodePath.join(f.project, ".codex/hooks.json"),
       JSON.stringify({
@@ -707,6 +719,16 @@ describe("setup sync write safety", () => {
         },
       }),
     );
+    const edit = await run({ kind: "syncNow" });
+    expect(edit.preview?.changes).toHaveLength(0);
+    expect(edit.hooks).toMatchObject([
+      { id: "skill:review", approval: "hook", after: { path: target, text: updated } },
+    ]);
+    await expect(run({ kind: "apply", token: edit.preview!.token })).rejects.toThrow("stale");
+    expect(await f.read(target)).toBe(original);
+    await run({ kind: "approveHook", token: edit.preview!.token, id: "skill:review" });
+    expect(await f.read(target)).toBe(updated);
+
     const undo = await run({ kind: "undo" });
     expect(undo.preview?.changes).toHaveLength(0);
     expect(undo.hooks).toMatchObject([
@@ -1029,8 +1051,8 @@ describe("setup sync write safety", () => {
     await run({ kind: "apply", token: first.preview!.token });
     await f.write(source, "Review.\nUpdated\n");
     const edit = await run({ kind: "syncNow" });
-    expect(edit.preview?.changes[0]?.after.text).toBe(updated);
-    await run({ kind: "apply", token: edit.preview!.token });
+    expect(edit.hooks[0]?.after.text).toBe(updated);
+    await run({ kind: "approveHook", token: edit.preview!.token, id: "prompt:review" });
     expect(await NodeFSP.readFile(target)).toEqual(Buffer.from(updated));
     expect((await run({ kind: "syncNow" })).preview).toBeNull();
     const undo = await run({ kind: "undo" });
@@ -1142,7 +1164,8 @@ describe("setup sync write safety", () => {
     const target = NodePath.join(f.home, ".codex/prompts/review.md");
     await f.write(source, "Review.");
     const first = await run({ kind: "preview" });
-    await run({ kind: "apply", token: first.preview!.token });
+    const enabled = await run({ kind: "apply", token: first.preview!.token });
+    await run({ kind: "approveHook", token: enabled.preview!.token, id: "prompt:review" });
     NodeChildProcess.execFileSync("git", ["-C", f.home, "add", target]);
     const undo = await run({ kind: "undo" });
     expect(undo.preview?.changes).toHaveLength(0);

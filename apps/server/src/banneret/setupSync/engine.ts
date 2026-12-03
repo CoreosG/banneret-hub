@@ -29,7 +29,7 @@ import {
   planSetup,
   refusal,
   scanSetup,
-  serverRestricted,
+  serverRestriction,
   type Versions,
   type Write,
 } from "./plan.ts";
@@ -138,6 +138,7 @@ function storedFile(
   home: string,
   root: string | null,
   secrets: SecretPolicy,
+  publishing = false,
 ): write is BackupFile {
   if (!record(write) || !record(write.file) || !Array.isArray(write.items) || !write.items.length)
     return false;
@@ -182,9 +183,13 @@ function storedFile(
       const prefix = NodePath.join(paths.skills, name) + NodePath.sep;
       if (!path.startsWith(prefix)) return false;
     } else if (path !== expectedPath) return false;
+    const executable =
+      kind === "prompt" ||
+      (kind === "skill" && path !== NodePath.join(paths.skills, name, "SKILL.md"));
     try {
       return (
-        classifyWrite(path, before, after, secrets, item.approval) === item.approval &&
+        classifyWrite(path, before, after, secrets, item.approval, publishing && executable) ===
+          item.approval &&
         !documentHasSecret(kind as Portable["kind"], adapter.provider, before, secrets) &&
         !documentHasSecret(kind as Portable["kind"], adapter.provider, after, secrets) &&
         portableDocument(kind as Portable["kind"], adapter.provider, before) &&
@@ -380,7 +385,14 @@ export function makeSetupSync(
   }
 
   async function scan(scope: Scope, files: SetupFiles) {
-    const result = await scanSetup(files, home, scope.saved.root, secrets, await cursorInstalled());
+    const result = await scanSetup(
+      files,
+      home,
+      scope.saved.root,
+      secrets,
+      await cursorInstalled(),
+      platform,
+    );
     scope.lastScan = result;
     return result;
   }
@@ -498,7 +510,7 @@ export function makeSetupSync(
     const store = journal(key);
     const backup: Backup = {
       path,
-      writes: after.filter((write) => storedFile(write, home, scope.saved.root, secrets)),
+      writes: after.filter((write) => storedFile(write, home, scope.saved.root, secrets, true)),
       root: scope.saved.root,
       time: now(),
       ...(undoOf ? { undoOf } : {}),
@@ -529,7 +541,7 @@ export function makeSetupSync(
             const [kind, name] = change.id.split(":");
             return (
               (kind === "server" &&
-                serverRestricted(
+                serverRestriction(
                   current!,
                   source,
                   change.provider,
@@ -560,8 +572,8 @@ export function makeSetupSync(
               !current!.active.includes(change.provider) ||
               current!.active.some(
                 (source) =>
-                  serverRestricted(current!, source, change.provider, name!, false) ||
-                  serverRestricted(current!, change.provider, source, name!, false),
+                  serverRestriction(current!, source, change.provider, name!, false) ||
+                  serverRestriction(current!, change.provider, source, name!, false),
               )
             );
           })

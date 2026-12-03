@@ -12,6 +12,7 @@ import {
   server as readServer,
   safeName,
   safeText,
+  unsupportedName,
   type FileStamp,
   type Item,
   type Refusal,
@@ -47,6 +48,7 @@ type ScopeScan = {
   docs: Map<string, string | null>;
   stamps: Map<string, FileStamp | null>;
   paths: ReturnType<SetupAdapter["paths"]>;
+  serverNames: readonly string[];
 };
 export type Scan = Pair<ScopeScan>;
 export type Write = { file: SetupFile; change: Change; from?: Provider };
@@ -120,6 +122,7 @@ async function scanAdapter(
   project: string | null,
   secrets: Pick<SecretScanner, "has">,
   available: boolean,
+  platform: NodeJS.Platform | undefined,
 ) {
   const stamps = new Map<string, FileStamp | null>();
   let remainingBytes = 2 * 1024 * 1024;
@@ -142,10 +145,6 @@ async function scanAdapter(
   const scanned = { items, docs, stamps, blocked, paths, serverNames, collectClaudePermissions };
   if (!available) return scanned;
 
-  function checkCursorHooks(hooks: Map<string, Item>) {
-    if (hooks.has("beforeMCPExecution") || hooks.has("preToolUse")) blocked.add("permission");
-  }
-
   function collect(kind: string, path: string, entries: Map<string, Item>) {
     for (const [name, item] of entries) {
       if (secrets.has(name) || secrets.has(item)) {
@@ -163,18 +162,18 @@ async function scanAdapter(
       adapter.provider === "codex" ? ["server", "permission"] : ["server"],
       (text: string) => {
         const { servers, permissions } = adapter.readMcp(text);
-        serverNames.push(...servers.keys());
+        serverNames.push(
+          ...[...servers.keys()].filter((name) => safeName(name) && !secrets.has(name)),
+        );
         collect("server", paths.servers, servers);
         collect("permission", paths.servers, permissions);
       },
     ],
     [
       paths.hooks,
-      adapter.provider === "codex" ? ["hook"] : ["hook", "permission"],
+      adapter.provider === "claudeCode" ? ["hook", "permission"] : ["hook"],
       (text: string) => {
-        const hooks = adapter.readHooks(text);
-        collect("hook", paths.hooks, hooks);
-        if (adapter.provider === "cursor") checkCursorHooks(hooks);
+        collect("hook", paths.hooks, adapter.readHooks(text));
       },
     ],
   ] as const) {
@@ -190,15 +189,51 @@ async function scanAdapter(
     }
   }
 
-  if (project && adapter.provider === "cursor") {
-    const path = adapter.paths(home, null).hooks;
-    try {
-      const text = await read(path);
-      docs.set(path, text);
-      if (text !== null) checkCursorHooks(adapter.readHooks(text));
-    } catch (error) {
-      blocked.add("permission");
-      items.set("permission:global-hooks", { reason: refusal(error), paths: [] });
+  if (adapter.provider === "cursor") {
+    for (const [scope, path] of [
+      [project ? "project" : "personal", paths.hooks],
+      ["personal", project ? adapter.paths(home, null).hooks : null],
+      [
+        "enterprise",
+        platform === "linux"
+          ? "/etc/cursor/hooks.json"
+          : platform === "darwin"
+            ? "/Library/Application Support/Cursor/hooks.json"
+            : null,
+      ],
+    ] as const) {
+      if (!path) continue;
+      const id = `permission:cursor-${scope}-hooks`;
+      try {
+        const text = docs.has(path)
+          ? docs.get(path)!
+          : ((await snapshot(path, { allowTracked: true }))?.text ?? null);
+        docs.set(path, text);
+        if (text === null) continue;
+        const hooks = adapter.readHooks(text);
+        if (
+          [...hooks].some(
+            ([event, item]) =>
+              !safeName(event) ||
+              /mcp|^(?:preToolUse|postToolUse(?:Failure)?)$/i.test(event) ||
+              (event === "sessionStart" && "reason" in item),
+          )
+        ) {
+          items.set(id, {
+            reason: "unsupported",
+            server: "*",
+            paths: [],
+            detail: `A Cursor ${scope} hook may restrict MCP use and has no exact mapping.`,
+          });
+        }
+      } catch (error) {
+        items.set(id, {
+          reason: refusal(error),
+          server: "*",
+          paths: [],
+          detail: `Cursor ${scope} hook policy could not be verified.`,
+        });
+      }
     }
   }
 
@@ -279,12 +314,24 @@ async function scanAdapter(
     try {
       const names = await reader.list(path);
       if (names.length > 128) throw new Error("unsafe");
+      let unsupported = 0;
       for (const name of names) {
-        if (!safeName(name) || secrets.has(name)) continue;
+        if (kind === "prompt" && !name.endsWith(".md")) continue;
+        const itemName = kind === "prompt" ? name.slice(0, -3) : name;
+        if (!safeName(name) || !safeName(itemName) || secrets.has(name)) {
+          items.set(
+            `${kind}:${unsupportedName(kind === "prompt" ? "Command" : "Skill", ++unsupported)}`,
+            {
+              reason: secrets.has(name) ? "secret" : "unsupported",
+              paths: [],
+            },
+          );
+          continue;
+        }
         const entryPath = NodePath.join(path, name);
-        const id = `${kind}:${kind === "prompt" ? name.replace(/\.md$/, "") : name}`;
+        const id = `${kind}:${itemName}`;
         try {
-          if (kind === "prompt" && name.endsWith(".md")) {
+          if (kind === "prompt") {
             const text = await read(entryPath);
             if (text === null) continue;
             if (secrets.has(text)) throw new Error("secret");
@@ -349,13 +396,22 @@ export async function scanSetup(
   project: string | null,
   secrets: Pick<SecretScanner, "has"> = builtInSecrets,
   includeCursor = true,
+  platform?: NodeJS.Platform,
 ): Promise<ScanResult> {
   const active: readonly Provider[] = includeCursor
     ? providers
     : providers.filter((provider) => provider !== "cursor");
   const [claudeCode, codex, cursor] = await Promise.all(
     adapters.map((adapter) =>
-      scanAdapter(reader, adapter, home, project, secrets, active.includes(adapter.provider)),
+      scanAdapter(
+        reader,
+        adapter,
+        home,
+        project,
+        secrets,
+        active.includes(adapter.provider),
+        platform,
+      ),
     ),
   );
   const scan = { claudeCode: claudeCode!, codex: codex!, cursor: cursor! };
@@ -434,22 +490,35 @@ function serverRules(scan: ScopeScan, name: string) {
   );
 }
 
-export function serverRestricted(
+function cursorHookRestriction(scan: ScopeScan) {
+  for (const [key, item] of scan.items) {
+    if (key.startsWith("permission:cursor-") && "reason" in item) return item.detail;
+  }
+}
+
+export function serverRestriction(
   snapshot: ScanResult,
   from: Provider,
   to: Provider,
   name: string,
   deleting: boolean,
 ) {
+  const hook =
+    from === "cursor" || to === "cursor" ? cursorHookRestriction(snapshot.scan.cursor) : undefined;
+  if (hook) return hook;
+  const detail = "The server has a native restriction that cannot be preserved by this change.";
   if (snapshot.scan[from].blocked.has("permission") || snapshot.scan[to].blocked.has("permission"))
-    return true;
+    return detail;
   const targetRules = serverRules(snapshot.scan[to], name);
-  if (deleting) return targetRules.length > 0;
-  if (targetRules.some(([, entry]) => "reason" in entry)) return true;
-  return serverRules(snapshot.scan[from], name).some(
-    ([key, entry]) =>
-      "reason" in entry || !targetRules.some(([other, rule]) => key === other && "value" in rule),
-  );
+  const restricted = deleting
+    ? targetRules.length > 0
+    : targetRules.some(([, entry]) => "reason" in entry) ||
+      serverRules(snapshot.scan[from], name).some(
+        ([key, entry]) =>
+          "reason" in entry ||
+          !targetRules.some(([other, rule]) => key === other && "value" in rule),
+      );
+  return restricted ? detail : undefined;
 }
 
 export function permissionTranslatable(
@@ -599,13 +668,14 @@ export function planSetup(
     if (kind === "server") {
       const path = paths.servers;
       const before = afterByPath.get(path) ?? docs.get(path) ?? null;
-      if (serverRestricted(snapshot, from, to, name, !source)) {
+      const detail = serverRestriction(snapshot, from, to, name, !source);
+      if (detail) {
         skips.push({
           id,
           provider: to,
           server: name,
           reason: "unsupported",
-          detail: "The server has a native restriction that cannot be preserved by this change.",
+          detail,
         });
         return;
       }
@@ -641,7 +711,7 @@ export function planSetup(
       const path = NodePath.join(paths.prompts, name + ".md");
       const text = source?.kind === "prompt" ? source.text : null;
       try {
-        add(path, text);
+        add(path, text, "hook");
       } catch (error) {
         skips.push({ id, provider: to, reason: refusal(error) });
       }
@@ -661,7 +731,8 @@ export function planSetup(
         const definition = [...new Set([...Object.keys(files), ...Object.keys(previous)])].filter(
           (file) => NodePath.basename(file) === "SKILL.md",
         );
-        let approvals = false;
+        // Keep the entire skill pending if any changed file can be invoked by a local hook.
+        let approvals = changed.some((file) => file !== "SKILL.md");
         for (const file of definition) {
           const prior = markdownFrontmatter(file, previous[file] ?? null, secrets);
           const next = markdownFrontmatter(file, files[file] ?? null, secrets);
@@ -700,6 +771,20 @@ export function planSetup(
       },
     ];
   });
+  const cursorRestriction = cursorHookRestriction(scan.cursor);
+  if (cursorRestriction) {
+    for (const name of scan.cursor.serverNames) {
+      const id = `server:${name}`;
+      if (!skips.some((skip) => skip.id === id && skip.detail === cursorRestriction))
+        skips.push({
+          id,
+          provider: "cursor",
+          server: name,
+          reason: "unsupported",
+          detail: cursorRestriction,
+        });
+    }
+  }
   return { writes: finalWrites, hooks, conflicts, skips };
 }
 
@@ -745,7 +830,7 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
       before,
       after,
       snapshot.secrets,
-      kind === "hook" ? "hook" : "confirm",
+      kind === "hook" || kind === "prompt" ? "hook" : "confirm",
     );
     if (!safeText(path)) throw new Error("unsafe");
     return {
@@ -784,7 +869,8 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
     )
       throw new Error("unsupported");
     const candidate = readServer(item, provider);
-    if (!("value" in candidate)) throw new Error("unsafe");
+    if (!("value" in candidate))
+      throw new Error(candidate.reason === "secret" ? "secret" : "unsafe");
     const path = target.paths.servers;
     const after = adapter.renderServer(target.docs.get(path) ?? null, name, candidate.value);
     if (after === null) throw new Error("unsupported");

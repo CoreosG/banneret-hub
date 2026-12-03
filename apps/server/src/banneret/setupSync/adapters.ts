@@ -66,6 +66,9 @@ function record(value: unknown): Fields {
 export const safeName = (name: string) =>
   /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(name) && safeText(name);
 
+export const unsupportedName = (label: string, index: number) =>
+  `${label} with an unsupported name (${index})`;
+
 const credential =
   /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]|\s)\s*["']?[^\s$]|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
 
@@ -94,8 +97,32 @@ function json(text: string) {
   return record(value);
 }
 
+function credentialPath(path: string) {
+  const suspicious =
+    /(?:^|[/\\])(?:key|token|secret)(?=$|[/\\.:=])|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|[a-z\d+_=-]{20,}/i;
+  if (suspicious.test(path)) return true;
+  try {
+    return suspicious.test(decodeURIComponent(path));
+  } catch {
+    return false;
+  }
+}
+
+function endpointHasSecret(value: unknown) {
+  if (typeof value !== "string") return false;
+  // Check both spellings: URL parsing can normalize separators and remove path segments.
+  const original = /^[a-z][a-z\d+.-]*:\/\/[^/\\?#]*([^?#]*)/i.exec(value.trim())?.[1];
+  if (original && credentialPath(original)) return true;
+  try {
+    return credentialPath(new URL(value).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function server(value: unknown, provider: Provider): Item {
   const fields = record(value);
+  if (endpointHasSecret(fields.url)) return { reason: "secret" };
   const known =
     provider === "claudeCode"
       ? ["type", "url", "command", "args"]
@@ -151,8 +178,12 @@ export function server(value: unknown, provider: Provider): Item {
 
 export function hooks(text: string) {
   const result = new Map<string, Item>();
+  let unsupported = 0;
   for (const [event, value] of Object.entries(record(json(text).hooks))) {
-    if (!safeName(event)) continue;
+    if (!safeName(event)) {
+      result.set(unsupportedName("Hook", ++unsupported), { reason: "unsupported" });
+      continue;
+    }
     const group = Array.isArray(value) && value.length === 1 ? record(value[0]) : {};
     const handler =
       Array.isArray(group.hooks) && group.hooks.length === 1 ? record(group.hooks[0]) : {};
@@ -188,8 +219,12 @@ function cursorHooks(text: string) {
   const events = record(config.hooks);
   if (config.version !== 1 || events !== config.hooks) throw new Error("unsupported");
   const result = new Map<string, Item>();
+  let unsupported = 0;
   for (const [event, handlers] of Object.entries(events)) {
-    if (!safeName(event)) throw new Error("unsupported");
+    if (!safeName(event)) {
+      result.set(unsupportedName("Hook", ++unsupported), { reason: "unsupported" });
+      continue;
+    }
     const handler = Array.isArray(handlers) && handlers.length === 1 ? record(handlers[0]) : {};
     const command = handler.command;
     if (event === "sessionStart" && Object.keys(handler).length === 1 && literalHook(command)) {
@@ -307,8 +342,12 @@ function readMcp(text: string, provider: Provider) {
   const permissions = new Map<string, Item>();
   const inventory = config[codex ? "mcp_servers" : "mcpServers"];
   if (inventory !== undefined && inventory !== record(inventory)) throw new Error("unsupported");
+  let unsupported = 0;
   for (const [id, value] of Object.entries(record(inventory))) {
-    if (!safeName(id)) continue;
+    if (!safeName(id)) {
+      servers.set(unsupportedName("MCP server", ++unsupported), { reason: "unsupported" });
+      continue;
+    }
     servers.set(id, server(value, provider));
     if (!codex) continue;
     const fields = record(value);
@@ -421,7 +460,14 @@ export function documentHasSecret(
   if (secrets.has(text)) return true;
   if (kind === "server" || kind === "permission" || kind === "hook") {
     const toml = provider === "codex" && kind !== "hook";
-    return secrets.has(toml ? parseToml(text) : json(text));
+    const config = toml ? record(parseToml(text)) : json(text);
+    return (
+      secrets.has(config) ||
+      ((kind === "server" || toml) &&
+        Object.values(record(config[toml ? "mcp_servers" : "mcpServers"])).some((server) =>
+          endpointHasSecret(record(server).url),
+        ))
+    );
   }
   return false;
 }

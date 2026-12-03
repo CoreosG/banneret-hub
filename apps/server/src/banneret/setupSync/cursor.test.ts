@@ -8,7 +8,7 @@ import { builtInSecrets } from "../safety/secretScan.ts";
 import { makeSetupSync } from "./engine.ts";
 import { nativeFiles } from "./files.ts";
 import { instructionNotices } from "./instructions.ts";
-import { planSetup, scanSetup } from "./plan.ts";
+import { planProposal, planSetup, scanSetup } from "./plan.ts";
 
 const platform = HostProcess.Platform.defaultValue();
 const roots: string[] = [];
@@ -60,22 +60,192 @@ it("reads Cursor skills, commands, servers and equivalent hooks in their native 
     expect.arrayContaining([
       ["server:docs", "claudeCode", "confirm"],
       ["server:docs", "codex", "confirm"],
-      ["skill:review", "claudeCode", "automatic"],
-      ["skill:review", "codex", "automatic"],
-      ["prompt:review", "claudeCode", "automatic"],
     ]),
   );
-  expect(plan.writes.find(({ file }) => file.path.endsWith("example.txt"))?.file.after).toBe(
+  expect(plan.writes).toHaveLength(2);
+  expect(plan.hooks.find(({ file }) => file.path.endsWith("example.txt"))?.file.after).toBe(
     "A reference.",
   );
-  expect(plan.hooks.map(({ change }) => [change.id, change.provider, change.approval])).toEqual([
-    ["hook:SessionStart", "claudeCode", "hook"],
-    ["hook:SessionStart", "codex", "hook"],
-  ]);
+  expect(plan.hooks.map(({ change }) => [change.id, change.provider, change.approval])).toEqual(
+    expect.arrayContaining([
+      ["hook:SessionStart", "claudeCode", "hook"],
+      ["hook:SessionStart", "codex", "hook"],
+      ["skill:review", "claudeCode", "hook"],
+      ["skill:review", "codex", "hook"],
+      ["prompt:review", "claudeCode", "hook"],
+    ]),
+  );
   expect(plan.skips).toContainEqual(
     expect.objectContaining({ id: "prompt:review", provider: "codex", reason: "unsupported" }),
   );
   expect(planSetup(await f.scan(null), {}, []).writes).toEqual([]);
+});
+
+it("requires hook approval before applying a proposed plain command", async () => {
+  const f = await fixture();
+  const snapshot = await f.scan(null);
+  for (const provider of ["claudeCode", "codex", "cursor"] as const) {
+    const writes = planProposal(
+      snapshot,
+      "prompt:review",
+      provider,
+      '{"text":"Review the links."}',
+    );
+    expect(writes.map(({ change }) => change.approval)).toEqual(["hook"]);
+  }
+});
+
+it("holds a companion removal for approval even when the skill definition stays the same", async () => {
+  const f = await fixture();
+  for (const root of [".cursor", ".claude", ".agents"]) {
+    await f.write(`${root}/skills/review/SKILL.md`, skill);
+    await f.write(`${root}/skills/review/check.txt`, "echo check");
+  }
+  const agreed = (await f.scan()).versions;
+  await NodeFSP.unlink(NodePath.join(f.cursor, "skills/review/check.txt"));
+  const plan = planSetup(await f.scan(), agreed, []);
+  expect(plan.writes).toEqual([]);
+  expect(plan.hooks.map(({ change }) => [change.provider, change.after.text])).toEqual([
+    ["claudeCode", null],
+    ["codex", null],
+  ]);
+});
+
+it.each([
+  ["linux", "/etc/cursor/hooks.json"],
+  ["darwin", "/Library/Application Support/Cursor/hooks.json"],
+] as const)(
+  "reads %s enterprise hook policy and names each blocked server",
+  async (os, enterprisePath) => {
+    const f = await fixture();
+    await f.write(
+      ".cursor/mcp.json",
+      '{"mcpServers":{"first":{"command":"mcp"},"second":{"command":"mcp"}}}',
+    );
+    await f.write(".mcp.json", '{"mcpServers":{"incoming":{"command":"mcp"}}}');
+    const native = nativeFiles(null, platform);
+    const policy = '{"version":1,"hooks":{"beforeMCPExecution":[{"command":"./local-policy"}]}}';
+    async function inspect(text: string) {
+      const reader = {
+        ...native,
+        read: async (path: string, options?: { allowTracked?: boolean }) =>
+          path === enterprisePath
+            ? { text, stamp: { hash: "fixture", mtime: "1", mode: 0o644, uid: 1, gid: 1 } }
+            : native.read(path, options),
+      };
+      return planSetup(
+        await scanSetup(reader, f.home, f.project, builtInSecrets, true, os),
+        {},
+        [],
+      );
+    }
+    const blocked = await inspect(policy);
+    expect(
+      blocked.writes.every(
+        ({ change }) => change.id === "server:incoming" && change.provider === "codex",
+      ),
+    ).toBe(true);
+    for (const id of ["server:first", "server:second", "server:incoming"]) {
+      expect(blocked.skips).toContainEqual(
+        expect.objectContaining({
+          id,
+          reason: "unsupported",
+          detail: expect.stringMatching(/enterprise.*hook/i),
+        }),
+      );
+    }
+    expect(JSON.stringify(blocked)).not.toContain("./local-policy");
+    expect(
+      (await inspect("invalid JSON")).writes.every(
+        ({ change }) => change.id === "server:incoming" && change.provider === "codex",
+      ),
+    ).toBe(true);
+    expect(
+      (await inspect(nativeHook)).writes.some(({ change }) => change.id === "server:first"),
+    ).toBe(true);
+  },
+);
+
+it("refuses credential-like endpoint paths without exposing the endpoint text", async () => {
+  const f = await fixture();
+  const paths = [
+    "eb3ff2aa-4688-4906-ab31-ee1a4cb4abae",
+    "abcdefghijklmnopqrstuvwxyz",
+    "aB3_-aB3_-aB3_-aB3_-=",
+    "key/short",
+    "token/short",
+    "secret/short",
+    "%74oken/short",
+    "abcdefghijklmnopqrstuvwxyz/../mcp",
+  ];
+  const mcpServers = Object.fromEntries(
+    paths.map((path, index) => [`endpoint${index}`, { url: `https://example.invalid/${path}` }]),
+  );
+  await f.write(".cursor/mcp.json", JSON.stringify({ mcpServers }));
+  const plan = planSetup(await f.scan(), {}, []);
+  expect(plan.writes).toEqual([]);
+  expect(plan.skips.map(({ id, reason }) => [id, reason])).toEqual(
+    paths.map((_, index) => [`server:endpoint${index}`, "secret"]),
+  );
+  expect(JSON.stringify(plan)).not.toContain("https://example.invalid/");
+
+  await f.write(".mcp.json", '{"mcpServers":{"docs":{"command":"mcp"}}}');
+  const snapshot = await f.scan();
+  expect(() =>
+    planProposal(snapshot, "server:docs", "cursor", '{"url":"https:example.invalid/token/short"}'),
+  ).toThrow("secret");
+  expect(planSetup(snapshot, {}, []).skips).toContainEqual({
+    id: "server:docs",
+    provider: "cursor",
+    reason: "secret",
+  });
+});
+
+it("holds Cursor MCP servers in place when a project hook can restrict tool calls", async () => {
+  const f = await fixture();
+  await f.write(".cursor/mcp.json", '{"mcpServers":{"docs":{"command":"mcp"}}}');
+  await f.write(
+    ".cursor/hooks.json",
+    '{"version":1,"hooks":{"preToolUse":[{"command":"./local-policy"}]}}',
+  );
+  const plan = planSetup(await f.scan(), {}, []);
+  expect(plan.writes).toEqual([]);
+  for (const provider of ["claudeCode", "codex"] as const) {
+    expect(plan.skips).toContainEqual(
+      expect.objectContaining({
+        id: "server:docs",
+        provider,
+        reason: "unsupported",
+        detail: expect.stringMatching(/project hook/i),
+      }),
+    );
+  }
+  expect(JSON.stringify(plan)).not.toContain("./local-policy");
+});
+
+it("lists unsafe MCP server names without including the original names", async () => {
+  const f = await fixture();
+  await f.write(
+    ".cursor/mcp.json",
+    '{"mcpServers":{"cursor bad name":{"command":"mcp"},"other bad name":{"command":"mcp"}}}',
+  );
+  await f.write(".mcp.json", '{"mcpServers":{"claude bad name":{"command":"mcp"}}}');
+  await f.write(".codex/config.toml", '[mcp_servers."codex bad name"]\ncommand = "mcp"');
+  const plan = planSetup(await f.scan(), {}, []);
+  expect(plan.writes).toEqual([]);
+  expect(plan.skips.map(({ provider }) => provider)).toEqual([
+    "claudeCode",
+    "codex",
+    "cursor",
+    "cursor",
+  ]);
+  expect(
+    plan.skips.every(
+      ({ id, reason }) =>
+        /MCP server with an unsupported name/.test(id) && reason === "unsupported",
+    ),
+  ).toBe(true);
+  expect(JSON.stringify(plan)).not.toContain("bad name");
 });
 
 it("renders native Cursor JSON and leaves hooks pending approval", async () => {
