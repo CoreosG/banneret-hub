@@ -506,7 +506,7 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_pause", {
       ...poolOptions,
       description:
-        "Pause or resume the person's automatic work from a company orchestrator. Default action: pause. With relay.admin, use pauseCompany or resumeCompany for company chat delivery. Running turns continue.",
+        "Pause or resume the person's automatic work from a company orchestrator. Default action: pause. With relay.admin, use pauseCompany or resumeCompany to pause or resume automatic work in that company workspace, including scheduled tasks, workflow starts, chat wakes and asks. Running turns continue. A person can still start a turn by hand.",
       parameters: Schema.Struct({
         action: Schema.optionalKey(
           Schema.Literals(["pause", "resume", "pauseCompany", "resumeCompany"]),

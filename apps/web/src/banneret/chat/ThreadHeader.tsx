@@ -179,7 +179,7 @@ function ThreadHeader({
           ? [
               {
                 id: "header:pause",
-                label: "Pause new work",
+                label: "Pause all my agents",
                 disabled: disabled || !canChange,
                 ...(pause.detail ? { detail: pause.detail } : {}),
                 activate: () =>
@@ -235,13 +235,13 @@ function ThreadHeader({
                 disabled={disabled || !canResume}
               />
             }
-            aria-label="Paused. Resume automatic work"
+            aria-label="Your agents are paused. Resume automatic work"
             onClick={() => {
               titleButton()?.focus({ preventScroll: true });
               void changePause(id, resume, { refreshOrigin: origin });
             }}
           >
-            Paused
+            Your agents are paused
           </Badge>
         )}
         {memoryOpen && (

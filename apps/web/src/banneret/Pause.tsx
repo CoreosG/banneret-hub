@@ -185,7 +185,7 @@ export function PauseBanner({
   const resume = resumeAction(status, origin);
   return (
     <section
-      aria-label={status.waiting ? "Waiting for pause state" : "Paused agents"}
+      aria-label={status.waiting ? "Waiting for pause state" : "Your agents are paused"}
       className="pointer-events-auto max-h-[50vh] overflow-auto rounded-lg border border-warning/50 bg-background p-4 text-sm shadow-lg"
     >
       <div className="flex items-center gap-3">
@@ -390,7 +390,7 @@ export function PauseRecovery({
       )}
       {showPersonalResume && entry?.status?.paused && (
         <SettingsRow
-          title="Automatic work is paused"
+          title="Your agents are paused"
           control={
             <Button
               variant="outline"

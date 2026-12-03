@@ -67,6 +67,10 @@ Signed capabilities advertise the optional pause resource with `pauseResource: t
 in a company workspace require advertised support. The company controls explain when it is absent. This prevents a pause action
 from overwriting a concurrent change to chat permissions.
 
+**Pause all my agents** in the thread title menu uses the same personal switch as Settings so one
+setting covers the person's automatic work across machines joined to the company. In Personal and Solo
+it uses the machine switch. **Your agents are paused** identifies that scope in the chip and notice.
+
 An unreadable saved join or a failed pause read holds automatic company work until recovery.
 Personal and Solo starts depend on the machine switch. The Hub
 shows where it is waiting and offers local interruption. An inbox read leaves asks on the relay
