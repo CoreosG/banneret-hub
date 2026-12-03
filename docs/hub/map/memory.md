@@ -304,13 +304,15 @@ Memory lives inside the orchestrator thread, not in a side panel
 [apps/web/src/banneret/chat/ThreadHeader.tsx]:
 
 - **Memory** in the thread title menu opens a panel that fills the conversation area. The note list scrolls
-  inside the panel, and **Close Memory** stays at the start of the panel header, clear of Thread details.
-  The panel shows separate counts for confirmed, proposed and disputed notes, along with the storage warning,
+  inside the panel. Its header starts at the same left edge as the notes, and **Close Memory** stays clear of
+  Thread details. When there are notes, the panel shows counts such as “0 confirmed notes · 1 proposed”,
+  followed by a disputed count when there are disputes. Note group headings, import feedback and workflow
+  reviews also put the count before the status. The panel shows the storage warning,
   reminders, notes with filters and Memory preferences. The main thread with write access also offers
   **Review my workflow** and shows the report inside the open panel. The empty panel explains when notes will appear. While open, a **Memory** chip sits
   next to the title. **Close Memory** and the chip return focus to the conversation.
-  Notifications appear over the panel. On narrow screens they start below its header. The empty space around
-  them passes clicks through.
+  Notifications appear over the panel, below the thread header and any visible tabs bar. On narrow screens
+  they also clear the Memory header. The empty space around them passes clicks through.
   [apps/web/src/banneret/MemoryStrip.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx].
 - **Remove** and **Dismiss** ask for confirmation before permanently deleting a note or proposal, respectively.
   Cancelling leaves the stored note and its history intact [apps/web/src/banneret/MemoryReview.tsx].

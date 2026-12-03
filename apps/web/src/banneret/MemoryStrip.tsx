@@ -274,7 +274,7 @@ export function MemoryStrip({
           data-banneret-memory-panel
           className="absolute inset-0 z-[19] flex min-h-0 flex-col bg-background"
         >
-          <div className="shrink-0 border-b border-border">
+          <div data-memory-header className="shrink-0 overflow-hidden border-b border-border">
             <div className="chat-content-lane flex items-center gap-3 px-4 py-3 text-sm">
               <h2 className="font-semibold">Memory</h2>
               <Button

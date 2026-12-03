@@ -52,12 +52,12 @@ body:has([data-slot="sheet-viewport"][data-open]) [data-banneret-narrow-switcher
 }
 
 @media (min-width: 48rem) {
-  [data-slot="sidebar-wrapper"]:has(> [data-banneret-tabs-frame="on"]) {
+  :root:has([data-banneret-tabs-frame="on"]) {
     --banneret-tabs-height: 2.25rem;
   }
 
   /* Desktop and installed web apps: the bar is the title bar, as tall as the native controls. */
-  :is(.electron, .wco) [data-slot="sidebar-wrapper"]:has(> [data-banneret-tabs-frame="on"]) {
+  :root:is(.electron, .wco):has([data-banneret-tabs-frame="on"]) {
     --banneret-tabs-height: var(--workspace-topbar-height);
   }
 
@@ -182,14 +182,24 @@ body:has([data-slot="sidebar-wrapper"][style*="--desktop-window-controls-inset"]
   pointer-events: none;
 }
 
+/* Toasts are portalled outside the tabs frame, but start below the same title bars. */
+[data-slot="toast-viewport"][data-position^="top"] {
+  --toast-header-offset: calc(
+    var(--workspace-topbar-height) + var(--banneret-tabs-height, 0px) +
+      var(--banneret-toast-memory-offset, 0px)
+  );
+}
+
 /* A full-width toast needs space below the Memory toolbar on narrow screens. */
 @media (width < 40rem) {
   body:has([data-banneret-memory-panel]) [data-slot="toast-viewport"][data-position^="top"] {
-    --toast-header-offset: calc(var(--workspace-topbar-height) + 2.75rem);
+    --banneret-toast-memory-offset: 2.75rem;
   }
 }
 
+[data-memory-header],
 [data-memory-scroll] {
+  scrollbar-gutter: stable;
   padding-inline: var(--chat-lane-inset-start, 0px) var(--chat-lane-inset-end, 0px);
 }
 
