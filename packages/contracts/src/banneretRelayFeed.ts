@@ -212,13 +212,11 @@ const read = <S extends Schema.Top>(value: S) =>
     joined: Schema.Boolean,
     value: Schema.NullOr(value),
     fetchedAt: Schema.NullOr(Schema.String),
+    code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
     problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
   });
 
-export const BanneretFeedTodayRead = Schema.Struct({
-  ...read(BanneretFeedToday).fields,
-  code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
-});
+export const BanneretFeedTodayRead = read(BanneretFeedToday);
 export type BanneretFeedTodayRead = typeof BanneretFeedTodayRead.Type;
 export const BanneretFeedNeedsRead = read(BanneretFeedNeedsPage);
 export type BanneretFeedNeedsRead = typeof BanneretFeedNeedsRead.Type;
@@ -714,6 +712,7 @@ export const BanneretTaskRead = Schema.Struct({
   value: Schema.NullOr(BanneretTask),
   fetchedAt: Schema.NullOr(Schema.String),
   notFound: Schema.optional(Schema.Boolean),
+  code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
   problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
 });
 export type BanneretTaskRead = typeof BanneretTaskRead.Type;

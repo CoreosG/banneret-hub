@@ -6,7 +6,7 @@ import type { RightPanelSurface } from "../rightPanelStore";
 import { personTabTitle } from "./personSurface";
 import { taskTabTitle } from "./taskSurface";
 
-export { portsSurfaceActions } from "../components/ports/PortsIcon";
+export { usePortsSurfaceActions } from "../components/ports/PortsIcon";
 
 type BanneretSurface = Extract<RightPanelSurface, { kind: "ports" | "task" | "person" }>;
 

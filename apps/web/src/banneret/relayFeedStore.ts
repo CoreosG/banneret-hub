@@ -302,7 +302,9 @@ export async function refreshToday(target: RelayTarget, visit = false) {
 
 /** Reads the first page of Needs you, replacing any pages loaded before. */
 async function refreshNeeds(target: RelayTarget) {
+  if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
   const read = await feedRpc.needs(target);
+  if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
   if (read === null) {
     update(target, { unreachable: true });
     return;
@@ -322,6 +324,7 @@ async function refreshNeeds(target: RelayTarget) {
 }
 
 export async function loadMoreNeeds(target: RelayTarget) {
+  if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
   const current = useRelayFeedStore.getState().feeds[relayKey(target)];
   const cursor = current?.needsNextCursor ?? null;
   if (cursor === null) return;
@@ -363,6 +366,7 @@ const pageProblem = (read: { readonly problem?: FeedProblem | undefined } | null
 
 /** Reads the next older feed or graveyard page and appends it. */
 export async function loadOlder(target: RelayTarget, kind: OlderKind) {
+  if (!readRelayFeature(target.environmentId, target.relayOrigin, "feed")) return;
   const current = useRelayFeedStore.getState().feeds[relayKey(target)];
   const cursor = current === undefined ? null : olderCursor(current, kind);
   if (cursor === null) return;
@@ -406,6 +410,7 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
   if (
     state.joined &&
     state.chatNotice &&
+    readRelayFeature(target.environmentId, target.relayOrigin, "teamChat") &&
     typeof window !== "undefined" &&
     window.desktopBridge &&
     hasDesktopNotifications(getClientSettings().notificationMode) &&

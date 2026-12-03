@@ -16,6 +16,19 @@ import { admission, chatDeliveryKey, makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { RelayCallError } from "./relay/RelayClient.ts";
 
+const heldDelivery = (id: string, dm = false, feature: "asks" | "teamChat" = "teamChat") => ({
+  id,
+  handle: "handle",
+  reason: dm
+    ? ("dm" as const)
+    : feature === "asks"
+      ? ("ask_result" as const)
+      : ("mention" as const),
+  feature,
+  expiresAt: Date.parse("2999-01-01T00:00:00Z"),
+});
+const heldKey = (origin: string, id: string) => chatDeliveryKey(origin, "handle", id, false);
+
 it.effect("keeps the switch across database reopen, and stops every running turn", () =>
   Effect.gen(function* () {
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
@@ -163,8 +176,24 @@ it.effect("uses relay state across two machines and keeps each held queue local"
         yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
         yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
         const store = yield* makePauseStore;
-        yield* store.hold("one", threadId, projectId, "first", false, origin);
-        yield* store.hold("two", threadId, projectId, "second", true, origin);
+        yield* store.hold(
+          heldKey(origin, "one"),
+          threadId,
+          projectId,
+          "first",
+          false,
+          origin,
+          heldDelivery("one"),
+        );
+        yield* store.hold(
+          heldKey(origin, "two"),
+          threadId,
+          projectId,
+          "second",
+          true,
+          origin,
+          heldDelivery("two"),
+        );
       }).pipe(Effect.provide(machine));
     }
     const a = machines[0]!;
@@ -217,7 +246,15 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       });
       yield* admission(store.drain(threads, () => Effect.succeed(origin)));
       expect(sent).toEqual(["b:first", "b:second", "a:first", "a:second"]);
-      yield* store.hold("unresolved", threadId, projectId, "held", false, origin);
+      yield* store.hold(
+        heldKey(origin, "unresolved"),
+        threadId,
+        projectId,
+        "held",
+        false,
+        origin,
+        heldDelivery("unresolved"),
+      );
       yield* admission(store.drain(threads, () => Effect.undefined));
       expect(yield* store.held).toBe(1);
       expect(yield* store.discarded).toBe(0);
@@ -228,7 +265,7 @@ it.effect("uses relay state across two machines and keeps each held queue local"
       const sql = yield* SqlClient.SqlClient;
       const [moved] = yield* sql<{
         body: string;
-      }>`SELECT body FROM banneret_held WHERE id='unresolved'`;
+      }>`SELECT body FROM banneret_held WHERE id=${heldKey(origin, "unresolved")}`;
       expect(moved?.body).toBe("");
     }).pipe(Effect.provide(a));
   }).pipe(Effect.provide(NodeServices.layer)),
@@ -266,13 +303,37 @@ it.effect(
       };
       yield* Effect.gen(function* () {
         const store = yield* makePauseStore;
-        yield* store.hold(key(first), threadId, projectId, "first", false, first);
-        yield* store.hold(key(first), threadId, projectId, "retry", false, first);
-        yield* store.hold(key(second), threadId, projectId, "second", false, second);
+        yield* store.hold(
+          key(first),
+          threadId,
+          projectId,
+          "first",
+          false,
+          first,
+          heldDelivery("delivery", true),
+        );
+        yield* store.hold(
+          key(first),
+          threadId,
+          projectId,
+          "retry",
+          false,
+          first,
+          heldDelivery("delivery", true),
+        );
+        yield* store.hold(
+          key(second),
+          threadId,
+          projectId,
+          "second",
+          false,
+          second,
+          heldDelivery("delivery", true),
+        );
         expect(yield* store.held).toBe(2);
 
         const sent: string[] = [];
-        yield* store.drain(
+        const drain = store.drain(
           {
             // The first dispatch left a receipt before dequeue. The thread has since moved.
             hasReceipt: (id) => Effect.succeed(id === key(first)),
@@ -282,7 +343,7 @@ it.effect(
               >),
             sendToThread: ({ commandId, text }) =>
               Effect.sync(() => {
-                expect(commandId).toBe(key(second));
+                expect(commandId).toBe(text === "second" ? key(second) : heldKey(second, "answer"));
                 sent.push(text);
                 return { delivery: "queued" } as Effect.Success<
                   ReturnType<ThreadManagementService["Service"]["sendToThread"]>
@@ -291,7 +352,30 @@ it.effect(
           },
           () => Effect.succeed(second),
         );
+        yield* drain;
         expect(sent).toEqual(["second"]);
+        expect(yield* store.held).toBe(0);
+        yield* store.hold(
+          heldKey(second, "answer"),
+          threadId,
+          projectId,
+          "answer result",
+          false,
+          second,
+          heldDelivery("answer", false, "asks"),
+        );
+        const features = Features.defaultValue();
+        yield* drain.pipe(
+          Effect.provideService(Features, {
+            ...features,
+            enabled: (feature, origin) =>
+              feature === "asks" ? Effect.succeed(false) : features.enabled(feature, origin),
+          }),
+        );
+        expect(sent).toEqual(["second"]);
+        expect(yield* store.held).toBe(1);
+        yield* drain;
+        expect(sent).toEqual(["second", "answer result"]);
         expect(yield* store.held).toBe(0);
       }).pipe(Effect.provideService(BanneretEnrolment, enrolment));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

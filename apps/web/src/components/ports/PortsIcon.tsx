@@ -1,3 +1,4 @@
+import { useActiveFeature } from "../../banneret/featuresStore";
 // Banneret Hub: the Ports icon for tabs and menus, with a small count of active forwards.
 import { CableIcon } from "lucide-react";
 
@@ -24,8 +25,9 @@ export function PortsIcon({ className }: Pick<SVGProps<SVGSVGElement>, "classNam
 }
 
 /** The add-tab menu and empty-state entry for Ports; empty where the host offers no Ports. */
-export function portsSurfaceActions(onAddPorts: (() => void) | undefined) {
-  return onAddPorts
+export function usePortsSurfaceActions(onAddPorts: (() => void) | undefined) {
+  const available = useActiveFeature("portsPanel");
+  return available && onAddPorts
     ? [
         {
           label: "Ports",

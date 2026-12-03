@@ -1,3 +1,4 @@
+import { useRelayFeature } from "./featuresStore";
 // Banneret Hub: the Task tab in a dialog, for when no thread or draft is open to hold a right panel
 // (Board, Feed, Today and Map are pages), as the Ports dialog does, and the Release dialog. Mounted
 // once by WorkspacesHost.
@@ -8,9 +9,10 @@ import { openTaskDialog, useTaskDialogStore } from "./taskStore";
 
 export function TaskDialogHost() {
   const surface = useTaskDialogStore((state) => state.surface);
+  const enabled = useRelayFeature(surface?.environmentId, surface?.relayOrigin, "tasksAndLeases");
   return (
     <>
-      {surface === null ? null : (
+      {surface === null || !enabled ? null : (
         <Dialog
           open
           onOpenChange={(open) => {

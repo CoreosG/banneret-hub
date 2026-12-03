@@ -159,14 +159,16 @@ export function banneretThreadMenu(
   const items: ContextMenuItem<MenuId>[] = [];
   let holdsRole = false;
 
-  const groups = moveGroups({
-    source: ref.environmentId,
-    local: appAtomRegistry.get(localEnvironmentIdAtom),
-    projects: readProjects(),
-    workspaces,
-    ...(linkedMachines ? { linkedMachines } : {}),
-    machineName: (environmentId) => readEnvironment(environmentId)?.label,
-  });
+  const groups = !readFeature(ref.environmentId, workspaceOf(project), "threadTransfer")
+    ? []
+    : moveGroups({
+        source: ref.environmentId,
+        local: appAtomRegistry.get(localEnvironmentIdAtom),
+        projects: readProjects(),
+        workspaces,
+        ...(linkedMachines ? { linkedMachines } : {}),
+        machineName: (environmentId) => readEnvironment(environmentId)?.label,
+      });
   const places: MoveMenuEntry<MenuId>[] = [];
   for (const group of groups) {
     const sameMachine = group.environmentId === ref.environmentId;
@@ -180,6 +182,14 @@ export function banneretThreadMenu(
     const sourceIsScratch = project.isScratch || project.legacyScratch;
     const addDestination = (target: Project | null) => {
       const projectTarget = target?.isScratch || target?.legacyScratch ? null : target;
+      if (
+        !readFeature(
+          group.environmentId,
+          projectTarget ? workspaceOf(projectTarget) : null,
+          "threadTransfer",
+        )
+      )
+        return;
       const projectId = projectTarget?.id ?? null;
       const name = projectTarget?.title ?? "No project";
       const label = projectTarget && name === "No project" ? "No project (project)" : name;

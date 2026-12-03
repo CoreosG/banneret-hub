@@ -49,6 +49,7 @@ import {
   type BanneretEnrolmentView,
   type BanneretFeedState,
   type BanneretWorkspace,
+  CommandId,
   EnvironmentId,
   EventId,
   GuestShareId,
@@ -564,11 +565,13 @@ describe("agent toolkit listing", () => {
             );
         return {
           tools: rpc("tools/list", {}).pipe(
-            Effect.map((body) =>
-              (body.result!.tools as ReadonlyArray<{ name: string }>)
+            Effect.map((body) => {
+              if (!body.result)
+                throw new Error(`tools/list for ${token}: ${JSON.stringify(body.error ?? body)}`);
+              return (body.result.tools as ReadonlyArray<{ name: string }>)
                 .map((tool) => tool.name)
-                .sort(),
-            ),
+                .sort();
+            }),
           ),
           prompts: rpc("prompts/list", {}).pipe(
             Effect.map((body) => (body.result?.prompts ?? []) as ReadonlyArray<{ name: string }>),
@@ -1945,9 +1948,11 @@ describe("agent toolkit listing", () => {
           for (const token of ["solo", "scratch-solo", "unjoined", "broken"]) {
             const other = yield* session(token);
             const offered = ["broken", "unjoined"].includes(token) ? [] : skillNames;
-            expect(yield* other.tools).toEqual(
-              [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort(),
-            );
+            const tools =
+              token === "broken"
+                ? ["banneret_orchestrator", "upstream_tool"]
+                : [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort();
+            expect(yield* other.tools).toEqual(tools);
             expect(yield* other.prompts).toEqual([]);
             expect((yield* other.prompt("banneret_start_task")).error).toBeDefined();
             expect((yield* other.resources).sort()).toEqual(
@@ -1978,6 +1983,56 @@ describe("agent toolkit listing", () => {
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("uses a named Solo workspace's feature choice for tools and resources", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { setFeature } = yield* serveAgents({});
+        const session = yield* mcpSessions;
+        const solo = yield* session("solo");
+        const personal = yield* session("scratch-solo");
+        expect(yield* solo.tools).toContain("banneret_skills_list");
+        yield* setFeature({ workspaceId: "solo-personal", feature: "skills", enabled: false });
+        expect(yield* solo.tools).not.toContain("banneret_skills_list");
+        expect(yield* personal.tools).toContain("banneret_skills_list");
+        expect(yield* solo.resources).not.toContain("skill://how-to-write-a-skill/");
+        expect((yield* solo.readSkill("how-to-write-a-skill")).error).toBeDefined();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("hides workspace-scoped tools and resources when a Solo lookup fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let lookupFailed = false;
+        const { setFeature } = yield* serveAgents({
+          beforeThreadShell: Effect.suspend(() =>
+            lookupFailed ? Effect.die("workspace lookup failed") : Effect.void,
+          ),
+        });
+        const session = yield* mcpSessions;
+        const solo = yield* session("solo");
+        const personal = yield* session("scratch-solo");
+        expect(yield* solo.tools).toContain("banneret_thread_move");
+        yield* setFeature({ workspaceId: null, feature: "threadTransfer", enabled: true });
+        yield* setFeature({
+          workspaceId: "solo-personal",
+          feature: "threadTransfer",
+          enabled: false,
+        });
+        yield* setFeature({ workspaceId: null, feature: "skills", enabled: true });
+        yield* setFeature({ workspaceId: "solo-personal", feature: "skills", enabled: false });
+        expect(yield* personal.tools).toContain("banneret_thread_move");
+        expect(yield* solo.tools).not.toContain("banneret_thread_move");
+        lookupFailed = true;
+        const names = yield* solo.tools;
+        expect(names).toContain("upstream_tool");
+        expect(names).not.toContain("banneret_thread_move");
+        expect(names).not.toContain("banneret_skills_list");
+        expect(yield* solo.resources).not.toContain("skill://how-to-write-a-skill/");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.live("tells a listening session to list again once the relay's tools arrive", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1990,12 +2045,13 @@ describe("agent toolkit listing", () => {
         const personal = yield* session("scratch-solo");
         yield* setMemory(true);
         const httpClient = yield* HttpClient.HttpClient;
-        const post = (method: string, params: object) =>
+        const post = (method: string, params: { name?: string; [key: string]: unknown }) =>
           httpClient.post("/mcp", {
             headers: {
               accept: "application/json, text/event-stream",
               authorization: "Bearer company",
               "mcp-method": method,
+              ...(params.name && { "mcp-name": params.name }),
               "mcp-protocol-version": "2026-07-28",
             },
             body: HttpBody.text(
@@ -2094,6 +2150,44 @@ describe("agent toolkit listing", () => {
               expect(names.includes("banneret_orchestrator")).toBe(enabled);
             }
           }
+        }
+        yield* setMemory(true);
+        expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+          "notifications/tools/list_changed",
+        );
+        for (const [feature, tool] of [
+          ["memory", "banneret_memory_search"],
+          ["skills", "banneret_skills_list"],
+          ["boards", "banneret_board"],
+          ["needsYou", "banneret_needs"],
+          ["tasksAndLeases", "banneret_lease_take"],
+          ["providerIntegrations", "banneret_lease_take"],
+          ["asks", "banneret_agent_ask"],
+          ["handoffs", "banneret_handoff_offer"],
+          ["teamChat", "banneret_chat_post"],
+          ["sharedMachines", "banneret_pool_status"],
+          ["companySearch", "banneret_chat_search"],
+          ["threadTransfer", "banneret_thread_move"],
+          ["more", "banneret_chat_post"],
+        ] as const) {
+          expect(yield* toolNames).toContain(tool);
+          yield* setFeature({ workspaceId: "ent-company", feature, enabled: false });
+          expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+            "notifications/tools/list_changed",
+          );
+          expect(yield* toolNames).not.toContain(tool);
+          const stale = yield* post("tools/call", { name: tool, arguments: {} }).pipe(
+            Effect.flatMap((response) => response.json),
+          );
+          expect(stale).toHaveProperty(
+            "error.message",
+            expect.stringContaining("feature_unavailable"),
+          );
+          yield* setFeature({ workspaceId: "ent-company", feature, enabled: true });
+          expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+            "notifications/tools/list_changed",
+          );
+          expect(yield* toolNames).toContain(tool);
         }
         // So does the Solo skills switch, which no relay input shows.
         yield* setSoloSkills(false);
@@ -3784,6 +3878,28 @@ describe("agent lease tools against the fake relay", () => {
                   threads.getThreadRecords(COMPANY_THREAD, kinds, options),
               },
             );
+            const featureDefaults = FeatureSettings.Features.defaultValue();
+            for (const disabled of ["reviewRequests", "providerIntegrations"] as const) {
+              const blocked = yield* recordChat(
+                device,
+                call("banneret_agent_answer", { text: "No findings.", verdict: "clean" }).pipe(
+                  answering,
+                  Effect.provideService(FeatureSettings.Features, {
+                    ...featureDefaults,
+                    enabled: (key, origin) =>
+                      key === disabled
+                        ? Effect.succeed(false)
+                        : featureDefaults.enabled(key, origin),
+                  }),
+                  Effect.catchCause((cause) => Effect.succeed(Cause.squash(cause))),
+                ),
+              );
+              expect(blocked.result).toMatchObject({
+                message: expect.stringContaining("feature_unavailable"),
+              });
+              expect(blocked.calls).toEqual([]);
+              expect(currentHead).not.toHaveBeenCalled();
+            }
             const recorded = yield* recordChat(
               device,
               call("banneret_agent_answer", { text: "No findings.", verdict: "clean" }).pipe(
@@ -3806,6 +3922,90 @@ describe("agent lease tools against the fake relay", () => {
         ),
       { chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
     ),
+  );
+
+  it.live.each(["asks", "teamChat"] as const)(
+    "interrupts a recorded answer at its cap after %s is turned off",
+    (feature) =>
+      withFake(
+        (fake, relay) =>
+          onHub(
+            newTracker(),
+            Effect.gen(function* () {
+              const { device, ask } = yield* askIntoInbox(fake, relay);
+              const { threads } = yield* answerThreads;
+              const recorded = yield* Deferred.make<void>();
+              const interrupted = yield* Deferred.make<RunId | undefined>();
+              let enabled = true;
+              let inputTokens = 0;
+              const defaults = FeatureSettings.Features.defaultValue();
+              const monitored = {
+                ...threads,
+                interruptThread: (input) =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(interrupted, input.runId);
+                    return { type: "no_active_run" as const };
+                  }),
+                getThreadRecords: ((id, kinds, options) =>
+                  threads.getThreadRecords(id, kinds, options).pipe(
+                    Effect.map((records) =>
+                      (kinds as ReadonlyArray<string>).includes("providerTurns")
+                        ? {
+                            ...records,
+                            providerTurns: [{ turnTokenUsage: { inputTokens } }],
+                          }
+                        : records,
+                    ),
+                    Effect.tap(() =>
+                      (kinds as ReadonlyArray<string>).includes("providerTurns")
+                        ? Deferred.succeed(recorded, undefined)
+                        : Effect.void,
+                    ),
+                  )) as typeof threads.getThreadRecords,
+              } satisfies typeof threads;
+              yield* Effect.gen(function* () {
+                const saved = yield* makeAnswerRuns;
+                const { run } = yield* monitored.sendToThread({
+                  threadId: COMPANY_THREAD,
+                  projectId: ProjectId.make("project-company"),
+                  commandId: CommandId.make("answer-running"),
+                  messageId: MessageId.make("answer-running"),
+                  text: "Working on the answer",
+                  attachments: [],
+                  mode: "queue",
+                  createdBy: "agent",
+                  creationSource: "server",
+                });
+                yield* saved.remember(
+                  device,
+                  ask,
+                  handleId(COMPANY_THREAD),
+                  "2999-01-01T00:00:00Z",
+                  run,
+                  ProjectId.make("project-company"),
+                  { maxTokens: 10, maxSeconds: 900 },
+                );
+                yield* makeDeliveries;
+                yield* Deferred.await(recorded);
+                expect(yield* Deferred.isDone(interrupted)).toBe(false);
+                enabled = false;
+                inputTokens = 10;
+                expect(yield* Deferred.await(interrupted)).toBe(run.id);
+                expect(yield* askStates(device)).toMatchObject({ [ask]: "open" });
+              }).pipe(
+                Effect.provideService(ThreadManagementService.ThreadManagementService, monitored),
+                Effect.provideService(FeatureSettings.Features, {
+                  ...defaults,
+                  enabled: (key, origin) =>
+                    !enabled && (key === feature || (feature === "teamChat" && key === "asks"))
+                      ? Effect.succeed(false)
+                      : defaults.enabled(key, origin),
+                }),
+              );
+            }),
+          ),
+        { chat: { agentAsks: { enabled: true } } },
+      ),
   );
 
   it.live("after a restart, ends only the asks whose recorded answer run is gone", () =>

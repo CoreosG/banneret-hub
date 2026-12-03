@@ -1466,7 +1466,8 @@ describe("BanneretRelayFeed map from the snapshot", () => {
             { ...reports, plan: reportsPlan },
           ],
         });
-        yield* join(fake, relay);
+        const joined = yield* join(fake, relay);
+        const switches = yield* FeatureSettings.Features;
         const first = yield* events.next(
           (event) => event.map?.maps?.length === 2,
           "the index with one unreadable file",
@@ -1486,6 +1487,10 @@ describe("BanneretRelayFeed map from the snapshot", () => {
           status: "blocked",
           blockedBy: [blockedRef],
         });
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature: "maps", enabled: false });
+        yield* events.next((event) => event.map === null, "the map switch hides all maps");
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature: "maps", enabled: true });
+        yield* events.next((event) => event.map?.maps?.[1]?.map?.state === "ok", "the maps return");
       }).pipe(onFreshHub({ threads: [], reads: 0 })),
     ),
   );
@@ -1839,6 +1844,150 @@ describe("BanneretRelayFeed team from the snapshot", () => {
           expect(relevant()).toBeGreaterThan(before);
         }).pipe(onFreshHub({ threads: [], reads: 0 })),
       { chat: true },
+    ),
+  );
+
+  it.live.each(["boards", "feed"] as const)("hides snapshots snapshot files for %s", (feature) =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const events = yield* subscribe;
+        const joined = yield* join(fake, relay);
+        const switches = yield* FeatureSettings.Features;
+        const section = feature === "boards" ? "board" : "feed";
+        const before = yield* events.next(
+          (event) => event[section]?.value != null,
+          "feature snapshot loaded",
+        );
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+        yield* events.next((event) => event[section] === null, "feature snapshot hidden");
+        // Needs is read through the same relay even when this independent surface is off.
+        const feed = yield* RelayFeed.BanneretRelayFeed;
+        expect((yield* feed.needs(relay.origin, undefined)).joined).toBe(true);
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: true });
+        const restored = yield* events.next(
+          (event) => event[section]?.value != null,
+          "feature snapshot restored",
+        );
+        expect(restored[section]?.value).toEqual(before[section]?.value);
+      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+    ),
+  );
+
+  it.live.each(["asks", "teamChat", "tasksAndLeases", "needsYou", "feed"] as const)(
+    "rejects disabled relay calls for %s before contacting the relay",
+    (feature) =>
+      withFake(
+        (fake, relay) =>
+          Effect.gen(function* () {
+            const events = yield* subscribe;
+            const joined = yield* join(fake, relay);
+            const switches = yield* FeatureSettings.Features;
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            yield* events.next((event) => event.live, "relay connected");
+            yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+            const before = relay.requests.length;
+            const result = yield* feature === "asks"
+              ? feed.chat(relay.origin, { kind: "ownerAsks", state: "waiting_owner" })
+              : feature === "teamChat"
+                ? feed.chat(relay.origin, { kind: "list" })
+                : feature === "tasksAndLeases"
+                  ? feed.task(relay.origin, "t_free")
+                  : feature === "needsYou"
+                    ? feed.needs(relay.origin, undefined)
+                    : feed.feedPage(relay.origin, "older");
+            expect(result).toHaveProperty("code", "feature_unavailable");
+            const disabled = relay.requests
+              .slice(before)
+              .filter((request) =>
+                /^\/relay\/v1\/(chat|tasks|needs|feed)(\/|\?|$)/.test(request.url),
+              );
+            expect(disabled).toEqual([]);
+          }).pipe(onFreshHub({ threads: [], reads: 0 })),
+        { chat: true },
+      ),
+  );
+
+  it.live("filters fresh and cached Needs you and Today by the current source choices", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const joined = yield* join(fake, relay);
+        const feed = yield* RelayFeed.BanneretRelayFeed;
+        const switches = yield* FeatureSettings.Features;
+        const kinds = ["review_request", "handoff_stalled", "lease", "mention"];
+        const items = kinds.map((kind) => ({
+          id: kind,
+          kind,
+          title: kind,
+          createdAt: "2026-11-26T10:00:00.000Z",
+        }));
+        relay.rewrite = (request, body) => {
+          if (request.url.startsWith("/relay/v1/needs"))
+            return JSON.stringify({ items, nextCursor: null });
+          if (request.url.startsWith("/relay/v1/today")) {
+            const today = JSON.parse(body);
+            return JSON.stringify({
+              ...today,
+              needsYou: { ...today.needsYou, items, nextCursor: null },
+            });
+          }
+          return body;
+        };
+        expect(yield* feed.needs(relay.origin, undefined)).toHaveProperty("value.items", items);
+        expect(yield* feed.today(relay.origin)).toHaveProperty("value.needsYou.items", items);
+        for (const feature of ["reviewRequests", "handoffs", "tasksAndLeases"] as const)
+          yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+
+        for (const reachable of [true, false]) {
+          relay.intercept = reachable
+            ? undefined
+            : (request) =>
+                /^\/relay\/v1\/(needs|today)\b/.test(request.url)
+                  ? { status: 503, body: "{}" }
+                  : undefined;
+          expect(
+            (yield* feed.needs(relay.origin, undefined)).value?.items.map((item) => item.kind),
+          ).toEqual(["mention"]);
+          expect(
+            (yield* feed.today(relay.origin)).value?.needsYou.items.map((item) => item.kind),
+          ).toEqual(["mention"]);
+        }
+      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+    ),
+  );
+
+  it.live("refuses tracker writes when Provider integrations are off", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          const events = yield* subscribe;
+          const joined = yield* join(fake, relay);
+          yield* events.next(
+            (event) => event.chatFlags?.includes("promote") === true,
+            "tracker actions offered",
+          );
+          const feed = yield* RelayFeed.BanneretRelayFeed;
+          const switches = yield* FeatureSettings.Features;
+          yield* switches.set({
+            workspaceId: joined.workspaceId!,
+            feature: "providerIntegrations",
+            enabled: false,
+          });
+          expect(
+            yield* feed.chat(relay.origin, { kind: "postReview", id: "review-a" }),
+          ).toHaveProperty("code", "feature_unavailable");
+          expect(
+            yield* feed.chat(relay.origin, {
+              kind: "promote",
+              id: "message-a",
+              tracker: "github",
+              scope: "example/project",
+              key: "1",
+              host: "github.com",
+              hubOrigin: "https://hub.example.test",
+            }),
+          ).toHaveProperty("code", "feature_unavailable");
+        }).pipe(onFreshHub({ threads: [], reads: 0 })),
+      { chat: { reviews: { enabled: true } }, promote: true },
     ),
   );
 

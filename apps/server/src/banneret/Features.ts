@@ -1,5 +1,6 @@
 import {
   BanneretFeatureChoice,
+  banneretFeatureEnabled,
   BanneretFeatureError,
   type BanneretFeature,
   type BanneretFeatureSettings,
@@ -27,8 +28,12 @@ type StoredChoice = typeof StoredChoice.Type;
 const File = Schema.fromJsonString(Schema.Array(StoredChoice));
 const encodeFile = Schema.encodeEffect(File);
 
-interface FeatureService {
-  readonly enabled: (feature: BanneretFeature, origin?: string) => Effect.Effect<boolean>;
+export interface FeatureService {
+  readonly enabled: (
+    feature: BanneretFeature,
+    origin?: string,
+    localWorkspaceId?: string,
+  ) => Effect.Effect<boolean>;
   readonly set: (choice: BanneretFeatureChoice) => Effect.Effect<void, BanneretFeatureError>;
   readonly watch: Stream.Stream<BanneretFeatureSettings>;
   readonly changes: Stream.Stream<void>;
@@ -36,7 +41,7 @@ interface FeatureService {
 
 export class Features extends Context.Reference<FeatureService>("t3/banneret/Features", {
   defaultValue: () => ({
-    enabled: () => Effect.succeed(true),
+    enabled: (feature) => Effect.succeed(banneretFeatureEnabled(feature, () => undefined)),
     set: () =>
       Effect.fail(new BanneretFeatureError({ message: "Feature settings are unavailable." })),
     watch: Stream.make({ choices: [] }),
@@ -44,8 +49,56 @@ export class Features extends Context.Reference<FeatureService>("t3/banneret/Fea
   }),
 }) {}
 
-export const featureEnabled = (feature: BanneretFeature, origin?: string) =>
-  Effect.flatMap(Features, (service) => service.enabled(feature, origin));
+export const featureEnabled = (
+  feature: BanneretFeature,
+  origin?: string,
+  localWorkspaceId?: string,
+) => Effect.flatMap(Features, (service) => service.enabled(feature, origin, localWorkspaceId));
+
+export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
+  function* (feature: "portsPanel" | "worktreeHousekeeping") {
+    if (!(yield* featureEnabled(feature))) return false;
+    const workspaces = yield* Workspaces.readForMemory;
+    for (const workspace of workspaces) {
+      if (
+        !workspace.deleted &&
+        !(yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
+      )
+        return false;
+    }
+    return true;
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+export const unavailableMessage = "feature_unavailable: This feature is off in this workspace.";
+
+const toolFeatureRules: ReadonlyArray<readonly [RegExp, readonly BanneretFeature[]]> = [
+  [/^banneret_skills_propose$/, ["skills", "memory"]],
+  [/^(skill:\/\/|banneret_skills_)/, ["skills"]],
+  [/^banneret_memory_/, ["memory"]],
+  [/^banneret_kb_search$/, ["knowledgeSearch"]],
+  [/^banneret_board$/, ["boards"]],
+  [/^banneret_needs$/, ["needsYou"]],
+  [/^banneret_task$/, ["tasksAndLeases"]],
+  [/^(banneret_lease_|tasks_)/, ["tasksAndLeases", "providerIntegrations"]],
+  [/^banneret_(pool_|sandbox_)/, ["sharedMachines"]],
+  [/^banneret_handoff_/, ["handoffs"]],
+  [/^(banneret_chat_ask|banneret_agent_(ask|answer))$/, ["asks"]],
+  [/^banneret_chat_search$/, ["teamChat", "companySearch"]],
+  [/^banneret_chat_/, ["teamChat"]],
+  [/^banneret_thread_move$/, ["threadTransfer"]],
+];
+
+export const toolFeatures = (name: string): readonly BanneretFeature[] =>
+  toolFeatureRules.find(([pattern]) => pattern.test(name))?.[1] ?? [];
+
+export const toolFeatureKeys = new Set(toolFeatureRules.flatMap(([, keys]) => keys));
+
+export const toolsFeatureEnabled = (name: string, origin?: string, localWorkspaceId?: string) =>
+  Effect.forEach(toolFeatures(name), (key) => featureEnabled(key, origin, localWorkspaceId)).pipe(
+    Effect.map((values) => values.every(Boolean)),
+  );
 
 export const layer = Layer.effect(
   Features,
@@ -108,17 +161,19 @@ export const layer = Layer.effect(
       };
     });
     return {
-      enabled: Effect.fn("BanneretFeatures.enabled")(function* (feature, origin) {
+      enabled: Effect.fn("BanneretFeatures.enabled")(function* (feature, origin, localWorkspaceId) {
         const view = origin === undefined ? undefined : yield* enrolment.status(origin);
-        const workspaceId = origin === undefined ? null : view?.workspaceId;
+        const workspaceId = origin === undefined ? (localWorkspaceId ?? null) : view?.workspaceId;
         const memberId = origin === undefined ? null : view && member(view);
-        return (
-          choices.find(
-            (choice) =>
-              choice.workspaceId === workspaceId &&
-              choice.memberId === memberId &&
-              choice.feature === feature,
-          )?.enabled ?? true
+        return banneretFeatureEnabled(
+          feature,
+          (key) =>
+            choices.find(
+              (choice) =>
+                choice.workspaceId === workspaceId &&
+                choice.memberId === memberId &&
+                choice.feature === key,
+            )?.enabled,
         );
       }),
       set: (choice) =>
@@ -128,22 +183,29 @@ export const layer = Layer.effect(
               return yield* new BanneretFeatureError({
                 message: "Feature settings could not be read.",
               });
+            if (choice.feature === "agentSetupSync")
+              return yield* new BanneretFeatureError({
+                message: "Agent setup sync is not available yet.",
+              });
             let memberId: string | null = null;
             if (choice.workspaceId !== null) {
               const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
               const workspace = workspaces.find(
                 (entry) => entry.id === choice.workspaceId && !entry.deleted,
               );
-              if (!workspace?.relay)
+              if (!workspace)
                 return yield* new BanneretFeatureError({
-                  message: "Choose Personal or a company workspace.",
+                  message: "Choose an available workspace.",
                 });
-              const id = member(yield* enrolment.status(workspace.relay.origin));
-              if (id === undefined)
-                return yield* new BanneretFeatureError({
-                  message: "Join this workspace on this machine first.",
-                });
-              memberId = id;
+              if (workspace.kind === "enterprise") {
+                const id =
+                  workspace.relay && member(yield* enrolment.status(workspace.relay.origin));
+                if (id === undefined)
+                  return yield* new BanneretFeatureError({
+                    message: "Join this workspace on this machine first.",
+                  });
+                memberId = id;
+              }
             }
             const next = [
               ...choices.filter(

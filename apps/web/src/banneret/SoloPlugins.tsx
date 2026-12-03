@@ -1,3 +1,4 @@
+import { useFeature } from "./featuresStore";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -143,6 +144,13 @@ function Plugins({
 }
 
 export function SoloPlugins({ workspaceId }: { workspaceId: string }) {
+  const id = usePrimaryEnvironmentId();
+  return useFeature(id, workspaceId, "plugins") ? (
+    <SoloPluginSettings workspaceId={workspaceId} />
+  ) : null;
+}
+
+function SoloPluginSettings({ workspaceId }: { workspaceId: string }) {
   const environmentId = usePrimaryEnvironmentId();
   return environmentId ? (
     <Plugins

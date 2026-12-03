@@ -33,6 +33,7 @@ import { pluginRoute } from "../plugins/proxy.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { layer as featureLayer } from "../Features.ts";
 import { put } from "../Workspaces.ts";
 import { writeSavedOwnership, type SavedSource } from "./ownership.ts";
 
@@ -250,6 +251,9 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
       issue,
       publish,
       post,
+      subscribe: http.get("/banneret/plugins/co-fixture-gw", {
+        headers: { authorization: "Bearer session", accept: "text/event-stream" },
+      }),
       rpc,
       names: rpc("tools/list").pipe(
         Effect.map((reply) => (reply.json.result?.tools ?? []).map((tool) => tool.name)),
@@ -261,5 +265,10 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
 export const inThread = <A, E, R>(threadId: ThreadId, body: Effect.Effect<A, E, R>) =>
   body.pipe(
     Effect.scoped,
-    Effect.provide(Layer.merge(layersFor(threadId), NodeHttpServer.layerTest)),
+    Effect.provide(
+      Layer.merge(
+        featureLayer.pipe(Layer.provideMerge(layersFor(threadId))),
+        NodeHttpServer.layerTest,
+      ),
+    ),
   );

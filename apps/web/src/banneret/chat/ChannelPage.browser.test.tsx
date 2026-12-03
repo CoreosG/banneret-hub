@@ -185,6 +185,7 @@ async function setupChannel(
     noInvite: false,
     /** The relay refuses to add this agent. */
     refusedAgent: "",
+    review: undefined as ChatAsk | undefined,
   };
   const emit = (sections: string[]) =>
     publish?.({
@@ -210,6 +211,7 @@ async function setupChannel(
             "agent_ask_policy_patch",
             ...(access.hiddenTask ? ["task_links"] : []),
             ...(access.systemLines ? ["search"] : []),
+            ...(access.review ? ["reviews", "promote"] : []),
           ],
       chatRevision: ++revision,
       revision: 1,
@@ -290,6 +292,15 @@ async function setupChannel(
           conversationId: action.id,
           ...(access.systemLines === "detail" && detail && { detail }),
         })),
+      };
+    }
+    if (access.review && action.kind === "messages") {
+      const page = decodeMessages(result.value);
+      return {
+        ...page,
+        items: page.items.map((item, index) =>
+          index === 0 ? { ...item, kind: "ask", ask: access.review } : item,
+        ),
       };
     }
     if (access.hiddenTask && action.kind === "messages") {
@@ -391,6 +402,49 @@ it("hides and restores saved pins while keeping All chats", async () => {
   expect(rpc.mock.calls.some(([, action]) => action.kind === "unpin")).toBe(false);
   await act(() => useFeatureChoices.setState({ [env]: [] }));
   await expect.element(pins.getByRole("button", { name: /^platform\b/ })).toBeVisible();
+});
+
+it("keeps the review result visible when Provider integrations are off", async () => {
+  await using resources = new AsyncDisposableStack();
+  const before = useFeatureChoices.getState();
+  resources.defer(() => useFeatureChoices.setState(before, true));
+  const { router, access, show } = await setupChannel(resources, "membership");
+  const owner = { id: "p_me", login: "ada" };
+  const at = "2026-11-27T00:00:00Z";
+  const headSha = "a".repeat(40);
+  access.review = {
+    id: "review",
+    kind: "review",
+    state: "answered",
+    question: "Check retries",
+    to: { kind: "agent", handle: "reviewer", owner },
+    from: { handle: "asker", owner },
+    onBehalfOf: owner,
+    pr: { tracker: "github", host: "github.com", repo: "example/project", number: 1, headSha },
+    answer: { text: "Retries are bounded.", verdict: "clean", headSha, by: owner },
+    choices: [],
+    receipts: [],
+    depth: 1,
+    createdAt: at,
+    expiresAt: at,
+  };
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await show(["chat"]);
+  await screen
+    .getByRole("list", { name: "Pinned chats" })
+    .getByRole("button", { name: /^platform\b/ })
+    .click();
+  const post = screen.getByRole("button", { name: "Post as review" });
+  await expect.element(post).toBeVisible();
+  await act(() =>
+    useFeatureChoices.setState({
+      local: [
+        { workspaceId: "ent-0123456789abcdef", feature: "providerIntegrations", enabled: false },
+      ],
+    }),
+  );
+  await expect.element(post).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Retries are bounded.")).toBeVisible();
 });
 
 forEachViewport("the channel keeps a centred reading column", async (at) => {

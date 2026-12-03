@@ -1,3 +1,4 @@
+import { useWorkspaceFeatures } from "./featuresStore";
 // Banneret Hub: the boards of an Enterprise workspace, drawn from the relay's snapshot `boards` index
 // and one `board.<id>` file per board. The relay computes columns, statuses and leases; this page only
 // draws them. A switcher picks the board, filters narrow it, and both live in the URL. A card opens its
@@ -592,6 +593,11 @@ function leaseDuration(seconds: number) {
 
 export function BoardPage() {
   const enterprise = useEnterpriseFeed();
+  const featureOn = useWorkspaceFeatures(
+    enterprise?.environmentId,
+    enterprise?.workspace.id ?? null,
+  );
+  const tasksEnabled = featureOn("tasksAndLeases");
   const enrolment = enterprise?.enrolment ?? null;
   const openCompanyTask = useOpenTask(enterprise?.target ?? null);
   const [rawSearch, setSearch] = useUrlSearch();
@@ -644,11 +650,17 @@ export function BoardPage() {
     openCompanyTask(source);
   };
   const board = active?.board ?? null;
-  const leases = read?.leases === true;
+  const leases = tasksEnabled && read?.leases === true;
   const owner = feed.elsewhere?.tasks;
-  const claimActions = owner
-    ? owner.owner === "external" && owner.leases !== "unsupported"
-    : leases;
+  const claimActions =
+    tasksEnabled &&
+    featureOn("providerIntegrations") &&
+    (owner
+      ? featureOn("providerIntegrations") &&
+        featureOn("plugins") &&
+        owner.owner === "external" &&
+        owner.leases !== "unsupported"
+      : leases);
   const me = enrolment?.me?.login.trim() ?? "";
   const canFilter = leases && me !== "";
   const view: MineView | null =
@@ -855,7 +867,7 @@ export function BoardPage() {
                       pendingStatuses={pendingStatuses}
                       me={me}
                       review={review}
-                      onOpen={openTask}
+                      onOpen={tasksEnabled ? openTask : undefined}
                     />
                   ))}
                 </div>

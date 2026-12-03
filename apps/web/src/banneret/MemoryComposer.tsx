@@ -1,3 +1,4 @@
+import { useFeature, useThreadWorkspaceId } from "./featuresStore";
 import { memo } from "react";
 import type { ScopedThreadRef, ServerProvider } from "@t3tools/contracts";
 import { ChatComposer as Composer, type ChatComposerProps } from "../components/chat/ChatComposer";
@@ -35,6 +36,7 @@ export const ChatComposer = memo(function ChatComposer({
       ? [...props.bannerItems, ...notices]
       : props.bannerItems;
   const ref = props.routeThreadRef;
+  const memoryOn = useFeature(ref.environmentId, useThreadWorkspaceId(ref), "memory");
   const enabled = useMemoryAvailability((s) => s.threads[memoryThreadKey(ref)]);
   const providers = enabled
     ? props.providerStatuses.map((provider) => ({
@@ -52,7 +54,7 @@ export const ChatComposer = memo(function ChatComposer({
     : props.providerStatuses;
   // The workflow phrase is read in every chat, new ones too, to run it or point to it.
   const intercept = (prompt: string, detached = false) =>
-    (enabled || isWorkflowPhrase(prompt)) && openMemoryCommand(props, prompt, detached);
+    memoryOn && (enabled || isWorkflowPhrase(prompt)) && openMemoryCommand(props, prompt, detached);
   const capture = props.captureDetachedSend;
   return (
     <Composer

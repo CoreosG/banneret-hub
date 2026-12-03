@@ -21,6 +21,8 @@ import {
 } from "@t3tools/contracts";
 import { approvalLifecycle, approvalMachine } from "./approvals.ts";
 import { McpServer } from "effect/ai";
+import * as Queue from "effect/Queue";
+import { Features, layer as featureLayer } from "../Features.ts";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
@@ -127,6 +129,10 @@ it.live(
             headers.push(request.headers.authorization ?? "");
             response.setHeader("content-type", "application/json");
             if (request.url === "/mcp") {
+              if (request.method === "GET") {
+                response.writeHead(405).end();
+                return;
+              }
               if (request.headers.authorization !== "Bearer demo-alice")
                 response.writeHead(401).end();
               else {
@@ -145,6 +151,7 @@ it.live(
                         : {
                             tools: [
                               { name: "skills_get" },
+                              { name: "tasks_read", annotations: { readOnlyHint: true } },
                               { name: "delete_issue" },
                               { name: "banneret_memory_search" },
                             ],
@@ -222,6 +229,35 @@ it.live(
       expect(listing.status).toBe(200);
       expect(yield* listing.text).toContain("skills_get");
       yield* setLevel(threadId, pluginSource("starter"), "read");
+      if (!templateEndpoint) {
+        const subscription = yield* http.get(new URL(server.url).pathname, {
+          headers: {
+            authorization: server.headers.Authorization!,
+            accept: "text/event-stream",
+          },
+        });
+        const messages = yield* subscription.stream.pipe(
+          Stream.decodeText,
+          Stream.splitLines,
+          Stream.filter((line) => line.startsWith(": connected") || line.startsWith("data:")),
+          Stream.toQueue({ capacity: "unbounded" }),
+        );
+        expect(yield* Queue.take(messages)).toBe(": connected");
+        expect(yield* (yield* send(server.headers.Authorization!)).text).toContain("tasks_read");
+        const set = (enabled: boolean) =>
+          Features.use((features) =>
+            features.set({ workspaceId, feature: "providerIntegrations", enabled }),
+          );
+        yield* set(false);
+        expect(yield* Queue.take(messages)).toContain("notifications/tools/list_changed");
+        expect(yield* Queue.take(messages)).toContain("notifications/resources/list_changed");
+        expect(yield* (yield* send(server.headers.Authorization!)).text).not.toContain(
+          "tasks_read",
+        );
+        yield* set(true);
+        expect(yield* Queue.take(messages)).toContain("notifications/tools/list_changed");
+        expect(yield* (yield* send(server.headers.Authorization!)).text).toContain("tasks_read");
+      }
       const call = (name: string) =>
         send(
           server.headers.Authorization!,
@@ -325,5 +361,10 @@ it.live(
       expect((yield* send(server.headers.Authorization!)).status).toBe(404);
       expect((yield* issue).config.soloPlugins?.pluginClaude).toEqual({});
       expect(yield* Effect.isSuccess(memoryAccess(threadId, environmentId))).toBe(true);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layers, NodeHttpServer.layerTest))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.merge(featureLayer.pipe(Layer.provideMerge(layers)), NodeHttpServer.layerTest),
+      ),
+    ),
 );

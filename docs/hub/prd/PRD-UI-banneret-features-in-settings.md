@@ -1,6 +1,6 @@
 # Banneret features in Settings
 
-- **Status:** draft. The mockup direction is approved. The switches in the first delivery are covered by the [UI map](../map/ui-layout.md#workspace-feature-switches). The rest of the requirements remain open.
+- **Status:** draft. The mockup direction is approved. The [UI map](../map/ui-layout.md#workspace-feature-switches) covers the workspace controls. Company locks and policy refresh remain open.
 - **Folds into:** UI layout, Workspaces and joining, Relay, Relay data and configuration, and the feature pages below.
 
 ## Mockup direction
@@ -21,27 +21,17 @@ not supply those blocks. See [TodayPage](../../../apps/web/src/banneret/TodayPag
 [useEnterpriseFeed](../../../apps/web/src/banneret/useEnterpriseFeed.ts) and
 [RelayFeed](../../../apps/server/src/banneret/relay/RelayFeed.ts).
 
-## Current behaviour
+## Feature boundary
 
-Hub features live in the workspace sidebar, thread controls, command palette, and several Settings pages. Some
-already have their own preferences or depend on a relay capability. There is no single workspace-level control for
-removing a feature and stopping the work it does.
-
-The inventory below uses the [Hub map](../INDEX.md#the-map) and the source at `0a3f4c9cf1`. The current upstream
-Settings routes, scheduled tasks, provider drivers, and ordinary thread actions set the boundary for what this page
-controls. Banneret's own Settings entries are in
-[settingsSearch.ts](../../../apps/web/src/banneret/settingsSearch.ts), and its workspace navigation is in
-[EnterpriseSidebarRows.tsx](../../../apps/web/src/banneret/EnterpriseSidebarRows.tsx) and
-[PersonalRows.tsx](../../../apps/web/src/banneret/PersonalRows.tsx).
+The [Hub map](../INDEX.md#the-map) describes shipped behaviour. The workspace controls cover
+Banneret's sidebar entries, thread actions and feature settings. Built-in agent providers, source
+control and ordinary thread actions belong to their existing Settings categories.
 
 ## Delivery coverage
 
-- **Wired switches.** Orchestrators, Pause, Team office, Today and Pinned chats.
-- **Planned groups.** Memory, Agent setup sync, Tasks and leases, Asks, Provider integrations,
-  and More. More covers Boards, Maps, Needs you, Feed, Team chat, Hand-offs, Review requests,
-  Shared machines, Skills, Knowledge search, Plugins, Workspace tabs, Move and copy threads,
-  Worktree housekeeping, Company search, Ports panel, Workspace file transfer, Health and Usage
-  display.
+- **Slice 1.** Orchestrators, Pause, Team office, Today and Pinned chats use saved workspace choices.
+- **Slice 2.** Adds Memory, Tasks and leases, Asks, Provider integrations and the finer workspace controls.
+  Agent setup sync appears off with an explanation until the feature is built.
 - **Cross-cutting requirements.** Company locks and policy refresh, effective choices across clients,
   and enforcement across agents, plugins, scheduled work, subscriptions and retries. Preserve saved
   choices and feature data through disable, restart and re-enable.

@@ -1,3 +1,4 @@
+import { useRelayFeature } from "./featuresStore";
 import { useFeature } from "./featuresStore";
 // Banneret Hub: Take, Release, Finish and Withdraw for one task, the Release dialog, the machine picker,
 // and the line that says how the last change went. Every button follows the server's `leases.check`
@@ -94,6 +95,7 @@ export function useLeaseCheck(
   boardRevision?: string,
   project?: ProjectLeaseSelection,
 ): LeaseEntry | undefined {
+  const featureOn = useRelayFeature(target.environmentId, target.relayOrigin, "tasksAndLeases");
   const entry = useLeaseEntry(target, taskId);
   const { environmentId, relayOrigin } = target;
   // Compared field by field: a new object for the same machine and issue must not read again.
@@ -118,7 +120,7 @@ export function useLeaseCheck(
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the tracker's lease when the task is shown
   useEffect(() => {
-    if (!enabled || on === null || tracker === null || host === null) return;
+    if (!featureOn || !enabled || on === null || tracker === null || host === null) return;
     void checkLease({ environmentId, relayOrigin }, taskId, {
       environmentId: on,
       label,
@@ -143,6 +145,7 @@ export function useLeaseCheck(
     relayOrigin,
     taskId,
     enabled,
+    featureOn,
     on,
     label,
     tracker,
@@ -158,12 +161,13 @@ export function useLeaseCheck(
   useEffect(() => {
     const changed = previousRevision.current !== revision;
     previousRevision.current = revision;
-    if (changed && revision !== undefined) refreshBoardLease();
-  }, [revision]);
+    if (featureOn && changed && revision !== undefined) refreshBoardLease();
+  }, [featureOn, revision]);
   const deadline = takeoverEnabled ? entry?.status?.takeover?.deadline : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads the tracker when a posted notice reaches its deadline
   useEffect(() => {
-    if (!enabled || !deadline || on === null || tracker === null || host === null) return;
+    if (!featureOn || !enabled || !deadline || on === null || tracker === null || host === null)
+      return;
     const at = Date.parse(deadline);
     if (!Number.isFinite(at)) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -190,6 +194,7 @@ export function useLeaseCheck(
   }, [
     enabled,
     deadline,
+    featureOn,
     on,
     tracker,
     host,
@@ -201,6 +206,7 @@ export function useLeaseCheck(
     key,
     boardTaskId,
   ]);
+  if (!featureOn) return undefined;
   return !takeoverEnabled && entry?.status?.actions.takeover
     ? {
         ...entry,
@@ -430,7 +436,12 @@ const CONFIRM_WORDS = {
 /** Asks which machine a take, finish or withdraw runs on. Mounted once, beside the Task dialog. */
 export function LeaseConfirmHost() {
   const target = useLeaseConfirmStore((state) => state.target);
-  if (target === null) return null;
+  const on = useRelayFeature(
+    target?.relay.environmentId,
+    target?.relay.relayOrigin,
+    "tasksAndLeases",
+  );
+  if (target === null || !on) return null;
   return (
     <LeaseConfirmDialog
       key={`${relayKey(target.relay)}\u0000${target.taskId}\u0000${target.operation}`}
@@ -666,6 +677,12 @@ export function LeaseButtons(props: {
   /** The last holder left notes for whoever continues: Take reads "Continue". */
   readonly continues: boolean;
 }) {
+  const enabled = useRelayFeature(
+    props.target.environmentId,
+    props.target.relayOrigin,
+    "tasksAndLeases",
+  );
+  if (!enabled) return null;
   const { entry } = props;
   const running = entry?.phase.kind === "running" ? entry.phase.operation : null;
   const switchable = props.route.machines.length > 1 && !props.route.held;
@@ -924,7 +941,12 @@ function ReleaseFormBody(props: {
 /** The Release dialog for the task in `useReleaseDialogStore`. Mounted once, beside the Task dialog. */
 export function ReleaseDialogHost() {
   const target = useReleaseDialogStore((state) => state.target);
-  if (target === null) return null;
+  const on = useRelayFeature(
+    target?.relay.environmentId,
+    target?.relay.relayOrigin,
+    "tasksAndLeases",
+  );
+  if (target === null || !on) return null;
   return <ReleaseDialog key={`${relayKey(target.relay)}\u0000${target.taskId}`} />;
 }
 

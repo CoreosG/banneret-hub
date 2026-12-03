@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 import {
   ChatDelivery,
   ChatHandles,
@@ -92,6 +93,13 @@ const reviewText = (ask: ChatAsk) =>
     doneWhen: ask.doneWhen,
   });
 
+const deliveryFeature = (delivery: ChatDelivery) =>
+  delivery.message.ask?.kind === "review"
+    ? "reviewRequests"
+    : ["ask", "ask_result", "answer"].includes(delivery.reason)
+      ? "asks"
+      : "teamChat";
+
 const mayStartReview = Effect.fn("Chat.mayStartReview")(function* (ask: ChatAsk) {
   if (ask.kind !== "review" || !ask.pr) return true;
   if (ask.to.kind === "agent" && ask.decidedBy?.id === ask.to.owner.id) return true;
@@ -157,7 +165,11 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
   ask: ChatAsk,
   delivery: { readonly id: string; readonly text: string },
 ) {
-  if (ask.to.kind !== "agent") return false;
+  if (
+    ask.to.kind !== "agent" ||
+    !(yield* featureEnabled(ask.kind === "review" ? "reviewRequests" : "asks", relay.origin))
+  )
+    return false;
   const handle = ask.to.handle;
   const driver = providers.find((p) => p.instanceId === t.providerInstanceId)?.driver;
   if (!hasProviderIntegration(driver))
@@ -178,6 +190,8 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
         prepared?.failure.message === "head_moved" ? "head_moved" : "checkout_failed",
       );
   }
+  if (!(yield* featureEnabled(ask.kind === "review" ? "reviewRequests" : "asks", relay.origin)))
+    return false;
   const sent = yield* threads.sendToThread({
     threadId,
     projectId: t.projectId,
@@ -205,6 +219,7 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
   items: ReadonlyArray<ChatDelivery>,
   paused: boolean,
 ) {
+  if (!(yield* featureEnabled("asks", relay.origin))) return 0;
   let started = 0;
   for (const d of items) {
     const ask = d.message.ask;
@@ -278,19 +293,7 @@ export const makeDeliveries = Effect.gen(function* () {
   );
   const lock = yield* Semaphore.make(1);
   const answers = yield* makeAnswerRuns;
-  const watched = new Map<string, RelayEnrolment>();
-  yield* forkParked(
-    Effect.forever(
-      Effect.gen(function* () {
-        yield* Effect.sleep("1 second");
-        for (const relay of watched.values()) {
-          yield* lock
-            .withPermits(1)(answers.reconcile(relay, false))
-            .pipe(Effect.catchCause((c) => Effect.logWarning("Answer turn limit check failed", c)));
-        }
-      }),
-    ),
-  );
+  yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
     const company = yield* resolve(id);
@@ -299,6 +302,8 @@ export const makeDeliveries = Effect.gen(function* () {
     return t && !t.archivedAt && !t.deletedAt ? t : null;
   });
   const startReview = Effect.fn("Chat.startReview")(function* (relay: RelayEnrolment, id: string) {
+    if (!(yield* featureEnabled("reviewRequests", relay.origin)))
+      return yield* invalid("Review requests are off in this workspace.");
     const { me, machineId } = yield* relay.status;
     if (!me || !machineId) return yield* invalid("Join the company to start a review.");
     const asks = yield* pages((q) =>
@@ -336,13 +341,14 @@ export const makeDeliveries = Effect.gen(function* () {
       { id: ask.id, text: reviewText(ask) },
     );
     if (!started) return yield* invalid("Could not start the review.");
-    watched.set(relay.origin, relay);
     return reviewThreadId(relay.origin, ask.id);
   });
   const selfCheck = Effect.fn(function* (
     relay: RelayEnrolment,
     action: Extract<ChannelAction, { kind: "selfCheck" }>,
   ) {
+    if (!(yield* featureEnabled("reviewRequests", relay.origin)))
+      return yield* invalid("Review requests are off in this workspace.");
     const status = yield* relay.status;
     if (!status.me) return yield* invalid("Join the company to run a self-check.");
     const supported = (yield* providers.getProviders)
@@ -373,6 +379,8 @@ export const makeDeliveries = Effect.gen(function* () {
       const threadId = reviewThreadId(relay.origin, key);
       const caps = yield* answers.policy(relay);
       yield* prepareReview(threads, t, threadId, action.pr, "Self-check");
+      if (!(yield* featureEnabled("reviewRequests", relay.origin)))
+        return yield* invalid("Review requests are off in this workspace.");
       const message = answerMessageId(key, key);
       const sent = yield* threads.sendToThread({
         threadId,
@@ -398,18 +406,20 @@ export const makeDeliveries = Effect.gen(function* () {
         t.projectId,
         caps,
       );
-      watched.set(relay.origin, relay);
       return threadId;
     }
     return yield* invalid("Open a thread with an integrated provider in this company first.");
   });
   const drain = Effect.fn("Chat.drain")(function* (relay: RelayEnrolment) {
+    if (!(yield* featureEnabled("teamChat", relay.origin))) return;
     yield* drainHeld;
     const call = relay.signedChat;
     const rows = yield* pages((q) =>
       call("GET", "deliveries" + q).pipe(Effect.flatMap((r) => decodeDeliveries(r.body))),
     );
     for (const row of rows) {
+      if (!(yield* featureEnabled("teamChat", relay.origin))) return;
+      if (!(yield* featureEnabled(deliveryFeature(row), relay.origin))) continue;
       if (!row.wakes || Date.parse(row.expiresAt) <= (yield* Clock.currentTimeMillis)) continue;
       if (row.reason === "ask" && row.message.ask && !(yield* mayStartReview(row.message.ask)))
         continue;
@@ -436,13 +446,18 @@ export const makeDeliveries = Effect.gen(function* () {
         yield* call("POST", path + "/refuse", { ...body, reason: "message_unavailable" });
         continue;
       }
-      if (!d.wakes) continue;
+      const feature = deliveryFeature(d);
+      if (
+        !d.wakes ||
+        !(yield* featureEnabled(feature, relay.origin)) ||
+        Date.parse(d.expiresAt) <= (yield* Clock.currentTimeMillis)
+      )
+        continue;
       if (d.reason === "ask") {
         const ask = d.message.ask;
         if (!ask || ask.state !== "open" || ask.to.kind !== "agent" || ask.to.handle !== d.handleId)
           continue;
         if (!(yield* mayStartReview(ask))) continue;
-        watched.set(relay.origin, relay);
         yield* pause.whenRunning(
           Effect.gen(function* () {
             const started = yield* startAnswerTurn(
@@ -462,13 +477,20 @@ export const makeDeliveries = Effect.gen(function* () {
       }
       const key = chatDeliveryKey(relay.origin, row.handleId, row.id, d.reason === "dm");
       const commandId = CommandId.make(key);
-      const hold = pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner, relay.origin);
+      const hold = pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner, relay.origin, {
+        id: d.id,
+        handle: d.handleId,
+        reason: d.reason,
+        feature,
+        expiresAt: Date.parse(d.expiresAt),
+      });
       yield* pause.whenRunning(
         Effect.gen(function* () {
           const destination = yield* workspaceRelay(t.id).pipe(
             Effect.orElseSucceed(() => undefined),
           );
-          if (destination !== relay.origin) return yield* hold;
+          if (destination !== relay.origin || !(yield* featureEnabled(feature, relay.origin)))
+            return yield* hold;
           if (!(yield* threads.hasReceipt(commandId)))
             yield* threads.sendToThread({
               threadId: t.id,
@@ -498,6 +520,7 @@ export const makeDeliveries = Effect.gen(function* () {
     }
   });
   const reconcile = Effect.fn("Chat.reconcile")(function* (relay: RelayEnrolment) {
+    if (!(yield* featureEnabled("teamChat", relay.origin))) return;
     const rows = yield* pages((q) =>
       relay.signedChat("GET", "progress" + q).pipe(Effect.flatMap((r) => decodeProgress(r.body))),
     );
@@ -512,10 +535,9 @@ export const makeDeliveries = Effect.gen(function* () {
         steps: fitProgressSteps(message.progress?.steps ?? []),
       });
     }
-    if ((yield* answers.rows(relay)).length) {
-      watched.set(relay.origin, relay);
+    if ((yield* featureEnabled("asks", relay.origin)) && (yield* answers.rows(relay)).length) {
       yield* answers.reconcile(relay, true);
-    } else watched.delete(relay.origin);
+    }
     yield* drain(relay);
   });
   const settings = Effect.fn("Chat.threadSettings")(function* (

@@ -1,4 +1,4 @@
-import { Features } from "../Features.ts";
+import { Features, toolsFeatureEnabled } from "../Features.ts";
 // Banneret Hub: which company an agent thread works for (docs/banneret/agents.md). A thread does when its
 // project belongs to an Enterprise workspace whose relay this machine has joined. Everything here is read from
 // local state: threads, projects, the workspaces file, the enrolment and the feed's last capabilities. So a
@@ -86,6 +86,12 @@ export class BanneretAgentRelays extends Context.Service<
   BanneretAgentRelays,
   {
     /** The company the thread works for, read now; null for a Solo thread or a relay not joined. */
+    readonly workspaceScope: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      { origin: string | undefined; workspaceId: string | undefined },
+      OrchestratorMcpFailure
+    >;
     readonly workspaceRelay: (
       threadId: ThreadId,
     ) => Effect.Effect<string | null | undefined, OrchestratorMcpFailure>;
@@ -124,36 +130,45 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
     if (Option.isNone(project)) return undefined;
     const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
     const owner = ownerOf(ownersByKey(workspaces), project.value, environmentId);
-    let relay = owner?.kind === "enterprise" ? owner.relay : undefined;
+    let workspace = owner ?? undefined;
     if (
-      !relay &&
+      !workspace &&
+      owner !== null &&
       !thread.archivedAt &&
       !thread.deletedAt &&
       (yield* folders.isScratchProject(thread.projectId))
     ) {
       const roles = yield* readDesignations.pipe(Effect.provideContext(context));
-      relay = workspaces.find(
+      workspace = workspaces.find(
         (w) => !w.deleted && w.kind === "enterprise" && roles[w.id]?.main === threadId,
-      )?.relay;
+      );
     }
-    return relay
-      ? { relay, projectId: thread.projectId }
-      : owner?.kind === "solo"
-        ? null
-        : undefined;
+    return workspace ? { workspace, projectId: thread.projectId } : undefined;
   }, Effect.mapError(readFailed));
+
+  const workspaceScope = Effect.fn("BanneretAgentRelays.workspaceScope")(function* (
+    threadId: ThreadId,
+  ) {
+    const found = yield* findWorkspace(threadId);
+    return {
+      origin: found?.workspace.relay?.origin,
+      workspaceId: found?.workspace.id,
+    };
+  });
 
   const workspaceRelay = Effect.fn("BanneretAgentRelays.workspaceRelay")(function* (
     threadId: ThreadId,
   ) {
     const found = yield* findWorkspace(threadId);
-    return found === null ? null : found?.relay.origin;
+    if (found?.workspace.kind === "solo") return null;
+    return found?.workspace.relay?.origin;
   });
 
   const forThread = Effect.fn("BanneretAgentRelays.forThread")(function* (threadId: ThreadId) {
     const found = yield* findWorkspace(threadId);
-    if (!found) return null;
-    const { relay, projectId } = found;
+    const relay = found?.workspace.relay;
+    if (!found || !relay) return null;
+    const { projectId } = found;
     const view = yield* enrolment.status(relay.origin);
     if (view.state !== "configured" || view.me === undefined) return null;
     return {
@@ -163,13 +178,13 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
       projectId,
     } satisfies AgentRelay;
   });
-  return { forThread, workspaceRelay };
+  return { forThread, workspaceRelay, workspaceScope };
 });
 
 export const layer = Layer.effect(
   BanneretAgentRelays,
   Effect.gen(function* () {
-    const { forThread, workspaceRelay } = yield* makeThreadRelayResolvers;
+    const { forThread, workspaceRelay, workspaceScope } = yield* makeThreadRelayResolvers;
     const features = yield* Features;
     const feed = yield* BanneretRelayFeed;
     const enrolment = yield* BanneretEnrolment;
@@ -195,20 +210,30 @@ export const layer = Layer.effect(
     });
     const offered = Effect.fn("BanneretAgentRelays.offered")(function* (threadId: ThreadId) {
       const tools = yield* Cache.get(offers, threadId);
-      if (!tools.has("banneret_team")) return tools;
+      if (tools.size === 0) return tools;
       const origin = yield* workspaceRelay(threadId).pipe(Effect.orElseSucceed(() => undefined));
-      if (origin && !(yield* features.enabled("teamOffice", origin)))
-        return new Set([...tools].filter((tool) => tool !== "banneret_team"));
-      return tools;
+      const available = yield* Effect.filter([...tools], (tool) =>
+        Effect.gen(function* () {
+          if (tool === "banneret_team")
+            return yield* features.enabled("teamOffice", origin ?? undefined);
+          if (
+            origin &&
+            tool.startsWith("banneret_lease_") &&
+            (yield* feed.elsewhere(origin))?.tasks?.owner === "external" &&
+            !(yield* features.enabled("plugins", origin))
+          )
+            return false;
+          return yield* toolsFeatureEnabled(tool, origin ?? undefined).pipe(
+            Effect.provideService(Features, features),
+          );
+        }),
+      );
+      return new Set(available);
     });
 
     const offerInputs = Effect.gen(function* () {
       const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
-      const inputs: Array<unknown> = [
-        yield* readDesignations.pipe(Effect.provideContext(context)),
-        yield* features.enabled("pause"),
-        yield* features.enabled("orchestrators"),
-      ];
+      const inputs: Array<unknown> = [yield* readDesignations.pipe(Effect.provideContext(context))];
       for (const workspace of workspaces) {
         if (workspace.kind !== "enterprise" || workspace.relay === undefined || workspace.deleted)
           continue;
@@ -222,9 +247,6 @@ export const layer = Layer.effect(
           view.me?.login ?? null,
           view.me?.permissions ?? null,
           joined ? yield* feed.mcpTools(view.relayOrigin) : null,
-          joined ? yield* features.enabled("teamOffice", view.relayOrigin) : null,
-          yield* features.enabled("pause", view.relayOrigin),
-          yield* features.enabled("orchestrators", view.relayOrigin),
           // An owner change can leave `mcpTools` alone and still change the Hub's own tools.
           joined ? yield* feed.elsewhere(view.relayOrigin) : null,
         ]);
@@ -247,6 +269,7 @@ export const layer = Layer.effect(
     return BanneretAgentRelays.of({
       forThread,
       workspaceRelay,
+      workspaceScope,
       elsewhere,
       offered,
       offerInputs,

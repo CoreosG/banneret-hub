@@ -1,6 +1,10 @@
+import { Features, unavailableMessage } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { pluginOffer, pluginResourceAvailable, pluginToolAvailable } from "./features.ts";
+import * as Sse from "effect/encoding/Sse";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -8,7 +12,7 @@ import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { approvalMachine } from "./approvals.ts";
 import { forward, storedTransport } from "./transport.ts";
 import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
-import { catalog } from "./catalog.ts";
+import { catalog, rpcResponse } from "./catalog.ts";
 import {
   classify,
   levelFor,
@@ -38,6 +42,39 @@ const decodeEnvelope = Schema.decodeUnknownOption(
   }),
 );
 const encodeEnvelope = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const initializeReply = Effect.fn("ThreadTools.initializeReply")(function* (
+  response: Response,
+  id: string | number | undefined,
+) {
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("application/json"))
+    return HttpServerResponse.fromWeb(response);
+  const rpc = yield* Effect.tryPromise({
+    try: () => rpcResponse(response.clone(), id),
+    catch: () => undefined,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (!rpc?.result?.capabilities) return HttpServerResponse.fromWeb(response);
+  const { capabilities } = rpc.result;
+  const headers = new Headers(response.headers);
+  headers.delete("content-type");
+  yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve()).pipe(Effect.ignore);
+  return HttpServerResponse.jsonUnsafe(
+    {
+      ...rpc,
+      result: {
+        ...rpc.result,
+        capabilities: {
+          ...capabilities,
+          tools: { ...capabilities.tools, listChanged: true },
+          ...(capabilities.resources && {
+            resources: { ...capabilities.resources, listChanged: true },
+          }),
+        },
+      },
+    },
+    { headers },
+  );
+});
+
 const proxy = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const auth = request.headers.authorization;
@@ -46,15 +83,42 @@ const proxy = Effect.gen(function* () {
   const invocation = yield* (yield* McpSessionRegistry).resolve(auth.slice(7));
   if (!invocation) return HttpServerResponse.empty({ status: 401 });
   const source = (yield* HttpRouter.params).source;
-  const plugins = yield* threadPlugins(invocation.thread.threadId, invocation.environmentId);
-  const plugin = plugins.find((p) => p.manifest.source === source);
-  if (!plugin) return HttpServerResponse.empty({ status: 404 });
+  const workspace = yield* threadPlugins(invocation.thread.threadId, invocation.environmentId);
+  if (workspace && !workspace.available) {
+    if (request.method !== "POST")
+      return HttpServerResponse.text(unavailableMessage, { status: 403 });
+    const envelope = yield* request.json.pipe(
+      Effect.map(decodeEnvelope),
+      Effect.orElseSucceed(Option.none),
+    );
+    const rpc = Option.getOrUndefined(envelope);
+    if (rpc?.id === undefined) return HttpServerResponse.empty({ status: 202 });
+    return HttpServerResponse.jsonUnsafe({
+      jsonrpc: "2.0",
+      id: rpc.id,
+      ...(rpc.method === "tools/list"
+        ? { result: { tools: [] } }
+        : { error: { code: -32602, message: unavailableMessage } }),
+    });
+  }
+  const plugin = workspace?.plugins.find((p) => p.manifest.source === source);
+  if (!workspace || !plugin) return HttpServerResponse.empty({ status: 404 });
   const company = plugin.company;
-  const gate = plugin.company ? yield* sourceGate(plugin, invocation.thread.threadId) : undefined;
-  if (gate && request.method !== "POST" && gate.closed())
-    return HttpServerResponse.empty({ status: 405 });
+  const lookupGate = plugin.company
+    ? sourceGate(plugin, invocation.thread.threadId)
+    : Effect.undefined;
+  let gate: Effect.Success<typeof lookupGate>;
+  const currentWorkspace = threadPlugins(invocation.thread.threadId, invocation.environmentId);
+  const featureAvailable = Effect.fn("ThreadTools.featureAvailable")(function* (name: string) {
+    const current = yield* currentWorkspace;
+    const offered = current?.plugins.find(
+      (entry) => entry.manifest.source === source && entry.endpoint === plugin.endpoint,
+    );
+    return offered !== undefined && (yield* pluginToolAvailable(name, offered, current?.owner));
+  });
   const web = yield* HttpServerRequest.toWeb(request);
   let method: string | undefined;
+  let requestId: string | number | undefined;
   /** A JSON-RPC error in words; a notification has no reply to carry it. */
   let unavailable = (_message: string) => HttpServerResponse.empty({ status: 405 });
   let body: string | undefined;
@@ -72,8 +136,31 @@ const proxy = Effect.gen(function* () {
     const refuse = (message: string) => reply({ error: { code: -32602, message } });
     if (!rpc) return refuse("Expected one MCP request.");
     method = rpc.method;
+    requestId = rpc.id;
     unavailable = (message) =>
       rpc.id === undefined ? HttpServerResponse.empty({ status: 202 }) : refuse(message);
+    const target = rpc.params?.name;
+    if (
+      rpc.method === "tools/call" &&
+      typeof target === "string" &&
+      !(yield* featureAvailable(target))
+    )
+      return refuse(unavailableMessage);
+    if (
+      [
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+        "resources/subscribe",
+      ].includes(method) &&
+      !(yield* pluginResourceAvailable(plugin, workspace.owner))
+    ) {
+      if (method === "resources/list") return reply({ result: { resources: [] } });
+      if (method === "resources/templates/list")
+        return reply({ result: { resourceTemplates: [] } });
+      return refuse(unavailableMessage);
+    }
+    gate = yield* lookupGate;
     const notice = gate?.closed();
     if (notice) return unavailable(notice);
     const thread = invocation.thread.threadId;
@@ -119,10 +206,13 @@ const proxy = Effect.gen(function* () {
       const showMemory =
         !page.tools.some((tool) => isMemoryTool(tool.name)) || (yield* memoryEnabled);
       const answering = yield* isAnswering;
+      const availableTools = yield* Effect.filter(page.tools, (tool) =>
+        pluginToolAvailable(tool.name, plugin, workspace.owner),
+      );
       return reply({
         result: {
           ...page.result,
-          tools: page.tools.filter(
+          tools: availableTools.filter(
             (tool) =>
               shows(tool.name) &&
               (showMemory || !isMemoryTool(tool.name)) &&
@@ -136,6 +226,7 @@ const proxy = Effect.gen(function* () {
     if (rpc.method === "tools/call") {
       const name = rpc.params?.name;
       if (typeof name !== "string") return refuse("Missing tool name.");
+      if (!(yield* featureAvailable(name))) return refuse(unavailableMessage);
       if (!shows(name))
         return refuse(
           isPersonTool(name)
@@ -183,6 +274,7 @@ const proxy = Effect.gen(function* () {
         return reply({ result });
       }
       const permission = Effect.fn("ThreadTools.readPermission")(function* (tool: ListedTool) {
+        if (!(yield* featureAvailable(tool.name))) return unavailableMessage;
         const current = yield* level();
         if (!(yield* activity.active(thread))) return parkedMessage;
         if (current === "none" || classify(tool, plugin.manifest.toolPrefix) !== "read")
@@ -197,18 +289,80 @@ const proxy = Effect.gen(function* () {
       if (reason) return refuse(reason);
       if (result) return result;
     }
+  } else {
+    gate = yield* lookupGate;
+    if (gate?.closed()) return HttpServerResponse.empty({ status: 405 });
+  }
+  if (request.method === "GET" && request.headers.accept?.includes("text/event-stream")) {
+    const features = yield* Features;
+    const local = features.changes.pipe(
+      Stream.mapEffect(() => pluginOffer(plugin, workspace.owner)),
+      Stream.changes,
+      Stream.zipWithIndex,
+      Stream.flatMap(([, index]) =>
+        index === 0
+          ? Stream.make(": connected\n\n")
+          : Stream.make("tools", "resources").pipe(
+              Stream.map((kind) =>
+                Sse.encoder.write({
+                  _tag: "Event",
+                  event: "message",
+                  id: undefined,
+                  data: JSON.stringify({
+                    jsonrpc: "2.0",
+                    method: `notifications/${kind}/list_changed`,
+                  }),
+                }),
+              ),
+            ),
+      ),
+    );
+    const upstream = gate
+      ? (yield* gate.send(web)).response
+      : plugin.company
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: (signal) => forward(web, plugin.endpoint, plugin.token, signal),
+            catch: () => undefined,
+          }).pipe(Effect.orElseSucceed(() => undefined));
+    const stream =
+      upstream?.body && upstream.headers.get("content-type")?.startsWith("text/event-stream")
+        ? Stream.merge(
+            local,
+            Stream.fromReadableStream({
+              evaluate: () => upstream.body!,
+              onError: () => undefined,
+            }).pipe(
+              Stream.decodeText,
+              Stream.pipeThroughChannel(Sse.decode()),
+              Stream.catch(() => Stream.empty),
+              Stream.pipeThroughChannel(Sse.encode()),
+            ),
+          )
+        : local;
+    if (upstream?.body && !upstream.headers.get("content-type")?.startsWith("text/event-stream"))
+      yield* Effect.promise(() => upstream.body!.cancel()).pipe(Effect.ignore);
+    return HttpServerResponse.stream(stream.pipe(Stream.encodeText), {
+      contentType: "text/event-stream",
+      headers: { "cache-control": "no-cache" },
+    });
   }
   if (gate) {
     const sent =
       method === "initialize" ? yield* gate.initialize(web, body!) : yield* gate.send(web, body);
-    return sent.response ? HttpServerResponse.fromWeb(sent.response) : unavailable(sent.message);
+    if (!sent.response) return unavailable(sent.message);
+    return method === "initialize"
+      ? yield* initializeReply(sent.response, requestId)
+      : HttpServerResponse.fromWeb(sent.response);
   }
   const token = plugin.company ? "" : plugin.token;
   const response = yield* Effect.tryPromise({
     try: (signal) => forward(web, plugin.endpoint, token, signal, body),
     catch: () => "Plugin unavailable" as const,
   });
-  return HttpServerResponse.fromWeb(response);
+  return method === "initialize"
+    ? yield* initializeReply(response, requestId)
+    : HttpServerResponse.fromWeb(response);
 }).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 502 })));
 
 const proxyRoute = HttpRouter.add("*", "/banneret/plugins/:source", proxy).pipe(

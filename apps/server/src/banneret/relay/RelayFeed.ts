@@ -1,3 +1,8 @@
+import {
+  banneretNeedSourceFeatures,
+  banneretNeedVisible,
+  type BanneretFeature,
+} from "@t3tools/contracts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -188,6 +193,33 @@ interface FeedService {
 }
 
 const NOT_JOINED = { joined: false, value: null, fetchedAt: null } as const;
+const FEATURE_UNAVAILABLE = { ...NOT_JOINED, code: "feature_unavailable" } as const;
+const CHAT_FEATURE_UNAVAILABLE = {
+  ok: false,
+  code: "feature_unavailable",
+  message: "This feature is off in this workspace.",
+} as const;
+
+const chatFeatures: Partial<Record<ChannelAction["kind"], BanneretFeature>> = {
+  handoffs: "handoffs",
+  offerHandoff: "handoffs",
+  acceptHandoff: "handoffs",
+  advanceHandoff: "handoffs",
+  withdrawHandoff: "handoffs",
+  declineHandoff: "handoffs",
+  ownerAsks: "asks",
+  officeAsks: "asks",
+  askDecision: "asks",
+  askConfirm: "asks",
+  answer: "asks",
+  discuss: "asks",
+  reviewAsks: "reviewRequests",
+  postReview: "reviewRequests",
+  startReview: "reviewRequests",
+  selfCheck: "reviewRequests",
+  promote: "reviewRequests",
+};
+
 const NOT_JOINED_SNAPSHOT: BanneretFeedState = {
   joined: false,
   live: false,
@@ -642,6 +674,7 @@ export const reconcileHandoffsWhileEnabled = (
   enabled: Effect.Effect<boolean>,
   changes: Stream.Stream<void>,
   reconcile: Effect.Effect<void>,
+  interval: "5 seconds" | "10 seconds" = "5 seconds",
 ) =>
   changes.pipe(
     Stream.mapEffect(() => enabled),
@@ -649,7 +682,7 @@ export const reconcileHandoffsWhileEnabled = (
     Stream.switchMap((on) =>
       on
         ? Stream.fromEffect(
-            Effect.sleep("5 seconds").pipe(
+            Effect.sleep(interval).pipe(
               Effect.andThen(
                 // Let an admitted reconciliation finish its relay writes before switching workers.
                 Effect.flatMap(enabled, (stillOn) =>
@@ -680,8 +713,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.Services<ReturnType<typeof writeSavedOwnership | typeof readSavedOwnership>>
     >();
   const features = yield* Features;
-  const enabled = (feature: "today" | "teamOffice" | "pinnedChats") =>
-    features.enabled(feature, enrolment.origin);
+  if (enrolment.installFeatureChoices) yield* enrolment.installFeatureChoices(features.enabled);
+  const enabled = (feature: BanneretFeature) => features.enabled(feature, enrolment.origin);
   const changes = yield* PubSub.unbounded<BanneretFeedState>();
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -740,18 +773,18 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let problem: { readonly message: string; readonly since: string } | null = null;
   // The board: its section's flags (null when not advertised), whether capabilities carry the
   // snapshot, the last read and what it was built from, and the hint last seen in a heartbeat.
-  let boardFlags: ReadonlyArray<string> | null = null;
+  let boardSectionFlags: ReadonlyArray<string> | null = null;
   let snapshotOffered = false;
   let board: BanneretFeedBoardRead | null = null;
   let boardSignature = "";
   // The map: its section's flags (null when not advertised), the last read and what it was built from.
-  let mapFlags: ReadonlyArray<string> | null = null;
+  let mapSectionFlags: ReadonlyArray<string> | null = null;
   let mapRead: BanneretFeedMapRead | null = null;
   let mapSignature = "";
   let usingMultiMap = false;
   // The feed and graveyard: the feed section's flags (null when not advertised), each last read and
   // the file hash it was built from.
-  let feedFlags: ReadonlyArray<string> | null = null;
+  let feedSectionFlags: ReadonlyArray<string> | null = null;
   let feedRead: BanneretFeedEntriesRead | null = null;
   let feedSignature = "";
   let graveyardRead: BanneretGraveyardRead | null = null;
@@ -802,7 +835,43 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     graveyard: graveyardRead,
     team: teamRead,
   });
-  const publishSnapshot = Effect.suspend(() => PubSub.publish(changes, snapshot()));
+  const needSources = Effect.forEach(banneretNeedSourceFeatures, (key) =>
+    Effect.map(enabled(key), (on) => [key, on] as const),
+  ).pipe(Effect.map((choices) => new Map<BanneretFeature, boolean>(choices)));
+  const visibleNeeds = Effect.fn("BanneretRelayFeed.visibleNeeds")(function* (
+    value: BanneretFeedNeedsPage,
+  ) {
+    const sources = yield* needSources;
+    return {
+      ...value,
+      items: value.items.filter((item) =>
+        banneretNeedVisible(item, (key) => sources.get(key) === true),
+      ),
+    };
+  });
+  const visibleSnapshot = Effect.gen(function* () {
+    const current = snapshot();
+    const trackerActions =
+      (yield* enabled("reviewRequests")) && (yield* enabled("providerIntegrations"));
+    return {
+      ...current,
+      ...(current.chatFlags &&
+        !trackerActions && {
+          chatFlags: current.chatFlags.filter((flag) => flag !== "promote"),
+        }),
+      board: (yield* enabled("boards")) ? current.board : null,
+      map: (yield* enabled("maps")) ? current.map : null,
+      feed: (yield* enabled("feed")) ? current.feed : null,
+      graveyard: (yield* enabled("feed")) ? current.graveyard : null,
+      needsCount:
+        (yield* enabled("needsYou")) && [...(yield* needSources).values()].every(Boolean)
+          ? current.needsCount
+          : null,
+    };
+  });
+  const publishSnapshot = Effect.flatMap(visibleSnapshot, (state) =>
+    PubSub.publish(changes, state),
+  );
   /** Today or Needs you may have changed: clients refetch. */
   const bump = Effect.suspend(() => {
     revision += 1;
@@ -890,6 +959,21 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
 
   const withProblem = () => (problem === null ? {} : { problem });
 
+  const visibleToday = Effect.fn("BanneretRelayFeed.visibleToday")(function* (
+    value: BanneretFeedToday,
+  ) {
+    const { health, ...summary } = value;
+    const needsEnabled = yield* enabled("needsYou");
+    const healthEnabled = yield* enabled("health");
+    return {
+      ...summary,
+      needsYou: needsEnabled
+        ? { ...value.needsYou, ...(yield* visibleNeeds(value.needsYou)) }
+        : { state: "off", items: [], nextCursor: null, notMeasured: [] },
+      ...(healthEnabled && health !== undefined && { health }),
+    };
+  });
+
   const readToday = Effect.fn("BanneretRelayFeed.today")(function* (since?: string) {
     if (!(yield* enabled("today")))
       return {
@@ -906,31 +990,41 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     if (outcome.ok) {
       if (stillJoined(outcome.key))
         today = { since, value: outcome.value, fetchedAt: outcome.fetchedAt };
-      return { joined: true, value: outcome.value, fetchedAt: outcome.fetchedAt };
+      return {
+        joined: true,
+        value: yield* visibleToday(outcome.value),
+        fetchedAt: outcome.fetchedAt,
+      };
     }
     if (!outcome.joined) return NOT_JOINED;
     return {
       joined: true,
-      value: today?.since === since ? (today?.value ?? null) : null,
+      value: today && today.since === since ? yield* visibleToday(today.value) : null,
       fetchedAt: today?.since === since ? (today?.fetchedAt ?? null) : null,
       ...withProblem(),
     };
   });
 
   const readNeeds = Effect.fn("BanneretRelayFeed.needs")(function* (cursor: string | undefined) {
+    if (!(yield* enabled("needsYou"))) return FEATURE_UNAVAILABLE;
     const query = cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`;
     const outcome = yield* read(`/relay/v1/needs?limit=50${query}`, reshapeNeeds);
+    if (!(yield* enabled("needsYou"))) return FEATURE_UNAVAILABLE;
     if (outcome.ok) {
       if (cursor === undefined && stillJoined(outcome.key)) {
         needsFirst = { value: outcome.value, fetchedAt: outcome.fetchedAt };
       }
-      return { joined: true, value: outcome.value, fetchedAt: outcome.fetchedAt };
+      return {
+        joined: true,
+        value: yield* visibleNeeds(outcome.value),
+        fetchedAt: outcome.fetchedAt,
+      };
     }
     if (!outcome.joined) return NOT_JOINED;
     const cached = cursor === undefined ? needsFirst : null;
     return {
       joined: true,
-      value: cached?.value ?? null,
+      value: cached ? yield* visibleNeeds(cached.value) : null,
       fetchedAt: cached?.fetchedAt ?? null,
       ...withProblem(),
     };
@@ -1015,12 +1109,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           mcpTools = mcpToolsOf(reply.body);
           // A tracker Banneret does not own keeps its own claims, so Banneret's leases are off. With a
           // company source, Take and Release call its claim tools (sources/providerLeases.ts).
-          boardFlags =
+          boardSectionFlags =
             sectionFlags(advertised, "board")?.filter(
               (flag) => !(flag === "leases" && elsewhere?.tasks),
             ) ?? null;
-          mapFlags = sectionFlags(advertised, "map");
-          feedFlags = sectionFlags(advertised, "feed");
+          mapSectionFlags = sectionFlags(advertised, "map");
+          feedSectionFlags = sectionFlags(advertised, "feed");
           teamFlags = sectionFlags(advertised, "team");
           teamPreset =
             fields(fields(reply.body)?.team)?.preset === "company" ? "company" : "community";
@@ -1040,7 +1134,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   });
 
   const syncChat = Effect.fn("RelayFeed.syncChat")(function* (key: string, inline?: number) {
-    if (!sections.includes("chat") || !stillJoined(key)) return;
+    if (!sections.includes("chat") || !stillJoined(key) || !(yield* enabled("teamChat"))) return;
     const next = inline === chatSeq + 1 ? inline : yield* catchUpChat(enrolment, chatSeq);
     if (!stillJoined(key)) return;
     chatSeq = next;
@@ -1048,9 +1142,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     yield* publishSnapshot;
   });
 
-  const syncAgents = Effect.suspend(() => {
-    if (!agents || !joined) return Effect.void;
-    return chatFlags.includes("agents") ? agents.reconcile(enrolment) : agents.drainHeld;
+  const syncAgents = Effect.gen(function* () {
+    if (!agents || !joined || !(yield* enabled("teamChat"))) return;
+    yield* chatFlags.includes("agents") ? agents.reconcile(enrolment) : agents.drainHeld;
   });
   const handleMessage = Effect.fn("BanneretRelayFeed.handleMessage")(function* (
     key: string,
@@ -1070,12 +1164,35 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* syncAgents;
         return;
       case "chat.changed":
-        if (agents && chatFlags.includes("agent_asks")) yield* agents.changed(enrolment);
-        if (sections.includes("chat") && typeof data?.seq === "number" && isChatNotice(data.notice))
-          yield* PubSub.publish(changes, { ...snapshot(), chatNotice: data.notice });
+        if (!(yield* enabled("teamChat"))) return;
+        if (agents && chatFlags.includes("agent_asks") && (yield* enabled("asks")))
+          yield* agents.changed(enrolment);
+        if (
+          sections.includes("chat") &&
+          typeof data?.seq === "number" &&
+          isChatNotice(data.notice)
+        ) {
+          const message = fields(fields(data.change)?.message);
+          const ask = fields(message?.ask);
+          const sources = yield* needSources;
+          const allowed = banneretNeedVisible(
+            {
+              kind: message?.kind === "ask" ? "chat_ask" : "mention",
+              handoffId: text(fields(message?.detail)?.handoffId, 128),
+              ask: typeof ask?.kind === "string" ? { kind: ask.kind } : undefined,
+            },
+            (feature) => sources.get(feature) === true,
+          );
+          if (allowed)
+            yield* PubSub.publish(changes, {
+              ...(yield* visibleSnapshot),
+              chatNotice: data.notice,
+            });
+        }
         yield* syncChat(key, typeof data?.seq === "number" && data.change ? data.seq : undefined);
         return;
       case "needs.changed": {
+        if (!(yield* enabled("needsYou"))) return;
         const count = data?.count;
         if (typeof count === "number" && Number.isInteger(count) && count >= 0) needsCount = count;
         wakeSnapshot();
@@ -1215,11 +1332,17 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const current = joined;
     if (!stillJoined(key) || current === null || !sectionsKnown) return;
     const officeFlags = (yield* enabled("teamOffice")) ? teamFlags : null;
+    const tasksEnabled = yield* enabled("tasksAndLeases");
+    const boardFlags = (yield* enabled("boards")) ? boardSectionFlags : null;
+    const mapFlags = (yield* enabled("maps")) ? mapSectionFlags : null;
+    const feedFlags = (yield* enabled("feed")) ? feedSectionFlags : null;
     const wantsDirectory =
       teamFlags !== null &&
-      (officeFlags !== null || sections.includes("chat") || sections.includes("roles"));
+      (officeFlags !== null ||
+        sections.includes("roles") ||
+        (sections.includes("chat") && (yield* enabled("teamChat"))));
     const graveyardOffered = feedFlags?.includes("graveyard") === true;
-    const leases = boardFlags?.includes("leases") === true;
+    const leases = tasksEnabled && boardFlags?.includes("leases") === true;
     const checked = boardFlags?.includes("checked") === true;
     const multiMap = mapFlags?.includes(BANNERET_MULTI_MAP_FLAG) === true;
     const restsOn = multiMap || mapFlags?.includes("rests_on") === true;
@@ -1265,7 +1388,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     }
     const fixed = [
       ...(mapFlags === null ? [] : [multiMap ? "maps" : "map"]),
-      ...(boardFlags === null && mapFlags === null ? [] : ["work"]),
+      ...(!tasksEnabled || (boardFlags === null && mapFlags === null) ? [] : ["work"]),
       ...(feedFlags === null ? [] : ["feed"]),
       ...(graveyardOffered ? ["graveyard"] : []),
       ...(wantsDirectory ? ["team.people"] : []),
@@ -1522,8 +1645,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         }
       }
     }
-    if (boardChanged) {
-      yield* enrolment.setBoardTasks(board?.value == null ? [] : boardTaskIndex(board.value));
+    if (boardChanged || !tasksEnabled) {
+      yield* enrolment.setBoardTasks(
+        !tasksEnabled || board?.value == null ? [] : boardTaskIndex(board.value),
+      );
     }
     if (changed) yield* publishSnapshot;
   });
@@ -1565,15 +1690,27 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
 
   const pageQuery = (cursor: string) => `?limit=100&cursor=${encodeURIComponent(cursor)}`;
   const readFeedPage = (cursor: string): Effect.Effect<BanneretFeedEntryPageRead> =>
-    readPage<BanneretFeedEntryPage>(`/relay/v1/feed${pageQuery(cursor)}`, reshapeFeedPage);
+    Effect.flatMap(enabled("feed"), (on) =>
+      on
+        ? readPage<BanneretFeedEntryPage>(`/relay/v1/feed${pageQuery(cursor)}`, reshapeFeedPage)
+        : Effect.succeed(FEATURE_UNAVAILABLE),
+    );
   const readGraveyardPage = (cursor: string): Effect.Effect<BanneretGraveyardPageRead> =>
-    readPage<BanneretGraveyardPage>(
-      `/relay/v1/graveyard${pageQuery(cursor)}`,
-      reshapeGraveyardPage,
+    Effect.flatMap(enabled("feed"), (on) =>
+      on
+        ? readPage<BanneretGraveyardPage>(
+            `/relay/v1/graveyard${pageQuery(cursor)}`,
+            reshapeGraveyardPage,
+          )
+        : Effect.succeed(FEATURE_UNAVAILABLE),
     );
 
   const readTask = (taskId: string): Effect.Effect<BanneretTaskRead> =>
-    readPage(`/relay/v1/tasks/${encodeURIComponent(taskId)}`, reshapeTask, true);
+    Effect.flatMap(enabled("tasksAndLeases"), (on) =>
+      on
+        ? readPage(`/relay/v1/tasks/${encodeURIComponent(taskId)}`, reshapeTask, true)
+        : Effect.succeed(FEATURE_UNAVAILABLE),
+    );
 
   /** One snapshot reader per joined key: reads on a wake (hint, event, capabilities) or a poll. */
   const watchSnapshot = Effect.fn("BanneretRelayFeed.watchSnapshot")(function* (
@@ -1664,15 +1801,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         snapshotFiber = undefined;
         snapshotWake = undefined;
         snapshotReader = undefined;
-        boardFlags = null;
+        boardSectionFlags = null;
         snapshotOffered = false;
         board = null;
         boardSignature = "";
-        mapFlags = null;
+        mapSectionFlags = null;
         mapRead = null;
         mapSignature = "";
         usingMultiMap = false;
-        feedFlags = null;
+        feedSectionFlags = null;
         feedRead = null;
         feedSignature = "";
         graveyardRead = null;
@@ -1753,7 +1890,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     (mailbox) =>
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
-        Queue.offerUnsafe(mailbox, snapshot());
+        Queue.offerUnsafe(mailbox, yield* visibleSnapshot);
         yield* Stream.fromSubscription(subscription).pipe(
           Stream.runForEach((event) => Effect.sync(() => Queue.offerUnsafe(mailbox, event))),
           Effect.forkScoped,
@@ -1762,15 +1899,32 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     { bufferSize: 64, strategy: "sliding" },
   );
 
+  const reconciliationChanges = Stream.merge(
+    features.changes,
+    Stream.fromEffectRepeat(Effect.flatten(enrolment.nextChange)),
+  );
   if (agents)
     yield* Effect.forkIn(
-      Effect.forever(Effect.sleep("10 seconds").pipe(Effect.andThen(syncAgents))),
+      reconcileHandoffsWhileEnabled(
+        Effect.gen(function* () {
+          return joinedOf(yield* enrolment.status) !== null && (yield* enabled("teamChat"));
+        }),
+        reconciliationChanges,
+        syncAgents,
+        "10 seconds",
+      ),
       layerScope,
     );
   if (handoffs)
     yield* reconcileHandoffsWhileEnabled(
-      features.enabled("orchestrators", enrolment.origin),
-      Stream.merge(features.changes, Stream.fromEffectRepeat(Effect.flatten(enrolment.nextChange))),
+      Effect.gen(function* () {
+        return (
+          (yield* enabled("orchestrators")) &&
+          (yield* enabled("handoffs")) &&
+          (yield* enabled("asks"))
+        );
+      }),
+      reconciliationChanges,
       Effect.suspend(() =>
         joined && chatFlags.includes("handoffs")
           ? handoffs.reconcile(enrolment, readTask)
@@ -1778,11 +1932,25 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       ),
     ).pipe(Effect.forkIn(layerScope));
   yield* features.changes.pipe(
-    Stream.runForEach(() => Effect.sync(wakeSnapshot)),
+    Stream.runForEach(() =>
+      Effect.gen(function* () {
+        wakeSnapshot();
+        if (!(yield* enabled("tasksAndLeases"))) yield* enrolment.setBoardTasks([]);
+        yield* bump;
+      }),
+    ),
     Effect.forkIn(layerScope),
   );
   const service: RelayFeedInstance = {
     chat: Effect.fn("BanneretRelayFeed.chat")(function* (action: ChannelAction) {
+      if (action.kind !== "roles" && !(yield* enabled("teamChat"))) return CHAT_FEATURE_UNAVAILABLE;
+      const required = chatFeatures[action.kind];
+      if (required && !(yield* enabled(required))) return CHAT_FEATURE_UNAVAILABLE;
+      if (
+        (action.kind === "postReview" || action.kind === "promote") &&
+        !(yield* enabled("providerIntegrations"))
+      )
+        return CHAT_FEATURE_UNAVAILABLE;
       if (
         (action.kind === "acceptHandoff" || action.kind === "advanceHandoff") &&
         !(yield* features.enabled("orchestrators", enrolment.origin))

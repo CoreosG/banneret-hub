@@ -18,8 +18,8 @@ const mainThreads = readDesignations.pipe(
 );
 const accessMain = Effect.fn(function* (id: ThreadId) {
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-  if (!(yield* hubServes(id, environment, "memory"))) return yield* unavailable();
   const access = yield* memoryAccess(id, environment);
+  if (!(yield* hubServes(id, environment, "memory"))) return yield* unavailable();
   if (!access.main || (access.enterprise && !access.origin)) return yield* unavailable();
   return access;
 });
@@ -112,10 +112,13 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
   }
   return { ...state, report: { ...report, ...model } };
 });
-const failed = () =>
+const failed = (error: unknown) =>
   new TaskLeaseError({
-    reason: "unavailable",
-    detail: "Review is available in your private main orchestrator chat.",
+    reason:
+      error && typeof error === "object" && "code" in error && error.code === "feature_unavailable"
+        ? "feature_unavailable"
+        : "unavailable",
+    detail: "Review is available in your private main orchestrator chat when Memory is on.",
   });
 export const workflowHandlers = {
   "memory.workflow": Effect.fn(function* (input: {

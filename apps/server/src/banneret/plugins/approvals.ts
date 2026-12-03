@@ -1,3 +1,5 @@
+import { unavailableMessage } from "../Features.ts";
+import { pluginToolAvailable } from "./features.ts";
 import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import * as NodeSqlite from "node:sqlite";
@@ -220,6 +222,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               p.endpoint === ctx.transport?.endpoint,
           );
           if (!plugin) return yield* error("The original tool source is unavailable.");
+          const owner = (yield* threadWorkspace(thread, records.thread.projectId, env))?.owner;
+          if (!(yield* pluginToolAvailable(row.name, plugin, owner)))
+            return yield* error(unavailableMessage);
           const transport = ctx.transport;
           if (!transport) return yield* error("The stored transport is unavailable.");
           const wire = yield* decodeWire(transport.body);

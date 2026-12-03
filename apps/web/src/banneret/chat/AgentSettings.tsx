@@ -5,6 +5,7 @@ import "./chat.css";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { AskSettings } from "./AskSettings";
 import { CallApprovals } from "../CallApprovals";
+import { useRelayFeature } from "../featuresStore";
 import { ThreadSignIns } from "../SourceSignIns";
 import { MemoryStrip } from "../MemoryStrip";
 import {
@@ -151,7 +152,12 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
   const save = (action: Parameters<typeof chatRpc.run>[1]) => saveIn(action, "chat");
   const savePolicy = (agentAskPolicyEdit: AgentAskPolicyEdit) =>
     void save({ kind: "setDmSettings", settings: { agentAskPolicyEdit } });
-  const canEditPolicy = flags.includes(AGENT_ASK_POLICY_PATCH_FLAG);
+  const asksEnabled = useRelayFeature(
+    enterprise.environmentId,
+    enterprise.target.relayOrigin,
+    "asks",
+  );
+  const canEditPolicy = asksEnabled && flags.includes(AGENT_ASK_POLICY_PATCH_FLAG);
   const policyStatus = canEditPolicy ? "" : AGENT_ASK_POLICY_UNAVAILABLE;
   const name = enterprise.workspace.name;
   const disabled = !settings || pending;
@@ -216,7 +222,7 @@ function MyAgentSettings({ enterprise }: { enterprise: EnterpriseFeed }) {
             </fieldset>
           </SettingsRow>
         )}
-        {settings && offersAgentChat(flags) && flags.includes("handoffs") && (
+        {settings && asksEnabled && offersAgentChat(flags) && flags.includes("handoffs") && (
           <SettingsRow
             title="Automatically accept hand-offs from"
             description="Their hand-offs to you start without a click."

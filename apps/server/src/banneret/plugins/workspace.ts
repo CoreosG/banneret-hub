@@ -23,7 +23,7 @@ export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* (
   if (claimed === null || (main && claimed && main.id !== claimed.id)) return null;
   const owner = claimed ?? main;
   // A thread no workspace owns is in Personal, whose designations sit under their own key.
-  const enabled = yield* featureEnabled("orchestrators", owner?.relay?.origin);
+  const enabled = yield* featureEnabled("orchestrators", owner?.relay?.origin, owner?.id);
   const roles = enabled ? designations[owner?.id ?? PERSONAL_KEY] : undefined;
   return {
     owner,

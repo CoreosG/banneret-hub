@@ -338,6 +338,15 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
           feature: "orchestrators",
           enabled: true,
         });
+        yield* (yield* Features.Features).set({
+          workspaceId: null,
+          feature: "memory",
+          enabled: false,
+        });
+        expect(yield* Effect.flip(list)).toMatchObject({ reason: "feature_unavailable" });
+        const tools = yield* mcp("tools/list");
+        expect(JSON.stringify(tools)).not.toContain("banneret_memory_search");
+        expect(yield* promptReminders(threadId, shell.activeRunId!, message.id)).toEqual([]);
       }).pipe(Effect.provide(profile)),
     );
 
@@ -345,6 +354,12 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
       Effect.gen(function* () {
         expect(yield* (yield* BanneretEnrolment).list).toEqual([]);
         expect(yield* rpcHandlers["memory.getSetting"]()).toBe(true);
+        expect(yield* Effect.flip(list)).toMatchObject({ reason: "feature_unavailable" });
+        yield* (yield* Features.Features).set({
+          workspaceId: null,
+          feature: "memory",
+          enabled: true,
+        });
         expect(yield* list).toMatchObject([{ key, text: noteText, trust: "pinned" }]);
         expect(yield* summary).toMatchObject({ main: true, total: 1, proposed: 0, disputed: 0 });
         expect(yield* workflow("read")).toMatchObject({ report: { fired: 1, acknowledged: 1 } });

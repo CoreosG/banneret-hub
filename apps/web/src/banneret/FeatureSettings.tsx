@@ -1,7 +1,15 @@
+import { details, groups, labels, type FeatureRow } from "./featureRows";
 import { useOptionalSettingsScope } from "../components/settings/SettingsScopeContext";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
-import type { BanneretFeature, BanneretFeatureChoice, EnvironmentId } from "@t3tools/contracts";
+import {
+  banneretFeatureDependencies,
+  banneretTaskFeatures,
+  banneretFeatureEnabled,
+  type BanneretFeature,
+  type BanneretFeatureChoice,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -22,36 +30,16 @@ import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { hasRelayPermission } from "./useEnterpriseFeed";
 import { useWorkspaces } from "./workspacesStore";
 
-const groups = [
-  ["orchestrators", "Orchestrators", "Designate agents to coordinate work in this workspace."],
-  ["memory", "Memory", "Keep notes and corrections for your agents."],
-  [
-    "agentSetupSync",
-    "Agent setup sync",
-    "Share selected agent settings between providers on this machine.",
-  ],
-  ["tasksAndLeases", "Tasks and leases", "Link, claim, and release work from your work tracker."],
-  ["asks", "Asks", "Let agents send questions through workspace chat."],
-  ["leaseTakeover", "Task takeovers", "Request to take over quiet task claims."],
-  ["pause", "Pause", "Show controls to pause automatic work or stop running turns."],
-  ["teamOffice", "Team office", "Open the team view and office."],
-  ["today", "Today", "See what is happening in the workspace today."],
-  ["pinnedChats", "Pinned chats", "Keep selected workspace chats in the sidebar."],
-  [
-    "providerIntegrations",
-    "Provider integrations",
-    "Connect to work trackers and other workspace services.",
-  ],
-  ["more", "More", "Control other workspace features."],
-] as const;
-
-const isEditable = (key: (typeof groups)[number][0]): key is BanneretFeature =>
-  key === "orchestrators" ||
-  key === "pause" ||
-  key === "leaseTakeover" ||
-  key === "today" ||
-  key === "pinnedChats" ||
-  key === "teamOffice";
+const companySections: Partial<Record<BanneretFeature, string>> = {
+  boards: "board",
+  maps: "map",
+  needsYou: "needs",
+  feed: "feed",
+  sharedMachines: "pool",
+  teamChat: "chat",
+  health: "health",
+  usageDisplay: "usage",
+};
 
 export function FeatureSettings() {
   const primary = usePrimaryEnvironmentId();
@@ -89,10 +77,34 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
   const [error, setError] = useState(false);
   const workspaceId = workspace?.id ?? null;
 
-  function reason(key: BanneretFeature) {
-    if (workspace && !origin) return "Choose Personal or a company workspace.";
+  const choice = (key: BanneretFeature) =>
+    choices?.find((entry) => entry.workspaceId === workspaceId && entry.feature === key)?.enabled;
+  const enabled = (key: BanneretFeature) => banneretFeatureEnabled(key, choice);
+  function reason(key: BanneretFeature): string | null {
+    if (key === "agentSetupSync") return "Agent setup sync will be available in a later update.";
+    if (workspace?.kind === "enterprise" && !origin)
+      return "Join this workspace on this machine first.";
     if (origin && enrolment?.state !== "configured")
       return "Join this workspace on this machine first.";
+    const section = companySections[key];
+    if (
+      section !== undefined &&
+      !(key === "boards" && feed.elsewhere?.tasks?.owner === "external") &&
+      (!origin || (feed.sectionsKnown && !feed.sections.includes(section)))
+    )
+      return !origin
+        ? "Available in a company workspace."
+        : "This relay does not offer this feature.";
+    if (details.more.some(([child]) => child === key) && !enabled("more")) return "Requires More.";
+    if (
+      (banneretFeatureDependencies[key] ?? []).includes("teamChat") &&
+      (!origin || (feed.sectionsKnown && !feed.chatFlags?.includes("channels")))
+    )
+      return "Requires Team chat.";
+    const dependency = banneretFeatureDependencies[key]?.find(
+      (item) => !enabled(item) || reason(item),
+    );
+    if (dependency) return `Requires ${labels.get(dependency)}.`;
     switch (key) {
       case "orchestrators":
         return enrolment?.me?.admission === "outside" ? "Requires company membership." : null;
@@ -112,12 +124,30 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         return feed.sectionsKnown && !feed.chatFlags?.includes("pins")
           ? "This relay does not offer chat pins."
           : null;
+      case "boards":
+      case "tasksAndLeases": {
+        const owner = feed.elsewhere?.tasks?.owner;
+        if (origin && feed.sectionsKnown && owner === "off")
+          return "This workspace has no task source.";
+        const required = banneretTaskFeatures(key === "boards" ? "boards" : "lease", owner).find(
+          (feature) => feature !== key && !enabled(feature),
+        );
+        return required ? `Requires ${labels.get(required)}.` : null;
+      }
+      case "memory":
+        return workspace === undefined && !enabled("orchestrators")
+          ? "Requires Orchestrators in Personal."
+          : null;
+      case "companySearch":
+        return !origin ? "Available in a company workspace." : null;
       case "teamOffice":
         return !origin ||
           (feed.sectionsKnown && !feed.sections.includes("team")) ||
           !hasRelayPermission(enrolment?.me, "hub.team")
           ? "Requires access to a company team view."
           : null;
+      default:
+        return null;
     }
   }
 
@@ -127,6 +157,37 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
     const stored = await saveFeature(environmentId, choice).catch(() => false);
     setError(!stored);
     setPending(null);
+  }
+
+  function row([key, title, description]: FeatureRow) {
+    const unavailable = reason(key);
+    return (
+      <SettingsRow
+        key={key}
+        id={key === "pause" ? "automatic-work" : key}
+        title={title}
+        description={
+          unavailable ? (
+            <>
+              {description}
+              <br />
+              {unavailable}
+            </>
+          ) : (
+            description
+          )
+        }
+        control={
+          <Switch
+            aria-label={title}
+            aria-description={unavailable ?? undefined}
+            checked={!unavailable && enabled(key)}
+            disabled={!!unavailable || !writable || choices === undefined || pending !== null}
+            onCheckedChange={(enabled) => void save({ workspaceId, feature: key, enabled })}
+          />
+        }
+      />
+    );
   }
 
   return (
@@ -161,43 +222,22 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
       )}
       <SettingsSection title="Workspace features">
         {groups.map(([key, title, description]) => {
-          const editable = isEditable(key);
-          const unavailable = editable ? reason(key) : "This switch is coming in a later update.";
-          const checked =
-            editable &&
-            (choices?.find((choice) => choice.workspaceId === workspaceId && choice.feature === key)
-              ?.enabled ??
-              true);
+          const unavailable = reason(key);
+          const checked = enabled(key);
+          const rows: readonly FeatureRow[] | undefined = (
+            details as Partial<Record<BanneretFeature, readonly FeatureRow[]>>
+          )[key];
           return (
             <div key={key} className="border-t first:border-t-0">
-              <SettingsRow
-                id={key === "pause" ? "automatic-work" : key}
-                title={title}
-                description={
-                  unavailable ? (
-                    <>
-                      {description}
-                      <br />
-                      {unavailable}
-                    </>
-                  ) : (
-                    description
-                  )
-                }
-                control={
-                  <Switch
-                    aria-label={title}
-                    aria-description={unavailable ?? undefined}
-                    checked={!unavailable && checked}
-                    disabled={
-                      !!unavailable || !writable || choices === undefined || pending !== null
-                    }
-                    onCheckedChange={(enabled) => {
-                      if (editable) void save({ workspaceId, feature: key, enabled });
-                    }}
-                  />
-                }
-              />
+              {row([key, title, description])}
+              {rows && (
+                <details className="px-3 pb-2 text-sm">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    {key === "more" ? "More workspace settings" : `More ${title} settings`}
+                  </summary>
+                  {rows.map(row)}
+                </details>
+              )}
               {key === "pause" &&
                 !unavailable &&
                 (checked ? (

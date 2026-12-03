@@ -1,3 +1,4 @@
+import { useActiveWorkspaceId, useFeature } from "../../banneret/featuresStore";
 // Banneret Hub: VS Code-style file operations for the workspace file tree. Drop files from the OS
 // onto a folder to upload, drag rows to move, rename inline, delete, new folder, download.
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -70,8 +71,11 @@ export function useWorkspaceFileOperations({
   const reload = async (directories: readonly string[]) => {
     await Promise.all([...new Set(directories)].map((directory) => load(directory, true)));
   };
-  const canWrite = useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !hostFolder;
-  const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !hostFolder;
+  const available = useFeature(environmentId, useActiveWorkspaceId(), "workspaceFileTransfer");
+  const canWrite =
+    useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !hostFolder && available;
+  const canRead =
+    useEnvironmentScope(environmentId, AuthFilesystemReadScope) && !hostFolder && available;
   const [dropDirectory, setDropDirectory] = useState<string | null>(null);
   // Where the conflict menu opens: the drop point, or the cursor (undefined) for menu uploads.
   const dropPointRef = useRef<{ x: number; y: number } | undefined>(undefined);

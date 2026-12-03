@@ -13,6 +13,7 @@ import { WorkflowDocuments } from "./relay/WorkflowDocument.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import { Trackers } from "./trackers.ts";
 import * as ThreadMove from "./ThreadMove.ts";
+import { DirectoryProjects } from "./files/DirectoryProjects.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
 export const handlers = Effect.fnUntraced(function* (
@@ -21,7 +22,12 @@ export const handlers = Effect.fnUntraced(function* (
 ) {
   return {
     ...WorkspaceFiles.rpcHandlers,
-    ...ListeningPorts.rpcHandlers,
+    "banneretPorts.list": () =>
+      Effect.flatMap(BanneretFeatures.machineFeatureEnabled("portsPanel"), (on) =>
+        on
+          ? ListeningPorts.rpcHandlers["banneretPorts.list"]()
+          : Effect.succeed({ ports: [], serverPort: null, code: "feature_unavailable" as const }),
+      ),
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
     ...BanneretFeatures.rpcHandlers,
@@ -43,6 +49,7 @@ export const sessionServices = Effect.gen(function* () {
   const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
   const features = yield* BanneretFeatures.Features;
   const pauseThreadRelay = yield* PauseThreadRelay;
+  const directoryProjects = yield* DirectoryProjects;
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
     Layer.succeed(BanneretRelayFeed.BanneretRelayFeed, banneretRelayFeed),
@@ -52,5 +59,6 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(WorktreeJanitor.WorktreeJanitor, worktreeJanitor),
     Layer.succeed(BanneretFeatures.Features, features),
     Layer.succeed(PauseThreadRelay, pauseThreadRelay),
+    Layer.succeed(DirectoryProjects, directoryProjects),
   );
 });

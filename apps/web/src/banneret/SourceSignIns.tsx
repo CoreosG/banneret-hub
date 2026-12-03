@@ -1,3 +1,4 @@
+import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: this machine's sign-ins to company servers, in Settings and in a thread that needs one.
 // The machine holds the sign-in. This page sends a pasted token or address once and never gets one back.
 import { useAtomValue } from "@effect/atom-react";
@@ -392,6 +393,12 @@ function MachineSignIns({ environmentId, label }: { environmentId: EnvironmentId
 }
 
 export function CompanySignInSettings() {
+  const integrations = useActiveFeature("providerIntegrations");
+  const plugins = useActiveFeature("plugins");
+  return integrations && plugins ? <CompanySignInSettingsContent /> : null;
+}
+
+function CompanySignInSettingsContent() {
   const { scope, connectedEnvironments } = useSettingsScope();
   return scope.kind === "all" || scope.kind === "environment"
     ? connectedEnvironments.map(({ environmentId, label }) => (

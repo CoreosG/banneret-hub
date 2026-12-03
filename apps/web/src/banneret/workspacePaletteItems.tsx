@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useCommandPaletteShowPortsItem } from "../components/ports/showPortsCommand";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { useFeature } from "./featuresStore";
+import { useWorkspaceFeatures } from "./featuresStore";
 import { changePause, pauseKey, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
 import { openSetupFor } from "./OrchestratorSetup";
@@ -76,8 +76,9 @@ export function useBanneretPaletteItems(
   // Only a company workspace has a main orchestrator chat.
   const relayOrigin = workspaces.find((w) => w.id === activeId && w.kind === "enterprise")?.relay
     ?.origin;
-  const pauseEnabled = useFeature(machine, activeId, "pause");
-  const orchestratorsEnabled = useFeature(machine, activeId, "orchestrators");
+  const featureOn = useWorkspaceFeatures(machine, activeId);
+  const pauseEnabled = featureOn("pause");
+  const orchestratorsEnabled = featureOn("orchestrators");
   const pause = usePause((s) => machine && s[pauseKey(machine, relayOrigin)]?.status);
   const pauseTarget = pause?.targets?.find((target) => target.relayOrigin === relayOrigin);
   const localResume = relayOrigin !== undefined && pause?.localPaused && !pauseTarget?.paused;
@@ -118,7 +119,7 @@ export function useBanneretPaletteItems(
     },
   });
   const chats: CommandPaletteActionItem[] =
-    activeId && relayOrigin && chatOffered
+    activeId && relayOrigin && chatOffered && featureOn("teamChat")
       ? [
           chat(
             "action:open-chats",
@@ -144,23 +145,24 @@ export function useBanneretPaletteItems(
             : []),
         ]
       : [];
-  const search: CommandPaletteActionItem[] = searchAvailable
-    ? [
-        {
-          kind: "action",
-          value: "action:search-company",
-          searchTerms: ["search", "find", "company", "tasks", "board", "map", "feed"],
-          title: "Search the company…",
-          icon: <SearchIcon className={ITEM_ICON_CLASS} />,
-          run: async () => {
-            await paletteGone();
-            openCompanySearch();
+  const search: CommandPaletteActionItem[] =
+    searchAvailable && featureOn("companySearch")
+      ? [
+          {
+            kind: "action",
+            value: "action:search-company",
+            searchTerms: ["search", "find", "company", "tasks", "board", "map", "feed"],
+            title: "Search the company…",
+            icon: <SearchIcon className={ITEM_ICON_CLASS} />,
+            run: async () => {
+              await paletteGone();
+              openCompanySearch();
+            },
           },
-        },
-      ]
-    : [];
+        ]
+      : [];
   return [
-    ...(showPorts ? [showPorts] : []),
+    ...(featureOn("portsPanel") && showPorts ? [showPorts] : []),
     ...search,
     ...chats,
     ...(setupScope
@@ -200,7 +202,11 @@ export function useBanneretPaletteItems(
           },
         ]
       : []),
-    ...(orchestratorsEnabled && machine && relayOrigin && !relayFeed.elsewhere?.memory
+    ...(orchestratorsEnabled &&
+    featureOn("memory") &&
+    machine &&
+    relayOrigin &&
+    !relayFeed.elsewhere?.memory
       ? [
           {
             kind: "action" as const,

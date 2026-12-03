@@ -91,6 +91,50 @@ it.effect("restores independent Personal and company choices for the enrolled me
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect(
+  "keeps local workspace choices and disables dependents without replacing their choices",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const services = layer.pipe(Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)));
+      yield* Effect.gen(function* () {
+        const features = yield* Features;
+        yield* Workspaces.put({
+          workspaces: [
+            {
+              id: "local-workspace",
+              kind: "solo",
+              name: "Local workspace",
+              projectKeys: [],
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+        const set = (feature: import("@t3tools/contracts").BanneretFeature, enabled: boolean) =>
+          features.set({ workspaceId: "local-workspace", feature, enabled });
+        const available = (feature: import("@t3tools/contracts").BanneretFeature) =>
+          features.enabled(feature, undefined, "local-workspace");
+        yield* set("asks", true);
+        yield* set("teamChat", false);
+        expect(yield* available("asks")).toBe(false);
+        expect(yield* available("pinnedChats")).toBe(false);
+        expect(yield* features.enabled("asks")).toBe(true);
+        yield* set("teamChat", true);
+        expect(yield* available("asks")).toBe(true);
+        yield* set("more", false);
+        expect(yield* available("asks")).toBe(false);
+        expect(yield* available("portsPanel")).toBe(false);
+        expect(yield* available("boards")).toBe(true);
+        yield* set("more", true);
+        expect(yield* available("asks")).toBe(true);
+        expect(yield* available("agentSetupSync")).toBe(false);
+        expect(yield* Effect.flip(set("agentSetupSync", true))).toMatchObject({
+          message: "Agent setup sync is not available yet.",
+        });
+      }).pipe(Effect.provide(services));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect.each([
   '[{"workspaceId":null,"memberId":null,"feature":"pause","enabled":false}',
   '[{"workspaceId":null,"memberId":null,"feature":"pause","enabled":false},{"feature":"unknown"}]',
