@@ -6,6 +6,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  hasProviderIntegration,
   type BanneretWorkspace,
   ManagedPolicyDocument,
   type OrchestrationProjectShell,
@@ -49,7 +50,7 @@ export interface ActivityFact {
   readonly projectKey: string;
   readonly branch?: string;
   readonly taskId?: string;
-  readonly provider: "claude" | "codex";
+  readonly provider: string;
   readonly providerVersion?: string;
   readonly model?: string;
   readonly state: "working" | "waiting" | "idle" | "stopped";
@@ -214,7 +215,7 @@ export function enterpriseRelayOf(input: {
   return only?.kind === "enterprise" ? only.relay : undefined;
 }
 
-const providerName = (driver: string): "claude" | "codex" | null =>
+const usageProviderName = (driver: string): "claude" | "codex" | null =>
   driver === "claudeAgent" ? "claude" : driver === "codex" ? "codex" : null;
 
 const isoOf = (value: DateTime.Utc) => rfc3339(DateTime.toEpochMillis(value));
@@ -287,9 +288,15 @@ export function buildActivity(input: {
     if (facts.length >= MAX_ACTIVITY) break;
     const liveness = livenessOf(thread);
     const instance = byInstance.get(thread.providerInstanceId);
-    const provider = instance === undefined ? null : providerName(instance.driver);
+    const provider = instance?.driver;
     const projectKey = input.projects.get(thread.projectId);
-    if (liveness === null || provider === null || projectKey === undefined) continue;
+    if (
+      liveness === null ||
+      !provider ||
+      !hasProviderIntegration(provider) ||
+      projectKey === undefined
+    )
+      continue;
     let sessionId = input.sessions.get(thread.id);
     if (sessionId === undefined) {
       sessionId = `s_${NodeCrypto.randomBytes(12).toString("base64url")}`;
@@ -379,7 +386,7 @@ function buildUsage(providers: ReadonlyArray<FactsProvider>): UsageFact[] {
   const usage: UsageFact[] = [];
   const seen = new Set<string>();
   for (const provider of providers) {
-    const name = providerName(provider.driver);
+    const name = usageProviderName(provider.driver);
     const limits = provider.usageLimits;
     if (
       name === null ||

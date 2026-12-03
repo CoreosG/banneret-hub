@@ -1,0 +1,357 @@
+{
+  "id": "cursor",
+  "name": "Cursor",
+  "sources": {
+    "rules": {
+      "url": "https://cursor.com/docs/context/rules",
+      "checked": "2026-12-02"
+    },
+    "hooks": {
+      "url": "https://cursor.com/docs/hooks",
+      "checked": "2026-12-02"
+    },
+    "workspace-mcp": {
+      "code": "packages/provider-cursor/src/server/workspaceMcpServers.ts",
+      "symbol": "cursorWorkspaceMcpServers",
+      "commit": "c439f831ae",
+      "checked": "2026-12-02"
+    }
+  },
+  "instructions": {
+    "agentsMd": {
+      "value": "native",
+      "from": ["rules"],
+      "note": "The local SDK loads project rules when the project settings source is enabled."
+    },
+    "nameSetting": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "homeFolder": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "managed": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "user": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "project": {
+      "walk": {
+        "unknown": "The local SDK does not document this behavior."
+      },
+      "root": {
+        "unknown": "The local SDK does not document this behavior."
+      },
+      "names": {
+        "value": {
+          "names": ["AGENTS.md"],
+          "take": "all"
+        },
+        "from": ["rules"]
+      },
+      "fallback": {
+        "unknown": "The local SDK does not document this behavior."
+      }
+    },
+    "subdirectory": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "sizeCaps": {
+      "user": {
+        "limit": {
+          "unknown": "The local SDK does not document this behavior."
+        },
+        "counts": {
+          "unknown": "The local SDK does not document this behavior."
+        },
+        "over": {
+          "unknown": "The local SDK does not document this behavior."
+        }
+      },
+      "project": {
+        "limit": {
+          "unknown": "The local SDK does not document this behavior."
+        },
+        "counts": {
+          "unknown": "The local SDK does not document this behavior."
+        },
+        "over": {
+          "unknown": "The local SDK does not document this behavior."
+        }
+      },
+      "subdirectory": {
+        "limit": {
+          "unknown": "The local SDK does not document this behavior."
+        },
+        "counts": {
+          "unknown": "The local SDK does not document this behavior."
+        },
+        "over": {
+          "unknown": "The local SDK does not document this behavior."
+        }
+      }
+    },
+    "precedence": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "rules": {
+      "value": {
+        "folders": [
+          {
+            "level": "project",
+            "path": ".cursor/rules"
+          }
+        ],
+        "pathScopeField": "globs"
+      },
+      "from": ["rules"]
+    },
+    "imports": {
+      "unknown": "The local SDK does not document this behavior."
+    }
+  },
+  "memory": {
+    "learns": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "onByDefault": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "writesByItself": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "location": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "offAtLaunch": {
+      "unknown": "The local SDK does not document this behavior."
+    }
+  },
+  "hooks": {
+    "model": {
+      "value": "entries",
+      "from": ["hooks"],
+      "note": "The native client reads hook files. The Hub session adapter does not install these hooks."
+    },
+    "configFiles": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "handlers": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "events": {
+      "value": [
+        {
+          "native": "sessionStart",
+          "common": "sessionStart"
+        },
+        {
+          "native": "sessionEnd",
+          "common": "sessionEnd"
+        },
+        {
+          "native": "preToolUse",
+          "common": "toolBefore"
+        },
+        {
+          "native": "postToolUse",
+          "common": "toolAfter"
+        },
+        {
+          "native": "postToolUseFailure",
+          "common": "toolFailed"
+        },
+        {
+          "native": "beforeSubmitPrompt",
+          "common": "promptSubmit"
+        },
+        {
+          "native": "stop",
+          "common": "stop"
+        },
+        {
+          "native": "subagentStart",
+          "common": "subagentStart"
+        },
+        {
+          "native": "subagentStop",
+          "common": "subagentStop"
+        },
+        {
+          "native": "preCompact",
+          "common": "compactBefore"
+        }
+      ],
+      "from": ["hooks"]
+    },
+    "tools": {
+      "value": [
+        {
+          "kind": "shell",
+          "names": ["Shell"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "fileWrite",
+          "names": ["Write"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "fileRead",
+          "names": ["Read"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "fileSearch",
+          "names": ["Grep"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "subagent",
+          "names": ["Task"],
+          "aliases": [],
+          "paths": null
+        }
+      ],
+      "from": ["hooks"]
+    },
+    "mcpToolName": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "inputFields": {
+      "value": {
+        "sessionId": "conversation_id",
+        "turnId": "generation_id",
+        "eventName": "hook_event_name",
+        "toolName": "tool_name",
+        "toolInput": "tool_input",
+        "toolUseId": "tool_use_id",
+        "toolResult": "tool_output",
+        "cwd": "cwd",
+        "shellCommand": "tool_input.command"
+      },
+      "from": ["hooks"]
+    },
+    "blocks": {
+      "value": {
+        "exitCode": null,
+        "decisions": ["deny"]
+      },
+      "from": ["hooks"],
+      "note": "The generic preToolUse hook blocks by returning deny."
+    },
+    "ask": {
+      "value": "unsupportedToolRuns",
+      "from": ["hooks"],
+      "note": "The generic preToolUse hook accepts ask but does not enforce it. The shell and MCP hooks have their own permission flow."
+    },
+    "whenHookFails": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "contextLimit": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "trust": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "cannotCarry": {
+      "value": [
+        {
+          "kind": "event",
+          "name": "permissionRequest",
+          "why": "The documented agent hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "notification",
+          "why": "The documented agent hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "interrupt",
+          "why": "The documented agent hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "compactAfter",
+          "why": "The documented agent hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "modelRequestBefore",
+          "why": "The documented agent hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "modelRequestAfter",
+          "why": "The documented agent hooks have no matching event."
+        },
+        {
+          "kind": "decision",
+          "name": "ask",
+          "why": "Use the native permission flow. A generic preToolUse ask does not hold a call."
+        }
+      ],
+      "from": ["hooks"]
+    },
+    "recordedInputs": {
+      "unknown": "The local SDK does not document this behavior."
+    }
+  },
+  "skills": {
+    "locations": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "entryFile": {
+      "unknown": "The local SDK does not document this behavior."
+    },
+    "sharedAgentsFolder": {
+      "unknown": "The local SDK does not document this behavior."
+    }
+  },
+  "agents": {
+    "locations": {
+      "unknown": "The local SDK does not document this behavior."
+    }
+  },
+  "mcp": {
+    "configs": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.cursor/mcp.json",
+          "key": "mcpServers"
+        },
+        {
+          "level": "project",
+          "path": ".cursor/mcp.json",
+          "key": "mcpServers"
+        }
+      ],
+      "from": ["workspace-mcp"]
+    }
+  },
+  "hubNotes": {
+    "unknown": "The local SDK does not document this behavior."
+  },
+  "conformance": {
+    "instructionLoads": {
+      "mixed": {
+        "atStart": [],
+        "onDemand": [],
+        "undetermined": [],
+        "unknownLevels": ["managed", "user", "project", "subdirectory"]
+      },
+      "agentsOnly": {
+        "atStart": [],
+        "onDemand": [],
+        "undetermined": [],
+        "unknownLevels": ["managed", "user", "project", "subdirectory"]
+      }
+    }
+  }
+}

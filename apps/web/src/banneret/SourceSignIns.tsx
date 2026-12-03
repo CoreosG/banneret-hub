@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   capabilityName,
+  providerIntegration,
   type EnvironmentId,
   type RelayCapability,
   type SignInAction,
@@ -27,6 +28,8 @@ import { Input } from "../components/ui/input";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useQuietThreadShell } from "../state/entities";
+import { useEnvironmentProviders } from "../state/environments";
 import { RelativeTime } from "./ui/RelativeTime";
 
 const feed = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -255,14 +258,27 @@ function SignInCard({
 }
 
 /** What this chat did about the person's own copies of company servers. Nothing is turned off silently. */
-function OwnCopyNotes({ rows }: { rows: readonly SourceSignIn[] }) {
+function OwnCopyNotes({
+  rows,
+  nativeToolApprovals,
+}: {
+  rows: readonly SourceSignIn[];
+  nativeToolApprovals: boolean;
+}) {
   const noted = rows.flatMap((row) => (row.ownCopy ? [{ ...row, ownCopy: row.ownCopy }] : []));
-  return noted.length ? (
+  return noted.length || nativeToolApprovals ? (
     <section
       aria-label="Company servers"
       className="my-2 grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-sm"
     >
       <strong>Company servers</strong>
+      {nativeToolApprovals && (
+        <p className="text-xs">
+          Company tools use the Hub’s approvals. Cursor handles approvals for its own tools. In Full
+          access, the agent’s shell can reach the network directly. Cursor settings from your
+          account and project are off for this chat.
+        </p>
+      )}
       {noted.map(({ relayOrigin, sourceId, title, ownCopy: { settings, off } }) => (
         <p
           key={relayOrigin + sourceId}
@@ -282,10 +298,18 @@ function OwnCopyNotes({ rows }: { rows: readonly SourceSignIn[] }) {
 }
 
 /** What a thread shows: notes about own copies, then only the servers that wait on the person. */
-export function SignInPrompts({ rows, act }: { rows: readonly SourceSignIn[]; act: SignInAct }) {
+export function SignInPrompts({
+  rows,
+  act,
+  nativeToolApprovals = false,
+}: {
+  rows: readonly SourceSignIn[];
+  act: SignInAct;
+  nativeToolApprovals?: boolean;
+}) {
   return (
     <>
-      <OwnCopyNotes rows={rows} />
+      <OwnCopyNotes rows={rows} nativeToolApprovals={nativeToolApprovals} />
       {rows.filter(needsPerson).map((row) => (
         <SignInCard
           key={row.relayOrigin + row.sourceId}
@@ -325,8 +349,19 @@ export function ThreadSignIns({
   threadId: ThreadId;
 }) {
   const result = useAtomValue(feed({ environmentId, input: { threadId } }));
+  const shell = useQuietThreadShell({ environmentId, threadId });
+  const provider = useEnvironmentProviders()
+    .get(environmentId)
+    ?.find((entry) => entry.instanceId === shell?.providerInstanceId);
   return result._tag === "Success" ? (
-    <SignInPrompts rows={result.value} act={actOn(environmentId)} />
+    <SignInPrompts
+      rows={result.value}
+      act={actOn(environmentId)}
+      nativeToolApprovals={
+        result.value.length > 0 &&
+        providerIntegration(provider?.driver)?.nativeToolApprovals === true
+      }
+    />
   ) : null;
 }
 

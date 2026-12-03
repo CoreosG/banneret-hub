@@ -6747,6 +6747,10 @@ components:
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Repository" } }
         nextCursor: { type: [string, "null"] }
+    ProviderDriverKind:
+      description: Open set of provider driver kinds. Known values are claudeAgent, codex, and cursor.
+      type: string
+      pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
     ActivityFact:
       description: One agent session, reduced to facts (company hub plan §7.4). Closed; no content of any kind.
       type: object
@@ -6776,7 +6780,7 @@ components:
         taskId:
           description: The relay's task id when the Hub knows it from the toolkit; otherwise the relay derives the task from the branch.
           allOf: [{ $ref: "#/components/schemas/Id" }]
-        provider: { type: string, enum: [claude, codex] }
+        provider: { $ref: "#/components/schemas/ProviderDriverKind" }
         providerVersion: { type: string, pattern: "^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$" }
         model: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$" }
         persona: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$" }
@@ -8223,9 +8227,7 @@ components:
         machineId:
           description: The machine that reported it; the same id as in the `machines` file.
           allOf: [{ $ref: "#/components/schemas/Id" }]
-        provider:
-          description: Open set. Known values `claude`, `codex`.
-          allOf: [{ $ref: "#/components/schemas/OpenToken" }]
+        provider: { $ref: "#/components/schemas/ProviderDriverKind" }
         state:
           description: |
             Open set. Known values: `working` (a run is going), `waiting` (blocked on a permission or a question from

@@ -1,5 +1,6 @@
 import type { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { promptReminders } from "../memory/promptHook.ts";
 import { answeringAsk } from "./AnswerTurn.ts";
@@ -14,9 +15,17 @@ export const turnReminders = (turn: {
     ? Effect.succeed([])
     : promptReminders(turn.run.threadId, turn.run.id, turn.message.messageId);
 
+export const AnswerTurnScope = Context.Reference<boolean>("t3/banneret/AnswerTurnScope", {
+  defaultValue: () => false,
+});
+
+export const withAnswerTurn = (answerTurn: boolean | undefined) =>
+  Effect.provideService(AnswerTurnScope, answerTurn === true);
+
 export function answerPolicy(message: string, policy: ProviderAdapterV2RuntimePolicy) {
   if (!answeringAsk(message)) return {};
   return {
+    answerTurn: true,
     runtimePolicy: {
       ...policy,
       runtimeMode: "approval-required" as const,

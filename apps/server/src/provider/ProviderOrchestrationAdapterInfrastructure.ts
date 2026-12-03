@@ -6,9 +6,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
-import * as OwnCopies from "../banneret/sources/ownCopyGuards.ts";
 import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
-import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner";
+import * as CursorAgentSdkProcessRunner from "../banneret/plugins/cursorProcessRunner.ts";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -74,5 +73,4 @@ export const layer = Layer.mergeAll(
   CursorSdk.layer,
   layerIdAllocator,
   ProviderContinuationRequests.layer,
-  OwnCopies.layer,
 );

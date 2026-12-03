@@ -197,6 +197,20 @@ describe("company sign-ins", () => {
     expect(page.getByRole("region", { name: "Company servers" }).elements()).toHaveLength(0);
   });
 
+  it("explains the split between Cursor and company tool approvals", async () => {
+    await using _view = await render(
+      <SignInPrompts rows={[EVERY_STATE[0]!]} act={vi.fn()} nativeToolApprovals />,
+    );
+    await expect
+      .element(card("Company servers").getByText(/Cursor handles approvals for its own tools/))
+      .toBeVisible();
+    await expect
+      .element(
+        card("Company servers").getByText(/the agent’s shell can reach the network directly/),
+      )
+      .toBeVisible();
+  });
+
   it("shows nothing on a machine without company servers", async () => {
     await using view = await render(
       <SignInSettingsList label="this machine" rows={[]} act={vi.fn()} />,

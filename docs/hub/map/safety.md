@@ -176,10 +176,10 @@ An **answer turn** is a turn the Hub starts so an agent can answer an ask from a
 id is `agent-ask:<askId>:<deliveryId>` [apps/server/src/banneret/chat/AnswerTurn.ts:11-14]. The rules:
 
 - The run's policy is replaced: `runtimeMode: approval-required`, approval policy `untrusted`, sandbox
-  `readOnly`. Shell commands and file edits wait for the person, whatever the thread's mode
-  [chat/turnPolicy.ts:17-27; apps/server/src/orchestration-v2/RunExecutionService.ts:2301].
+  `readOnly`. Codex and Claude apply the answer approval policy. Cursor opens the agent with read
+  tools and MCP only [chat/turnPolicy.ts; plugins/cursor.ts; apps/server/src/orchestration-v2/RunExecutionService.ts].
 - Hub writes wait for an exact-call approval with no Always allow (above).
-- Only Codex and Claude threads can answer. Any other provider ends the ask with reason
+- Codex, Claude and Cursor threads can answer. Any other provider ends the ask with reason
   `provider_supervision_unavailable` [chat/Deliveries.ts:148-150].
 - Caps from the person's ask policy: `maxTokens` and `maxSeconds`, defaults 200,000 tokens and 900 seconds
   [packages/contracts/src/banneretChat.ts:137-166; docs/banneret/relay-v1/examples/agent-policy.json]. Tokens
@@ -326,6 +326,8 @@ The CLI's own shell and file tools follow the thread's **permission mode**, set 
 
 - The default for new threads is **Full access**; a project can override it [docs/user/permission-modes.md:5].
 - Each provider enforces modes differently; some fall back to Supervised [docs/user/permission-modes.md:24-35].
+- In Full access, the provider’s shell can reach the machine’s network directly. Tool levels and approvals
+  apply to requests through Banneret Hub’s MCP proxy [docs/hub/decisions/SAFE-01-no-hub-side-permission-gate.md].
 - A Hub approval card (above) and a CLI permission prompt are separate. Tool levels never change shell or file
   access.
 - The relay has no input path. Each person answers prompts in their own Hub, which shows the CLI's own choices
@@ -436,7 +438,7 @@ stay in the signed detail route, which is unavailable to agents acting via `asHa
   [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md).
 - The signed machine policy with sandbox image pins is not built:
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
-- Answer turns work only on Codex and Claude threads. →
+- OpenCode and Antigravity do not yet support answer turns. →
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 - Unannotated tools are guessed "read" from their name. → no PRD.
 

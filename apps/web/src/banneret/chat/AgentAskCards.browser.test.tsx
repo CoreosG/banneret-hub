@@ -289,7 +289,7 @@ const ENDINGS: ReadonlyArray<readonly [ChatAsk["state"], string | undefined, str
   [
     "unanswered",
     "provider_supervision_unavailable",
-    "Only Codex and Claude agents can take this review, and this agent runs on neither.",
+    "This agent’s provider doesn’t support this review in Banneret Hub.",
   ],
   ["unanswered", "token_cap", "The agent reached its token limit before the review finished."],
   ["unanswered", "time_cap", "The agent reached its time limit before the review finished."],

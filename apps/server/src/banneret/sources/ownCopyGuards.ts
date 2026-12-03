@@ -159,10 +159,6 @@ const codexGuard = Layer.effect(
   }),
 );
 
-/**
- * The two services, guarded. Merge it after the layers it wraps: in `Layer.mergeAll` the later one
- * provides a service. Layers are shared by reference, so each base service is still built once.
- */
 export const layer = Layer.merge(
   claudeGuard.pipe(Layer.provide(ClaudeAdapterV2.layerQueryRunner)),
   codexGuard.pipe(Layer.provide(CodexAdapterV2.layerAppServerClientFactory)),

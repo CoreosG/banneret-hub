@@ -1,4 +1,4 @@
-import { turnReminders, answerPolicy } from "../banneret/chat/turnPolicy.ts";
+import { turnReminders, answerPolicy, withAnswerTurn } from "../banneret/chat/turnPolicy.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -2347,6 +2347,7 @@ export const layer: Layer.Layer<
                 ))
               : input.session.startTurn(turnInput);
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          withAnswerTurn(turnInput.answerTurn),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>

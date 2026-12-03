@@ -47,8 +47,8 @@ describe.each([...builtInProviderProfileIds, "someAcpAgent"])("conformance: %s",
 });
 
 describe("registry", () => {
-  it("ships full profiles for Claude Code and Codex", () => {
-    expect(builtInProviderProfileIds).toEqual(["claudeAgent", "codex"]);
+  it("ships profiles for Claude Code, Codex and Cursor", () => {
+    expect(builtInProviderProfileIds).toEqual(["claudeAgent", "codex", "cursor"]);
   });
   it.each(["fx", "constructor", "toString"])(
     "gives %s the unknown profile, never another provider's",

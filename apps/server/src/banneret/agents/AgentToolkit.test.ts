@@ -3826,7 +3826,14 @@ describe("agent lease tools against the fake relay", () => {
     ),
   );
 
-  it.live("ends an inbox ask when the thread has moved to Kiro", () =>
+  it.live.each([
+    { driver: "cursor", expectedTurns: 1, expectedState: "open" },
+    {
+      driver: "kiro",
+      expectedTurns: 0,
+      expectedState: "unanswered:provider_supervision_unavailable",
+    },
+  ])("applies answer turn support for $driver", ({ driver, expectedTurns, expectedState }) =>
     withFake(
       (fake, relay) =>
         onHub(
@@ -3835,10 +3842,10 @@ describe("agent lease tools against the fake relay", () => {
             const { device, ask } = yield* askIntoInbox(fake, relay);
             const { threads, sent } = yield* answerThreads;
             const threadId = ThreadId.make(COMPANY_THREAD);
-            const instanceId = ProviderInstanceId.make("kiro-work");
+            const instanceId = ProviderInstanceId.make(driver + "-work");
             const [existing] = yield* (yield* ProviderRegistry).getProviders;
             const providers = [
-              { ...existing!, instanceId, driver: ProviderDriverKind.make("kiro") },
+              { ...existing!, instanceId, driver: ProviderDriverKind.make(driver) },
             ];
             const answers = yield* makeAnswerRuns;
             const inbox = yield* device.signedChat("POST", "inbox", {
@@ -3852,10 +3859,10 @@ describe("agent lease tools against the fake relay", () => {
               page.items,
               false,
             );
-            expect(started).toBe(0);
-            expect(sent).toEqual([]);
+            expect(started).toBe(expectedTurns);
+            expect(sent).toHaveLength(expectedTurns);
             expect(yield* askStates(device)).toMatchObject({
-              [ask]: "unanswered:provider_supervision_unavailable",
+              [ask]: expectedState,
             });
           }),
         ),

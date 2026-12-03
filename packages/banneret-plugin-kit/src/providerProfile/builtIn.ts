@@ -2,7 +2,12 @@
 // single executable cannot load zod. The conformance tests check this data against the schema.
 import claudeAgent from "./profiles/claudeAgent.json" with { type: "json" };
 import codex from "./profiles/codex.json" with { type: "json" };
+import cursor from "./profiles/cursor.json" with { type: "json" };
 import type { ProviderProfile } from "./schema.ts";
 
-// A JSON import widens literals such as "firstNonEmpty" to string, hence the cast.
-export const builtInProfileData = [claudeAgent, codex] as unknown as ReadonlyArray<ProviderProfile>;
+// JSON imports widen literals. The profile checker validates this data.
+export const builtInProfileData = [
+  claudeAgent,
+  codex,
+  cursor,
+] as unknown as ReadonlyArray<ProviderProfile>;

@@ -189,6 +189,9 @@ sits in the header, since the tab's own × shows only on hover. Agent facts only
 
 ## Interactions
 
+Team session rows carry the provider driver kind from the machine's activity fact.
+[Relay v1 `TeamSession` and `ActivityFact`](../../banneret/relay-v1/openapi.yaml).
+
 | Call or event                                                                                | Shape                                                                | Source                                                                                                |
 | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Snapshot `team`, `team.people`, `team.room.<board>`, `team.hallway`                          | 50 boards / 64 KiB; 500 people / 160 KiB; 300 sessions / 96 KiB each | [docs/banneret/relay-v1/README.md:774-782]                                                            |

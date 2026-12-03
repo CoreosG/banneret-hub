@@ -1,4 +1,8 @@
-import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  hasProviderIntegration,
+  type ProviderDriverKind,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { InfoIcon } from "lucide-react";
 import { create } from "zustand";
@@ -14,15 +18,6 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import type { ProviderInstanceEntry } from "../providerInstances";
-
-// The provider-adapters PRD defines this list until the integration registry is available.
-const supportedDrivers: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "cursor",
-  "opencode",
-  "antigravity",
-]);
 
 const DismissedDrivers = Schema.Array(Schema.String);
 const noDismissals: ReadonlyArray<string> = [];
@@ -126,7 +121,7 @@ export function useProviderNotices(
   for (const provider of targets) {
     const driver = provider.driverKind;
     if (
-      supportedDrivers.has(driver) ||
+      hasProviderIntegration(driver) ||
       (!multipleModelSelections && driver === previousDriver) ||
       inMemoryDismissals.includes(driver) ||
       storedDismissals.includes(driver) ||

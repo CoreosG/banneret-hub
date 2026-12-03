@@ -48,6 +48,7 @@ import {
 } from "./Snapshot.ts";
 
 const ENVIRONMENT = "env-board-1";
+const CURSOR_INSTANCE = ProviderInstanceId.make("cursor");
 const EPOCH = Date.parse("2026-11-26T10:00:00Z");
 const at = (ms: number) => DateTime.makeUnsafe(ms);
 
@@ -159,6 +160,12 @@ const hubLayer = (
                 instanceId: ProviderInstanceId.make("claudeAgent"),
                 driver: ProviderDriverKind.make("claudeAgent"),
                 version: "2.1.0",
+                auth: { status: "authenticated" },
+              },
+              {
+                instanceId: CURSOR_INSTANCE,
+                driver: ProviderDriverKind.make("cursor"),
+                version: null,
                 auth: { status: "authenticated" },
               },
             ]),
@@ -1374,6 +1381,8 @@ describe("lastRelease", () => {
 describe("BanneretRelayFeed team from the snapshot", () => {
   const orchestrator = thread("thread-team-lead");
   const helper = thread("thread-team-helper", {
+    providerInstanceId: CURSOR_INSTANCE,
+    modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2" },
     lineage: {
       parentThreadId: ThreadId.make("thread-team-lead"),
       relationshipToParent: "subagent",
@@ -1415,8 +1424,9 @@ describe("BanneretRelayFeed team from the snapshot", () => {
           const [lead, child] = page!.sessions;
           expect(lead!.state).toBe("working");
           expect(lead!.machineId).toBeUndefined();
-          expect(lead!.provider).toBe("claude");
+          expect(lead!.provider).toBe("claudeAgent");
           expect(child!.parentId).toBe(lead!.id);
+          expect(child!.provider).toBe("cursor");
           expect(child!.state).toBe("waiting");
           expect(child!.waiting).toBe("permission");
         }).pipe(onFreshHub({ threads: [orchestrator, helper], reads: 0 })),

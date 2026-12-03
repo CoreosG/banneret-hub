@@ -37,6 +37,17 @@ const marked = (servers: unknown) =>
 
 export const hasCompanyEntry = (servers: unknown) => marked(servers)[0];
 
+export function suppressedCompanyCopies(
+  servers: unknown,
+  own: ReadonlyArray<OwnServer>,
+): ReadonlyArray<FoundCopy> {
+  return marked(servers).flatMap(({ key, sourceId, url }) =>
+    own.some(([name, config]) => name === key || reaches(config, url))
+      ? [{ sourceId, off: true }]
+      : [],
+  );
+}
+
 /** Scheme, host, port and path. A query, a trailing slash or letter case in the host change nothing. */
 const address = (value: unknown) => {
   const url = typeof value === "string" ? URL.parse(value) : null;
