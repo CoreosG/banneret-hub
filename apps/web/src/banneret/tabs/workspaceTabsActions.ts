@@ -225,12 +225,14 @@ function draftProject(id: ActiveWorkspaceId, machines: TabMachines) {
 /**
  * A click on a workspace tab: the workspace becomes active, as in the switcher, and its last route
  * comes back. Without one that can be shown: Today for a company that offers it, else its newest
- * chat, else a new draft. A later click, switch or navigation made meanwhile wins.
+ * chat, else a new draft. The switcher uses Home as its fallback when leaving a foreign chat.
+ * A later click, switch or navigation made meanwhile wins.
  */
 export async function selectWorkspaceTab(
   router: AnyRouter,
   id: ActiveWorkspaceId,
   machines: TabMachines,
+  options?: { readonly homeFallback: true },
 ) {
   // A tab can still be on screen while its workspace is being deleted.
   if (!isLive(id)) return;
@@ -256,7 +258,11 @@ export async function selectWorkspaceTab(
     if (overtaken) return;
     ownNavigation = true;
     if (resumable) {
-      await router.navigate({ href: last.href });
+      await router.navigate({ href: last.href, replace: options?.homeFallback === true });
+      return;
+    }
+    if (options?.homeFallback) {
+      await router.navigate({ to: "/", replace: true });
       return;
     }
     const workspace = liveWorkspaces().find((candidate) => candidate.id === id);

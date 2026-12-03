@@ -209,8 +209,8 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - Sidebar rows keep the current workspace. A direct link, a notification or a widened palette search can open a
   thread in another workspace after confirmation. The confirmation names the workspace, and cancelling returns
   to the previous route [apps/web/src/banneret/WorkspacesHost.tsx]. Chat content is visible only while its
-  thread belongs to the active workspace, including behind a modal. Picking a workspace in the switcher opens
-  Home if the chat belongs elsewhere [apps/web/src/banneret/useWorkspaceThreadRoute.ts]
+  thread belongs to the active workspace, including behind a modal. If the chat belongs elsewhere, the switcher
+  restores the selected workspace's last available route, or opens Home [apps/web/src/banneret/useWorkspaceThreadRoute.ts]
   [apps/web/src/banneret/WorkspaceSwitcher.tsx].
 - A notification for a thread outside the active workspace uses generic text. An existing in-app toast also
   updates when the workspace changes [apps/web/src/banneret/workspaceNotifications.ts].
@@ -258,7 +258,8 @@ workspace in the switcher's order, named after it; long names use the middle cut
   thread or draft belongs to its own workspace, including No project. Company pages,
   channels and linked threads belong to the active one only when it has a relay
   [apps/web/src/banneret/tabs/WorkspaceTabsFollower.tsx:28-101].
-- A tab click returns to that route. A switcher pick goes Home when a chat belongs elsewhere. A company page is
+- A tab click returns to that route. A switcher pick also restores it when a chat belongs elsewhere and falls back
+  to Home when needed. A company page is
   saved only for the workspace chosen when its address came up, and the one found at start waits for the next
   address.
 

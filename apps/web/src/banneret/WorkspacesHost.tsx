@@ -61,24 +61,29 @@ function useWorkspaceSync() {
 
 export function useWorkspaceRouteDecision(routed: RouteProject | null) {
   const project = routed?.project ?? null;
-  const workspacesLoaded = useWorkspacesLoaded(project?.environmentId ?? null);
+  const workspacesLoaded = useWorkspacesLoaded(routed?.environmentId ?? null);
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
   const owners = useScratchOwners((state) => state.byEnvironment);
   const draftOwner = scratchDraftOwner(routed?.draftKey);
-  const targetId =
-    !routed ||
-    !project ||
-    !workspacesLoaded ||
-    (isWorkspaceScratch(project) &&
-      draftOwner === undefined &&
-      routed.source?.scratchWorkspaceId === undefined &&
-      workspaces.length > 0 &&
-      !Object.hasOwn(owners, routed.environmentId))
-      ? undefined
-      : isWorkspaceScratch(project) && draftOwner !== undefined
-        ? effectiveWorkspaceId(draftOwner, workspaces)
-        : workspaceIdForThread(routed, project, workspaces, owners);
+  let targetId: string | null | undefined;
+  if (routed && workspacesLoaded) {
+    if (workspaces.length === 0) {
+      // A settled chat can load before its project shell. With only Personal there is no ambiguity.
+      targetId = null;
+    } else if (project) {
+      if (!isWorkspaceScratch(project)) {
+        targetId = workspaceIdForThread(routed, project, workspaces, owners);
+      } else if (draftOwner !== undefined) {
+        targetId = effectiveWorkspaceId(draftOwner, workspaces);
+      } else if (
+        routed.source?.scratchWorkspaceId !== undefined ||
+        Object.hasOwn(owners, routed.environmentId)
+      ) {
+        targetId = workspaceIdForThread(routed, project, workspaces, owners);
+      }
+    }
+  }
   const decision =
     targetId === undefined ? undefined : workspaceSwitchTarget({ targetId, workspaces, activeId });
   return { routed, targetId, decision, activeId };

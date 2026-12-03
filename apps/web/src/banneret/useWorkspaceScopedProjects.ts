@@ -11,13 +11,3 @@ export function useWorkspaceScopedProjects<TProject extends Project>(
   const activeId = useWorkspacesStore((state) => state.activeId);
   return filterProjectsForWorkspace(projects, workspaces, activeId);
 }
-
-/** Home may start a draft only after the machine's workspace claims have loaded. */
-export function useWorkspaceHomeProjects<TProject extends Project>(
-  projects: ReadonlyArray<TProject>,
-): ReadonlyArray<TProject> {
-  const loaded = useWorkspacesStore((state) => state.byEnvironment);
-  return useWorkspaceScopedProjects(projects).filter((project) =>
-    Object.hasOwn(loaded, project.environmentId),
-  );
-}
