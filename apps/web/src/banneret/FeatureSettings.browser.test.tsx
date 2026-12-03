@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { FeatureSettings } from "./FeatureSettings";
-import { useFeatureChoices } from "./featuresStore";
+import { useFeatureChoices, useFeatureProblems } from "./featuresStore";
 import { PersonalRows } from "./PersonalRows";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, expectNoPageScroll, forEachViewport } from "./test/viewports";
@@ -72,6 +72,20 @@ it("hides and restores the Personal orchestrator from its Settings switch", asyn
   await expect.element(screen.getByRole("switch", { name: "Today" })).toBeDisabled();
   await expect.element(screen.getByText(/Today needs a relay with a Today view/)).toBeVisible();
   await expect.element(screen.getByRole("switch", { name: "Pause" })).toBeEnabled();
+});
+
+it("shows a recoverable settings error while leaving the switches editable", async () => {
+  using resources = fixture();
+  const before = useFeatureProblems.getState();
+  resources.defer(() => useFeatureProblems.setState(before, true));
+  useFeatureProblems.setState({
+    [environmentId]: "Damaged feature settings were saved separately.",
+  });
+  await using screen = await render(<FeatureSettings />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Damaged feature settings were saved separately.");
+  await expect.element(screen.getByRole("switch", { name: "Orchestrators" })).toBeEnabled();
 });
 
 for (const theme of ["light", "dark"]) {

@@ -238,7 +238,7 @@ function ThreadHeader({
             aria-label="Paused. Resume automatic work"
             onClick={() => {
               titleButton()?.focus({ preventScroll: true });
-              void changePause(id, resume);
+              void changePause(id, resume, { refreshOrigin: origin });
             }}
           >
             Paused

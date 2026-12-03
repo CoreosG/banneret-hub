@@ -34,6 +34,18 @@ controls. Banneret's own Settings entries are in
 [EnterpriseSidebarRows.tsx](../../../apps/web/src/banneret/EnterpriseSidebarRows.tsx) and
 [PersonalRows.tsx](../../../apps/web/src/banneret/PersonalRows.tsx).
 
+## Delivery coverage
+
+- **Wired switches.** Orchestrators, Pause, Team office, Today and Pinned chats.
+- **Planned groups.** Memory, Agent setup sync, Tasks and leases, Asks, Provider integrations,
+  and More. More covers Boards, Maps, Needs you, Feed, Team chat, Hand-offs, Review requests,
+  Shared machines, Skills, Knowledge search, Plugins, Workspace tabs, Move and copy threads,
+  Worktree housekeeping, Company search, Ports panel, Workspace file transfer, Health and Usage
+  display.
+- **Cross-cutting requirements.** Company locks and policy refresh, effective choices across clients,
+  and enforcement across agents, plugins, scheduled work, subscriptions and retries. Preserve saved
+  choices and feature data through disable, restart and re-enable.
+
 ## Requirements
 
 1. **R1. One category with grouped switches.** Add **Settings → Banneret** using the existing Settings

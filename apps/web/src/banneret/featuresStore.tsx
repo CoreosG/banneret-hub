@@ -29,6 +29,8 @@ export const useFeatureChoices = create<
   Record<string, ReadonlyArray<BanneretFeatureChoice> | undefined>
 >(() => ({}));
 
+export const useFeatureProblems = create<Record<string, string | undefined>>(() => ({}));
+
 export async function saveFeature(environmentId: EnvironmentId, input: BanneretFeatureChoice) {
   const result = await runAtomCommand(appAtomRegistry, setFeatureCommand, { environmentId, input });
   return result._tag === "Success";
@@ -106,7 +108,10 @@ function FeatureFollower({ id }: { id: EnvironmentId }) {
       appAtomRegistry.subscribe(
         watch({ environmentId: id, input: {} }),
         (result) => {
-          if (AsyncResult.isSuccess(result)) useFeatureChoices.setState({ [id]: result.value });
+          if (AsyncResult.isSuccess(result)) {
+            useFeatureChoices.setState({ [id]: result.value.choices });
+            useFeatureProblems.setState({ [id]: result.value.problem });
+          }
         },
         { immediate: true },
       ),

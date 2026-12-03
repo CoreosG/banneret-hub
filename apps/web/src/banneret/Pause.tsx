@@ -26,7 +26,13 @@ const changeCompany = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:pause:company",
   tag: "server.banneretCompanyPause",
 });
-type Entry = { status?: PauseStatus; busy?: boolean; error?: string; stop?: PauseStatus["stop"] };
+type Entry = {
+  status?: PauseStatus;
+  busy?: boolean;
+  error?: string;
+  readError?: string;
+  stop?: PauseStatus["stop"];
+};
 export const usePause = create<Record<string, Entry>>(() => ({}));
 export const pauseKey = (id: EnvironmentId, origin?: string) =>
   origin === undefined ? id : `${id}\n${origin}`;
@@ -35,19 +41,39 @@ function update(key: string, patch: Entry) {
   usePause.setState((state) => ({ [key]: { ...state[key], ...patch } }));
 }
 
+async function refreshPause(id: EnvironmentId, origin: string | undefined, current = () => true) {
+  const key = pauseKey(id, origin);
+  const before = usePause.getState()[key];
+  if (before?.busy) return;
+  const result = await runAtomCommand(appAtomRegistry, read, {
+    environmentId: id,
+    input: origin === undefined ? {} : { relayOrigin: origin },
+  }).catch(() => null);
+  if (!current() || before !== usePause.getState()[key]) return;
+  update(
+    key,
+    result?._tag === "Success"
+      ? { status: result.value, readError: "" }
+      : { readError: "Could not read pause status." },
+  );
+}
+
 export async function changePause(
   id: EnvironmentId,
   input: PauseAction,
-  noticeKey = pauseKey(id, input.relayOrigin),
+  options?: { noticeKey?: string; refreshOrigin?: string | undefined },
 ) {
   const key = pauseKey(id, input.relayOrigin);
+  const noticeKey = options?.noticeKey ?? pauseKey(id, options?.refreshOrigin ?? input.relayOrigin);
   if (usePause.getState()[key]?.busy) return;
   update(key, { busy: true });
   update(noticeKey, { error: "", stop: undefined });
   try {
     const result = await runAtomCommand(appAtomRegistry, change, { environmentId: id, input });
     if (result._tag !== "Success") throw new Error();
-    update(key, { status: result.value });
+    update(key, { status: result.value, readError: "" });
+    if (input.kind === "resumeLocal" && options?.refreshOrigin)
+      await refreshPause(id, options.refreshOrigin);
     if (result.value.stop) update(noticeKey, { stop: result.value.stop });
   } catch {
     update(noticeKey, { error: "Could not change pause on this machine." });
@@ -223,26 +249,15 @@ export function PauseBanner({
   );
 }
 function usePauseStatus(id: EnvironmentId, selected: string | undefined, poll: boolean) {
-  const key = pauseKey(id, selected);
+  const connected = useConnectedEnvironmentIds().includes(id);
   const allowed = useAtomValue(read.permissionAtom(id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
   useEffect(() => {
-    if (!allowed) return;
+    if (!allowed || !connected) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      const before = usePause.getState()[key];
-      const result = await runAtomCommand(appAtomRegistry, read, {
-        environmentId: id,
-        input: selected === undefined ? {} : { relayOrigin: selected },
-      }).catch(() => null);
-      if (
-        current &&
-        !before?.busy &&
-        before === usePause.getState()[key] &&
-        result?._tag === "Success"
-      )
-        update(key, { status: result.value });
+      await refreshPause(id, selected, () => current);
       if (current && poll) timer = setTimeout(() => void refresh(), 3000);
     }
     void refresh();
@@ -250,7 +265,7 @@ function usePauseStatus(id: EnvironmentId, selected: string | undefined, poll: b
       current = false;
       clearTimeout(timer);
     };
-  }, [id, allowed, key, selected, poll]);
+  }, [id, allowed, connected, selected, poll]);
   return allowed;
 }
 
@@ -278,7 +293,7 @@ function MachineBanner({
           {...(selected && { origin: selected })}
           label={label}
           disabled={!writable || !!entry?.busy}
-          onAction={(action) => void changePause(id, action)}
+          onAction={(action) => void changePause(id, action, { refreshOrigin: selected })}
         />
       )}
       {!!status?.discarded && (
@@ -337,25 +352,55 @@ function WorkspacePauseBanner(
   ) : null;
 }
 
-export function PauseRecovery({ id, origin }: { id: EnvironmentId; origin: string | undefined }) {
+export function PauseRecovery({
+  id,
+  origin,
+  showPersonalResume = true,
+}: {
+  id: EnvironmentId;
+  origin: string | undefined;
+  showPersonalResume?: boolean;
+}) {
   const key = pauseKey(id, origin);
   const entry = usePause((state) => state[key]);
   const readable = usePauseStatus(id, origin, false);
   const writable = useAtomValue(change.permissionAtom(id));
   const canResumeCompany = useAtomValue(changeCompany.permissionAtom(id));
   const resume = resumeAction(entry?.status, origin);
-  if (!readable || !entry?.status) return null;
-  const company = entry.status.company;
+  const connected = useConnectedEnvironmentIds().includes(id);
+  if (!readable) return null;
+  const company = entry?.status?.company;
+  const waiting = entry?.readError || entry?.status?.waiting;
   return (
     <>
-      {entry.status.paused && (
+      {waiting && (
+        <SettingsRow
+          title="Automatic work status"
+          description={<span role="status">{waiting}</span>}
+          control={
+            <Button
+              variant="outline"
+              disabled={!connected || entry?.busy}
+              onClick={() => void refreshPause(id, origin)}
+            >
+              Retry status
+            </Button>
+          }
+        />
+      )}
+      {showPersonalResume && entry?.status?.paused && (
         <SettingsRow
           title="Automatic work is paused"
           control={
             <Button
               variant="outline"
-              disabled={!writable || entry.busy}
-              onClick={() => void changePause(id, resume)}
+              disabled={
+                !writable ||
+                !connected ||
+                entry.busy ||
+                (resume.kind !== "resumeLocal" && !canChangePause(entry.status, origin))
+              }
+              onClick={() => void changePause(id, resume, { refreshOrigin: origin })}
             >
               Resume
             </Button>
@@ -369,7 +414,7 @@ export function PauseRecovery({ id, origin }: { id: EnvironmentId; origin: strin
             company.canChange && canResumeCompany ? (
               <Button
                 variant="outline"
-                disabled={entry.busy}
+                disabled={!connected || entry?.busy}
                 onClick={() => void resumeCompanyPause(id, company.relayOrigin)}
               >
                 Resume company work
@@ -378,7 +423,7 @@ export function PauseRecovery({ id, origin }: { id: EnvironmentId; origin: strin
           }
         />
       )}
-      {entry.error && (
+      {entry?.error && (
         <p role="alert" className="px-3 text-sm text-destructive">
           {entry.error}
         </p>
@@ -426,7 +471,11 @@ function EnabledPauseControls({
         variant="outline"
         size={size}
         disabled={disabled || (!canChange && resume.kind !== "resumeLocal")}
-        onClick={() => void changePause(id, paused ? resume : { kind: "pause", ...scope })}
+        onClick={() =>
+          void changePause(id, paused ? resume : { kind: "pause", ...scope }, {
+            refreshOrigin: selected,
+          })
+        }
       >
         {paused ? "Resume" : "Pause new work"}
       </Button>
@@ -474,12 +523,14 @@ export function PauseSetting({
   label: string;
   origin: string | undefined;
 }) {
-  usePauseStatus(id, origin, false);
   return (
-    <SettingsRow
-      title={label}
-      description="Pause new work lets running turns finish. Stop all also interrupts them."
-      control={<EnabledPauseControls id={id} origin={origin} />}
-    />
+    <>
+      <SettingsRow
+        title={label}
+        description="Pause new work lets running turns finish. Stop all also interrupts them."
+        control={<EnabledPauseControls id={id} origin={origin} />}
+      />
+      <PauseRecovery id={id} origin={origin} showPersonalResume={false} />
+    </>
   );
 }

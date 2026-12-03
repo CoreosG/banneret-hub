@@ -147,6 +147,7 @@ it("offers the same button when Take now on a hand-off card finds no model", asy
   const enterprise = {
     target,
     environmentId: target.environmentId,
+    workspace: { id: "company" },
     enrolment: { me: { id: "ana" } },
     feed: {},
   } as EnterpriseFeed;

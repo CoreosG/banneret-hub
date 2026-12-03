@@ -64,8 +64,8 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
   const status = Effect.fn("BanneretPause.status")(function* (origin?: string) {
     const target = yield* select(origin);
     const selected = target && (yield* store.read(target));
-    const waiting =
-      target === undefined ? undefined : ((yield* store.recovery) ?? selected?.waiting);
+    const admission = target && (yield* store.admissionState(target, selected));
+    const waiting = admission?.kind === "waiting" ? admission.reason : selected?.waiting;
     const localPaused = yield* store.paused;
     const paused = localPaused || selected?.state?.agentsPaused === true;
     return {

@@ -9,7 +9,7 @@ import { levelHandlers } from "../plugins/levelHandlers.ts";
 import { pluginHandlers } from "../plugins/registry.ts";
 import { signInHandlers } from "../sources/signInHandlers.ts";
 import { readDesignations } from "../OrchestratorState.ts";
-import { PERSONAL_KEY } from "../OrchestratorScope.ts";
+import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
@@ -916,14 +916,18 @@ export const rpcHandlers = {
   "memory.targets": Effect.fn("BanneretMemory.targets")(
     function* () {
       // Memory belongs to company orchestrators; Personal has none.
-      const roles = Object.entries(yield* readDesignations)
-        .filter(([key]) => key !== PERSONAL_KEY)
-        .map(([, role]) => role);
-      return [
-        ...new Set(
-          roles.flatMap((r) => [...(r.main ? [r.main] : []), ...Object.values(r.projects)]),
-        ),
-      ];
+      const roles = yield* readDesignations;
+      const { workspaces } = yield* Workspaces.list();
+      const targets = new Set<ThreadId>();
+      for (const workspace of workspaces) {
+        const role = roles[workspace.id];
+        if (!role || workspace.deleted || workspace.kind !== "enterprise" || !workspace.relay)
+          continue;
+        if (!(yield* featureEnabled("orchestrators", workspace.relay.origin))) continue;
+        if (role.main) targets.add(role.main);
+        for (const threadId of Object.values(role.projects)) targets.add(threadId);
+      }
+      return [...targets];
     },
     Effect.mapError(
       () => new TaskLeaseError({ reason: "unavailable", detail: "Could not load orchestrators." }),

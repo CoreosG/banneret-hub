@@ -915,7 +915,13 @@ const make = Effect.gen(function* () {
             let cursor: string | undefined;
             const seen = new Set<string>();
             do {
-              const page = yield* feed.room(relay.relayOrigin, board, cursor);
+              const page = yield* feed
+                .room(relay.relayOrigin, board, cursor)
+                .pipe(
+                  Effect.mapError(
+                    ({ code, message }) => new OrchestratorMcpFailure({ code, message }),
+                  ),
+                );
               if (!page || (page.nextCursor && seen.has(page.nextCursor)))
                 return yield* new OrchestratorMcpFailure({
                   code: "orchestration_error",

@@ -754,6 +754,13 @@ const WsBanneretRelayTaskRpc = Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.task, {
   error: EnvironmentAuthorizationError,
 });
 
+export class BanneretOfficeError extends Schema.TaggedError<BanneretOfficeError>()(
+  "BanneretOfficeError",
+  { code: Schema.Literal("feature_unavailable"), message: Schema.String },
+) {}
+
+const OfficeRpcError = Schema.Union([EnvironmentAuthorizationError, BanneretOfficeError]);
+
 export const BANNERET_RELAY_FEED_RPCS = [
   Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.roles, {
     payload: Schema.Struct({ relayOrigin: Schema.String, action: RoleAction }),
@@ -772,12 +779,12 @@ export const BANNERET_RELAY_FEED_RPCS = [
       cursor: Schema.optional(Schema.String),
     }),
     success: Schema.NullOr(OfficeRoomPage),
-    error: EnvironmentAuthorizationError,
+    error: OfficeRpcError,
   }),
   Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.agents, {
     payload: Schema.Struct({ relayOrigin: Schema.String, cursor: Schema.String }),
     success: Schema.NullOr(OfficeAgentPage),
-    error: EnvironmentAuthorizationError,
+    error: OfficeRpcError,
   }),
   WsBanneretRelayTodayRpc,
   WsBanneretRelayNeedsRpc,

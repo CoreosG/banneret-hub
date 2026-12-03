@@ -195,6 +195,7 @@ export function useBanneretPaletteItems(
                       kind: isPaused ? "resume" : "pause",
                       ...(relayOrigin && { relayOrigin }),
                     },
+                { refreshOrigin: relayOrigin ?? undefined },
               ),
           },
         ]

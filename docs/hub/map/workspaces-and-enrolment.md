@@ -54,6 +54,11 @@ the feature's own preferences. The service publishes saved choices to clients th
 `server.banneretFeaturesWatch`. Changing a choice through `server.banneretFeaturesSet` needs Settings write
 access. The setting is local to the service on the selected machine.
 
+The service uses defaults if the file is invalid JSON or contains an invalid choice. It moves the
+damaged file alongside the original under a unique `features.json.unreadable-*` name. If that move
+fails, the service retries it before saving a replacement. Settings shows the recovery message
+until a new choice is saved. Pause recovery and other Hub operations remain available.
+
 ### Workspace record
 
 | Field         | Meaning                                                                          | Source                                                     |

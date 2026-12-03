@@ -92,6 +92,10 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
               : feed.chatFlags,
           sectionsKnown: outside || feed.sectionsKnown || !can("hub.team"),
           sections: allowedSections,
+          disabledSections: [
+            ...(!todayEnabled ? ["today"] : []),
+            ...(!teamEnabled ? ["team"] : []),
+          ],
           team: can("hub.team") ? feed.team : null,
           needs: feed.needs?.filter((it) => it.kind !== "health" || can("hub.health")) ?? null,
         },

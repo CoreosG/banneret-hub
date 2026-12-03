@@ -18,7 +18,11 @@ export const BanneretFeatureChoice = Schema.Struct({
 });
 export type BanneretFeatureChoice = typeof BanneretFeatureChoice.Type;
 
-export const BanneretFeatureChoices = Schema.Array(BanneretFeatureChoice);
+export const BanneretFeatureSettings = Schema.Struct({
+  choices: Schema.Array(BanneretFeatureChoice),
+  problem: Schema.optionalKey(Schema.String),
+});
+export type BanneretFeatureSettings = typeof BanneretFeatureSettings.Type;
 
 export class BanneretFeatureError extends Schema.TaggedError<BanneretFeatureError>()(
   "BanneretFeatureError",
@@ -29,7 +33,7 @@ export const banneretFeatureRpcs = [
   Rpc.make("server.banneretFeaturesWatch", {
     stream: true,
     payload: Schema.Struct({}),
-    success: BanneretFeatureChoices,
+    success: BanneretFeatureSettings,
     error: EnvironmentAuthorizationError,
   }),
   Rpc.make("server.banneretFeaturesSet", {

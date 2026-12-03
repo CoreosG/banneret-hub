@@ -155,6 +155,7 @@ export interface OlderPages<T> {
 }
 
 export interface EnvironmentFeed {
+  readonly disabledSections?: ReadonlyArray<string>;
   readonly boardChannels?: Readonly<Record<string, string | null>> | undefined;
   readonly chatFlags?: readonly string[] | undefined;
   readonly chatPinSuggestions?: readonly string[] | undefined;

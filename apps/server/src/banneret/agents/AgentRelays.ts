@@ -196,7 +196,11 @@ export const layer = Layer.effect(
 
     const offerInputs = Effect.gen(function* () {
       const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
-      const inputs: Array<unknown> = [yield* readDesignations.pipe(Effect.provideContext(context))];
+      const inputs: Array<unknown> = [
+        yield* readDesignations.pipe(Effect.provideContext(context)),
+        yield* features.enabled("pause"),
+        yield* features.enabled("orchestrators"),
+      ];
       for (const workspace of workspaces) {
         if (workspace.kind !== "enterprise" || workspace.relay === undefined || workspace.deleted)
           continue;
@@ -211,6 +215,8 @@ export const layer = Layer.effect(
           view.me?.permissions ?? null,
           joined ? yield* feed.mcpTools(view.relayOrigin) : null,
           joined ? yield* features.enabled("teamOffice", view.relayOrigin) : null,
+          yield* features.enabled("pause", view.relayOrigin),
+          yield* features.enabled("orchestrators", view.relayOrigin),
           // An owner change can leave `mcpTools` alone and still change the Hub's own tools.
           joined ? yield* feed.elsewhere(view.relayOrigin) : null,
         ]);

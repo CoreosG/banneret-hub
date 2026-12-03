@@ -57,7 +57,19 @@ company workspaces. The app theme applies to the whole page. The underlying choi
 | Pinned chats  | The pinned chat rows, pin suggestions, and pin actions are hidden. Ordinary chats and saved pins are retained.                                                                                     |
 
 Direct links to hidden company pages give the off reason and point back to Settings. Reopening a
-workspace tab whose previous page is off uses the workspace's usual landing view.
+workspace tab whose previous page is off uses the workspace's usual landing view. Saved off choices
+hide Today and Team even while the relay's capabilities are loading.
+
+The Manage memory picker resets when an Orchestrators choice changes. It offers only company
+designations whose workspace has Orchestrators on. Local and peer MCP thread lists omit the project
+orchestrator marker for disabled workspaces. Connected MCP clients receive a tools-list change
+notification when the effective Pause or Orchestrators choice changes, including in Personal.
+
+The Pause row in Settings shows why admission is waiting and offers a status retry. It reads
+status again on reconnect and refreshes the selected company's status after a local resume.
+Company office room and agent-page requests fail with `feature_unavailable` while Team office is off.
+The hand-off scheduler waits without a timer while Orchestrators is off and starts one five-second
+reconciliation loop per relay when the switch is on.
 
 ### Thread and draft
 

@@ -34,6 +34,7 @@ import {
   type BanneretFeedToday,
   type BanneretFeedTodayRead,
   type BanneretTaskRead,
+  BanneretOfficeError,
   OfficeAgentPage,
   OfficeRoomPage,
   OfficeSummary,
@@ -152,12 +153,15 @@ export interface RelayMcpTool {
 
 /** Every call names its relay; a relay this environment has no enrolment with answers as not joined. */
 interface FeedService {
-  readonly agents: (origin: string, cursor: string) => Effect.Effect<OfficeAgentPage | null>;
+  readonly agents: (
+    origin: string,
+    cursor: string,
+  ) => Effect.Effect<OfficeAgentPage | null, BanneretOfficeError>;
   readonly room: (
     origin: string,
     board: string | null,
     cursor?: string | undefined,
-  ) => Effect.Effect<OfficeRoomPage | null>;
+  ) => Effect.Effect<OfficeRoomPage | null, BanneretOfficeError>;
   readonly chat: (origin: string, action: ChannelAction) => Effect.Effect<ChannelResult>;
   readonly today: (relayOrigin: string, since?: string) => Effect.Effect<BanneretFeedTodayRead>;
   readonly needs: (
@@ -629,6 +633,32 @@ const parseData = (data: string): Fields | undefined => {
     return undefined;
   }
 };
+
+export const reconcileHandoffsWhileEnabled = (
+  enabled: Effect.Effect<boolean>,
+  changes: Stream.Stream<void>,
+  reconcile: Effect.Effect<void>,
+) =>
+  changes.pipe(
+    Stream.mapEffect(() => enabled),
+    Stream.changes,
+    Stream.switchMap((on) =>
+      on
+        ? Stream.fromEffect(
+            Effect.sleep("5 seconds").pipe(
+              Effect.andThen(
+                // Let an admitted reconciliation finish its relay writes before switching workers.
+                Effect.flatMap(enabled, (stillOn) =>
+                  stillOn ? Effect.uninterruptible(reconcile) : Effect.void,
+                ),
+              ),
+              Effect.forever,
+            ),
+          )
+        : Stream.empty,
+    ),
+    Stream.runDrain,
+  );
 
 const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   enrolment: RelayEnrolment,
@@ -1696,22 +1726,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       layerScope,
     );
   if (handoffs)
-    yield* Effect.forkIn(
-      Effect.forever(
-        Effect.sleep("5 seconds").pipe(
-          Effect.andThen(
-            Effect.suspend(() =>
-              joined && chatFlags.includes("handoffs")
-                ? Effect.flatMap(features.enabled("orchestrators", enrolment.origin), (allowed) =>
-                    allowed ? handoffs.reconcile(enrolment, readTask) : Effect.void,
-                  )
-                : Effect.void,
-            ),
-          ),
-        ),
+    yield* reconcileHandoffsWhileEnabled(
+      features.enabled("orchestrators", enrolment.origin),
+      Stream.merge(features.changes, Stream.fromEffectRepeat(Effect.flatten(enrolment.nextChange))),
+      Effect.suspend(() =>
+        joined && chatFlags.includes("handoffs")
+          ? handoffs.reconcile(enrolment, readTask)
+          : Effect.void,
       ),
-      layerScope,
-    );
+    ).pipe(Effect.forkIn(layerScope));
   yield* features.changes.pipe(
     Stream.runForEach(() => Effect.sync(wakeSnapshot)),
     Effect.forkIn(layerScope),
@@ -1773,8 +1796,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     today: readToday,
     needs: readNeeds,
     agents: (cursor) =>
-      Effect.flatMap(enabled("teamOffice"), (office) =>
-        !office || !teamFlags
+      Effect.suspend(() =>
+        !teamFlags
           ? Effect.succeed(null)
           : Effect.map(
               readPage("/relay/v1/team/agents" + pageQuery(cursor), (body) =>
@@ -1785,13 +1808,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       ),
     room: Effect.fn("BanneretRelayFeed.room")(function* (board: string | null, cursor?: string) {
       const key = board === null ? "team.hallway" : "team.room." + board;
-      if (
-        !(yield* enabled("teamOffice")) ||
-        !joined ||
-        !teamFlags ||
-        !snapshotReader?.roomRefs()[key]
-      )
-        return null;
+      if (!joined || !teamFlags || !snapshotReader?.roomRefs()[key]) return null;
       const decode = (body: unknown) => Option.getOrUndefined(decodeOfficeRoomPage(body));
       if (cursor === undefined)
         return yield* snapshotReader.roomFile(key).pipe(
@@ -1886,15 +1903,25 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
     }
   });
 
+  const officeRead = Effect.fn("BanneretRelayFeed.officeRead")(function* <A>(
+    origin: string,
+    run: (feed: RelayFeedInstance) => Effect.Effect<A>,
+  ) {
+    const allow = features.enabled("teamOffice", origin);
+    const unavailable = new BanneretOfficeError({
+      code: "feature_unavailable",
+      message: "Team office is off in this workspace.",
+    });
+    if (!(yield* allow)) return yield* unavailable;
+    const feed = yield* feedFor(origin);
+    if (!feed) return null;
+    if (!(yield* allow)) return yield* unavailable;
+    return yield* run(feed);
+  });
+
   const service: FeedService = {
-    room: (origin, board, cursor) =>
-      Effect.flatMap(feedFor(origin), (feed) =>
-        feed ? feed.room(board, cursor) : Effect.succeed(null),
-      ),
-    agents: (origin, cursor) =>
-      Effect.flatMap(feedFor(origin), (feed) =>
-        feed ? feed.agents(cursor) : Effect.succeed(null),
-      ),
+    room: (origin, board, cursor) => officeRead(origin, (feed) => feed.room(board, cursor)),
+    agents: (origin, cursor) => officeRead(origin, (feed) => feed.agents(cursor)),
     chat: (origin, action) =>
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.chat(action) : Effect.succeed(chatUnavailable),

@@ -1110,16 +1110,23 @@ it.each([
   const { emit, spies } = setup();
   const before = useFeatureChoices.getState();
   stack.defer(() => useFeatureChoices.setState(before, true));
+  const off = { workspaceId: WORKSPACE_ID, feature, enabled: false };
+  useFeatureChoices.setState({ [LOCAL]: [off] });
   const router = createFeedRouter();
   await using _screen = await render(<RouterProvider router={router} />, { router: false });
-  await emit(snapshot(["today", "team"]));
   const row = sidebar().getByRole("button", { name: label, exact: true });
+  // The other row uses the capability-loading fallback while this one stays hidden.
+  await expect
+    .element(
+      sidebar().getByRole("button", { name: label === "Today" ? "Team" : "Today", exact: true }),
+    )
+    .toBeVisible();
+  await expect.element(row).not.toBeInTheDocument();
+  await emit(snapshot(["today", "team"]));
+  await expect.element(row).not.toBeInTheDocument();
+  await act(() => useFeatureChoices.setState({ [LOCAL]: [] }));
   await expect.element(row).toBeVisible();
-  await act(() =>
-    useFeatureChoices.setState({
-      [LOCAL]: [{ workspaceId: WORKSPACE_ID, feature, enabled: false }],
-    }),
-  );
+  await act(() => useFeatureChoices.setState({ [LOCAL]: [off] }));
   await expect.element(row).not.toBeInTheDocument();
   if (feature === "today") {
     const reads = spies.today.mock.calls.length;

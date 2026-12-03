@@ -12,6 +12,7 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnrolmentView } from "./enrolmentStore";
 import {
   useFeatureChoices,
+  useFeatureProblems,
   saveFeature,
   setFeatureCommand,
   useActiveWorkspaceId,
@@ -81,6 +82,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
   }, [environmentId, origin, joined]);
   const writable = useAtomValue(setFeatureCommand.permissionAtom(environmentId));
   const choices = useFeatureChoices((state) => state[environmentId]);
+  const problem = useFeatureProblems((state) => state[environmentId]);
   const [pending, setPending] = useState<BanneretFeature | null>(null);
   const [error, setError] = useState(false);
   const workspaceId = workspace?.id ?? null;
@@ -141,6 +143,11 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
           </select>
         </label>
       </div>
+      {problem && (
+        <p role="alert" className="text-sm text-destructive">
+          {problem}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           Could not save this feature setting.

@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -1440,8 +1441,12 @@ describe("BanneretRelayFeed team from the snapshot", () => {
         });
         yield* events.next((event) => !event.team?.value?.office, "office off");
         relay.requests.length = 0;
-        expect(yield* feed.agents(relay.origin, "")).toBeNull();
-        expect(yield* feed.room(relay.origin, null)).toBeNull();
+        expect(yield* Effect.flip(feed.agents(relay.origin, ""))).toMatchObject({
+          code: "feature_unavailable",
+        });
+        expect(yield* Effect.flip(feed.room(relay.origin, null))).toMatchObject({
+          code: "feature_unavailable",
+        });
         yield* control(fake, "/feed/seed", { count: 1 });
         yield* events.next((event) => event.feed?.value?.entries.length === 1, "shared feed");
         expect(
@@ -1555,3 +1560,44 @@ describe("task refs", () => {
     expect(boardTaskRef(withoutHost)).toBeUndefined();
   });
 });
+
+it.effect("only schedules one hand-off timer while Orchestrators is on", () =>
+  Effect.gen(function* () {
+    const updates = yield* Queue.unbounded<void>();
+    let on = false;
+    let reads = 0;
+    let runs = 0;
+    yield* Queue.offer(updates, undefined);
+    yield* RelayFeed.reconcileHandoffsWhileEnabled(
+      Effect.sync(() => {
+        reads++;
+        return on;
+      }),
+      Stream.fromQueue(updates),
+      Effect.sync(() => {
+        runs++;
+      }),
+    ).pipe(Effect.forkScoped);
+
+    yield* TestClock.adjust("30 seconds");
+    expect(reads).toBe(1);
+    expect(runs).toBe(0);
+    on = true;
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("5 seconds");
+    expect(runs).toBe(1);
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("5 seconds");
+    expect(runs).toBe(2);
+
+    on = false;
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("30 seconds");
+    expect(runs).toBe(2);
+    expect(reads).toBe(6);
+    on = true;
+    yield* Queue.offer(updates, undefined);
+    yield* TestClock.adjust("10 seconds");
+    expect(runs).toBe(4);
+  }),
+);

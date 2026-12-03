@@ -651,6 +651,8 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
     await item(action).click();
     await expect.element(popup).toBeVisible();
     expectInside(popup.element(), windowRect(), action);
+    if (action === "Stop all…")
+      await expect.element(popup.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(title()).toHaveFocus();
     await title().click();
