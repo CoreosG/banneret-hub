@@ -1300,7 +1300,18 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         leases,
         checked,
       };
-      board = problemOn(base, message);
+      // Project access can change independently of repository and relay access.
+      // Keep those titles and cards only while this machine can read its scoped head.
+      board = problemOn(
+        {
+          ...base,
+          value: base.value && {
+            boards: base.value.boards.filter((entry) => entry.source.kind !== "project"),
+          },
+        },
+        message,
+      );
+      boardChanged = true;
       changed = true;
     };
     const mapProblem = (message: string) => {
@@ -1357,7 +1368,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         const { refs, files } = outcome.success;
         if (boardFlags !== null) {
           const statusColumns = boardFlags.includes(BANNERET_STATUS_COLUMNS_FLAG);
-          const value = refs.boards === undefined ? undefined : reshapeBoards(files.boards, files, statusColumns);
+          const value =
+            refs.boards === undefined
+              ? undefined
+              : reshapeBoards(files.boards, files, statusColumns);
           if (refs.boards === undefined) boardProblem(notPublished("boards"));
           else if (value === undefined) boardProblem(unreadable);
           else {

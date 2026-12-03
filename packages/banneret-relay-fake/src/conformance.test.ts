@@ -1,3 +1,4 @@
+import projectBoard from "../../../docs/banneret/relay-v1/examples/snapshot-project-board.json" with { type: "json" };
 import transfer from "../../../docs/banneret/relay-v1/fixtures/lease-fold/takeover-transfer.json" with { type: "json" };
 // @effect-diagnostics nodeBuiltinImport:off - the suite makes random ids with node:crypto.
 import * as NodeCrypto from "node:crypto";
@@ -446,6 +447,104 @@ it.skipIf(external)("advertises and serves pause while chat delivery is off", ()
     });
     expectError(await call(device, "GET", routes + "deliveries"), 404, "not_found");
   }),
+);
+
+it.skipIf(!!external)(
+  "scopes tracker project boards, counts, cards, and retained files",
+  async () => {
+    await onOwnFake({}, async () => {
+      const owner = await enrol();
+      const repo = "example-org/example-app";
+      const repoKey = `sha256:${NodeCrypto.createHash("sha256").update(`github.com/${repo}`).digest("hex")}`;
+      const viewer = await enrol({ repoKeys: [repoKey] });
+      const target = { repository: "example-org/private-app", repositoryId: "repo_private" };
+      const boards = [
+        {
+          id: "delivery",
+          title: "Delivery",
+          mode: "status",
+          viewers: [owner.login, viewer.login],
+          project: { ...projectBoard.project, conversionTarget: target },
+        },
+        {
+          id: "private",
+          title: "Private project",
+          mode: "dev",
+          viewers: [owner.login],
+          project: { ...projectBoard.project, id: "project_private" },
+        },
+      ];
+      const tasks = [
+        {
+          id: "open",
+          board: "delivery",
+          repository: repo,
+          projectItem: { id: "item_open", status: "ready" },
+        },
+        {
+          id: "restricted",
+          board: "delivery",
+          repository: target.repository,
+          projectItem: { id: "item_restricted", status: "working" },
+        },
+        { id: "draft", board: "delivery", projectItem: projectBoard.cards[0]!.projectItem },
+        {
+          id: "private-item",
+          board: "private",
+          repository: repo,
+          projectItem: { id: "item_private", status: "done" },
+        },
+      ];
+      await client.control("/board/seed", { boards, tasks });
+      const advertised = await call(viewer, "GET", "/relay/v1/capabilities");
+      expect(advertised.body).toMatchObject({
+        sections: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "board",
+            flags: expect.arrayContaining(["status_columns"]),
+          }),
+        ]),
+      });
+      const head = async (machine: Enrolled) => {
+        const result = await call(machine, "GET", "/relay/v1/snapshot/head");
+        expect(result.status).toBe(200);
+        return (result.body as { files: Record<string, string> }).files;
+      };
+      const read = (machine: Enrolled, ref: string) =>
+        call(machine, "GET", `/relay/v1/snapshot/files/${ref.slice(7)}`);
+      const owners = await head(owner);
+      const visible = await head(viewer);
+      expect(visible["board.private"]).toBeUndefined();
+      expect((await readBoardsIndex(viewer, visible))?.boards).toEqual([
+        expect.objectContaining({ id: "delivery", counts: { ready: 2, working: 0, done: 0 } }),
+      ]);
+      const visibleRef = visible["board.delivery"]!;
+      const file = await read(viewer, visibleRef);
+      expectSchema("SnapshotBoard", file.body);
+      expect(file.body).toMatchObject({
+        columns: projectBoard.columns,
+        cards: [
+          { task: { id: "open" } },
+          { task: { id: "draft" }, kind: "draft", projectItem: projectBoard.cards[0]!.projectItem },
+        ],
+      });
+      expect((file.body as { project: object }).project).not.toHaveProperty("conversionTarget");
+      expect((await read(owner, owners["board.delivery"]!)).body).toMatchObject({
+        project: { conversionTarget: target },
+      });
+      expectError(await read(viewer, owners["board.private"]!), 404, "not_found");
+      expectError(await read(viewer, owners["board.delivery"]!), 404, "not_found");
+      expectError(await call(viewer, "GET", "/relay/v1/tasks/restricted"), 404, "not_found");
+      expectError(await call(viewer, "GET", "/relay/v1/tasks/private-item"), 404, "not_found");
+
+      await client.control("/board/seed", {
+        boards: [{ ...boards[0], viewers: [owner.login] }, boards[1]],
+        tasks,
+      });
+      expectError(await read(viewer, visibleRef), 404, "not_found");
+      expect((await readBoardsIndex(viewer, await head(viewer)))?.boards).toEqual([]);
+    });
+  },
 );
 
 describe("capabilities", () => {

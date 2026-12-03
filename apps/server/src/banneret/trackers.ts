@@ -1,3 +1,4 @@
+import type { TaskLeaseError } from "@t3tools/contracts";
 // Banneret Hub: the driver that serves a task's or a review's tracker. Every Banneret path that reads or
 // writes a tracker finds its driver here, from the ref's `tracker`, and passes the ref's host on every call.
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
@@ -20,12 +21,37 @@ export interface CommentTimes {
   readonly edited?: boolean;
 }
 
-/** A driver's `banneretCommentEdits` hook (packages/source-control-*\/src/server/banneretCommentEdits.ts). */
+/** A driver's comment-edit hook (packages/source-control-*\/src/server/banneretCommentEdits.ts). */
 export type CommentEditsHook = (input: {
   readonly host: string;
   readonly repository: string;
   readonly commentIds: ReadonlyArray<string>;
 }) => Effect.Effect<ReadonlyMap<string, CommentTimes>, { readonly _tag: string }>;
+
+interface ProjectAddress {
+  readonly host: string;
+  readonly repository: string;
+  readonly viewer: string;
+  readonly project: string;
+  readonly item: string;
+}
+
+export interface TrackerProjects {
+  readonly convert: (
+    input: ProjectAddress & {
+      readonly draft: string | undefined;
+      readonly repositoryId: string;
+      readonly resolveOnly: boolean;
+    },
+  ) => Effect.Effect<string, TaskLeaseError>;
+  readonly status: (
+    input: ProjectAddress & {
+      readonly key: string;
+      readonly field: string;
+      readonly option: string;
+    },
+  ) => Effect.Effect<void, TaskLeaseError>;
+}
 
 export interface TrackerDriver {
   readonly tracker: string;
@@ -33,6 +59,7 @@ export interface TrackerDriver {
   readonly name: string;
   readonly issues: IssueTrackerApi | undefined;
   readonly pullRequests: SourceControlDriverInstance["pullRequests"];
+  readonly projects?: TrackerProjects;
   readonly commentEdits: CommentEditsHook | undefined;
   /** The ref a repository publishes change request `number`'s head under; absent when the host has none. */
   readonly headRef: ((number: number) => string) | undefined;
@@ -55,14 +82,18 @@ export const trackerDrivers = (drivers: ReadonlyArray<SourceControlDriverEntry>)
       drivers.find(({ driver }) => driver.kind === tracker);
     if (entry === undefined) return undefined;
     const instance = entry.instance as SourceControlDriverInstance & {
-      readonly banneretCommentEdits?: CommentEditsHook;
+      readonly banneretTracker?: {
+        readonly commentEdits: CommentEditsHook;
+        readonly projects?: TrackerProjects;
+      };
     };
     return {
       tracker,
       name: entry.driver.definition.label,
       issues: issues ?? instance.issues,
       pullRequests: instance.pullRequests,
-      commentEdits: instance.banneretCommentEdits,
+      commentEdits: instance.banneretTracker?.commentEdits,
+      ...(instance.banneretTracker?.projects && { projects: instance.banneretTracker.projects }),
       headRef: entry.driver.definition.changeRequestHeadRef,
     };
   };

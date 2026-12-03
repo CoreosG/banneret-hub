@@ -121,6 +121,8 @@ export type SchemaName =
   | "SnapshotRepositories"
   | "SnapshotBoards"
   | "SnapshotBoard"
+  | "BoardProject"
+  | "BoardProjectItem"
   | "SnapshotMaps"
   | "SnapshotMap"
   | "FeedPage"
@@ -407,6 +409,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "snapshot-repositories.json": "SnapshotRepositories",
   "snapshot-boards.json": "SnapshotBoards",
   "snapshot-board.json": "SnapshotBoard",
+  "snapshot-project-board.json": "SnapshotBoard",
   "snapshot-maps.json": "SnapshotMaps",
   "snapshot-map.json": "SnapshotMap",
   "snapshot-map-reports.json": "SnapshotMap",

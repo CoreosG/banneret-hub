@@ -7507,7 +7507,7 @@ components:
         title: { type: string, minLength: 1, maxLength: 60 }
         mode:
           description: |
-            How the relay builds the columns. Open token; known value `dev` (the five dev columns, with leases). A
+            How the relay builds the columns. Open token; known values `dev` (development columns) and `status` (tracker status columns). A
             client draws a board with an unknown mode as plain columns.
           allOf: [{ $ref: "#/components/schemas/OpenToken" }]
         source:
@@ -7517,8 +7517,7 @@ components:
           properties:
             kind:
               description: |
-                Where the cards come from. Open token; known value `filter` (repositories and labels from the relay's
-                config).
+                Where the cards come from. Open token; known values `filter` and `project`. The latter requires the `status_columns` flag.
               allOf: [{ $ref: "#/components/schemas/OpenToken" }]
             url: { description: "A page that shows the source, when there is one.", type: string, format: uri }
         counts:
@@ -7548,10 +7547,54 @@ components:
           type: array
           maxItems: 51
           items: { $ref: "#/components/schemas/BoardColumn" }
+        project: { $ref: "#/components/schemas/BoardProject" }
         cards:
           type: array
           maxItems: 1000
           items: { $ref: "#/components/schemas/BoardCard" }
+    ProjectNodeId:
+      type: string
+      pattern: "^[A-Za-z0-9_+=-]{1,128}$"
+    BoardProject:
+      description: Present on project boards only when the relay advertises status_columns.
+      type: object
+      additionalProperties: false
+      required: [id, host, statusOptions]
+      properties:
+        id: { $ref: "#/components/schemas/ProjectNodeId" }
+        host: { $ref: "#/components/schemas/TrackerHost" }
+        statusFieldId: { $ref: "#/components/schemas/ProjectNodeId" }
+        statusOptions:
+          type: array
+          maxItems: 51
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, title]
+            properties:
+              id: { $ref: "#/components/schemas/OpenToken" }
+              title: { type: string, minLength: 1, maxLength: 40 }
+              optionId: { $ref: "#/components/schemas/ProjectNodeId" }
+        conversionTarget:
+          type: object
+          additionalProperties: false
+          required: [repository, repositoryId]
+          properties:
+            repository: { type: string, maxLength: 200, pattern: '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' }
+            repositoryId: { $ref: "#/components/schemas/ProjectNodeId" }
+        takeStatus: { $ref: "#/components/schemas/OpenToken" }
+        releaseStatus: { $ref: "#/components/schemas/OpenToken" }
+    BoardProjectItem:
+      description: Identity and optional metadata from the configured tracker project.
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: { $ref: "#/components/schemas/ProjectNodeId" }
+        draftId: { $ref: "#/components/schemas/ProjectNodeId" }
+        status: { $ref: "#/components/schemas/OpenToken" }
+        assignee: { $ref: "#/components/schemas/PersonRef" }
+        dueDate: { type: string, format: date }
     BoardColumn:
       type: object
       additionalProperties: false
@@ -7617,6 +7660,7 @@ components:
       properties:
         task: { $ref: "#/components/schemas/BoardTask" }
         kind: { $ref: "#/components/schemas/BoardCardKind" }
+        projectItem: { $ref: "#/components/schemas/BoardProjectItem" }
         column: { description: "A `columns[].id`.", allOf: [{ $ref: "#/components/schemas/OpenToken" }] }
         status:
           description: |

@@ -1,3 +1,4 @@
+import * as Atom from "effect/reactivity/Atom";
 import { selectOrchestrator } from "./orchestratorStore";
 import appCss from "../index.css?inline";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -37,6 +38,7 @@ import { enrolmentRpc, storeEnrolmentView, useEnrolmentStore } from "./enrolment
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import {
   leaseRpc,
+  takeCommand,
   openLeaseConfirm,
   openReleaseDialog,
   useLeaseStore,
@@ -53,6 +55,7 @@ import {
   expectCentred,
   expectClickable,
   expectNoOverlap,
+  expectNoPageScroll,
   expectReadableLines,
   expectUnclipped,
   forEachViewport,
@@ -1425,3 +1428,278 @@ forEachViewport("Take a plugin-owned task from a board card", async (at) => {
   );
   await at.screenshot();
 });
+
+const projectStatuses = [
+  { id: "ready", title: "Ready", optionId: "option_ready" },
+  { id: "doing", title: "In progress", optionId: "option_doing" },
+  { id: "review", title: "In review", optionId: "option_review" },
+  { id: "done", title: "Done", optionId: "option_done" },
+  { id: "later", title: "Later", optionId: "option_later" },
+];
+
+const projectDraft = card("draft-shortcut", "Add a shortcut to switch boards", "ready", {
+  kind: "draft",
+  projectItem: {
+    id: "item_shortcut",
+    draftId: "draft_shortcut",
+    status: "ready",
+    assignee: { login: "member-a" },
+    dueDate: "2026-12-10",
+  },
+});
+
+const projectRead = (
+  cards: BanneretBoardCard[],
+  options: { target?: boolean; empty?: boolean } = {},
+) => {
+  const repository =
+    options.target === false
+      ? undefined
+      : {
+          repository: "example-org/example-app",
+          repositoryId: "repo_app",
+        };
+  const entry = boardEntry(
+    "delivery",
+    "Delivery",
+    boardOf(cards, {
+      columns: projectStatuses,
+      project: {
+        id: "project_delivery",
+        host: "github.com",
+        statusFieldId: "field_status",
+        statusOptions: projectStatuses,
+        takeStatus: "doing",
+        releaseStatus: "ready",
+        ...(repository && { conversionTarget: repository }),
+      },
+    }),
+  );
+  return state(
+    ["board"],
+    boardRead(null, {
+      value: {
+        boards: [
+          { ...entry, mode: "status", source: { kind: "project" } },
+          boardEntry("dev", "Development", boardOf(options.empty ? [] : CARDS())),
+        ],
+      },
+    }),
+  );
+};
+
+const draftActions = () =>
+  page.getByRole("button", { name: "Actions for Add a shortcut to switch boards" });
+const draftDialog = () => page.getByTestId("lease-confirm-dialog");
+async function openDraftConfirmation() {
+  await draftActions().click();
+  await page.getByRole("menuitem", { name: "Take · In progress…" }).click();
+}
+
+function projectChecks(stack: DisposableStack) {
+  useLeaseStore.setState({ entries: {} });
+  openLeaseConfirm(null);
+  openReleaseDialog(null);
+  stack.use(vi.spyOn(takeCommand, "permissionAtom")).mockImplementation(() => Atom.make(true));
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [LOCAL, { environment: { capabilities: { issues: true } } }],
+    ]) as unknown as ReturnType<typeof useServerConfigs>,
+  );
+}
+
+describe("Tracker project board", () => {
+  it("finds visible project boards by keyboard and hides Take on a draft without a target", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    projectChecks(stack);
+    await emit(projectRead([projectDraft], { target: false, empty: true }));
+    await expect.element(column("Ready").getByText("Assigned to member-a")).toBeVisible();
+    await expect.element(column("Ready").getByText(/^Due /)).toBeVisible();
+    expect(draftActions().elements()).toHaveLength(0);
+    await page.getByTestId("board-switcher").click();
+    const search = page.getByRole("combobox", { name: "Search boards" });
+    await search.fill("Dev");
+    await expect.element(page.getByRole("option", { name: /Development/ })).toBeVisible();
+    expect(page.getByRole("option", { name: /Delivery/ }).elements()).toHaveLength(0);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("No tasks yet.")).toBeVisible();
+    await page.getByTestId("board-switcher").click();
+    await expect.element(page.getByRole("option", { name: /Delivery.*1 task/ })).toBeVisible();
+  });
+
+  it("confirms the target and login, retries a failed conversion, and uses the refreshed issue", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    projectChecks(stack);
+    const take = stack
+      .use(vi.spyOn(leaseRpc, "take"))
+      .mockResolvedValueOnce({ ok: false, message: "Sign in to the tracker again." })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          outcome: "taken",
+          status: {
+            ...sourceStatus,
+            viewer: "member-a",
+            lease: {
+              holder: "member-a",
+              state: "active",
+              since: ago(0),
+              claimants: ["member-a"],
+            },
+          },
+        },
+      });
+    await emit(projectRead([projectDraft]));
+    await openDraftConfirmation();
+    await expect.element(draftDialog().getByText(/example-org\/example-app/)).toBeVisible();
+    await expect.element(draftDialog().getByText("member-a")).toBeVisible();
+    await draftDialog().getByRole("button", { name: "Cancel" }).click();
+    expect(take).not.toHaveBeenCalled();
+    await openDraftConfirmation();
+    await draftDialog().getByRole("button", { name: "Create issue and take", exact: true }).click();
+    await expect.element(column("Ready").getByText(/Sign in to the tracker again/)).toBeVisible();
+    expect(chipOf(projectDraft.task.id)).toBeNull();
+    await column("Ready").getByRole("button", { name: "Retry" }).click();
+    const selection = {
+      boardId: "delivery",
+      itemId: "item_shortcut",
+      draftRepository: "example-org/example-app",
+    };
+    await vi.waitFor(() => expect(take).toHaveBeenCalledTimes(2));
+    expect(take).toHaveBeenNthCalledWith(
+      2,
+      RELAY,
+      expect.anything(),
+      "Machine-A",
+      undefined,
+      undefined,
+      selection,
+    );
+    const issue = card("42", projectDraft.task.title, "doing");
+    await emit(
+      projectRead([
+        {
+          ...issue,
+          task: { ...issue.task, id: projectDraft.task.id },
+          lease: lease("member-a", "active", 0),
+          projectItem: { id: "item_shortcut", status: "doing" },
+        },
+      ]),
+    );
+    await expect.element(column("In progress").getByText("#42")).toBeVisible();
+    expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
+  });
+
+  it("keeps a successful release and retries only the mapped status update", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    projectChecks(stack);
+    const releaseAt = ago(0);
+    const change = { action: "release" as const, at: releaseAt, optionId: "option_ready" };
+    const release = stack.use(vi.spyOn(leaseRpc, "release")).mockResolvedValue({
+      ok: true,
+      value: {
+        outcome: "released",
+        status: {
+          ...sourceStatus,
+          viewer: "member-a",
+          lastRelease: {
+            by: "member-a",
+            at: releaseAt,
+            reason: "done",
+            freeToContinue: true,
+          },
+        },
+        projectStatusProblem: { change, message: "Your login cannot update this project." },
+      },
+    });
+    stack.use(vi.spyOn(leaseRpc, "check")).mockResolvedValue({
+      ok: true,
+      value: {
+        ...sourceStatus,
+        actions: { ...sourceStatus.actions, take: false, release: true },
+      },
+    });
+    const retry = stack
+      .use(vi.spyOn(leaseRpc, "retryStatus"))
+      .mockResolvedValue({ ok: true, value: undefined });
+    await emit(
+      projectRead([
+        card("42", "Finish the release", "doing", {
+          lease: lease("member-a", "active", 0),
+          projectItem: { id: "item_release", status: "doing" },
+        }),
+      ]),
+    );
+    await page.getByRole("button", { name: "Actions for Finish the release" }).click();
+    await page.getByRole("menuitem", { name: "Release · Ready…" }).click();
+    const dialog = page.getByTestId("release-dialog");
+    await dialog.getByRole("radio", { name: "Done" }).click();
+    await dialog.getByRole("button", { name: "Release", exact: true }).click();
+    await expect
+      .element(column("In progress").getByText(/Released, status not updated/))
+      .toBeVisible();
+    expect(chipOf("42")).toBeNull();
+    await column("In progress").getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledWith(RELAY, {
+      relayOrigin: RELAY.relayOrigin,
+      change,
+      projectBoard: { boardId: "delivery", itemId: "item_release" },
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+});
+
+for (const theme of ["light", "dark"] as const) {
+  for (const version of ["before", "after"] as const) {
+    forEachViewport(`tracker board ${version} ${theme}`, async (at) => {
+      using stack = new DisposableStack();
+      const { emit, screen } = await openBoard(stack, "/board", null);
+      await using _screen = screen;
+      projectChecks(stack);
+      const root = document.documentElement;
+      const previous = root.className;
+      root.classList.toggle("dark", theme === "dark");
+      root.classList.toggle("light", theme === "light");
+      stack.defer(() => {
+        root.className = previous;
+      });
+      if (version === "before") {
+        await emit(state(["board"], boardRead(boardOf(CARDS()))));
+        await expect.element(column("Free").getByText("Rate limits")).toBeVisible();
+      } else {
+        await emit(
+          projectRead([
+            projectDraft,
+            card("41", "Improve search", "doing"),
+            card("42", "Check the release notes", "review"),
+            card("43", "Add a due date to cards", "done"),
+          ]),
+        );
+        await expect.element(column("Ready").getByText(projectDraft.task.title)).toBeVisible();
+        const grid = document.querySelector<HTMLElement>('[data-layout="board-columns"]')!;
+        expect(grid.children).toHaveLength(5);
+        if (at.width <= 900) {
+          expect(grid.scrollWidth).toBeGreaterThan(grid.clientWidth);
+          grid.scrollLeft = grid.scrollWidth;
+          expectUnclipped(column("Done").element(), "last populated column", "x");
+          grid.scrollLeft = 0;
+        }
+      }
+      expectNoPageScroll();
+      await at.screenshot();
+      if (version === "after") {
+        await openDraftConfirmation();
+        expectUnclipped(draftDialog().element(), "draft confirmation");
+        await userEvent.keyboard("{Escape}");
+        await expect.element(draftDialog()).not.toBeInTheDocument();
+      }
+    });
+  }
+}

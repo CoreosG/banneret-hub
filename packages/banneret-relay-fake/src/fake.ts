@@ -29,6 +29,7 @@ import {
   type LeaseClockPolicy,
   AGENT_ASK_POLICY_PATCH_FLAG,
   BANNERET_MULTI_MAP_FLAG,
+  BANNERET_STATUS_COLUMNS_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
   CHAT_SECRET_SCAN_FLAG,
   APPROVAL_REQUESTS_FLAG,
@@ -40,6 +41,8 @@ import {
 import type {
   ApprovalDecisionInput,
   BanneretMapIndexEntry,
+  BanneretBoardProject,
+  BanneretProjectItem,
   ApprovalRequest,
   ApprovalRequestInput,
   ChatSecretPattern,
@@ -590,13 +593,17 @@ interface LinkedPr {
   readonly mergedAt: number | null;
 }
 
-/** One configured board: every `filter` board in `dev` mode. */
 interface BoardConfig {
   readonly id: string;
   readonly title: string;
+  readonly mode?: "dev" | "status";
+  readonly project?: BanneretBoardProject;
+  readonly viewers?: ReadonlyArray<string>;
 }
 
 interface BoardTask {
+  readonly projectItem?: BanneretProjectItem;
+  readonly repository?: string;
   readonly id: string;
   readonly title: string;
   readonly taskUrl?: string;
@@ -1207,24 +1214,27 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const unrestricted = (p: Person) =>
     roleOf(p).permissions["scope.boards"] === "all" && !p.repoKeys && p.admission !== "outside";
+  const repoAllowed = (p: Person, key: string | null) =>
+    (!p.repoKeys && p.admission !== "outside") || (!!key && !!p.repoKeys?.includes(key));
   const boardAllowed = (p: Person, board: string | undefined) => {
-    if (unrestricted(p)) return true;
+    const config = boards.find((entry) => entry.id === board);
     const scope = roleOf(p).permissions["scope.boards"];
+    const inScope = !!board && (scope === "all" || (Array.isArray(scope) && scope.includes(board)));
+    if (config?.project) return inScope && config.viewers?.includes(p.login) === true;
     return (
-      !!board &&
-      (scope === "all" || (Array.isArray(scope) && scope.includes(board))) &&
-      ((!p.repoKeys && p.admission !== "outside") ||
-        boardTasks.some(
-          (t) => t.board === board && t.projectKey && p.repoKeys?.includes(t.projectKey),
-        ))
+      unrestricted(p) ||
+      (inScope &&
+        (repoAllowed(p, null) ||
+          boardTasks.some((task) => task.board === board && repoAllowed(p, task.projectKey))))
     );
   };
   const taskAllowed = (p: Person, t: BoardTask) =>
     boardAllowed(p, t.board) &&
-    ((!p.repoKeys && p.admission !== "outside") ||
-      (!!t.projectKey && !!p.repoKeys?.includes(t.projectKey)));
-  const recordAllowed = (p: Person, id: string | null) =>
-    unrestricted(p) || boardTasks.some((t) => t.id === id && taskAllowed(p, t));
+    (t.projectItem?.draftId !== undefined || repoAllowed(p, t.projectKey));
+  const recordAllowed = (p: Person, id: string | null) => {
+    const task = boardTasks.find((entry) => entry.id === id);
+    return task === undefined ? unrestricted(p) : taskAllowed(p, task);
+  };
   const reposFor = (p: Person) =>
     repositories.filter(
       (r) =>
@@ -1827,8 +1837,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           heard &&
           (stateOf(session) === "working" || stateOf(session) === "waiting") &&
           peopleAllowed(person, machine.personId) &&
-          (unrestricted(person) ||
-            recordAllowed(person, session.taskId ?? taskForBranch(session)?.id ?? null)),
+          recordAllowed(person, session.taskId ?? taskForBranch(session)?.id ?? null),
       );
       const first = live[0];
       if (!owner || !first) return [];
@@ -1935,6 +1944,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       readonly title: string;
       readonly openedAt: number;
       readonly closedAt: number | null;
+      readonly repository?: string;
+      readonly projectItem?: BanneretProjectItem;
     },
     index: number,
   ) => ({
@@ -1943,9 +1954,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     ref: {
       tracker: "github",
       host: "github.com",
-      scope: "example-org/example-app",
-      key: String(index + 1),
-      url: `https://github.com/example-org/example-app/issues/${index + 1}`,
+      scope: task.repository ?? "example-org/example-app",
+      key: task.projectItem?.draftId ?? String(index + 1),
+      url: `https://github.com/${task.repository ?? "example-org/example-app"}/issues/${index + 1}`,
     },
     openedAt: iso(task.openedAt),
     closedAt: task.closedAt === null ? null : iso(task.closedAt),
@@ -2170,7 +2181,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             : (STATUS_WHY[status] ?? STATUS_WHY.planned ?? "");
     return {
       task: taskRefView(task, index),
-      kind: "issue",
+      kind: task.projectItem?.draftId === undefined ? "issue" : "draft",
+      ...(task.projectItem && { projectItem: task.projectItem }),
       column,
       status,
       statusWhy,
@@ -2201,28 +2213,50 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   // relay-wide: a card's index is its place in the whole seed, whichever board shows it.
   const boardFiles = (viewer: Person) => {
     const now = Date.now();
-    const cards = boardTasks.map((task, index) => ({
-      board: task.board,
-      card: cardView(task, index, now, viewer),
-    }));
     return boards
-      .filter((b) => boardAllowed(viewer, b.id))
+      .filter((board) => boardAllowed(viewer, board.id))
       .map((config) => {
-        const own = cards
-          .filter((entry) => entry.board === config.id && recordAllowed(viewer, entry.card.task.id))
-          .map((entry) => entry.card);
-        const counts: Record<string, number> = {};
-        for (const column of BOARD_COLUMNS) counts[column.id] = 0;
+        const mode = config.mode ?? "dev";
+        const columns =
+          mode === "status"
+            ? config.project!.statusOptions.map(({ id, title }) => ({ id, title }))
+            : BOARD_COLUMNS;
+        const own = boardTasks.flatMap((task, index) => {
+          if (task.board !== config.id || !taskAllowed(viewer, task)) return [];
+          const card = cardView(task, index, now, viewer);
+          return [
+            {
+              ...card,
+              column: mode === "status" ? (card.projectItem?.status ?? "no_status") : card.column,
+            },
+          ];
+        });
+        const counts: Record<string, number> = Object.fromEntries(columns.map(({ id }) => [id, 0]));
         for (const card of own) counts[card.column] = (counts[card.column] ?? 0) + 1;
+        const project = config.project;
+        const target = project?.conversionTarget;
+        const targetVisible =
+          target &&
+          (repoAllowed(viewer, githubProjectKey(target.repository)) ||
+            repoAllowed(viewer, target.repository));
+        const { conversionTarget: _target, ...details } = project ?? {};
         return {
           entry: {
             id: config.id,
             title: config.title,
-            mode: "dev",
-            source: { kind: "filter" },
+            mode,
+            source: { kind: project ? "project" : "filter" },
             counts,
           },
-          file: { state: "ok", notMeasured: [], columns: BOARD_COLUMNS, cards: own },
+          file: {
+            state: "ok",
+            notMeasured: [],
+            columns,
+            cards: own,
+            ...(project && {
+              project: { ...details, ...(targetVisible && { conversionTarget: target }) },
+            }),
+          },
         };
       });
   };
@@ -3027,7 +3061,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   /** A pull request is seen on a card the person sees, found as a review finds it. */
   const maySeePr = (personId: string, pr: NonNullable<ChatAsk["pr"]>) => {
     const p = people.get(personId);
-    return !!p && (unrestricted(p) || reviewFacts(pr).tasks.some((t) => taskAllowed(p, t)));
+    const tasks = reviewFacts(pr).tasks;
+    return (
+      !!p &&
+      (tasks.some((t) => taskAllowed(p, t)) ||
+        (unrestricted(p) && tasks.every((t) => !t.projectItem)))
+    );
   };
   const maySeeNamed = (
     personId: string,
@@ -4321,6 +4360,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 "leases",
                 "checked",
                 "boards",
+                ...(boards.some((entry) => entry.project) ? [BANNERET_STATUS_COLUMNS_FLAG] : []),
                 ...(takeoverHistoryAvailable ? [LEASE_TAKEOVER_HISTORY_FLAG] : []),
                 ...(takeoverPolicy ? [LEASE_TAKEOVER_FLAG] : []),
               ],
@@ -7562,7 +7602,36 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         throw new RelayError("malformed", "A board id is an Id, unique among the boards.");
       seen.add(id);
       const title = String(raw.title ?? id).slice(0, 60);
-      return { id, title: title === "" ? id : title };
+      const mode = raw.mode ?? "dev";
+      const project = raw.project as BanneretBoardProject | undefined;
+      if (mode !== "dev" && (mode !== "status" || !project))
+        throw new RelayError("malformed", "A status board needs a project source.");
+      if (project) {
+        const problem = spec.check("BoardProject", project);
+        if (problem) throw new RelayError("malformed", problem);
+        const ids = new Set(project.statusOptions.map((option) => option.id));
+        if (
+          ids.size !== project.statusOptions.length ||
+          [project.takeStatus, project.releaseStatus].some(
+            (id) =>
+              id !== undefined &&
+              (!project.statusFieldId ||
+                !project.statusOptions.some((option) => option.id === id && option.optionId)),
+          )
+        )
+          throw new RelayError(
+            "malformed",
+            "Choose distinct status options and map writes to tracker options.",
+          );
+        if (!Array.isArray(raw.viewers))
+          throw new RelayError("malformed", "List who can view the project.");
+      }
+      return {
+        id,
+        title: title === "" ? id : title,
+        mode,
+        ...(project && { project, viewers: seedNames(raw.viewers, "viewers") }),
+      };
     });
   };
 
@@ -7770,7 +7839,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       };
       if (!Array.isArray(list)) throw new RelayError("malformed", "tasks must be a list.");
       const seededBoards = seedBoards(input.boards);
-      const boardIds = new Set(seededBoards.map((board) => board.id));
+      const boardById = new Map(seededBoards.map((board) => [board.id, board]));
       const now = Date.now();
       const before = approvalViews();
       const trackerUrl = (value: unknown) => {
@@ -7799,7 +7868,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             "A task with comments, assignees or labels gets its lease from them; drop holder and leaseState.",
           );
         const board = raw.board === undefined ? seededBoards[0]!.id : String(raw.board);
-        if (!boardIds.has(board))
+        if (!boardById.has(board))
           throw new RelayError("malformed", `Task ${String(raw.id)} names an unknown board.`);
         const askerUrls = raw.askerUrls;
         if (
@@ -7807,6 +7876,24 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           (askerUrls === null || typeof askerUrls !== "object" || Array.isArray(askerUrls))
         )
           throw new RelayError("malformed", "Expected a map of tracker URLs by login.");
+        const config = boardById.get(board)!;
+        const projectItem = raw.projectItem as BanneretProjectItem | undefined;
+        const repository = typeof raw.repository === "string" ? raw.repository : undefined;
+        if (config.project || projectItem) {
+          if (!config.project || !projectItem)
+            throw new RelayError("malformed", "Project cards need project items.");
+          const problem = spec.check("BoardProjectItem", projectItem);
+          if (problem) throw new RelayError("malformed", problem);
+          if (!projectItem.draftId && !repository)
+            throw new RelayError("malformed", "A project issue needs a repository.");
+          if (
+            config.mode === "status" &&
+            !config.project.statusOptions.some(
+              (option) => option.id === (projectItem.status ?? "no_status"),
+            )
+          )
+            throw new RelayError("malformed", "Choose a status on this project.");
+        }
         return {
           id: String(raw.id),
           title: String(raw.title ?? raw.id),
@@ -7817,6 +7904,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ),
           }),
           board,
+          ...(projectItem && { projectItem }),
+          ...(repository && { repository }),
           column: String(raw.column ?? "free"),
           status: String(raw.status ?? "planned"),
           holder: login === null || holderId === null ? null : { id: holderId, login },
@@ -7835,14 +7924,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           leaseUnknown: raw.leaseUnknown === true,
           tracker,
           branch: raw.branch === undefined ? null : String(raw.branch),
-          projectKey: raw.projectKey === undefined ? null : String(raw.projectKey),
+          projectKey: repository
+            ? githubProjectKey(repository)
+            : raw.projectKey === undefined
+              ? null
+              : String(raw.projectKey),
           restsOn: Array.isArray(raw.restsOn) ? raw.restsOn.map(String) : [],
           since: now,
           // A tracker-backed lease is signalled by its holder's comments and heartbeats only.
           lastSignalAt: tracker === null ? now : 0,
         };
       });
+      const hadProjects = boards.some((entry) => entry.project);
       boards = seededBoards;
+      const hasProjects = boards.some((entry) => entry.project);
+      if (hadProjects || hasProjects) snapshotHeads.clear();
+      if (hadProjects !== hasProjects) bumpCapabilities();
       boardPartial = input.partial === true;
       for (const task of boardTasks) {
         if (task.tracker) advertiseSeededTakeoverHistory(task.tracker.comments);

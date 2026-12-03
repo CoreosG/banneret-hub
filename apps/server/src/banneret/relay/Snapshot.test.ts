@@ -1,3 +1,4 @@
+import projectBoard from "../../../../../docs/banneret/relay-v1/examples/snapshot-project-board.json" with { type: "json" };
 import * as FeatureSettings from "../Features.ts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off globalTimersInEffect:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeOS from "node:os";
@@ -17,6 +18,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TaskLeaseError,
+  TASK_LEASE_WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +33,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import * as LeaseService from "../lease/LeaseService.ts";
+import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
+import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as Enrolment from "./Enrolment.ts";
 import * as Facts from "./Facts.ts";
@@ -314,6 +320,114 @@ const SEED = {
 };
 
 describe("BanneretRelayFeed board from the snapshot", () => {
+  it.live("keeps the lease when the project status write fails and retries the same change", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const joined = yield* join(fake, relay);
+        const login = joined.me!.login;
+        const tracker = newTracker({ viewer: login });
+        const service = yield* leases(tracker, enrolledAs(login));
+        let allowStatus = false;
+        let allowConversion = false;
+        const writes: Array<Parameters<TrackerProjects["status"]>[0]> = [];
+        const conversions: Array<Parameters<TrackerProjects["convert"]>[0]> = [];
+        const projects: TrackerProjects = {
+          convert: (input) =>
+            Effect.suspend(() => {
+              conversions.push(input);
+              return allowConversion
+                ? Effect.succeed("7")
+                : Effect.fail(
+                    new TaskLeaseError({
+                      reason: "failed",
+                      detail: "The login cannot create an issue.",
+                    }),
+                  );
+            }),
+          status: (input) =>
+            Effect.suspend(() => {
+              writes.push(input);
+              return allowStatus
+                ? Effect.void
+                : Effect.fail(
+                    new TaskLeaseError({
+                      reason: "failed",
+                      detail: "The login cannot update the project.",
+                    }),
+                  );
+            }),
+        };
+        yield* control(fake, "/board/seed", {
+          boards: [
+            { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+          ],
+          tasks: [{ id: "draft", projectItem: projectBoard.cards[0]!.projectItem }],
+        });
+        const command = {
+          relayOrigin: relay.origin,
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "example-org/example-app",
+          key: "1",
+          projectBoard: {
+            boardId: "delivery",
+            itemId: "item_shortcut",
+            draftRepository: "example-org/example-app",
+          },
+        };
+        const rpc = LeaseService.rpcHandlers;
+        yield* Effect.gen(function* () {
+          const denied = yield* Effect.flip(rpc[TASK_LEASE_WS_METHODS.take](command));
+          expect(denied.detail).toContain("cannot create an issue");
+          expect(tracker.writes).toEqual([]);
+
+          allowConversion = true;
+          const answer = yield* rpc[TASK_LEASE_WS_METHODS.take](command);
+          expect(answer.outcome).toBe("taken");
+          expect(answer.status.lease?.holder).toBe(login);
+          expect(answer.projectStatusProblem?.message).toContain("cannot update");
+          expect(writes).toMatchObject([{ viewer: login, key: "7", option: "option_working" }]);
+          expect(conversions).toMatchObject([
+            { viewer: login },
+            { viewer: login, resolveOnly: false },
+          ]);
+
+          allowStatus = true;
+          const retry = {
+            relayOrigin: relay.origin,
+            projectBoard: command.projectBoard,
+            change: answer.projectStatusProblem!.change,
+          };
+          const before = [...tracker.writes];
+          yield* rpc[TASK_LEASE_WS_METHODS.retryProjectStatus](retry);
+          expect(conversions.at(-1)?.resolveOnly).toBe(true);
+          expect(tracker.writes).toEqual(before);
+          expect(writes).toHaveLength(2);
+          expect(
+            (yield* Effect.flip(
+              rpc[TASK_LEASE_WS_METHODS.retryProjectStatus]({
+                ...retry,
+                change: { ...retry.change, at: "1900-01-01T00:00:00Z" },
+              }),
+            )).detail,
+          ).toContain("no longer applies");
+          expect(writes).toHaveLength(2);
+        }).pipe(
+          Effect.provideService(LeaseService.LeaseService, service),
+          Effect.provideService(Trackers, () => ({
+            tracker: "github",
+            name: "GitHub",
+            issues: undefined,
+            pullRequests: undefined,
+            commentEdits: undefined,
+            headRef: undefined,
+            projects,
+          })),
+        );
+      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+    ),
+  );
+
   it.live("an environment that has not joined reads no snapshot, nor anything else", () =>
     withFake((_fake, relay) =>
       Effect.gen(function* () {
@@ -848,6 +962,30 @@ describe("BanneretRelayFeed task read", () => {
 });
 
 describe("snapshot reshaping", () => {
+  it("only reshapes project boards with the flag and keeps ordered project fields", () => {
+    const index = {
+      boards: [
+        {
+          id: "project",
+          title: "Delivery",
+          mode: "status",
+          source: { kind: "project" },
+          counts: { ready: 1 },
+        },
+        { id: "dev", title: "Development", mode: "dev", source: { kind: "filter" }, counts: {} },
+      ],
+    };
+    const files = { "board.project": projectBoard };
+    expect(reshapeBoards(index, files)?.boards.map(({ id }) => id)).toEqual(["dev"]);
+    const entry = reshapeBoards(index, files, true)?.boards[0];
+    expect(entry?.board?.project).toEqual(projectBoard.project);
+    expect(entry?.board?.columns).toEqual(projectBoard.columns);
+    expect(entry?.board?.cards[0]?.projectItem).toEqual({
+      ...projectBoard.cards[0]?.projectItem,
+      assignee: { login: "member-a" },
+    });
+  });
+
   it("joins the work file's live sessions by task id", () => {
     const work = {
       working: {

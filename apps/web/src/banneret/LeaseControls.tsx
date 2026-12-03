@@ -53,6 +53,7 @@ import {
   openLeaseConfirm,
   openReleaseDialog,
   runLease,
+  type BoardLeaseContext,
   useLeaseConfirmStore,
   useLeaseEntry,
   useReleaseDialogStore,
@@ -201,6 +202,7 @@ export function startLease(
     readonly title: string;
     readonly route: Extract<LeaseRoute, { kind: "ready" }>;
     readonly openDestination?: boolean;
+    readonly project?: BoardLeaseContext | undefined;
   },
   operation: LeaseOperation,
 ): void {
@@ -208,6 +210,7 @@ export function startLease(
   if (operation === "release") {
     openReleaseDialog({
       relay: target,
+      project: props.project,
       taskId,
       title,
       machines: route.machines,
@@ -221,6 +224,7 @@ export function startLease(
   if (ask) {
     openLeaseConfirm({
       relay: target,
+      project: props.project,
       taskId,
       title,
       operation,
@@ -424,6 +428,7 @@ function LeaseConfirmDialog() {
   const takeoverEnabled = useTakeoverEnabled(target.relay, machine.environmentId);
   const takeoverOff = target.operation === "takeover" && !takeoverEnabled;
   const words = CONFIRM_WORDS[target.operation];
+  const draft = target.project?.selection.draftRepository;
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (takeoverOff) return;
@@ -452,7 +457,10 @@ function LeaseConfirmDialog() {
       machine,
       target.operation,
       undefined,
-      orchestrators && target.operation === "take" && !justClaim ? target.taskId : undefined,
+      !draft && orchestrators && target.operation === "take" && !justClaim
+        ? target.taskId
+        : undefined,
+      target.operation === "take" ? target.project?.selection : undefined,
     );
     if (target.openDestination && answer.ok && answer.value.orchestratorThreadId)
       void navigate({
@@ -472,10 +480,21 @@ function LeaseConfirmDialog() {
     >
       <DialogPopup className="max-w-md" data-testid="lease-confirm-dialog">
         <DialogHeader>
-          <DialogTitle>{words.title}</DialogTitle>
+          <DialogTitle>{draft ? "Create issue and take" : words.title}</DialogTitle>
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {draft && (
+            <p className="text-sm text-muted-foreground">
+              Create an issue in <strong>{draft}</strong> and take it using your tracker login,{" "}
+              <strong>{target.project?.login}</strong>, on {machine.label}.
+            </p>
+          )}
+          {target.operation === "take" && target.project?.takeStatus && (
+            <p className="text-sm text-muted-foreground">
+              Set the tracker status to {target.project.takeStatus}.
+            </p>
+          )}
           {target.operation === "takeover" && (
             <p className="text-sm text-muted-foreground">
               The current holder can end the request by commenting or releasing the task before the
@@ -503,7 +522,7 @@ function LeaseConfirmDialog() {
               </select>
             </label>
           )}
-          {orchestrators && target.operation === "take" && !target.handoffId && (
+          {!draft && orchestrators && target.operation === "take" && !target.handoffId && (
             <label>
               <input
                 type="checkbox"
@@ -518,7 +537,8 @@ function LeaseConfirmDialog() {
           <Button variant="outline" onClick={() => openLeaseConfirm(null)}>
             Cancel
           </Button>
-          {orchestrators &&
+          {!draft &&
+            orchestrators &&
             target.operation === "take" &&
             !target.handoffId &&
             target.source === undefined &&
@@ -553,11 +573,13 @@ function LeaseConfirmDialog() {
             }
             onClick={confirm}
           >
-            {target.handoffId
-              ? "Accept and take on " + machine.label
-              : target.operation === "takeover"
-                ? words.action
-                : `${words.action} on ${machine.label}`}
+            {draft
+              ? "Create issue and take"
+              : target.handoffId
+                ? "Accept and take on " + machine.label
+                : target.operation === "takeover"
+                  ? words.action
+                  : `${words.action} on ${machine.label}`}
           </Button>
           {problem && (
             <div role="alert">
@@ -889,6 +911,8 @@ function ReleaseDialog() {
       machine,
       "release",
       releaseInput({ ...form, reason: form.reason }),
+      undefined,
+      target.project?.selection,
     );
     if (answer.ok) openReleaseDialog(null);
     else setFailure(answer.message);
@@ -906,6 +930,11 @@ function ReleaseDialog() {
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {target.project?.releaseStatus && (
+            <p className="mb-3 text-sm text-muted-foreground">
+              Set the tracker status to {target.project.releaseStatus}.
+            </p>
+          )}
           {pick ? (
             <div className="mb-4">
               <MachinePicker

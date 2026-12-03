@@ -10,6 +10,8 @@ import {
 import {
   TASK_LEASE_WS_METHODS,
   type EnvironmentId,
+  type ProjectLeaseSelection,
+  type RetryProjectStatusInput,
   type TaskLeaseRef,
   type ScopedThreadRef,
   type TaskLeaseReleaseInput,
@@ -37,13 +39,17 @@ const checkCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:check",
   tag: TASK_LEASE_WS_METHODS.check,
 });
-const takeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+export const takeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:take",
   tag: TASK_LEASE_WS_METHODS.take,
 });
 const releaseCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:release",
   tag: TASK_LEASE_WS_METHODS.release,
+});
+const retryProjectStatusCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret-lease:retry-project-status",
+  tag: TASK_LEASE_WS_METHODS.retryProjectStatus,
 });
 const finishCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:finish",
@@ -99,6 +105,7 @@ export const leaseRpc = {
     agent: string,
     handoffTaskId?: string,
     takeover?: true,
+    projectBoard?: ProjectLeaseSelection,
   ): Promise<LeaseCall<TaskLeaseResult>> =>
     call(
       runAtomCommand(appAtomRegistry, takeCommand, {
@@ -109,6 +116,7 @@ export const leaseRpc = {
           agent,
           ...(handoffTaskId ? { handoffTaskId } : {}),
           ...(takeover && { takeover }),
+          ...(projectBoard && { projectBoard }),
         },
       }),
     ),
@@ -120,6 +128,13 @@ export const leaseRpc = {
       runAtomCommand(appAtomRegistry, releaseCommand, {
         environmentId,
         input: { ...input, relayOrigin },
+      }),
+    ),
+  retryStatus: (where: RelayTarget, input: RetryProjectStatusInput): Promise<LeaseCall<void>> =>
+    call(
+      runAtomCommand(appAtomRegistry, retryProjectStatusCommand, {
+        environmentId: where.environmentId,
+        input,
       }),
     ),
   finish: (
@@ -158,6 +173,15 @@ export type LeasePhase =
   | { readonly kind: "running"; readonly operation: LeaseOperation; readonly startedAt: number }
   | { readonly kind: "settled" };
 
+type ProjectProblem = {
+  readonly selection: ProjectLeaseSelection;
+  readonly machine: LeaseMachine;
+  readonly message: string;
+} & (
+  | { readonly kind: "draft" }
+  | { readonly kind: "status"; readonly change: RetryProjectStatusInput["change"] }
+);
+
 export interface LeaseEntry {
   readonly seq: number;
   readonly phase: LeasePhase;
@@ -166,6 +190,7 @@ export interface LeaseEntry {
   /** The machine that gave `status`: a check on another machine starts from nothing. */
   readonly statusOn: EnvironmentId | null;
   readonly notice: LeaseNotice | null;
+  readonly projectProblem?: ProjectProblem | undefined;
   /** When this window last finished a take; the board shows "Taken by you" until the snapshot agrees. */
   readonly takenAt: number | null;
   /**
@@ -220,6 +245,7 @@ export async function checkLease(
     status: sameMachine ? (entry?.status ?? null) : null,
     statusOn: machine.environmentId,
     notice: options.keepNotice === true ? (entry?.notice ?? null) : null,
+    projectProblem: entry?.projectProblem,
     takenAt: entry?.takenAt ?? null,
     heldOn: entry?.heldOn ?? null,
   });
@@ -253,19 +279,34 @@ export async function runLease(
   operation: LeaseOperation,
   release?: Omit<TaskLeaseReleaseInput, keyof TaskLeaseRef | "relayOrigin">,
   handoffTaskId?: string,
+  projectBoard?: ProjectLeaseSelection,
 ): Promise<LeaseCall<TaskLeaseResult>> {
   const where = on(target, machine);
   const ref = machine.ref;
   const call = (kind: LeaseOperation): Promise<LeaseCall<TaskLeaseResult>> => {
     switch (kind) {
       case "take":
-        return leaseRpc.take(where, ref, machineAgent(machine.label), handoffTaskId);
+        return projectBoard
+          ? leaseRpc.take(
+              where,
+              ref,
+              machineAgent(machine.label),
+              handoffTaskId,
+              undefined,
+              projectBoard,
+            )
+          : leaseRpc.take(where, ref, machineAgent(machine.label), handoffTaskId);
       case "takeover":
         return leaseRpc.take(where, ref, machineAgent(machine.label), undefined, true);
       case "release":
         return release === undefined
           ? Promise.resolve({ ok: false, message: "Pick a reason to release the task." })
-          : leaseRpc.release(where, { ...ref, ...release, relayOrigin: where.relayOrigin });
+          : leaseRpc.release(where, {
+              ...ref,
+              ...release,
+              relayOrigin: where.relayOrigin,
+              ...(projectBoard && { projectBoard }),
+            });
       case "finish":
         return leaseRpc.finish(where, ref);
       case "withdraw":
@@ -284,6 +325,7 @@ export async function runLease(
     status: entry?.statusOn === machine.environmentId ? (entry?.status ?? null) : null,
     statusOn: machine.environmentId,
     notice: null,
+    projectProblem: entry?.projectProblem,
     takenAt: entry?.takenAt ?? null,
     heldOn: entry?.heldOn ?? null,
   });
@@ -316,6 +358,16 @@ export async function runLease(
                   }
                 : {}),
             },
+      projectProblem:
+        projectBoard && result.projectStatusProblem
+          ? { kind: "status", selection: projectBoard, machine, ...result.projectStatusProblem }
+          : projectBoard?.draftRepository && result.outcome !== "taken" && message
+            ? { kind: "draft", selection: projectBoard, machine, message }
+            : result.outcome === "taken" ||
+                result.outcome === "released" ||
+                result.outcome === "withdrawn"
+              ? undefined
+              : entry?.projectProblem,
       takenAt: result.outcome === "taken" ? Date.now() : null,
       heldOn: heldAfter(result, machine),
     }));
@@ -325,14 +377,61 @@ export async function runLease(
     ...current,
     phase: { kind: "settled" },
     notice: { tone: "error", message: answer.message, at: Date.now() },
+    projectProblem: projectBoard?.draftRepository
+      ? { kind: "draft", selection: projectBoard, machine, message: answer.message }
+      : current.projectProblem,
   }));
   // The tracker may have changed before the call failed; read it again rather than guess.
-  await checkLease(target, taskId, machine, { keepNotice: true });
+  if (!projectBoard?.draftRepository)
+    await checkLease(target, taskId, machine, { keepNotice: true });
   return answer;
+}
+
+export async function retryProjectChange(target: RelayTarget, taskId: string): Promise<void> {
+  const key = leaseKey(target, taskId);
+  const entry = entryOf(key);
+  const failure = entry?.projectProblem;
+  if (!failure || entry.phase.kind === "running") return;
+  if (failure.kind === "draft") {
+    await runLease(
+      target,
+      taskId,
+      failure.machine,
+      "take",
+      undefined,
+      undefined,
+      failure.selection,
+    );
+    return;
+  }
+  const seq = entry.seq + 1;
+  put(key, {
+    ...entry,
+    seq,
+    phase: { kind: "running", operation: failure.change.action, startedAt: Date.now() },
+  });
+  const result = await leaseRpc.retryStatus(on(target, failure.machine), {
+    relayOrigin: target.relayOrigin,
+    projectBoard: failure.selection,
+    change: failure.change,
+  });
+  settle(key, seq, (current) => ({
+    ...current,
+    phase: { kind: "settled" },
+    projectProblem: result.ok ? undefined : { ...failure, message: result.message },
+  }));
+}
+
+export interface BoardLeaseContext {
+  readonly selection: ProjectLeaseSelection;
+  readonly takeStatus?: string | undefined;
+  readonly releaseStatus?: string | undefined;
+  readonly login: string;
 }
 
 /** The task whose Release dialog is open; null when closed. */
 export interface ReleaseTarget {
+  readonly project?: BoardLeaseContext | undefined;
   /** The relay (on its environment) the task belongs to. */
   readonly relay: RelayTarget;
   readonly taskId: string;
@@ -354,6 +453,7 @@ export function openReleaseDialog(target: ReleaseTarget | null): void {
 
 /** A take, finish or withdraw waiting for the person to pick the machine; null when none is. */
 export interface LeaseConfirmTarget {
+  readonly project?: BoardLeaseContext | undefined;
   readonly handoffId?: string;
   readonly source?: string | undefined;
   readonly openDestination?: boolean | undefined;

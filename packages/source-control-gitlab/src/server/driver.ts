@@ -22,7 +22,7 @@ const makeInstance = Effect.all({
   discovery: Effect.succeed(GitLabSourceControlProvider.discovery),
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
-  banneretCommentEdits: BanneretCommentEdits.make,
+  banneretTracker: Effect.map(BanneretCommentEdits.make, (commentEdits) => ({ commentEdits })),
   banneretLocalHosts: Effect.succeed(banneretLocalHosts),
 });
 

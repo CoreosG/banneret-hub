@@ -412,8 +412,7 @@ A relay that serves boards advertises the section `{kind:"board", version:2, fla
 (plus the flag `checked` when it applies the sign-off rule below). A Hub does not read a board unless capabilities
 carry the section. Boards are snapshot-only: the relay computes them, the Hub draws them. The flag `leases` also means
 the relay parses the lease protocol below. The flag `boards` means the snapshot head names the `boards` index and one
-`board.<id>` file per board. The flag `status_columns` is reserved for boards whose columns come from a tracker's
-status field (a later version); a relay does not send it yet.
+`board.<id>` file per board. The flag `status_columns` enables explicitly configured project sources in either column mode.
 
 **Several boards.** A company can have more than one board, for example one per team. The relay's config lists them;
 the Hub never discovers them. The head names:
@@ -430,6 +429,34 @@ file. A task id is relay-wide: a task on two boards is the same task, and its le
 
 A relay only reads. Every take, release and hand-off write comes from the Hub on the person's own login (see "Lease
 protocol"). The relay has no write endpoint for them.
+
+**Project sources.** Valid source and mode pairs are `filter/dev`, `project/dev`, and `project/status`.
+The GitHub reader uses Projects read access. It only reads configured projects. Before publishing a head or file,
+the relay checks the viewer's access to the project, then to each item's repository. A draft has project access
+only. Publish the conversion target only if the viewer can see its repository. Build counts from those same
+visible cards. A viewer who loses access cannot fetch a previously scoped file by hash. Search uses the same
+viewer-scoped cards. A client ignores project sources without `status_columns`.
+
+A project board file adds `project {id, host, statusFieldId?, statusOptions[], conversionTarget?,
+takeStatus?, releaseStatus?}`. The options are ordered `{id, title, optionId?}` values. `id` is a board column
+token. `optionId` is the tracker's own option ID. A status board uses those options as columns. If there are
+unassigned items, the relay can append `no_status` without an option ID. A development board keeps its five columns
+and includes the tracker status as card metadata. A mapping names a writable option's `id` and requires
+`statusFieldId`. Each mapping is optional and defaults to off.
+
+A project's card adds `projectItem {id, draftId?, status?, assignee?, dueDate?}`. The ID is the stable tracker
+project item ID. A draft has `kind: draft` and includes its draft ID. Its task reference points to the project
+until conversion. Conversion leaves the item in the project and the relay preserves its task ID. The resulting
+card carries the issue reference and drops `draftId`. The adapter publishes a single canonical project assignee
+and an optional calendar date in `YYYY-MM-DD` format.
+
+`conversionTarget {repository, repositoryId}` names the repository and its tracker ID. On confirmation, the Hub
+converts the item in place with the selected machine's signed-in tracker account. A retry resolves the same item
+to the existing issue before trying to take it. Claims and releases use the existing lease path. After a successful
+mapped lease change, the Hub writes the project status on the same machine and account. A failed write leaves the
+lease change in place and the card offers to retry that status write while the same lease outcome and mapping still apply.
+The tracker account needs project write access for draft conversion and mapped status writes, and the normal
+repository permissions for taking or releasing an issue.
 
 **The file.** `SnapshotBoard` is `{state, notMeasured, columns[], cards[]}`. At most 51 columns.
 

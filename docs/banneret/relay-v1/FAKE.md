@@ -285,3 +285,11 @@ provider. The first decision and stale timestamp are retained for subsequent cal
 
 These conformance cases run against the in-process fake. They skip when `BANNERET_RELAY_URL` is set until the
 external relay ships the capabilities and its test target supplies a matching scan and approval fixture.
+
+### Tracker projects
+
+For `POST /conformance/v1/board/seed`, set a board's `mode` to `dev` or `status`, add a
+`project` shaped like the [example](examples/snapshot-project-board.json), and list its allowed logins in
+`viewers`. Only seeded projects appear. Set `projectItem` on each project task and `repository` on each
+issue. Repository grants use the same project keys as the rest of the fake. A draft belongs to its
+project, and the conversion repository is visible only to viewers with its repository grant.

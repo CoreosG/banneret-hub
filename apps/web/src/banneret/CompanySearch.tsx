@@ -67,15 +67,25 @@ const boardsMapFeed: CompanySearchSource = ({ query, enterprise, openTask, navig
     feed: mergeFeedEntries(feed.activity?.value?.entries ?? [], feed.activityOlder?.entries ?? []),
   });
   return [
-    ...hits.cards.map(({ boardTitle, card }) => {
+    ...hits.cards.map(({ boardId, boardTitle, card }) => {
       const ref = taskRef(card.task);
       return {
         key: `card:${card.task.id}`,
         group: "Board cards",
         title: card.task.title,
-        detail: `${boardTitle} · ${ref.repo} ${ref.number}`,
+        detail:
+          card.kind === "draft"
+            ? `${boardTitle} · Draft`
+            : `${boardTitle} · ${ref.repo} ${ref.number}`,
         status: card.status,
-        open: () => openTask(card.task),
+        open: () => {
+          if (card.kind === "draft")
+            void navigate({
+              to: "/board",
+              search: { board: boardId, q: card.task.title },
+            } as never);
+          else openTask(card.task);
+        },
       };
     }),
     ...(offersSection(feed, "map") ? readableMaps(feed.map) : [])

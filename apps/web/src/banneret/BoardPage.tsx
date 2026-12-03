@@ -39,6 +39,7 @@ import {
   type BoardColumnView,
 } from "./board.logic";
 import { OfficeChat } from "./offices/OfficeChat";
+import { ProjectBoardPicker, ProjectCardFields, projectLeaseContext } from "./ProjectBoardParts";
 import { BoardCardMenu } from "./BoardCardMenu";
 import { rememberBoard, rememberedBoard } from "./boardChoice";
 import {
@@ -59,7 +60,7 @@ import { freeToContinueFirst, freeToContinueLine, isFreeToContinue } from "./lea
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem } from "./leaseRoute.logic";
-import { useLeaseEntry } from "./leaseStore";
+import { retryProjectChange, useLeaseEntry } from "./leaseStore";
 import { notMeasuredReason, offersSection } from "./relayFeed.logic";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import { LeaseChip } from "./ui/Chips";
@@ -137,6 +138,7 @@ function useLocalLease(
 function BoardCard(props: {
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
+  readonly boardEntry: BanneretBoardEntry | null;
   readonly atWork: boolean;
   readonly leases: boolean;
   readonly claimActions: boolean;
@@ -147,7 +149,19 @@ function BoardCard(props: {
 }) {
   const { card } = props;
   const entry = useLeaseEntry(props.target, card.task.id);
-  const lease = props.leases ? card.lease : undefined;
+  const draft = card.kind === "draft";
+  const project = projectLeaseContext(props.boardEntry, card, props.me);
+  const pending = entry?.projectProblem;
+  const projectProblem =
+    pending?.selection.boardId === props.boardEntry?.id &&
+    pending?.selection.itemId === card.projectItem?.id
+      ? pending
+      : undefined;
+  const releasedAt = entry?.status?.lastRelease?.at;
+  const lease =
+    props.leases && !(project && releasedAt && card.lease && card.lease.since <= releasedAt)
+      ? card.lease
+      : undefined;
   const ref = taskRef(card.task);
   const localLease = useLocalLease(props.target, card, props.me);
   const local =
@@ -163,7 +177,7 @@ function BoardCard(props: {
   const continues = props.leases && isFreeToContinue(card) ? card.lastRelease : undefined;
   const reasons = useReleaseReasons(props.target);
   // Without leases the relay says nothing about claims, so "not claimed" would be a guess.
-  const unclaimed = props.leases ? unclaimedAssignees(card) : [];
+  const unclaimed = props.leases && !card.projectItem ? unclaimedAssignees(card) : [];
   const assigned =
     unclaimed.length === 0 ? undefined : (
       <span
@@ -186,8 +200,9 @@ function BoardCard(props: {
         title={card.task.title}
         status={card.status}
         why={card.statusWhy}
-        refLabel={ref.repo}
-        refNumber={ref.number}
+        refLabel={draft ? "Draft" : ref.repo}
+        refNumber={draft ? undefined : ref.number}
+        showStatus={props.boardEntry?.mode !== "status" || !props.boardEntry.board?.project}
         atWork={props.atWork}
         lease={
           local ??
@@ -213,8 +228,9 @@ function BoardCard(props: {
           ))
         }
         footer={
-          card.prs.length === 0 ? undefined : (
+          card.prs.length === 0 && !card.projectItem ? undefined : (
             <span>
+              <ProjectCardFields entry={props.boardEntry} card={card} />
               <PrLine card={card} />
               {card.column === "validating" &&
                 card.prs
@@ -225,14 +241,37 @@ function BoardCard(props: {
             </span>
           )
         }
-        onOpen={() => props.onOpen(card.task)}
+        onOpen={draft ? undefined : () => props.onOpen(card.task)}
       />
       <BoardCardMenu
         leases={props.claimActions}
         target={props.target}
         card={card}
+        project={project}
         onOpen={props.onOpen}
       />
+      {projectProblem && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-2 py-1 text-xs">
+          <span role="status" className="min-w-0 flex-1 wrap-anywhere">
+            {projectProblem.kind === "status"
+              ? projectProblem.change.action === "take"
+                ? "Taken, status not updated. "
+                : "Released, status not updated. "
+              : "Could not finish taking the draft. "}
+            {projectProblem.message}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={entry?.phase.kind === "running"}
+            onClick={() => {
+              void retryProjectChange(props.target, card.task.id);
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       {entry?.notice && (entry.notice.destination || (!props.leases && props.claimActions)) && (
         <p role="status" className="break-words">
           {entry.notice.message}{" "}
@@ -313,6 +352,7 @@ function EmptyColumn(props: { readonly column: BoardColumnView }) {
 function BoardColumn(props: {
   readonly target: RelayTarget;
   readonly column: BoardColumnView;
+  readonly boardEntry: BanneretBoardEntry | null;
   readonly atWork: ReadonlySet<string>;
   readonly leases: boolean;
   readonly claimActions: boolean;
@@ -321,7 +361,10 @@ function BoardColumn(props: {
   readonly onOpen: (task: BanneretBoardTask) => void;
 }) {
   const { column } = props;
-  const hint = columnHint(column.id);
+  const hint =
+    props.boardEntry?.mode === "status" && props.boardEntry.board?.project
+      ? undefined
+      : columnHint(column.id);
   if (column.cards.length === 0) return <EmptyColumn column={column} />;
   return (
     <section
@@ -354,6 +397,7 @@ function BoardColumn(props: {
             key={card.task.id}
             target={props.target}
             card={card}
+            boardEntry={props.boardEntry}
             atWork={props.atWork.has(card.task.id)}
             leases={props.leases}
             claimActions={props.claimActions}
@@ -444,6 +488,8 @@ function BoardSwitcher(props: {
   readonly onPick: (id: string) => void;
 }) {
   if (props.boards.length < 2) return null;
+  if (props.boards.some(({ source }) => source.kind === "project"))
+    return <ProjectBoardPicker {...props} />;
   return (
     <Select
       value={props.active.id}
@@ -626,7 +672,7 @@ export function BoardPage() {
             {leaseDuration(feed.leaseClocks.expirySeconds)}
           </span>
         )}
-        {active === null ? null : (
+        {active === null || (board?.project && board.cards.length === 0) ? null : (
           <BoardSwitcher boards={entries} active={active} onPick={pickBoardId} />
         )}
         {canFilter ? (
@@ -684,7 +730,15 @@ export function BoardPage() {
             </div>
           ) : null}
           {board.cards.length === 0 ? (
-            <QuietLine fact="No tasks yet." hint="Tasks appear here once the tracker has some." />
+            <QuietLine
+              fact="No tasks yet."
+              hint="Tasks appear here once the tracker has some."
+              action={
+                active && board.project && entries.length > 1 ? (
+                  <BoardSwitcher boards={entries} active={active} onPick={pickBoardId} />
+                ) : undefined
+              }
+            />
           ) : (
             <>
               <FilterBar
@@ -702,11 +756,13 @@ export function BoardPage() {
                   });
                 }}
               />
-              <StatusLegend
-                counts={counts}
-                statuses={statuses}
-                atWorkCount={cards.filter((card) => atWork.has(card.task.id)).length}
-              />
+              {(active?.mode !== "status" || !board.project) && (
+                <StatusLegend
+                  counts={counts}
+                  statuses={statuses}
+                  atWorkCount={cards.filter((card) => atWork.has(card.task.id)).length}
+                />
+              )}
               {!review && toReview.length > 0 ? (
                 <div
                   role="note"
@@ -764,6 +820,7 @@ export function BoardPage() {
                       key={column.id}
                       target={enterprise.target}
                       column={column}
+                      boardEntry={active}
                       atWork={atWork}
                       leases={leases}
                       claimActions={claimActions}
