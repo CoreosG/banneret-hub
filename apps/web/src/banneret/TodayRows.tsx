@@ -181,9 +181,12 @@ export function NeedsRow(props: {
   readonly item: BanneretFeedNeedsItem;
   target: RelayTarget;
   asks?: boolean | undefined;
+  receiptOnly?: boolean | undefined;
 }) {
   if (props.item.kind === APPROVAL_REQUEST_NEEDS_KIND)
-    return <ApprovalNeedRow item={props.item} target={props.target} />;
+    return (
+      <ApprovalNeedRow item={props.item} target={props.target} receiptOnly={props.receiptOnly} />
+    );
   return <StandardNeedsRow {...props} />;
 }
 

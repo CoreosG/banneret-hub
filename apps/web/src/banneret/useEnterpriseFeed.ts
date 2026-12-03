@@ -122,7 +122,7 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
           ...feed,
           today,
           approvalRequests: approvals,
-          heldApprovalNeeds: approvals && needsYou ? feed.heldApprovalNeeds : undefined,
+          approvalReceiptItems: approvals && needsYou ? feed.approvalReceiptItems : undefined,
           chatFlags: teamChat
             ? feed.chatFlags?.filter((flag) => !hiddenChatFlags.includes(flag))
             : [],
@@ -141,12 +141,10 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
       };
 }
 
-export function withHeldApprovalNeeds(
+export function approvalReceiptItems(
   items: ReadonlyArray<BanneretFeedNeedsItem>,
   feed: EnvironmentFeed,
-): ReadonlyArray<BanneretFeedNeedsItem> {
-  const held = feed.heldApprovalNeeds;
-  if (!held?.length) return items;
+) {
   const ids = new Set(items.map(({ id }) => id));
-  return [...items, ...held.filter(({ id }) => !ids.has(id))];
+  return feed.approvalReceiptItems?.filter(({ id }) => !ids.has(id)) ?? [];
 }

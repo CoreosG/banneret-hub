@@ -435,12 +435,15 @@ for the task. The details include the asker, repository, task, full commit, orde
 The next step appears when the request names a persona and supplies that step.
 
 Approve and Decline both confirm the exact commit and place initial focus on Cancel. Decline uses the neutral
-action style. Each confirmation sends the displayed fingerprint and accepts one submission while it waits.
-Readers who lack the named deciding permission see the details and a read-only reason. A late permission
-refusal also makes the card read-only. The first-decision receipt names the other decider and outcome. A
-head-change receipt says a fresh request is needed. A Needs row stays open during confirmation and while
-the decision is sent, even if a feed update removes the item. Refresh rereads the request and the Needs
-lists. A successful local decision stays visible until the person dismisses it or leaves the view.
+action style. Each confirmation sends the displayed fingerprint. While a decision is pending, all cards
+for that fingerprint on the same relay target show that it is saving. Submission returns focus to the card.
+Readers who lack the named deciding permission see the details and a read-only reason. A late deciding
+permission refusal also makes the card read-only. The first-decision receipt names the decider and outcome.
+A head-change notice says a fresh request is needed. A scope change clears the details, confirmation and
+receipt until a fresh scoped read succeeds. The task panel clears its requests when the task becomes
+unavailable. Today and Needs you remove the details and confirmation when the item leaves their feed.
+After a local decision, a dismissible receipt can remain if a signed read still returns the decision.
+Refresh rereads the request and the Needs lists.
 
 The Hub shows and reads approval requests only when the relay offers the signed flag and the workspace turns
 on Asks, Review requests and Provider integrations. It checks these again before dispatch. Tracker-comment

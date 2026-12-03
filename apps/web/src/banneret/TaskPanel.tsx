@@ -32,7 +32,7 @@ import { ApprovalLine } from "./ApprovalLine";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { Button } from "../components/ui/button";
 import { useRightPanelStore } from "../rightPanelStore";
-import { type RelayTarget, relayKey, useEnrolmentView } from "./enrolmentStore";
+import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
 import { taskRef } from "./board.logic";
 import {
   lastReleaseView,
@@ -815,12 +815,12 @@ function TaskPanelBody(props: {
         savedStatus={savedStatus}
         note={note}
       />
-      {approvals && (
+      {approvals && answer?.notFound !== true && (!offered || shown !== null) && (
         <TaskApprovalRequests
-          key={`${relayKey(target)}:${taskId}`}
           target={target}
           taskId={taskId}
           taskTitle={shown?.task.title ?? surface.task.title}
+          boardRead={feed.board?.fetchedAt ?? null}
         />
       )}
       {feed.chatFlags?.includes("reviews") && shown && shown.prs.length > 0 && (

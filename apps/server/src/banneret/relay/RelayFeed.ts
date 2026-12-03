@@ -1237,7 +1237,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* syncChat(key, typeof data?.seq === "number" && data.change ? data.seq : undefined);
         return;
       case "needs.changed": {
-        if (!(yield* enabled("needsYou"))) return;
+        if (!approvalRequestsOffered && !(yield* enabled("needsYou"))) return;
         const count = data?.count;
         if (typeof count === "number" && Number.isInteger(count) && count >= 0) needsCount = count;
         wakeSnapshot();
@@ -1257,11 +1257,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* bump;
         return;
       case "roles.changed":
-        chatRevision++;
-        yield* refreshSections(key);
-        return;
       case "capabilities.changed":
-        yield* refreshSections(key);
+      case "staff.removed":
+        if (message.event === "roles.changed") chatRevision++;
+        if (approvalRequestsOffered) yield* bump;
+        if (message.event !== "staff.removed") yield* refreshSections(key);
         return;
       case "reset":
         // The relay cannot replay what this server missed: refetch everything.
@@ -1273,7 +1273,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* bump;
         return;
       default:
-        // bundle.changed and staff.removed belong to other parts of the Hub; unknown events are ignored.
+        // bundle.changed belongs to other parts of the Hub; unknown events are ignored.
         return;
     }
   });

@@ -187,7 +187,15 @@ describe("BanneretRelayFeed", () => {
             const feed = yield* RelayFeed.BanneretRelayFeed;
             const client = yield* subscribe;
             yield* join(fake, relay);
-            yield* client.next((event) => event.approvalRequests === true, "approval requests");
+            const live = yield* client.next(
+              (event) => event.live && event.approvalRequests === true,
+              "approval requests",
+            );
+            yield* control(fake, "/capabilities/bump", {});
+            yield* client.next(
+              (event) => event.revision > live.revision,
+              "refresh approval reads after capabilities change",
+            );
             const { decision, ...original } = requestExample;
             const path = "/relay/v1/approval-requests/" + original.id;
             const decide = {

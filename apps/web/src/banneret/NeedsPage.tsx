@@ -21,7 +21,7 @@ import { FeedFrame, NeedsRow } from "./TodayRows";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
-import { useEnterpriseFeed, withHeldApprovalNeeds } from "./useEnterpriseFeed";
+import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 
 const groups = {
   Questions: ["agent_ask", "chat_ask", "thread_question", "founder_question", "persona_ask"],
@@ -112,8 +112,9 @@ export function NeedsPage() {
   }
   const matches = (item: { kind: string }) =>
     filter === "All" || groups[filter].includes(item.kind);
-  const items =
-    feed.needs === null ? null : withHeldApprovalNeeds(feed.needs, feed).filter(matches);
+  const items = feed.needs?.filter(matches) ?? null;
+  const receipts =
+    items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
   const visibleCount = feed.needs?.filter(matches).length ?? 0;
   const count = items === null && feed.needsCount === null ? null : needsFigure(feed, null);
   return (
@@ -167,13 +168,16 @@ export function NeedsPage() {
         feed.needsProblem === null && !feed.unreachable ? (
           <QuietLine fact="Loading…" />
         ) : null
-      ) : items.length === 0 && pendingCards.length > 0 && filter === "All" ? null : (
+      ) : items.length === 0 &&
+        receipts.length === 0 &&
+        pendingCards.length > 0 &&
+        filter === "All" ? null : (
         <Section
           title="Needs you"
           icon={InboxIcon}
           {...(visibleCount === 0 && items.length > 0 ? {} : { count: visibleCount })}
         >
-          {items.length === 0 ? (
+          {items.length === 0 && receipts.length === 0 ? (
             <SectionEmpty
               icon={InboxIcon}
               title={
@@ -221,6 +225,9 @@ export function NeedsPage() {
                   />
                 ),
               )}
+              {receipts.map((item) => (
+                <NeedsRow target={target} key={item.id} item={item} receiptOnly />
+              ))}
             </ul>
           )}
         </Section>

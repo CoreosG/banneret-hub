@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   type ApprovalRequestResult,
   type ApprovalRequestView,
+  type BanneretFeedNeedsItem,
   type BanneretFeedState,
 } from "@t3tools/contracts";
 import {
@@ -112,6 +113,7 @@ async function open(
     empty?: boolean;
     dark?: boolean;
     read?: ApprovalRequestResult;
+    existingItem?: BanneretFeedNeedsItem;
   } = {},
 ) {
   stack.use(keepBrowserStorage());
@@ -160,7 +162,8 @@ async function open(
   vi.spyOn(approvalRequestCommand, "permissionAtom").mockReturnValue(Atom.make(true));
 
   const offered = options.offered !== false;
-  const rows = { items: offered && !options.empty ? [needsItem, otherItem] : [otherItem] };
+  const existingItem = options.existingItem ?? otherItem;
+  const rows = { items: offered && !options.empty ? [needsItem, existingItem] : [existingItem] };
   const blank = { state: "ok", items: [], notMeasured: [] };
   const state: BanneretFeedState = {
     joined: true,
@@ -201,20 +204,25 @@ async function open(
     fetchedAt: now,
     value: { items: rows.items, nextCursor: null },
   }));
+  let revision = state.revision;
   const answers: {
     read: ApprovalRequestResult | Promise<ApprovalRequestResult>;
     decide: ApprovalRequestResult | Promise<ApprovalRequestResult>;
-  } = { read: options.read ?? ready, decide: decided };
-  const call = vi.spyOn(approvalRequestRpc, "run").mockImplementation(async (_target, action) =>
-    action.kind === "read"
-      ? answers.read
-      : action.kind === "decide"
-        ? answers.decide
-        : {
-            kind: "page",
-            items: options.empty ? [] : [value],
-          },
-  );
+    list: ApprovalRequestResult | Promise<ApprovalRequestResult>;
+  } = {
+    read: options.read ?? ready,
+    decide: decided,
+    list: { kind: "page", items: options.empty ? [] : [value] },
+  };
+  const call = vi
+    .spyOn(approvalRequestRpc, "run")
+    .mockImplementation(async (_target, action) =>
+      action.kind === "read"
+        ? answers.read
+        : action.kind === "decide"
+          ? answers.decide
+          : answers.list,
+    );
   stack.defer(() => vi.restoreAllMocks());
 
   const root = createRootRoute({
@@ -243,10 +251,11 @@ async function open(
     screen,
     answers,
     call,
+    refreshFeed: () => act(() => send?.({ ...state, revision: ++revision })),
     removeFromFeed: () =>
       act(() => {
         rows.items = [otherItem];
-        send?.({ ...state, needsCount: 1, revision: 2 });
+        send?.({ ...state, needsCount: 1, revision: ++revision });
       }),
   };
 }
@@ -254,9 +263,9 @@ async function open(
 const approval = () => page.getByRole("article", { name: "Approval request" });
 const confirmation = () => page.getByRole("alertdialog");
 
-it("shows the details and links on Today and keeps the decision across a feed refresh", async () => {
+it("returns focus after approval and retains the receipt only while readable", async () => {
   using stack = new DisposableStack();
-  const { screen, answers, call, removeFromFeed } = await open(stack, "today");
+  const { screen, answers, call, removeFromFeed, refreshFeed } = await open(stack, "today");
   await using _screen = screen;
   await expect.element(approval().getByRole("heading", { name: request.typeTitle })).toBeVisible();
   await expect
@@ -283,17 +292,80 @@ it("shows the details and links on Today and keeps the decision across a feed re
   const saving = Promise.withResolvers<ApprovalRequestResult>();
   answers.decide = saving.promise;
   await approval().getByRole("button", { name: "Approve", exact: true }).click();
-  await removeFromFeed();
-  await expect.element(confirmation()).toBeVisible();
   await confirmation().getByRole("button", { name: "Approve request" }).click();
   await expect.element(approval().getByText("Saving your decision…")).toBeVisible();
   await act(() => saving.resolve(decided));
   await expect.element(approval().getByText("You approved this request.")).toBeVisible();
+  await expect.element(approval().getByRole("heading", { name: request.typeTitle })).toHaveFocus();
   expect(call.mock.calls.filter(([, action]) => action.kind === "decide")).toEqual([
     [target, { kind: "decide", id, decision: { outcome: "approved", fingerprint: id } }],
   ]);
-  await approval().getByRole("button", { name: "Dismiss" }).click();
+
+  const receipt = Promise.withResolvers<ApprovalRequestResult>();
+  answers.read = receipt.promise;
+  await removeFromFeed();
+  await expect.element(page.getByText(request.steps[1])).not.toBeInTheDocument();
+  await expect.element(page.getByText("Approved by release-reviewer.")).not.toBeInTheDocument();
+  await act(() => receipt.resolve(decided));
+  await expect.element(page.getByText("Approved by release-reviewer.")).toBeVisible();
+
+  answers.read = { kind: "unavailable" };
+  await refreshFeed();
   await expect.element(approval()).not.toBeInTheDocument();
+});
+
+it("clears the Today card and its open confirmation when it leaves the feed", async () => {
+  using stack = new DisposableStack();
+  const { screen, call, removeFromFeed } = await open(stack, "today");
+  await using _screen = screen;
+  await approval().getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(confirmation()).toBeVisible();
+  await removeFromFeed();
+  await expect.element(approval()).not.toBeInTheDocument();
+  await expect.element(confirmation()).not.toBeInTheDocument();
+  expect(call.mock.calls.filter(([, action]) => action.kind === "decide")).toHaveLength(0);
+});
+
+it("clears task details and confirmation when the next scoped read is refused", async () => {
+  using stack = new DisposableStack();
+  const { screen, answers, refreshFeed } = await open(stack, "task");
+  await using _screen = screen;
+  const dialog = page.getByRole("dialog", { name: "Task", exact: true });
+  const card = dialog.getByRole("article", { name: "Approval request" });
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(confirmation().getByText(request.head)).toBeVisible();
+
+  const revoked = Promise.withResolvers<ApprovalRequestResult>();
+  answers.list = revoked.promise;
+  await refreshFeed();
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(confirmation()).not.toBeInTheDocument();
+  await act(() => revoked.resolve({ kind: "unavailable" }));
+  await expect.element(dialog.getByText("Approval requests are unavailable.")).toBeVisible();
+});
+
+it("dispatches only one decision across Today and the Task panel", async () => {
+  using stack = new DisposableStack();
+  const { screen, answers, call } = await open(stack, "today");
+  stack.defer(() => openTaskDialog(null));
+  await using _screen = screen;
+  const saving = Promise.withResolvers<ApprovalRequestResult>();
+  answers.decide = saving.promise;
+  await approval().getByRole("button", { name: "Approve", exact: true }).click();
+  await confirmation().getByRole("button", { name: "Approve request" }).click();
+  await act(() => openTaskDialog(taskSurface(target, task)));
+  const card = page.getByRole("dialog", { name: "Task", exact: true }).getByRole("article", {
+    name: "Approval request",
+  });
+  await expect.element(card).toBeVisible();
+  const approve = card.getByRole("button", { name: "Approve", exact: true });
+  if (approve.query() !== null) {
+    await approve.click();
+    await confirmation().getByRole("button", { name: "Approve request" }).click();
+  }
+  expect(call.mock.calls.filter(([, action]) => action.kind === "decide")).toHaveLength(1);
+  await expect.element(card.getByText("Saving your decision…")).toBeVisible();
+  await act(() => saving.resolve(decided));
 });
 
 it("filters Needs you and confirms a neutral decline", async () => {
@@ -347,6 +419,7 @@ it("keeps a reader's details, omits an unsafe profile link and handles a late pe
     .element(approval().getByText("You don’t have permission to approve or decline this request."))
     .toBeVisible();
   await expect.element(approval().getByRole("button", { name: "Decline" })).not.toBeInTheDocument();
+  await expect.element(approval().getByRole("heading", { name: request.typeTitle })).toHaveFocus();
 });
 
 it.each([
@@ -438,11 +511,23 @@ it("shows a quiet empty task only when the relay offers approval requests", asyn
     .toBeVisible();
 });
 
-it("leaves existing Needs items in place with the flag off", async () => {
+it("keeps the tracker-comment approval link available with the flag off", async () => {
   using stack = new DisposableStack();
-  const { screen, call } = await open(stack, "needs", { offered: false });
+  const existingItem = {
+    ...otherItem,
+    id: "tracker-approval",
+    kind: "thread_approval",
+    title: "Approve desktop release",
+    url: `${task.ref.url}#comment-48`,
+  };
+  const { screen, call } = await open(stack, "needs", { offered: false, existingItem });
   await using _screen = screen;
-  await expect.element(page.getByText(otherItem.title)).toBeVisible();
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await expect.element(page.getByText(existingItem.title)).toBeVisible();
+  await expect.element(page.getByText(/An agent needs your approval/)).toBeVisible();
+  await expect
+    .element(page.getByRole("link", { name: "Open", exact: true }))
+    .toHaveAttribute("href", existingItem.url);
   await expect
     .element(page.getByRole("button", { name: "Approvals", exact: true }))
     .not.toBeInTheDocument();

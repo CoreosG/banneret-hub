@@ -8,7 +8,8 @@ import {
   type BanneretFeedNeedsItem,
 } from "@t3tools/contracts";
 import { ShieldCheckIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import { create } from "zustand";
 
 import {
   AlertDialog,
@@ -21,12 +22,12 @@ import {
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
 import { approvalRequestCommand, approvalRequestRpc } from "./approvalRequestClient";
-import { type RelayTarget, relayKey } from "./enrolmentStore";
+import { type RelayTarget, relayKey, useEnrolmentView } from "./enrolmentStore";
 import { safeLinkOut, taskRefLabel } from "./relayFeed.logic";
 import {
-  holdApprovalNeed,
+  forgetApprovalReceipt,
   refreshApprovalFeeds,
-  releaseApprovalNeed,
+  retainApprovalReceipt,
   useEnvironmentFeed,
 } from "./relayFeedStore";
 import { SectionRow } from "./ui/Section";
@@ -36,6 +37,25 @@ const READ_ONLY = "You don’t have permission to approve or decline this reques
 const UNAVAILABLE = "This approval request is unavailable.";
 const CODE_CHANGED = "The code changed since this was requested.";
 const WRAP = "min-w-0 [overflow-wrap:anywhere]";
+
+const usePendingDecisions = create<ReadonlySet<string>>(() => new Set());
+
+function useApprovalReadScope(target: RelayTarget) {
+  const enrolment = useEnrolmentView(target.environmentId, target.relayOrigin);
+  const feed = useEnvironmentFeed(target);
+  const allowed = useAtomValue(approvalRequestCommand.permissionAtom(target.environmentId));
+  if (enrolment?.state !== "configured" || !feed.joined) return null;
+  return JSON.stringify([
+    relayKey(target),
+    enrolment.workspaceId,
+    enrolment.machineId,
+    enrolment.me,
+    allowed,
+    feed.revision,
+    feed.sections,
+    feed.live,
+  ]);
+}
 
 function RequestLink({ url, children }: { url?: string | undefined; children: ReactNode }) {
   const href = safeLinkOut(url);
@@ -62,7 +82,15 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function RequestRow({ title, children }: { title: string; children: ReactNode }) {
+function RequestRow({
+  title,
+  children,
+  focusRef,
+}: {
+  title: string;
+  children: ReactNode;
+  focusRef?: Ref<HTMLHeadingElement>;
+}) {
   return (
     <SectionRow className="items-start gap-3">
       <span
@@ -75,7 +103,9 @@ function RequestRow({ title, children }: { title: string; children: ReactNode })
         aria-label="Approval request"
         className={`flex flex-1 flex-col gap-2 text-sm ${WRAP}`}
       >
-        <h3 className={TYPE.cardTitle}>{title}</h3>
+        <h3 ref={focusRef} tabIndex={focusRef ? -1 : undefined} className={TYPE.cardTitle}>
+          {title}
+        </h3>
         {children}
       </article>
     </SectionRow>
@@ -118,40 +148,49 @@ function ApprovalCard({
   target,
   initial,
   taskTitle,
-  need,
+  onRecorded,
 }: {
   target: RelayTarget;
   initial: ApprovalRequestView;
   taskTitle?: string | undefined;
-  need?: BanneretFeedNeedsItem | undefined;
+  onRecorded?: () => void;
 }) {
   const [view, setView] = useState(initial);
   const [state, setState] = useState<DecisionState>({ kind: "idle" });
   const busy = useRef(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const allowed = useAtomValue(approvalRequestCommand.permissionAtom(target.environmentId));
   const { request, repository } = view;
+  const decisionKey = JSON.stringify([relayKey(target), request.fingerprint]);
+  const pending = usePendingDecisions((keys) => keys.has(decisionKey));
   const deciding = state.kind === "confirm" ? state.outcome : null;
   const action = deciding === "declined" ? "Decline" : "Approve";
   const canDecide = request.canDecide && allowed && state.kind !== "readOnly";
 
+  if (pending && state.kind === "confirm") setState({ kind: "idle" });
+
   function confirm(outcome: Outcome, button: HTMLButtonElement) {
     trigger.current = button;
-    if (need !== undefined) holdApprovalNeed(target, need);
     setState({ kind: "confirm", outcome });
   }
 
   async function decide(outcome: Outcome) {
-    if (!canDecide || deciding !== outcome || busy.current) return;
-    busy.current = true;
+    const keys = usePendingDecisions.getState();
+    if (!canDecide || deciding !== outcome || keys.has(decisionKey)) return;
+    usePendingDecisions.setState(new Set([...keys, decisionKey]), true);
+    trigger.current = null;
     setState({ kind: "saving" });
-    const result = await approvalRequestRpc.run(target, {
-      kind: "decide",
-      id: request.id,
-      decision: { outcome, fingerprint: request.fingerprint },
-    });
-    if (result.kind === "request" && result.value.request.decision) {
+    const result = await approvalRequestRpc
+      .run(target, {
+        kind: "decide",
+        id: request.id,
+        decision: { outcome, fingerprint: request.fingerprint },
+      })
+      .catch(() => ({ kind: "unavailable" }) as const);
+    const saved = result.kind === "request" && result.value.request.decision !== undefined;
+    if (saved) {
       setView({ ...view, ...result.value });
       setState({ kind: "saved" });
     } else {
@@ -159,7 +198,10 @@ function ApprovalCard({
         result.kind === "request" || result.kind === "page" ? { kind: "unavailable" } : result,
       );
     }
-    busy.current = false;
+    const remaining = new Set(usePendingDecisions.getState());
+    remaining.delete(decisionKey);
+    usePendingDecisions.setState(remaining, true);
+    if (saved) onRecorded?.();
   }
 
   async function refresh() {
@@ -170,7 +212,7 @@ function ApprovalCard({
     if (result.kind === "request") {
       setView(result.value);
       setState({ kind: "idle" });
-      await refreshApprovalFeeds(target, need?.id);
+      await refreshApprovalFeeds(target);
     } else {
       setState(result.kind === "off" ? result : { kind: "unavailable" });
     }
@@ -178,15 +220,27 @@ function ApprovalCard({
   }
 
   if (state.kind === "off") return null;
+  if (state.kind === "unavailable" || state.kind === "refreshing") {
+    return (
+      <RequestRow title={APPROVAL_REQUEST_NEEDS_TITLE} focusRef={heading}>
+        {state.kind === "refreshing" ? (
+          <p role="status" className={TYPE.meta}>
+            Refreshing approval request…
+          </p>
+        ) : (
+          <DecisionNotice state={state} refresh={() => void refresh()} />
+        )}
+      </RequestRow>
+    );
+  }
   const recorded = request.decision;
   const stale = request.staleAt !== undefined;
   const conflict =
     state.kind === "alreadyDecided" ||
     state.kind === "headChanged" ||
-    state.kind === "bindingChanged" ||
-    state.kind === "unavailable";
+    state.kind === "bindingChanged";
   return (
-    <RequestRow title={request.typeTitle}>
+    <RequestRow title={request.typeTitle} focusRef={heading}>
       <p className={TYPE.meta}>
         Asked by <RequestLink url={request.askerUrl}>{request.asker.login}</RequestLink>
       </p>
@@ -230,9 +284,9 @@ function ApprovalCard({
           </Field>
         )}
       </dl>
-      {state.kind === "saving" || state.kind === "refreshing" ? (
+      {state.kind === "saving" || (pending && !recorded) ? (
         <p role="status" className={TYPE.meta}>
-          {state.kind === "saving" ? "Saving your decision…" : "Refreshing approval request…"}
+          Saving your decision…
         </p>
       ) : conflict ? (
         <DecisionNotice state={state} refresh={() => void refresh()} />
@@ -250,15 +304,6 @@ function ApprovalCard({
               <p>{CODE_CHANGED}</p>
               <p className={TYPE.meta}>A new request is needed for the current commit.</p>
             </div>
-          )}
-          {state.kind === "saved" && need && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshApprovalFeeds(target, need.id)}
-            >
-              Dismiss
-            </Button>
           )}
         </div>
       ) : !canDecide ? (
@@ -280,14 +325,16 @@ function ApprovalCard({
         </div>
       )}
       <AlertDialog
-        open={deciding !== null && canDecide}
+        open={deciding !== null && canDecide && !pending}
         onOpenChange={(open) => {
-          if (open || deciding === null || busy.current) return;
-          if (need !== undefined) releaseApprovalNeed(target, need.id);
+          if (open || deciding === null || pending) return;
           setState({ kind: "idle" });
         }}
       >
-        <AlertDialogPopup initialFocus={cancel} finalFocus={trigger}>
+        <AlertDialogPopup
+          initialFocus={cancel}
+          finalFocus={() => (trigger.current?.isConnected ? trigger.current : heading.current)}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{action} this approval request?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -317,17 +364,18 @@ function ApprovalCard({
   );
 }
 
-export function ApprovalNeedRow({
-  item,
-  target,
-}: {
+export function ApprovalNeedRow(props: {
   item: BanneretFeedNeedsItem;
   target: RelayTarget;
+  receiptOnly?: boolean | undefined;
 }) {
-  return <ApprovalNeed key={relayKey(target)} item={item} target={target} />;
+  const scope = useApprovalReadScope(props.target);
+  return scope === null ? null : (
+    <ApprovalNeed key={JSON.stringify([scope, props.item.id, props.receiptOnly])} {...props} />
+  );
 }
 
-function ApprovalNeed({ item, target }: { item: BanneretFeedNeedsItem; target: RelayTarget }) {
+function ApprovalNeed({ item, target, receiptOnly }: Parameters<typeof ApprovalNeedRow>[0]) {
   const { environmentId, relayOrigin } = target;
   const id = item.id;
   const [result, setResult] = useState<ApprovalRequestResult | null>(null);
@@ -342,9 +390,26 @@ function ApprovalNeed({ item, target }: { item: BanneretFeedNeedsItem; target: R
       });
     return () => {
       current = false;
-      releaseApprovalNeed({ environmentId, relayOrigin }, id);
     };
   }, [environmentId, relayOrigin, id]);
+  if (receiptOnly) {
+    const decision = result?.kind === "request" ? result.value.request.decision : undefined;
+    if (!decision) return null;
+    return (
+      <li data-kind={item.kind} className="min-w-0">
+        <RequestRow title={APPROVAL_REQUEST_NEEDS_TITLE}>
+          <p role="status">
+            {decision.outcome === "approved" ? "Approved" : "Declined"} by {decision.decider.login}.
+          </p>
+          <div>
+            <Button variant="outline" size="sm" onClick={() => forgetApprovalReceipt(target, id)}>
+              Dismiss
+            </Button>
+          </div>
+        </RequestRow>
+      </li>
+    );
+  }
   if (result?.kind === "off") return null;
   const taskTitle =
     result?.kind === "request"
@@ -354,7 +419,12 @@ function ApprovalNeed({ item, target }: { item: BanneretFeedNeedsItem; target: R
   return (
     <li data-kind={item.kind} className="min-w-0">
       {result?.kind === "request" ? (
-        <ApprovalCard target={target} initial={result.value} taskTitle={taskTitle} need={item} />
+        <ApprovalCard
+          target={target}
+          initial={result.value}
+          taskTitle={taskTitle}
+          onRecorded={() => retainApprovalReceipt(target, item)}
+        />
       ) : (
         <RequestRow title={APPROVAL_REQUEST_NEEDS_TITLE}>
           {result === null ? (
@@ -376,15 +446,23 @@ function ApprovalNeed({ item, target }: { item: BanneretFeedNeedsItem; target: R
   );
 }
 
-export function TaskApprovalRequests({
-  target,
-  taskId,
-  taskTitle,
-}: {
+export function TaskApprovalRequests(props: {
   target: RelayTarget;
   taskId: string;
   taskTitle: string;
+  boardRead: string | null;
 }) {
+  const scope = useApprovalReadScope(props.target);
+  return scope === null ? null : (
+    <TaskApprovalList key={JSON.stringify([scope, props.taskId, props.boardRead])} {...props} />
+  );
+}
+
+function TaskApprovalList({
+  target,
+  taskId,
+  taskTitle,
+}: Omit<Parameters<typeof TaskApprovalRequests>[0], "boardRead">) {
   const { environmentId, relayOrigin } = target;
   const [list, setList] = useState<ApprovalRequestResult | null>(null);
   const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
@@ -436,7 +514,7 @@ export function TaskApprovalRequests({
         <>
           <ul className="divide-y">
             {list.items.map((view) => (
-              <li key={view.request.id}>
+              <li key={JSON.stringify([view.request.id, view.request.fingerprint])}>
                 <ApprovalCard initial={view} target={target} taskTitle={taskTitle} />
               </li>
             ))}

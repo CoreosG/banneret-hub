@@ -156,7 +156,8 @@ export interface OlderPages<T> {
 
 export interface EnvironmentFeed {
   readonly approvalRequests?: boolean | undefined;
-  readonly heldApprovalNeeds?: ReadonlyArray<BanneretFeedNeedsItem> | undefined;
+  readonly revision?: number;
+  readonly approvalReceiptItems?: ReadonlyArray<BanneretFeedNeedsItem> | undefined;
   readonly disabledSections?: ReadonlyArray<string>;
   readonly boardChannels?: Readonly<Record<string, string | null>> | undefined;
   readonly chatFlags?: readonly string[] | undefined;
@@ -325,21 +326,22 @@ async function refreshNeeds(target: RelayTarget) {
   });
 }
 
-export function holdApprovalNeed(target: RelayTarget, item: BanneretFeedNeedsItem) {
-  const held = useRelayFeedStore.getState().feeds[relayKey(target)]?.heldApprovalNeeds ?? [];
-  if (!held.some(({ id }) => id === item.id))
-    update(target, { heldApprovalNeeds: [...held, item] });
+export function retainApprovalReceipt(target: RelayTarget, item: BanneretFeedNeedsItem) {
+  const feed = useRelayFeedStore.getState().feeds[relayKey(target)];
+  if (!feed?.joined || !feed.approvalRequests) return;
+  const items = feed.approvalReceiptItems ?? [];
+  if (!items.some(({ id }) => id === item.id))
+    update(target, { approvalReceiptItems: [...items, item] });
 }
 
-export function releaseApprovalNeed(target: RelayTarget, id: string) {
-  const held = useRelayFeedStore.getState().feeds[relayKey(target)]?.heldApprovalNeeds;
-  if (held?.some((item) => item.id === id))
-    update(target, { heldApprovalNeeds: held.filter((item) => item.id !== id) });
+export function forgetApprovalReceipt(target: RelayTarget, id: string) {
+  const items = useRelayFeedStore.getState().feeds[relayKey(target)]?.approvalReceiptItems;
+  if (items?.some((item) => item.id === id))
+    update(target, { approvalReceiptItems: items.filter((item) => item.id !== id) });
 }
 
-export async function refreshApprovalFeeds(target: RelayTarget, id?: string) {
+export async function refreshApprovalFeeds(target: RelayTarget) {
   await Promise.all([refreshToday(target), refreshNeeds(target)]);
-  if (id !== undefined) releaseApprovalNeed(target, id);
 }
 
 export async function loadMoreNeeds(target: RelayTarget) {
@@ -471,7 +473,8 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     live: state.live,
     liveSince: state.since,
     approvalRequests: state.approvalRequests,
-    ...(!state.approvalRequests && { heldApprovalNeeds: undefined }),
+    revision: state.revision,
+    ...((!state.joined || !state.approvalRequests) && { approvalReceiptItems: undefined }),
     chatRevision: state.chatRevision,
     chatFlags: state.chatFlags,
     chatPinSuggestions: state.chatPinSuggestions,
@@ -528,7 +531,7 @@ export function watchFeed(target: RelayTarget): () => void {
       watchers.delete(relayKey(target));
       seenRevisions.delete(relayKey(target));
       update(target, {
-        heldApprovalNeeds: undefined,
+        approvalReceiptItems: undefined,
         activityOlder: null,
         activityOlderProblem: null,
         graveyardOlder: null,
