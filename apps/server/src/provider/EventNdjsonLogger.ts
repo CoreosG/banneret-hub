@@ -23,7 +23,7 @@ import {
   ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
-import { makeProviderLogPrivacy } from "../banneret/safety/providerLogFiles.ts";
+import { makeProviderLogPrivacy, type ReadThreadIds } from "../banneret/safety/providerLogFiles.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -86,6 +86,7 @@ export interface EventNdjsonLogStoreOptions {
   readonly maxFiles?: number;
   readonly batchWindowMs?: number;
   readonly attribution?: ResourceAttribution.ResourceAttribution["Service"];
+  readonly loadThreadIds?: ReadThreadIds;
 }
 
 export class EventNdjsonLogDirectoryError extends Schema.TaggedError<EventNdjsonLogDirectoryError>()(
@@ -673,7 +674,13 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     lastRetentionAt: initializedAt,
   });
   const timerScope = yield* Scope.make();
-  const privacy = yield* makeProviderLogPrivacy(stateRef, directory, filePrefix, providerLogPath);
+  const privacy = yield* makeProviderLogPrivacy(
+    stateRef,
+    directory,
+    filePrefix,
+    providerLogPath,
+    options.loadThreadIds,
+  );
 
   const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
     const startedAt = yield* Clock.currentTimeMillis;

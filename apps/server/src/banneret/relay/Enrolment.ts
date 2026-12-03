@@ -1,4 +1,5 @@
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
+import { ProviderLogCleanup } from "../safety/providerLogFiles.ts";
 import type { ApprovalDecisionInput } from "@t3tools/contracts";
 import type { SecretScanner } from "../safety/secretScan.ts";
 import { makeSecretPolicy } from "./SecretPolicy.ts";
@@ -610,6 +611,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const locked = lock.withPermits(1);
   const capabilityReads = yield* Semaphore.make(1);
   const secretPolicy = makeSecretPolicy();
+  const { scrubCurrentPolicy } = yield* ProviderLogCleanup;
   const nowMs = () => Clock.currentTimeMillis;
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -1300,11 +1302,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     );
 
   const scannerFor = (from: Configured) =>
-    secretPolicy.scanner(
-      from.machineId,
-      readCapabilities(from),
-      signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
-    );
+    secretPolicy
+      .scanner(
+        from.machineId,
+        readCapabilities(from),
+        signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
+      )
+      .pipe(Effect.tap(() => scrubCurrentPolicy));
 
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
