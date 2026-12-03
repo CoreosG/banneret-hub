@@ -13,6 +13,7 @@ import {
 import { readAsks } from "./lenient.ts";
 
 const isSignInError = Schema.is(TrackerSignInError);
+const isRelayCallError = Schema.is(RelayCallError);
 const decodeAsks = (body: unknown) => readAsks(body).pipe(Effect.map((r) => r.page));
 
 // Channel RPC only. Resolve text, repository and head from the signed owner's relay. The pull request's
@@ -95,7 +96,7 @@ export const postReview = Effect.fn("Chat.postReview")(function (
     Effect.match({
       onSuccess: (value) => ({ ok: true as const, value }),
       onFailure: (e): ChannelResult =>
-        e instanceof RelayCallError &&
+        isRelayCallError(e) &&
         (e.code === "secret_detected" || e.code === "secret_patterns_unavailable")
           ? { ok: false as const, code: e.code, message: e.message }
           : {

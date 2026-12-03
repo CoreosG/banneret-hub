@@ -143,11 +143,11 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 }
 
 /** @public */
+/** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
   const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  // Banneret Hub enables analytics only by explicit opt-in.
   const enabledByDefault = false;
   void isCiEnvironment;
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);

@@ -12,6 +12,7 @@ import {
 } from "../trackers.ts";
 
 const isSignInError = Schema.is(TrackerSignInError);
+const isRelayCallError = Schema.is(RelayCallError);
 const decode = Schema.decodeUnknownEffect(ChatPromotion);
 export const promote = Effect.fn("Chat.promote")(function (
   relay: Pick<RelayEnrolment, "status" | "signedChat" | "secretScanner">,
@@ -62,7 +63,7 @@ export const promote = Effect.fn("Chat.promote")(function (
     Effect.match({
       onSuccess: (value) => ({ ok: true as const, value }),
       onFailure: (e): ChannelResult =>
-        e instanceof RelayCallError &&
+        isRelayCallError(e) &&
         (e.code === "secret_detected" || e.code === "secret_patterns_unavailable")
           ? { ok: false as const, code: e.code, message: e.message }
           : {
