@@ -1,5 +1,4 @@
-import { useRelayFeature } from "./featuresStore";
-import { useFeature } from "./featuresStore";
+import { useFeature, useProjectBoardActions, useRelayFeature } from "./featuresStore";
 // Banneret Hub: Take, Release, Finish and Withdraw for one task, the Release dialog, the machine picker,
 // and the line that says how the last change went. Every button follows the server's `leases.check`
 // answer from the machine the route picked; nothing here decides who may do what.
@@ -441,7 +440,8 @@ export function LeaseConfirmHost() {
     target?.relay.relayOrigin,
     "tasksAndLeases",
   );
-  if (target === null || !on) return null;
+  const projectActionsOn = useProjectBoardActions(target?.relay);
+  if (target === null || !on || (target.project && !projectActionsOn)) return null;
   return (
     <LeaseConfirmDialog
       key={`${relayKey(target.relay)}\u0000${target.taskId}\u0000${target.operation}`}
@@ -946,7 +946,8 @@ export function ReleaseDialogHost() {
     target?.relay.relayOrigin,
     "tasksAndLeases",
   );
-  if (target === null || !on) return null;
+  const projectActionsOn = useProjectBoardActions(target?.relay);
+  if (target === null || !on || (target.project && !projectActionsOn)) return null;
   return <ReleaseDialog key={`${relayKey(target.relay)}\u0000${target.taskId}`} />;
 }
 

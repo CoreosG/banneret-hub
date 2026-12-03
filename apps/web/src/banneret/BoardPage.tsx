@@ -1,4 +1,4 @@
-import { useWorkspaceFeatures } from "./featuresStore";
+import { useProjectBoardActions, useWorkspaceFeatures } from "./featuresStore";
 // Banneret Hub: the boards of an Enterprise workspace, drawn from the relay's snapshot `boards` index
 // and one `board.<id>` file per board. The relay computes columns, statuses and leases; this page only
 // draws them. A switcher picks the board, filters narrow it, and both live in the URL. A card opens its
@@ -598,6 +598,7 @@ export function BoardPage() {
     enterprise?.workspace.id ?? null,
   );
   const tasksEnabled = featureOn("tasksAndLeases");
+  const projectActionsOn = useProjectBoardActions(enterprise?.target);
   const enrolment = enterprise?.enrolment ?? null;
   const openCompanyTask = useOpenTask(enterprise?.target ?? null);
   const [rawSearch, setSearch] = useUrlSearch();
@@ -863,7 +864,7 @@ export function BoardPage() {
                       atWork={atWork}
                       leases={leases}
                       claimActions={claimActions}
-                      projectActions={claimActions && !owner}
+                      projectActions={projectActionsOn && claimActions && !owner}
                       pendingStatuses={pendingStatuses}
                       me={me}
                       review={review}

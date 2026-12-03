@@ -1,5 +1,9 @@
 import "../index.css";
-import { type BanneretFeature, EnvironmentId } from "@t3tools/contracts";
+import {
+  type BanneretFeature,
+  type BanneretFeaturePolicy,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
@@ -115,7 +119,7 @@ it("shows a recoverable settings error while leaving the switches editable", asy
 const workspaceId = "workspace-a";
 const origin = "https://relay.example.test";
 
-function companyFixture(resources: DisposableStack) {
+function companyFixture(resources: DisposableStack, featurePolicy?: BanneretFeaturePolicy) {
   const workspaces = useWorkspacesStore.getState();
   const enrolment = useEnrolmentStore.getState();
   const feed = useRelayFeedStore.getState();
@@ -141,6 +145,7 @@ function companyFixture(resources: DisposableStack) {
     state: "configured",
     relayOrigin: origin,
     workspaceId,
+    ...(featurePolicy !== undefined && { featurePolicy }),
     me: {
       id: "member",
       login: "member",
@@ -309,8 +314,7 @@ it("shows company locks, explains a locked prerequisite and restores the member 
 
 it("waits for the first policy snapshot on a direct company page visit", async () => {
   using resources = fixture();
-  companyFixture(resources);
-  useFeatureChoices.setState({ [environmentId]: undefined });
+  companyFixture(resources, null);
   const renderBoard = vi.fn(() => <h1>Company board</h1>);
   function Board() {
     return renderBoard();
@@ -331,7 +335,9 @@ it("waits for the first policy snapshot on a direct company page visit", async (
   );
   await expect.element(screen.getByText("Locked by your company")).toBeVisible();
   expect(renderBoard).not.toHaveBeenCalled();
-  await act(() => storeFeatureSettings(environmentId, { choices: [] }));
+  await act(() =>
+    storeFeatureSettings(environmentId, { choices: [], policies: { [workspaceId]: {} } }),
+  );
   await expect.element(screen.getByRole("heading", { name: "Company board" })).toBeVisible();
 });
 

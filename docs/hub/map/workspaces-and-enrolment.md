@@ -63,7 +63,8 @@ The enrolment state file holds the last valid policy for its relay, machine and 
 or expired refresh, a failed connection, or an omitted lock section leaves that policy in force,
 including across restart. Once the relay advertises support, it must send a valid lock section to
 change the policy. An empty section explicitly clears locks. Workspace features stay suspended when
-support is known and the current member has no valid policy. Leaving or losing the enrolment
+support is known and the current member has no valid policy. Pages for a workspace that has never
+advertised lock support open immediately with no company locks. Leaving or losing the enrolment
 discards its policy.
 Policy changes use the same feature-change stream as member edits. Background work and cached tool
 calls check the effective value, and connected agents receive MCP `tools/list_changed`. Turning a

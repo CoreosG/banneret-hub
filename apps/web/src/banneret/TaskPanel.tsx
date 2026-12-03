@@ -1,4 +1,4 @@
-import { useRelayFeature } from "./featuresStore";
+import { useProjectBoardActions, useRelayFeature } from "./featuresStore";
 // Banneret Hub: the Task tab. The header and facts come from the board card, the relay's task read, or
 // the map item; take and release sit in the header when the board flags `leases`. The body is
 // upstream's issue thread when a project here is on the task's tracker, else one row that links out.
@@ -673,7 +673,7 @@ function TaskPanelBody(props: {
   // With tasks owned by a company source, its claims decide, whatever the board's `leases` flag says.
   const tasksOwner = feed.elsewhere?.tasks?.owner === "external" ? feed.elsewhere.tasks : undefined;
   const source = tasksOwner && !tasksOwner.leases ? tasksOwner.title : undefined;
-  const claims = feed.elsewhere?.tasks ? source !== undefined : leases;
+  const projectActionsOn = useProjectBoardActions(target);
   const route = useLeaseRoute(target, surface.task);
 
   // A thread's panel has no page following the feed, so the tab follows it while shown.
@@ -713,6 +713,9 @@ function TaskPanelBody(props: {
   const project =
     projectCard &&
     projectLeaseContext(projectBoard ?? null, projectCard, enrolment?.me?.login ?? "");
+  const claims = feed.elsewhere?.tasks
+    ? source !== undefined
+    : leases && (!projectBoard || projectActionsOn);
   const savedStatus = useProjectStatusProblems(
     project ? target : null,
     feed.board?.fetchedAt ?? null,

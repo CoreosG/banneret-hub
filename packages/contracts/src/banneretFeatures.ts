@@ -154,6 +154,12 @@ export function banneretTaskFeatures(
       : ["tasksAndLeases", "providerIntegrations"];
 }
 
+export const banneretProjectBoardFeatures = [
+  "boards",
+  "tasksAndLeases",
+  "providerIntegrations",
+] as const satisfies readonly BanneretFeature[];
+
 export const banneretNeedSourceFeatures = [
   "health",
   "teamChat",
