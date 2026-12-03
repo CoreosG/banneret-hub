@@ -4,7 +4,7 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
-import { canHoldProviderSend, useHeldProviderSend } from "../../banneret/useHeldProviderSend";
+import * as loadingSend from "../../banneret/useHeldProviderSend";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -482,6 +482,7 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
+    ...snapshot: [annotation?: undefined, snapshot?: loadingSend.HeldComposerSnapshot]
   ) => void;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -997,7 +998,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
-  const canHoldProvider = canHoldProviderSend(environmentUnavailable, providerCatalogPending);
+  const sendReadiness = loadingSend.useComposerSendReadiness(props, providerCatalogPending);
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??
@@ -1342,12 +1343,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !(questionPreparations[attachmentTargetKey] ?? 0),
         isResponding: activePendingIsResponding,
         isComplete: Boolean(activePendingResolvedAnswers),
+        answers: activePendingDraftAnswers,
       }
     : null;
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
-  const canHoldLoadingSend = hasMessageToSend && !activePendingProgress && canHoldProvider;
-  const visibleSendDisabledReason = canHoldLoadingSend ? null : sendDisabledReason;
-  const isSendDisabled = visibleSendDisabledReason !== null;
+  const canHoldLoadingSend = hasMessageToSend && !activePendingProgress && sendReadiness.canHold;
+  const visibleReason = sendReadiness.reason(canHoldLoadingSend, sendDisabledReason);
+  const isSendDisabled = visibleReason !== null;
   const showNoProvider = !canHoldLoadingSend && noProviderAvailable;
   const showEnvironmentUnavailable = !canHoldLoadingSend && environmentUnavailable !== null;
   const showResumeAction =
@@ -2041,12 +2043,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A compact footer gives the dictation capsule the whole row beside the send button.
   const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
-  const heldSend = useHeldProviderSend(props, prompt, {
+  const heldSend = loadingSend.useHeldProviderSend(props, sendReadiness.access, composerFormRef, {
     submissionTarget,
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
-    hasContentOrResume: hasMessageToSend || showResumeAction,
+    pendingAction: pendingPrimaryAction,
   });
   const { submissionBlocked } = heldSend;
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
@@ -2055,7 +2057,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
-    (activePendingProgress ? attachmentBlockReason : visibleSendDisabledReason) ??
+    (activePendingProgress ? attachmentBlockReason : visibleReason) ??
     (speechInput.preparing ? gt("Preparing voice input") : null);
   const primaryActionEnvironmentUnavailable =
     showEnvironmentUnavailable ||
@@ -2394,7 +2396,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    if (heldSend.offerIfBlocked(submissionIntent, dispatchMode, submitComposerRef)) {
+    if (heldSend.offerIfBlocked(submissionIntent, dispatchMode, onTypingGuardSend)) {
       event?.preventDefault();
       return false;
     }
@@ -4107,7 +4109,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread}
+                    canOperateThread={sendReadiness.canAttempt}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}

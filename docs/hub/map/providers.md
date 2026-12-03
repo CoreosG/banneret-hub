@@ -71,11 +71,14 @@ question or review in the Hub. [apps/web/src/banneret/chat/askEnding.ts:35-36].
 
 #### Sending while a connection or provider loads
 
-When someone submits a message while the environment is connecting or the provider catalog is
-loading, the thread composer holds the draft for up to 10 seconds. It shows what it is waiting
-for and offers **Cancel**. The first submit is replayed once the connection and provider are
-available. Editing or leaving the draft cancels the hold. A failed connection, an unavailable
-provider or another blocker leaves the draft in the composer and displays the reason.
+The thread composer holds Return and Send for up to 10 seconds while the environment connects,
+the provider catalog loads, or the host checks permission to send. It names the wait and offers
+**Cancel**. A confirmed denial, failure, or timeout leaves the draft in place with a reason.
+
+**Agent decision.** The composer captures the message, attachments, model choices, send settings,
+and target when it holds a send. Once ready, it submits that message once. A change to the message,
+model choices, send settings, or target cancels the hold. So does hiding the composer or opening
+Settings or Usage over it. Cancelling leaves the draft in place and shows a reason.
 [apps/web/src/banneret/useHeldProviderSend.tsx] [apps/web/src/components/chat/ChatComposer.tsx]
 
 #### Unsupported provider notice

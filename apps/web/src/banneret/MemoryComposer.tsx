@@ -62,7 +62,7 @@ export const ChatComposer = memo(function ChatComposer({
       bannerItems={bannerItems}
       providerStatuses={providers}
       onSend={(...args) => {
-        if (intercept(props.promptRef.current)) args[0]?.preventDefault();
+        if (intercept(args[4]?.prompt ?? props.promptRef.current)) args[0]?.preventDefault();
         else props.onSend(...args);
       }}
       {...(capture

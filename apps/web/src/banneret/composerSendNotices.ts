@@ -1,40 +1,91 @@
 import { msg } from "gt-react";
+import type { RuntimeMode } from "@t3tools/contracts";
+import {
+  composerTargetKey,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type ComposerThreadDraftState,
+} from "../composerDraftStore";
 
 import { approvalRedirectNotice } from "../components/chat/composerSend.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
 import { loadingSettingsMessage } from "../i18n/translations/banneret";
 
-export function composerSendNotices(annotation: boolean) {
-  const notify = (reason: string | null) => {
-    if (reason === null) return;
-    toastManager.add(
-      stackedThreadToast({
-        type: "info",
-        title: annotation ? m(msg("Annotation attached to draft")) : m(msg("Message not sent")),
-        description: reason,
-      }),
-    );
-  };
+export type HeldSendTarget = {
+  readonly draftKey: string;
+  readonly routeKey: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly replyTo: ComposerThreadDraftState["replyTo"];
+  readonly isVisible: () => boolean;
+};
 
-  return {
-    cannotOperate: () => notify(m(msg("This connection cannot change threads."))),
-    noProvider: () => notify(m(msg("No provider available"))),
-    preflight(input: SendPreflight, canOperate: boolean, settingsHydrated: boolean) {
-      notify(composerSendBlockReason(input, canOperate, settingsHydrated));
-    },
-    feedback(onCurrentThread: boolean, draftChanged: boolean, approvalResponding: boolean) {
-      if (!onCurrentThread) return;
-      notify(
-        approvalRedirectNotice({
-          draftChanged,
-          declined: false,
-          approvalResponding,
-          approvalArrived: false,
-        }),
-      );
-    },
-  };
+export function heldSendStale(
+  input: {
+    readonly composerDraftTarget: ComposerThreadTarget;
+    readonly currentRouteThreadKeyRef: { readonly current: string | null };
+    readonly runtimeMode: RuntimeMode;
+  },
+  held: HeldSendTarget | undefined,
+) {
+  return (
+    held !== undefined &&
+    (input.currentRouteThreadKeyRef.current !== held.routeKey ||
+      composerTargetKey(input.composerDraftTarget) !== held.draftKey ||
+      input.runtimeMode !== held.runtimeMode ||
+      !held.isVisible())
+  );
+}
+
+export function readSendReplyTo(target: ComposerThreadTarget, held: HeldSendTarget | undefined) {
+  return held
+    ? held.replyTo
+    : (useComposerDraftStore.getState().getComposerDraft(target)?.replyTo ?? null);
+}
+
+function notify(reason: string | null, annotation: boolean) {
+  if (reason === null) return;
+  toastManager.add(
+    stackedThreadToast({
+      type: "info",
+      title: annotation ? m(msg("Annotation attached to draft")) : m(msg("Message not sent")),
+      description: reason,
+    }),
+  );
+}
+
+export function cannotOperate() {
+  notify(m(msg("This connection cannot change threads.")), false);
+}
+
+export function noProvider(annotation: boolean) {
+  notify(m(msg("No provider available")), annotation);
+}
+
+export function preflight(
+  input: SendPreflight,
+  canOperate: boolean,
+  settingsHydrated: boolean,
+  annotation: boolean,
+) {
+  notify(composerSendBlockReason(input, canOperate, settingsHydrated), annotation);
+}
+
+export function feedback(
+  onCurrentThread: boolean,
+  draftChanged: boolean,
+  approvalResponding: boolean,
+) {
+  if (!onCurrentThread) return;
+  notify(
+    approvalRedirectNotice({
+      draftChanged,
+      declined: false,
+      approvalResponding,
+      approvalArrived: false,
+    }),
+    false,
+  );
 }
 
 type SendPreflight = {

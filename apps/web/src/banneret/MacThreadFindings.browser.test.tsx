@@ -2,12 +2,17 @@ import "../index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import {
   AuthOrchestrationOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderSessionId,
   WS_METHODS,
   type CallApproval,
   type ProjectReadFileInput,
@@ -165,6 +170,7 @@ function openNoProjectDraft(
     readonly published: Deferred.Deferred<FakeThread>;
     readonly client: Deferred.Deferred<FakeClient>;
   },
+  router?: ReturnType<typeof getRouter>,
 ) {
   const scratchProjectId = launch ? PROJECT_ID : ProjectId.make("old-scratch");
   stack.use(installFakeEnvironment(launch?.threads ?? []));
@@ -224,7 +230,7 @@ function openNoProjectDraft(
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, scratchProjectId), draftId);
-  return openRoute(`/draft/${draftId}`);
+  return openRoute(`/draft/${draftId}`, router);
 }
 
 function openConversation(stack: DisposableStack, turns = 2) {
@@ -671,7 +677,9 @@ it.each(["edit", "model", "Settings"] as const)(
     const catalog = gateProviderCatalog(stack);
     const launch = vi.fn(() => Effect.never);
     stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
-    await using _app = await openNoProjectDraft(stack);
+    const path = "/draft/saved-no-project-draft";
+    const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+    await using _app = await openNoProjectDraft(stack, undefined, router);
     const editor = page.getByTestId("composer-editor");
     await editor.fill("Keep the original draft.");
     await userEvent.keyboard("{Enter}");
@@ -680,14 +688,22 @@ it.each(["edit", "model", "Settings"] as const)(
     if (change === "edit") {
       await editor.fill("Keep the edited draft.");
     } else if (change === "model") {
-      const draft = useComposerDraftStore.getState().getDraftThread(DraftId.make("saved-no-project-draft"));
+      const draft = useComposerDraftStore
+        .getState()
+        .getDraftThread(DraftId.make("saved-no-project-draft"));
       if (!draft) throw new Error("Missing draft");
-      const models = draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, draft.threadId)));
-      const selection = threadWithHistory("model", 1).modelSelection;
-      await act(() => appAtomRegistry.set(models, [selection, { ...selection, model: "another-model" }]));
+      const models = draftFanoutSelectionsAtom(
+        scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, draft.threadId)),
+      );
+      const selection = threadWithHistory("model", 1).modelSelection!;
+      await act(() =>
+        appAtomRegistry.set(models, [selection, { ...selection, model: "another-model" }]),
+      );
     } else {
-      await page.getByRole("link", { name: "Settings", exact: true }).click();
-      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await act(() => router.navigate({ to: "/settings/general" }));
+      await expect
+        .element(page.getByRole("heading", { name: "Time format", exact: true }))
+        .toBeVisible();
     }
     catalog.ready();
     await vi.waitFor(() =>
@@ -695,69 +711,83 @@ it.each(["edit", "model", "Settings"] as const)(
     );
     expect(launch).not.toHaveBeenCalled();
     if (change === "Settings") {
-      await userEvent.keyboard("{Escape}");
-      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      await act(() =>
+        router.navigate({ to: "/draft/$draftId", params: { draftId: "saved-no-project-draft" } }),
+      );
     }
-    await expect.element(page.getByText(/^Not sent —/)).toBeVisible();
-    await expect.element(editor).toHaveTextContent(
-      change === "edit" ? "Keep the edited draft." : "Keep the original draft.",
-    );
+    await expect.element(page.getByText(/^Not sent\./)).toBeVisible();
+    await expect
+      .element(editor)
+      .toHaveTextContent(change === "edit" ? "Keep the edited draft." : "Keep the original draft.");
   },
 );
 
 it.each([
   { access: "granted", submit: "Send button" },
   { access: "denied", submit: "Return" },
-])("holds $submit while session access is pending, then handles $access access", async ({ access, submit }) => {
-  using _storage = keepBrowserStorage();
-  using stack = new DisposableStack();
-  gateProviderCatalog(stack).ready();
-  const reply = Deferred.makeUnsafe<void>();
-  await using _app = await openOrchestrator(stack, undefined, () => {
-    const fetch = globalThis.fetch;
-    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const response = await fetch(input, init);
-      if (new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname !== "/api/auth/session") {
-        return response;
-      }
-      await Effect.runPromise(Deferred.await(reply));
-      if (access === "granted") return response;
-      const session = await response.json();
-      return Response.json({
-        ...session,
-        scopes: session.scopes.filter((scope: string) => scope !== AuthOrchestrationOperateScope),
+])(
+  "holds $submit while session access is pending, then handles $access access",
+  async ({ access, submit }) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    gateProviderCatalog(stack).ready();
+    const reply = Promise.withResolvers<void>();
+    stack.defer(reply.resolve);
+    await using _app = await openOrchestrator(stack, undefined, () => {
+      const fetch = globalThis.fetch;
+      const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const response = await fetch(input, init);
+        if (
+          new URL(input instanceof Request ? input.url : String(input), window.location.href)
+            .pathname !== "/api/auth/session"
+        ) {
+          return response;
+        }
+        await reply.promise;
+        if (access === "granted") return response;
+        const session = await response.json();
+        return Response.json({
+          ...session,
+          scopes: session.scopes.filter((scope: string) => scope !== AuthOrchestrationOperateScope),
+        });
       });
+      stack.defer(() => spy.mockRestore());
     });
-    stack.defer(() => spy.mockRestore());
-  });
-  const editor = page.getByTestId("composer-editor");
-  const prompt = "Keep this pending message.";
-  await editor.fill(prompt);
-  await vi.waitFor(() =>
-    expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
-  );
-  if (submit === "Send button") {
-    const send = page.getByRole("button", { name: "Submit message", exact: true });
-    await expect.element(send).toBeEnabled();
-    await send.click();
-  } else {
-    await userEvent.keyboard("{Enter}");
-  }
-  await expect.element(page.getByText("Checking permission to send…")).toBeVisible();
-  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toHaveLength(0);
-  Deferred.doneUnsafe(reply, Effect.void);
-  if (access === "denied") {
-    await expect.element(page.getByText("This connection cannot change threads.", { exact: true })).toBeVisible();
-    await expect.element(editor).toHaveTextContent(prompt);
-    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toHaveLength(0);
-  } else {
+    const editor = page.getByTestId("composer-editor");
+    const prompt = "Keep this pending message.";
+    await editor.fill(prompt);
     await vi.waitFor(() =>
-      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
-        [expect.objectContaining({ threadId: "Orchestrator", text: prompt })],
-      ),
+      expect(appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))).not.toBeNull(),
     );
-  }
-});
+    if (submit === "Send button") {
+      const send = page.getByRole("button", { name: "Submit message", exact: true });
+      await expect.element(send).toBeEnabled();
+      await send.click();
+    } else {
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect.element(page.getByText("Checking permission to send…")).toBeVisible();
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toHaveLength(0);
+    reply.resolve();
+    if (access === "denied") {
+      await expect
+        .element(page.getByText("This connection cannot change threads.", { exact: true }))
+        .toBeVisible();
+      await expect.element(editor).toHaveTextContent(prompt);
+      expect(
+        dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+      ).toHaveLength(0);
+    } else {
+      await vi.waitFor(() =>
+        expect(
+          dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+        ).toEqual([expect.objectContaining({ threadId: "Orchestrator", text: prompt })]),
+      );
+    }
+  },
+);
 
 it("explains why Return cannot submit an incomplete required answer", async () => {
   using _storage = keepBrowserStorage();
@@ -766,7 +796,10 @@ it("explains why Return cannot submit an incomplete required answer", async () =
     ...fixture,
     items: fixture.items.map((item) =>
       item.type === "user_input_request"
-        ? { ...item, questions: item.questions.map((question) => ({ ...question, allowCustomAnswer: true })) }
+        ? {
+            ...item,
+            questions: item.questions.map((question) => ({ ...question, allowCustomAnswer: true })),
+          }
         : item,
     ),
   };
@@ -775,8 +808,10 @@ it("explains why Return cannot submit an incomplete required answer", async () =
   await expect.element(page.getByText("What should we do?", { exact: true })).toBeVisible();
   await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Answer the required question before submitting.")).toBeVisible();
-  expect(dispatchedCommands()).toHaveLength(0);
+  await expect
+    .element(page.getByText("Answer the required question before submitting."))
+    .toBeVisible();
+  expect(dispatchedCommands().filter(({ type }) => type !== "thread.visit")).toHaveLength(0);
 });
 
 it("shows the minimap again when the approval resolves and its history row remains", async () => {
@@ -784,26 +819,50 @@ it("shows the minimap again when the approval resolves and its history row remai
   const fixture = threadWithQuestion("Approval", "Allow pwd?");
   const source = fixture.items.at(-1);
   const request = fixture.runtimeRequests?.[0];
-  if (!source || !request) throw new Error("Missing request fixture");
+  if (source?.type !== "user_input_request" || !request) throw new Error("Missing request fixture");
+  const history = threadWithHistory("Approval", 18);
   const approval = {
     ...source,
+    runId: null,
+    ordinal: history.items.length,
     type: "approval_request" as const,
     requestId: request.id,
     requestKind: "command" as const,
     status: "waiting" as const,
     prompt: "Allow pwd?",
   };
-  const pending = { ...request, kind: "approval" as const };
-  const history = threadWithHistory("Approval", 18);
-  const thread = { ...history, items: [...history.items, { ...approval, ordinal: 36 }], runtimeRequests: [pending] };
+  const pending = {
+    ...request,
+    kind: "command" as const,
+    responseCapability: {
+      type: "live" as const,
+      providerSessionId: ProviderSessionId.make("approval-session"),
+    },
+  };
+  const thread = {
+    ...history,
+    items: [...history.items, approval],
+    runtimeRequests: [pending],
+  };
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
   const rail = page.getByTestId("timeline-minimap");
   const card = page.getByRole("group", { name: "Command approval" });
   await expect.element(card).toBeVisible();
   await expect.element(rail).not.toBeVisible();
-  await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: { ...pending, status: "resolved", resolvedAt: request.createdAt } });
+  await emitThreadEvent(thread.id, {
+    type: "turn-item.updated",
+    payload: { ...approval, status: "completed" },
+  });
+  await emitThreadEvent(thread.id, {
+    type: "runtime-request.updated",
+    payload: { ...pending, status: "resolved", resolvedAt: request.createdAt, decision: "accept" },
+  });
   await expect.element(card).not.toBeInTheDocument();
-  await expect.element(page.elementLocator(document.querySelector('[data-v2-item-type="approval_request"]')!)).toBeVisible();
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-v2-item-type="approval_request"][data-work-entry-id]'),
+    ).not.toBeNull(),
+  );
   await vi.waitFor(() => expect(getComputedStyle(rail.element()).visibility).toBe("visible"));
 });
