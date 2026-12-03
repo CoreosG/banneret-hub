@@ -294,6 +294,11 @@ Which providers are installed and the contents of their personal and project fil
   comparison targets. Until the canonical instruction workflow can classify shared and provider-only
   text, show the differences for review and leave the editing to the person.
 
+- Read instruction files when the setup sync settings page opens or the person selects **Refresh
+  instructions**. This detects R11 differences with both scopes off without background polling.
+- Setup sync is not supported on mobile in v1. The native app has no setup review surface for
+  inspecting whole-file diffs and approving executable changes.
+
 ## Out of scope
 
 Sync between machines, relay distribution, Git commits or pushes, provider installation and sign-in, and

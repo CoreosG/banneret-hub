@@ -7,7 +7,7 @@ import * as NodeUtil from "node:util";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { safeText, type FileStamp, type SetupFile, type SetupReader } from "./adapters.ts";
 import { darwinOperation } from "./darwinFiles.ts";
-import { fingerprint } from "./model.ts";
+import { fingerprint, sameStamp } from "./model.ts";
 
 const git = NodeUtil.promisify(NodeChildProcess.execFile);
 const maxFileBytes = 512 * 1024;
@@ -19,7 +19,7 @@ function code(error: unknown) {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
-async function validate(path: string) {
+export async function validate(path: string) {
   const parent = NodePath.dirname(path);
   if (parent !== path) await validate(parent);
   const info = await NodeFSP.lstat(path, { bigint: true });
@@ -27,7 +27,7 @@ async function validate(path: string) {
   return info;
 }
 
-async function openDirectory(path: string, create = false) {
+export async function openDirectory(path: string, create = false) {
   const segments = path.slice(1).split(NodePath.sep).filter(Boolean);
   let directory = await NodeFSP.open("/", flags | NodeFSP.constants.O_DIRECTORY);
   try {
@@ -54,42 +54,32 @@ async function openDirectory(path: string, create = false) {
   }
 }
 
-async function trackedFiles(root: string) {
-  await validate(root);
-  // A non-Git project has no index. Other Git failures leave the destination protected.
-  const inside = await git("git", [
-    "-c",
-    "core.fsmonitor=false",
-    "-C",
-    root,
-    "rev-parse",
-    "--show-toplevel",
-  ]).catch((error: unknown) => {
-    const stderr = (error as { stderr?: string }).stderr;
-    if (stderr?.includes("not a git repository")) return null;
-    throw new Error("protected", { cause: error });
-  });
-  if (!inside) return new Set<string>();
-  const gitRoot = inside.stdout.trim();
-  const relative = NodePath.relative(gitRoot, root);
-  if (relative.startsWith("..") || NodePath.isAbsolute(relative)) throw new Error("protected");
-  const { stdout } = await git("git", [
-    "-c",
-    "core.fsmonitor=false",
-    "--literal-pathspecs",
-    "-C",
-    gitRoot,
-    "ls-files",
-    "-z",
-    "--",
-    ...[".agents", ".claude", ".codex", ".mcp.json"].map((item) => NodePath.join(relative, item)),
-  ]);
-  return new Set(
-    stdout
-      .split("\0")
-      .filter(Boolean)
-      .map((path) => NodePath.join(gitRoot, path)),
-  );
+async function untracked(path: string) {
+  let directory = NodePath.dirname(path);
+  while (true) {
+    try {
+      if (!(await validate(directory)).isDirectory()) throw new Error("protected");
+      break;
+    } catch (error) {
+      if (code(error) !== "ENOENT") throw error;
+      directory = NodePath.dirname(directory);
+    }
+  }
+  const opts = ["-c", "core.fsmonitor=false", "-C", directory];
+  try {
+    const { stdout } = await git("git", [
+      ...opts,
+      "--literal-pathspecs",
+      "ls-files",
+      "-z",
+      "--",
+      NodePath.relative(directory, path),
+    ]);
+    if (stdout) throw new Error("protected");
+  } catch (error) {
+    if (!(error as { stderr?: string }).stderr?.includes("not a git repository"))
+      throw new Error("protected", { cause: error });
+  }
 }
 
 export interface SetupFiles extends SetupReader {
@@ -101,15 +91,8 @@ export function nativeFiles(
   platform: NodeJS.Platform,
   invocation?: SelfInvocation,
 ): SetupFiles {
-  let index: Promise<Set<string>> | undefined;
-  async function untracked(path: string, refresh = false) {
-    if (!root) return;
-    if (refresh || !index) index = trackedFiles(root);
-    if ((await index).has(path)) throw new Error("protected");
-  }
-
-  async function read(path: string) {
-    await untracked(path);
+  async function read(path: string, { allowTracked = false } = {}) {
+    if (root && !allowTracked) await untracked(path);
     try {
       const info = await validate(path);
       if (!info.isFile() || info.nlink !== 1n || info.size > maxFileBytes)
@@ -169,9 +152,10 @@ export function nativeFiles(
         throw error;
       }
     },
-    async replace({ path, expected, after, restoreMode }, journal) {
+    async replace({ path, expected, after, restore }, journal) {
       if (platform !== "linux" && platform !== "darwin") throw new Error("unguarded");
       if (after !== null && !safeText(after)) throw new Error("unsafe");
+      await untracked(path);
       const parent = NodePath.dirname(path);
       if (platform === "darwin") {
         if (!invocation) throw new Error("unguarded");
@@ -186,11 +170,11 @@ export function nativeFiles(
             expected,
             after,
             before: null,
-            ...(restoreMode === undefined ? {} : { restoreMode }),
+            ...(restore === undefined ? {} : { restore }),
           },
           async (next) => {
             await journal(next);
-            await untracked(path, true);
+            await untracked(path);
             const current = await read(path);
             if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
             const visible = await validate(parent);
@@ -214,16 +198,28 @@ export function nativeFiles(
           staged = true;
           try {
             await file.writeFile(after);
-            const mode = restoreMode ?? expected?.mode;
-            if (mode !== undefined) await file.chmod(mode);
+            const attributes = restore ?? expected;
+            if (attributes) {
+              const staged = await file.stat();
+              if (staged.uid !== attributes.uid || staged.gid !== attributes.gid) {
+                try {
+                  await file.chown(attributes.uid, attributes.gid);
+                } catch {
+                  throw new Error("ownership");
+                }
+              }
+              await file.chmod(attributes.mode);
+            }
             await file.sync();
             next = stamp(after, await file.stat({ bigint: true }));
+            if (attributes && (next.uid !== attributes.uid || next.gid !== attributes.gid))
+              throw new Error("ownership");
           } finally {
             await file.close();
           }
         }
         await journal(next);
-        await untracked(path, true);
+        await untracked(path);
         const current = await read(path);
         if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
         const visible = await validate(parent);
@@ -256,7 +252,7 @@ export function nativeFiles(
   };
 }
 
-async function createDirectories(path: string, invocation: SelfInvocation): Promise<void> {
+export async function createDirectories(path: string, invocation: SelfInvocation): Promise<void> {
   try {
     if (!(await validate(path)).isDirectory()) throw new Error("protected");
   } catch (error) {
@@ -269,13 +265,11 @@ async function createDirectories(path: string, invocation: SelfInvocation): Prom
 }
 
 function stamp(text: string, info: import("node:fs").BigIntStats): FileStamp {
-  return { hash: fingerprint(text), mtime: String(info.mtimeNs), mode: Number(info.mode) & 0o7777 };
-}
-
-export function sameStamp(actual: FileStamp | null, expected: FileStamp | null) {
-  return (
-    actual?.hash === expected?.hash &&
-    actual?.mtime === expected?.mtime &&
-    actual?.mode === expected?.mode
-  );
+  return {
+    hash: fingerprint(text),
+    mtime: String(info.mtimeNs),
+    mode: Number(info.mode) & 0o7777,
+    uid: Number(info.uid),
+    gid: Number(info.gid),
+  };
 }

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests use disposable filesystem trees and a deterministic clock.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -8,10 +9,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { compileSecretPatterns } from "../safety/secretScan.ts";
 import { makeSetupSync } from "./engine.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
 import { localAdapters } from "./localAdapters.ts";
-import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS } from "./model.ts";
+import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint } from "./model.ts";
 
 const platformUnderTest = Context.get(Context.empty(), HostProcess.Platform);
 const worker = {
@@ -38,7 +40,7 @@ async function fixture(platform: NodeJS.Platform = platformUnderTest) {
     await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
     await NodeFSP.writeFile(path, value);
   };
-  const make = () =>
+  const make = (secrets?: Parameters<typeof makeSetupSync>[6]) =>
     makeSetupSync(
       state,
       home,
@@ -56,6 +58,9 @@ async function fixture(platform: NodeJS.Platform = platformUnderTest) {
         };
       },
       () => now,
+      undefined,
+      secrets,
+      worker,
     );
   const skill = (provider: ".claude" | ".agents", name = "review") =>
     NodePath.join(project, provider, "skills", name, "SKILL.md");
@@ -565,6 +570,373 @@ describe("agent setup sync", () => {
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("setup sync write safety", () => {
+  const skillWith = (value: string) => `---\nname: review\nallowed-tools: ${value}\n---\nReview.\n`;
+
+  it("holds a skill with execution or permission fields for approval on apply and undo", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const firstSkill = skillWith("Read");
+    const nextSkill = "---\nname: review\nhooks:\n  SessionStart: []\n---\nReview.";
+    await f.write(f.skill(".agents"), firstSkill);
+    await f.write(f.skill(".claude"), firstSkill);
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(f.skill(".agents"), nextSkill);
+    const pending = await run({ kind: "syncNow" });
+    expect(pending.preview?.changes).toHaveLength(0);
+    expect(pending.hooks[0]?.after.text).toBe(nextSkill);
+    expect(await f.read(f.skill(".claude"))).toBe(firstSkill);
+    await run({ kind: "approveHook", token: pending.preview!.token, id: "skill:review" });
+    expect(await f.read(f.skill(".claude"))).toBe(nextSkill);
+    const undo = await run({ kind: "undo" });
+    expect(undo.preview?.changes).toHaveLength(0);
+    expect(undo.hooks[0]?.after.text).toBe(firstSkill);
+    await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:review" });
+    expect(await f.read(f.skill(".claude"))).toBe(firstSkill);
+  });
+
+  it.each(["proposal", "localAdapter"] as const)(
+    "validates skill frontmatter in %s proposals",
+    async (kind) => {
+      const f = await fixture();
+      let text = "---\nname: review\nname: alias\n---\nReview.";
+      const engine = makeSetupSync(
+        f.state,
+        f.home,
+        platformUnderTest,
+        (root) => nativeFiles(root, platformUnderTest, worker),
+        Date.now,
+        async () => ({ proposal: JSON.stringify({ kind: "skill", text }) }),
+        undefined,
+        worker,
+      );
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+      const propose = () => {
+        const item = { id: "prompt:review", provider: "claudeCode" } as const;
+        return run(
+          kind === "proposal"
+            ? { ...item, kind, proposal: JSON.stringify({ kind: "skill", text }) }
+            : { ...item, kind },
+        );
+      };
+      await f.write(NodePath.join(f.home, ".codex/prompts/review.md"), "Check $ARGUMENTS.");
+      const first = await run({ kind: "preview" });
+      await run({ kind: "apply", token: first.preview!.token });
+      await expect(propose()).rejects.toThrow("unsupported");
+      text = skillWith("Bash");
+      const pending = await propose();
+      const target = NodePath.join(f.home, ".claude/skills/review/SKILL.md");
+      expect(pending.preview?.changes).toHaveLength(0);
+      expect(pending.hooks[0]?.after.text).toBe(text);
+      expect(await f.read(target)).toBeNull();
+      await run({ kind: "approveHook", token: pending.preview!.token, id: "skill:review" });
+      expect(await f.read(target)).toBe(text);
+    },
+  );
+
+  it("withholds matching instructions, prompts, skills and skipped source text under the current policy", async () => {
+    const f = await fixture();
+    const marker = "fixture-value-that-policy-recognizes";
+    const policy = compileSecretPatterns([{ id: "fixture", pattern: marker, ignoreCase: false }]);
+    const engine = f.make(async () => policy);
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+    await f.write(
+      NodePath.join(f.home, ".claude/commands/skipped.md"),
+      "Check $ARGUMENTS. " + marker,
+    );
+    await f.write(NodePath.join(f.home, ".claude/commands/plain.md"), marker);
+    await f.write(NodePath.join(f.home, ".claude/skills/review/SKILL.md"), marker);
+    await f.write(NodePath.join(f.home, ".claude/CLAUDE.md"), marker);
+    const first = await run({ kind: "preview" });
+    expect(first.preview?.changes).toHaveLength(0);
+    expect(first.skips).toEqual(
+      expect.arrayContaining(
+        ["prompt:skipped", "prompt:plain", "skill:review"].map((id) => ({
+          id,
+          provider: "claudeCode",
+          reason: "secret",
+        })),
+      ),
+    );
+    const enabled = await run({ kind: "apply", token: first.preview!.token });
+    const status = await run({ kind: "status", includeInstructions: true });
+    expect(status.instructions).toHaveLength(0);
+    expect(status.skips).toContainEqual({
+      id: "instructions",
+      provider: "claudeCode",
+      reason: "secret",
+    });
+    const journal = NodePath.join(f.state, "banneret/setup-sync", fingerprint("global"));
+    const records = await Promise.all(
+      (await NodeFSP.readdir(journal)).map((file) =>
+        NodeFSP.readFile(NodePath.join(journal, file), "utf8"),
+      ),
+    );
+    expect(JSON.stringify([first, enabled, status, records])).not.toContain(marker);
+    await expect(
+      run({
+        kind: "proposal",
+        id: "prompt:skipped",
+        provider: "codex",
+        proposal: '{"text":"Safe"}',
+      }),
+    ).rejects.toThrow("stale");
+  });
+
+  it("keeps a server and its untranslated native deny rule together", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    await f.write(
+      NodePath.join(f.project, ".mcp.json"),
+      '{"mcpServers":{"docs":{"command":"docs"},"notes":{"command":"notes"}}}',
+    );
+    await f.write(
+      NodePath.join(f.project, ".claude/settings.local.json"),
+      JSON.stringify({ permissions: { deny: ["mcp__docs__read(path:*)"] } }),
+    );
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    expect(first.preview?.changes.map(({ id }) => id)).toEqual(["server:notes"]);
+    expect(first.skips).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "permission:deny-rule-1",
+          server: "docs",
+          reason: "unsupported",
+        }),
+        expect.objectContaining({ id: "server:docs", provider: "codex", reason: "unsupported" }),
+      ]),
+    );
+    await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
+    expect(await f.read(NodePath.join(f.project, ".codex/config.toml"))).not.toContain("docs");
+  });
+
+  it("preserves TOML comments and shows the exact resulting whole file for every affected item", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const config = NodePath.join(f.project, ".codex/config.toml");
+    const original = '# Hand written\n\n[mcp_servers.notes] # local\ncommand = "notes"  # keep\n';
+    await f.write(config, original);
+    await f.write(
+      NodePath.join(f.project, ".mcp.json"),
+      '{"mcpServers":{"docs":{"command":"docs"},"tasks":{"command":"tasks"}}}',
+    );
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    const diffs = first.preview!.changes.filter(({ provider }) => provider === "codex");
+    expect(diffs).toHaveLength(2);
+    expect(
+      diffs.every(
+        ({ before, after }) =>
+          before.text === original &&
+          after.text?.startsWith(original) &&
+          after.text.includes("mcp_servers.docs") &&
+          after.text.includes("mcp_servers.tasks"),
+      ),
+    ).toBe(true);
+    await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
+    expect(await f.read(config)).toBe(diffs[0]!.after.text);
+    const undo = await f.make().run("p", f.project, { kind: "undo" });
+    expect(
+      undo.preview?.changes.filter(({ provider }) => provider === "codex").map(({ id }) => id),
+    ).toEqual(["server:docs", "server:tasks"]);
+  });
+
+  it("skips a TOML server edit when the layout cannot be preserved", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const config = NodePath.join(f.project, ".codex/config.toml");
+    const mcp = NodePath.join(f.project, ".mcp.json");
+    const original = 'mcp_servers = { notes = { command = "notes" } } # keep\n';
+    await f.write(config, original);
+    await f.write(mcp, '{"mcpServers":{"notes":{"command":"notes"}}}');
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(mcp, '{"mcpServers":{"notes":{"command":"changed"}}}');
+    const next = await run({ kind: "syncNow" });
+    expect(next.preview).toBeNull();
+    expect(next.skips).toContainEqual({ id: "server:notes", provider: "codex", reason: "format" });
+    expect(await f.read(config)).toBe(original);
+  });
+
+  it("checks Git tracking at a global destination, including undo", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+    NodeChildProcess.execFileSync("git", ["init", "-q", f.home]);
+    const source = NodePath.join(f.home, ".claude/commands/review.md");
+    const target = NodePath.join(f.home, ".codex/prompts/review.md");
+    await f.write(source, "Review.");
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    NodeChildProcess.execFileSync("git", ["-C", f.home, "add", target]);
+    const undo = await run({ kind: "undo" });
+    expect(undo.preview?.changes).toHaveLength(0);
+    expect(undo.skips).toContainEqual({
+      id: "prompt:review",
+      provider: "codex",
+      reason: "protected",
+    });
+    expect(await NodeFSP.readFile(target, "utf8")).toBe("Review.");
+  });
+
+  it.each(["hard link", "symlink"] as const)(
+    "refuses a journal %s before recovering provider files",
+    async (kind) => {
+      const f = await fixture();
+      const engine = f.make();
+      await f.write(f.skill(".claude"), "Review.");
+      const first = await engine.run("p", f.project, { kind: "preview" });
+      await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
+      const dir = NodePath.join(f.state, "banneret/setup-sync", fingerprint("p"));
+      const backup = (await NodeFSP.readdir(dir)).find((name) => name.startsWith("backup-"))!;
+      const path = NodePath.join(dir, backup);
+      const outside = NodePath.join(f.home, "record.json");
+      await NodeFSP.rename(path, outside);
+      if (kind === "hard link") await NodeFSP.link(outside, path);
+      else await NodeFSP.symlink(outside, path);
+      await expect(f.make().run("p", f.project, { kind: "undo" })).rejects.toThrow("protected");
+      expect(await f.read(f.skill(".agents"))).toBe("Review.");
+    },
+  );
+
+  it("refuses a journal directory replaced during a provider write", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const dir = NodePath.join(f.state, "banneret/setup-sync", fingerprint("p"));
+    const outside = NodePath.join(f.home, "outside");
+    await NodeFSP.mkdir(outside);
+    await f.write(f.skill(".claude"), "Review.");
+    const first = await engine.run("p", f.project, { kind: "preview" });
+    f.guard(async () => {
+      await NodeFSP.rename(dir, dir + "-moved");
+      await NodeFSP.symlink(outside, dir);
+    });
+    await expect(
+      engine.run("p", f.project, { kind: "apply", token: first.preview!.token }),
+    ).rejects.toThrow();
+    expect(await NodeFSP.readdir(outside)).toEqual([]);
+  });
+
+  it("records identical items as agreed before propagating a later deletion", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(f.skill(".claude"), "Same");
+    await f.write(f.skill(".agents"), "Same");
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await NodeFSP.unlink(f.skill(".claude"));
+    const next = await run({ kind: "syncNow" });
+    expect(next.preview?.changes).toMatchObject([{ provider: "codex", after: { text: null } }]);
+  });
+
+  it("keeps a skipped file undoable after restoring another file in the same batch", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(f.skill(".claude", "first"), "First.");
+    await f.write(f.skill(".claude", "second"), "Second.");
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    const second = f.skill(".agents", "second");
+    const moved = NodePath.join(f.home, "held");
+    await NodeFSP.rename(second, moved);
+    await NodeFSP.symlink(moved, second);
+    const undo = await run({ kind: "undo" });
+    expect(undo.preview?.changes.map(({ id }) => id)).toEqual(["skill:first"]);
+    const done = await run({ kind: "apply", token: undo.preview!.token });
+    expect(done.canUndo).toBe(true);
+    await NodeFSP.unlink(second);
+    await NodeFSP.rename(moved, second);
+    const retry = await f.make().run("p", f.project, { kind: "undo" });
+    expect(retry.preview?.changes.map(({ id }) => id)).toEqual(["skill:second"]);
+  });
+
+  it("cancels the open automatic preview and starts the full wait after another edit", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(f.skill(".claude"), "First edit");
+    await engine.tick("p", f.project);
+    f.advance(DEFAULT_BATCH_MS);
+    await engine.tick("p", f.project);
+    expect((await run({ kind: "status" })).preview?.kind).toBe("automatic");
+    await f.write(f.skill(".claude"), "Edit during preview");
+    await engine.tick("p", f.project);
+    expect(await run({ kind: "status" })).toMatchObject({
+      preview: null,
+      deadline: 2 * DEFAULT_BATCH_MS,
+      status: "pending",
+    });
+    f.advance(PREVIEW_MS);
+    await engine.tick("p", f.project);
+    expect(await f.read(f.skill(".agents"))).toBeNull();
+  });
+
+  it("does not read provider files or instructions on an off-state tick or ordinary status", async () => {
+    const f = await fixture();
+    let reads = 0;
+    const engine = makeSetupSync(
+      f.state,
+      f.home,
+      platformUnderTest,
+      () => ({
+        async list() {
+          reads++;
+          return [];
+        },
+        async read() {
+          reads++;
+          return null;
+        },
+        async replace() {
+          throw new Error("unexpected write");
+        },
+      }),
+      Date.now,
+      undefined,
+      undefined,
+      worker,
+    );
+    await f.write(NodePath.join(f.home, ".claude/CLAUDE.md"), "Compare me.");
+    await engine.tick("global", null);
+    expect(await engine.run("global", null, { kind: "status" })).toMatchObject({
+      enabled: false,
+      instructions: [],
+    });
+    expect((await engine.run("global", null, { kind: "batch", minutes: 1 })).instructions).toEqual(
+      [],
+    );
+    expect(reads).toBe(0);
+    expect(
+      (await engine.run("global", null, { kind: "status", includeInstructions: true }))
+        .instructions,
+    ).toHaveLength(1);
+  });
+
+  it("checks ownership in both write seams before replacing a version", async () => {
+    const f = await fixture();
+    const path = f.skill(".claude");
+    await f.write(path, "User-owned.");
+    for (const platform of [platformUnderTest, "darwin"] as const) {
+      const files = nativeFiles(f.project, platform, worker);
+      const current = (await files.read(path))!;
+      const wrongOwner = { ...current.stamp, uid: (current.stamp.uid + 1) % 2 ** 32 };
+      await expect(
+        files.replace(
+          { path, before: current.text, after: "Other owner", expected: wrongOwner },
+          async () => {},
+        ),
+      ).rejects.toThrow(/ownership|changed/);
+      expect(await f.read(path)).toBe("User-owned.");
     }
   });
 });

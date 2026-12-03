@@ -4,28 +4,36 @@ import type { SetupSyncView } from "@t3tools/contracts";
 
 import { safeText } from "./adapters.ts";
 import { nativeFiles } from "./files.ts";
+import type { SecretScanner } from "../safety/secretScan.ts";
 import type { Provider } from "./model.ts";
 
 export async function instructionNotices(
   home: string,
   project: string | null,
   platform: NodeJS.Platform,
-): Promise<SetupSyncView["instructions"]> {
+  secrets: Pick<SecretScanner, "has">,
+) {
   const root = project ?? home;
   const canonicalPath = NodePath.join(root, "AGENTS.md");
   // This read-only comparison can include tracked instruction files.
   const reader = nativeFiles(null, platform);
-  const read = async (path: string) => {
-    if (!safeText(path)) return undefined;
+  const skips: SetupSyncView["skips"][number][] = [];
+  const notices: SetupSyncView["instructions"][number][] = [];
+  const read = async (path: string, provider: Provider) => {
+    if (!safeText(path) || secrets.has(path)) return undefined;
     try {
       const file = await reader.read(path);
+      if (file && secrets.has(file.text)) {
+        if (!skips.some((skip) => skip.provider === provider))
+          skips.push({ provider, id: "instructions", reason: "secret" });
+        return undefined;
+      }
       return file === null ? null : safeText(file.text) ? file.text : undefined;
     } catch {
       return undefined;
     }
   };
-  const canonical = await read(canonicalPath);
-  if (canonical === undefined) return [];
+  const canonical = await read(canonicalPath, "codex");
   const sources: ReadonlyArray<readonly [Provider, string]> = project
     ? [
         ["claudeCode", NodePath.join(project, "CLAUDE.md")],
@@ -35,9 +43,9 @@ export async function instructionNotices(
         ["claudeCode", NodePath.join(home, ".claude", "CLAUDE.md")],
         ["codex", NodePath.join(home, ".codex", "AGENTS.md")],
       ];
-  const notices: SetupSyncView["instructions"][number][] = [];
   for (const [provider, path] of sources) {
-    const source = await read(path);
+    const source = await read(path, provider);
+    if (canonical === undefined) continue;
     if (!source?.trim() || source.trim() === canonical?.trim()) continue;
     if (source.trim() === `@${canonicalPath}`) continue;
     notices.push({
@@ -46,5 +54,5 @@ export async function instructionNotices(
       canonical: { path: canonicalPath, text: canonical },
     });
   }
-  return notices;
+  return { notices, skips };
 }

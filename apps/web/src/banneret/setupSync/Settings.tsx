@@ -41,6 +41,7 @@ const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:agent-setup-sync",
   tag: setupSyncMethod,
 });
+const setupChanged = new EventTarget();
 const initial: SetupSyncView = {
   enabled: false,
   supported: true,
@@ -63,6 +64,7 @@ export function useSetupSync(
 ) {
   const permitted = useAtomValue(command.permissionAtom(environmentId));
   const [view, setView] = useState<SetupSyncView | null>(null);
+  const [instructionSkips, setInstructionSkips] = useState<SetupSyncView["skips"]>([]);
   const [failure, setFailure] = useState(false);
   async function send(action: SetupSyncInput["action"]) {
     if (!permitted) return null;
@@ -76,7 +78,17 @@ export function useSetupSync(
       { reportFailure: false, reportDefect: false },
     );
     if (result._tag !== "Success") return null;
-    setView(result.value);
+    if (action.kind === "status" && action.includeInstructions)
+      setInstructionSkips(result.value.skips.filter(({ id }) => id === "instructions"));
+    setView((previous) => ({
+      ...result.value,
+      instructions:
+        action.kind === "status" && action.includeInstructions
+          ? result.value.instructions
+          : (previous?.instructions ?? []),
+    }));
+    if (view?.enabled !== result.value.enabled && action.kind !== "status")
+      setupChanged.dispatchEvent(new Event("change"));
     return result.value;
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the dialog and countdown current as the machine watches setup
@@ -84,28 +96,52 @@ export function useSetupSync(
     if (!permitted) return;
     let active = true;
     let timeout: ReturnType<typeof setTimeout>;
-    async function refresh() {
+    let request = 0;
+    async function refresh(readInstructions = false) {
+      clearTimeout(timeout);
+      request += 1;
+      const current = request;
       const result = await runAtomCommand(
         appAtomRegistry,
         command,
         {
           environmentId,
-          input: { projectId, action: { kind: "status", includeInstructions } },
+          input: { projectId, action: { kind: "status", includeInstructions: readInstructions } },
         },
         { reportFailure: false, reportDefect: false },
       ).catch(() => null);
-      if (!active) return;
-      if (result?._tag === "Success") setView(result.value);
+      if (!active || current !== request) return;
+      if (result?._tag === "Success") {
+        if (readInstructions)
+          setInstructionSkips(result.value.skips.filter(({ id }) => id === "instructions"));
+        setView((previous) => ({
+          ...result.value,
+          instructions: readInstructions
+            ? result.value.instructions
+            : (previous?.instructions ?? []),
+        }));
+        if (result.value.enabled) timeout = setTimeout(() => void refresh(), 2500);
+      }
       setFailure(result?._tag !== "Success");
-      timeout = setTimeout(() => void refresh(), 2500);
     }
-    void refresh();
+    const changed = () => void refresh();
+    setupChanged.addEventListener("change", changed);
+    void refresh(includeInstructions);
     return () => {
       active = false;
       clearTimeout(timeout);
+      setupChanged.removeEventListener("change", changed);
     };
   }, [environmentId, includeInstructions, projectId, permitted]);
-  return { view, permitted, failure, send };
+  return {
+    view: view && {
+      ...view,
+      skips: [...view.skips.filter(({ id }) => id !== "instructions"), ...instructionSkips],
+    },
+    permitted,
+    failure,
+    send,
+  };
 }
 
 function ScopePanel({

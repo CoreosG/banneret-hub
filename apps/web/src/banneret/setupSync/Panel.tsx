@@ -26,7 +26,7 @@ type Choice = Extract<Action, { kind: "resolve" }>["choice"];
 type DialogMode =
   | { kind: "details" | "preview" }
   | { kind: "conflict"; conflict: Conflict }
-  | { kind: "hook"; hook: Change }
+  | { kind: "hook"; hook: Change; token: string }
   | { kind: "proposal"; skip: Skip }
   | { kind: "instructions"; notice: SetupSyncView["instructions"][number] };
 
@@ -44,6 +44,10 @@ const reasons = {
   unreadable: "This setup could not be read.",
   unguarded: "This machine cannot safely replace this file while other apps can edit it.",
   changed: "Changed since preview",
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Required secret refusal wording for setup sync.
+  secret: "Contains something that looks like a secret — not synced",
+  format: "The file’s formatting could not be preserved.",
+  ownership: "The file’s owner and group could not be preserved.",
 };
 export { reasons };
 
@@ -67,13 +71,14 @@ export function StatusButton({ view, onClick }: { view: SetupSyncView; onClick: 
   );
 }
 
-function ItemDiff({ change }: { change: Change }) {
+function ItemDiff({ change, items }: { change: Change; items?: readonly string[] }) {
   const action =
     change.after.text === null ? "Remove" : change.before.text === null ? "Add" : "Edit";
   return (
     <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <h3 className="text-sm font-medium">
-        {providers[change.provider]} · {action} · {change.id.replace(":", " ")}
+        {providers[change.provider]} · {action} ·{" "}
+        {(items ?? [change.id]).map((id) => id.replace(":", " ")).join(", ")}
       </h3>
       <code className="block break-all text-xs text-muted-foreground">{change.after.path}</code>
       {change.before.text !== null && (
@@ -92,6 +97,18 @@ function ItemDiff({ change }: { change: Change }) {
       )}
     </section>
   );
+}
+
+function FileDiffs({ changes }: { changes: readonly Change[] }) {
+  const files = new Map<string, Change[]>();
+  for (const change of changes) {
+    const group = files.get(change.after.path);
+    if (group) group.push(change);
+    else files.set(change.after.path, [change]);
+  }
+  return [...files].map(([path, changes]) => (
+    <ItemDiff key={path} change={changes[0]!} items={changes.map(({ id }) => id)} />
+  ));
 }
 
 function ConflictChoices({
@@ -185,14 +202,17 @@ export function SetupSyncPanel({
   const [failed, setFailed] = useState(false);
   const [proposal, setProposal] = useState("");
   const preview = view.preview;
+  const reviewingHook = mode?.kind === "hook" && mode.token === preview?.token;
   const place = `${project ?? "Global setup"} · ${machine}`;
   const manual = view.skips.filter((skip) => skip.source);
   const details = () => setMode({ kind: "details" });
   const title =
     mode?.kind === "conflict"
       ? "Choose which version to use"
-      : mode?.kind === "hook"
-        ? "Approve synced hook?"
+      : reviewingHook
+        ? mode.hook.id.startsWith("skill:")
+          ? "Approve synced skill?"
+          : "Approve synced hook?"
         : mode?.kind === "preview" && preview
           ? dialogTitle[preview.kind]
           : mode?.kind === "instructions"
@@ -211,7 +231,7 @@ export function SetupSyncPanel({
     setFailed(updated === null);
     if (updated && next !== undefined) {
       setMode(
-        action.kind === "undo" && updated.hooks.length > 0 && !updated.preview?.changes.length
+        updated.hooks.length > 0 && !updated.preview?.changes.length && next?.kind === "preview"
           ? { kind: "details" }
           : next,
       );
@@ -266,6 +286,25 @@ export function SetupSyncPanel({
             description="Sync is unavailable on this machine."
           />
         )}
+        <SettingsRow
+          title="Check instruction files"
+          control={
+            <Button
+              variant="outline"
+              disabled={disabled || busy}
+              onClick={() => void act({ kind: "status", includeInstructions: true })}
+            >
+              Refresh instructions
+            </Button>
+          }
+        />
+        {view.skips
+          .filter(({ id }) => id === "instructions")
+          .map((skip) => (
+            <p key={skip.provider} className="px-3 text-sm text-muted-foreground">
+              {reasons[skip.reason]}
+            </p>
+          ))}
         {!disabled &&
           view.instructions.map((notice) => (
             <SettingsRow
@@ -426,12 +465,12 @@ export function SetupSyncPanel({
                     </Button>
                   </DialogFooter>
                 </>
-              ) : mode?.kind === "hook" && preview ? (
+              ) : reviewingHook && preview ? (
                 <>
                   <DialogPanel>
-                    <ItemDiff change={mode.hook} />
+                    <FileDiffs changes={view.hooks.filter(({ id }) => id === mode.hook.id)} />
                     <p className="text-sm">
-                      This hook stays inactive until you approve it. A changed definition needs
+                      This change stays inactive until you approve it. A changed definition needs
                       fresh approval.
                     </p>
                   </DialogPanel>
@@ -448,7 +487,7 @@ export function SetupSyncPanel({
                         )
                       }
                     >
-                      Approve hook
+                      {mode.hook.id.startsWith("skill:") ? "Approve skill" : "Approve hook"}
                     </Button>
                   </DialogFooter>
                 </>
@@ -464,9 +503,7 @@ export function SetupSyncPanel({
                     <p className="text-sm text-muted-foreground">
                       Local secrets stay with each provider.
                     </p>
-                    {preview.changes.map((change) => (
-                      <ItemDiff key={change.id + change.after.path} change={change} />
-                    ))}
+                    <FileDiffs changes={preview.changes} />
                     {preview.changes.length === 0 && (
                       <p className="text-sm">This preview has no file changes.</p>
                     )}
@@ -479,7 +516,7 @@ export function SetupSyncPanel({
                     {view.skips.map((skip) => (
                       <p key={skip.id + skip.provider} className="text-sm">
                         {providers[skip.provider]} · {skip.id.replace(":", " ")} ·{" "}
-                        {reasons[skip.reason]}
+                        {skip.detail ?? reasons[skip.reason]}
                       </p>
                     ))}
                     <p className="text-sm text-muted-foreground">
@@ -535,9 +572,7 @@ export function SetupSyncPanel({
                     {view.outcomes.length > 0 && (
                       <section className="space-y-2">
                         <h3 className="text-sm font-semibold">Changes by provider</h3>
-                        {view.outcomes.map((change) => (
-                          <ItemDiff key={change.id + change.after.path} change={change} />
-                        ))}
+                        <FileDiffs changes={view.outcomes} />
                       </section>
                     )}
                     {view.conflicts.map((conflict) => (
@@ -556,22 +591,31 @@ export function SetupSyncPanel({
                         }
                       />
                     ))}
-                    {view.hooks.map((hook) => (
-                      <SettingsRow
-                        key={hook.id + hook.provider}
-                        title={providers[hook.provider]}
-                        description="Hook inactive until you approve it."
-                        control={
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setMode({ kind: "hook", hook })}
-                          >
-                            Review hook
-                          </Button>
-                        }
-                      />
-                    ))}
+                    {preview &&
+                      [...new Map(view.hooks.map((hook) => [hook.id, hook])).values()].map(
+                        (hook) => (
+                          <SettingsRow
+                            key={hook.id + hook.provider}
+                            title={providers[hook.provider]}
+                            description={
+                              hook.id.startsWith("skill:")
+                                ? "Skill change awaits approval."
+                                : "Hook inactive until you approve it."
+                            }
+                            control={
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  setMode({ kind: "hook", hook, token: preview.token })
+                                }
+                              >
+                                {hook.id.startsWith("skill:") ? "Review skill" : "Review hook"}
+                              </Button>
+                            }
+                          />
+                        ),
+                      )}
                     {manual.length > 0 && (
                       <h3 className="text-sm font-semibold">
                         {manual.length} {manual.length === 1 ? "item needs" : "items need"} manual
@@ -581,7 +625,7 @@ export function SetupSyncPanel({
                     {view.skips.map((skip) => (
                       <SettingsRow
                         key={skip.id + skip.provider + skip.reason}
-                        title={`${providers[skip.provider]} · ${skip.id.replace(":", " ")}`}
+                        title={`${providers[skip.provider]} · ${skip.id.replace(":", " ")}${skip.server && skip.server !== "*" && skip.id.startsWith("permission:") ? ` · ${skip.server}` : ""}`}
                         description={skip.detail ?? reasons[skip.reason]}
                         control={
                           skip.source && (

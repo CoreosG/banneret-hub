@@ -13,6 +13,9 @@ const Refusal = Schema.Literals([
   "unreadable",
   "unguarded",
   "changed",
+  "secret",
+  "format",
+  "ownership",
 ]);
 const Version = Schema.Struct({
   path: Schema.String,
@@ -35,6 +38,7 @@ const Skip = Schema.Struct({
   reason: Refusal,
   source: Schema.optional(Schema.String),
   detail: Schema.optional(Schema.String),
+  server: Schema.optional(Schema.String),
 });
 const InstructionNotice = Schema.Struct({
   provider: Provider,

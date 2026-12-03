@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import type { SetupSyncView } from "@t3tools/contracts";
 import {
   adapters,
+  documentHasSecret,
   portableDocument,
   hooks as readHooks,
   server as readServer,
@@ -15,6 +16,8 @@ import {
   type SetupFile,
   type SetupReader,
 } from "./adapters.ts";
+import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
+import { skillFrontmatter } from "./skillFrontmatter.ts";
 import { compare, fingerprint, providers, version, type Portable, type Provider } from "./model.ts";
 
 type Pair<T> = Record<Provider, T>;
@@ -36,6 +39,7 @@ type ScanResult = {
   versions: Versions;
   revision: string;
   skips: SetupSyncView["skips"];
+  secrets: Pick<SecretScanner, "has">;
 };
 
 function refusal(error: unknown): Refusal {
@@ -48,6 +52,10 @@ function refusal(error: unknown): Refusal {
       return "changed";
     case "unsafe":
       return "unsafe";
+    case "secret":
+    case "ownership":
+    case "format":
+      return (error as Error).message as Refusal;
     case "unsupported":
       return "unsupported";
     default:
@@ -56,7 +64,11 @@ function refusal(error: unknown): Refusal {
 }
 export { refusal };
 
-async function readFolder(reader: SetupReader, root: string): Promise<Record<string, string>> {
+async function readFolder(
+  reader: SetupReader,
+  root: string,
+  secrets: Pick<SecretScanner, "has">,
+): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   let remaining = 32;
   async function visit(dir: string, depth: number) {
@@ -72,7 +84,9 @@ async function readFolder(reader: SetupReader, root: string): Promise<Record<str
         continue;
       }
       const value = (await reader.read(NodePath.join(root, path)))?.text ?? null;
+      if (secrets.has(value)) throw new Error("secret");
       if (value === null || !safeText(value)) throw new Error("unsafe");
+      if (name === "SKILL.md") skillFrontmatter(value, secrets);
       files[path] = value;
     }
   }
@@ -85,12 +99,13 @@ async function scanAdapter(
   adapter: SetupAdapter,
   home: string,
   project: string | null,
+  secrets: Pick<SecretScanner, "has">,
 ) {
   const stamps = new Map<string, FileStamp | null>();
   let remainingBytes = 2 * 1024 * 1024;
-  const snapshot = async (path: string) => {
+  const snapshot: SetupReader["read"] = async (path, options) => {
     if (remainingBytes <= 0) throw new Error("unsafe");
-    const file = await reader.read(path);
+    const file = await reader.read(path, options);
     stamps.set(path, file?.stamp ?? null);
     remainingBytes -= Buffer.byteLength(file?.text ?? "");
     if (remainingBytes < 0) throw new Error("unsafe");
@@ -116,12 +131,46 @@ async function scanAdapter(
       const text = await read(path);
       docs.set(path, text);
       if (text !== null) {
-        for (const [name, item] of parse(text))
-          items.set(`${kind}:${name}`, { ...item, paths: [path] });
+        for (const [name, item] of parse(text)) {
+          if (secrets.has(name)) continue;
+          items.set(`${kind}:${name}`, {
+            ...(secrets.has(item) ? { reason: "secret" as const } : item),
+            paths: [path],
+          });
+        }
       }
     } catch (error) {
       blocked.add(kind);
       items.set(kind, { reason: refusal(error), paths: [] });
+    }
+  }
+
+  if (project && adapter.provider === "claudeCode") {
+    const shared = NodePath.join(project, ".claude", "settings.json");
+    try {
+      const text = (await snapshot(shared, { allowTracked: true }))?.text ?? null;
+      docs.set(shared, text);
+      if (text !== null && secrets.has(text)) throw new Error("secret");
+      if (text !== null) {
+        for (const [name, rule] of adapter.readPermissions(text)) {
+          const server =
+            "value" in rule && rule.value.kind === "permission"
+              ? rule.value.server
+              : "reason" in rule
+                ? rule.server
+                : undefined;
+          if (!server || secrets.has(name) || secrets.has(server)) continue;
+          items.set(`permission:shared-${name}`, {
+            reason: "unsupported",
+            server,
+            detail: "The server is restricted in shared project settings.",
+            paths: [shared],
+          });
+        }
+      }
+    } catch (error) {
+      blocked.add("permission");
+      items.set("permission:shared-settings", { reason: refusal(error), paths: [] });
     }
   }
 
@@ -137,13 +186,14 @@ async function scanAdapter(
       const names = await reader.list(path);
       if (names.length > 128) throw new Error("unsafe");
       for (const name of names) {
-        if (!safeName(name)) continue;
+        if (!safeName(name) || secrets.has(name)) continue;
         const entryPath = NodePath.join(path, name);
         const id = `${kind}:${kind === "prompt" ? name.replace(/\.md$/, "") : name}`;
         try {
           if (kind === "prompt" && name.endsWith(".md")) {
             const text = await read(entryPath);
             if (text === null) continue;
+            if (secrets.has(text)) throw new Error("secret");
             if (!safeText(text)) throw new Error("unsafe");
             docs.set(entryPath, text);
             if (/\$[1-9]|\$ARGUMENTS|!\x60|@(?:\.\/|\/)/.test(text)) {
@@ -152,7 +202,7 @@ async function scanAdapter(
             }
             items.set(id, { value: { kind: "prompt", text }, paths: [entryPath] });
           } else if (kind === "skill") {
-            const files = await readFolder(bounded, entryPath);
+            const files = await readFolder(bounded, entryPath, secrets);
             if (Object.keys(files).length === 0) continue;
             if (!files["SKILL.md"]) throw new Error("unsafe");
             const filePaths = Object.keys(files).map((file) => NodePath.join(entryPath, file));
@@ -199,9 +249,10 @@ export async function scanSetup(
   reader: SetupReader,
   home: string,
   project: string | null,
+  secrets: Pick<SecretScanner, "has"> = builtInSecrets,
 ): Promise<ScanResult> {
   const [claudeCode, codex] = await Promise.all(
-    adapters.map((adapter) => scanAdapter(reader, adapter, home, project)),
+    adapters.map((adapter) => scanAdapter(reader, adapter, home, project, secrets)),
   );
   const scan = { claudeCode: claudeCode!, codex: codex! };
   const ids = new Set([...scan.claudeCode.items.keys(), ...scan.codex.items.keys()]);
@@ -213,6 +264,8 @@ export async function scanSetup(
               id,
               provider: entry.source ? providers.find((other) => other !== provider)! : provider,
               reason: entry.reason,
+              ...(entry.detail ? { detail: entry.detail } : {}),
+              ...(entry.server ? { server: entry.server } : {}),
               ...(entry.source ? { source: entry.source } : {}),
             },
           ]
@@ -236,11 +289,12 @@ export async function scanSetup(
         [...scan[provider].docs].map(([path, text]) => [
           path,
           text === null ? null : fingerprint(text),
+          scan[provider].stamps.get(path),
         ]),
       ),
     ]),
   );
-  return { scan, versions, revision, skips };
+  return { scan, versions, revision, skips, secrets };
 }
 
 function display(entry: Entry | undefined) {
@@ -263,17 +317,45 @@ function display(entry: Entry | undefined) {
   );
 }
 
+function serverRules(scan: ScopeScan, name: string) {
+  return [...scan.items].filter(
+    ([key, entry]) =>
+      key.startsWith(`permission:mcp__${name}__`) ||
+      (key.startsWith("permission:") &&
+        "reason" in entry &&
+        (entry.server === name || entry.server === "*")),
+  );
+}
+
+export function serverRestricted(
+  snapshot: ScanResult,
+  from: Provider,
+  to: Provider,
+  name: string,
+  deleting: boolean,
+) {
+  if (snapshot.scan[from].blocked.has("permission") || snapshot.scan[to].blocked.has("permission"))
+    return true;
+  const targetRules = serverRules(snapshot.scan[to], name);
+  if (deleting) return targetRules.length > 0;
+  return serverRules(snapshot.scan[from], name).some(
+    ([key, entry]) =>
+      "reason" in entry || !targetRules.some(([other, rule]) => key === other && "value" in rule),
+  );
+}
+
 export function planSetup(
   snapshot: ScanResult,
   agreed: Versions,
   separate: readonly string[],
   resolution?: { id: string; from: Provider },
 ) {
-  const { scan, versions } = snapshot;
+  const { scan, versions, secrets } = snapshot;
   const conflicts: SetupSyncView["conflicts"][number][] = [];
   const skips = [...snapshot.skips];
   const writes: Write[] = [];
   const hooks: Write[] = [];
+  const rejectedPaths = new Set<string>();
   const afterByPath = new Map<string, string | null>();
   const absent = { claudeCode: null, codex: null };
   for (const id of new Set([...Object.keys(versions), ...Object.keys(agreed)])) {
@@ -317,13 +399,16 @@ export function planSetup(
     const destination = value(entries[to]);
     const adapter = adapters.find((adapter) => adapter.provider === to)!;
     const { paths, docs, stamps } = scan[to];
-    function add(
-      path: string,
-      after: string | null,
-      beforeText: string | null,
-      afterText: string | null,
-    ) {
+    function add(path: string, after: string | null, approval?: Change["approval"]) {
       const before = docs.get(path) ?? null;
+      if (
+        secrets.has(path) ||
+        documentHasSecret(kind as Portable["kind"], to, before, secrets) ||
+        documentHasSecret(kind as Portable["kind"], to, after, secrets)
+      ) {
+        skips.push({ id, provider: to, reason: "secret" });
+        return;
+      }
       if (
         !safeText(path) ||
         !portableDocument(kind as Portable["kind"], to, before) ||
@@ -335,14 +420,15 @@ export function planSetup(
       const change: Change = {
         id,
         provider: to,
-        before: { path, text: beforeText },
-        after: { path, text: afterText },
+        before: { path, text: before },
+        after: { path, text: after },
         approval:
-          source?.kind === "hook"
+          approval ??
+          (source?.kind === "hook"
             ? "hook"
             : !source || after === null || source.kind === "server" || source.kind === "permission"
               ? "confirm"
-              : "automatic",
+              : "automatic"),
       };
       (change.approval === "hook" ? hooks : writes).push({
         change,
@@ -353,21 +439,23 @@ export function planSetup(
     if (kind === "server") {
       const path = paths.servers;
       const before = afterByPath.get(path) ?? docs.get(path) ?? null;
-      const hasRestrictions = [...scan[from].items].some(([key]) =>
-        key.startsWith(`permission:mcp__${name}__`),
-      );
-      const removesRestrictions =
-        !source && [...scan[to].items].some(([key]) => key.startsWith(`permission:mcp__${name}__`));
-      if ((source && hasRestrictions && !destination) || removesRestrictions) {
-        skips.push({ id, provider: to, reason: "unsupported" });
+      if (serverRestricted(snapshot, from, to, name, !source)) {
+        skips.push({
+          id,
+          provider: to,
+          server: name,
+          reason: "unsupported",
+          detail: "The server has a native restriction that cannot be preserved by this change.",
+        });
         continue;
       }
-      add(
-        path,
-        adapter.renderServer(before, name, source),
-        destination ? JSON.stringify(destination, null, 2) : null,
-        source ? JSON.stringify(source, null, 2) : null,
-      );
+      try {
+        add(path, adapter.renderServer(before, name, source));
+      } catch (error) {
+        const reason = refusal(error);
+        if (reason === "format") rejectedPaths.add(path);
+        skips.push({ id, provider: to, reason });
+      }
     } else if (kind === "permission") {
       const sourceServer = source?.kind === "permission" ? `server:${source.server}` : "";
       const left = value(scan[from].items.get(sourceServer));
@@ -379,29 +467,42 @@ export function planSetup(
       const path = to === "claudeCode" ? paths.hooks : paths.servers;
       const before = afterByPath.get(path) ?? docs.get(path) ?? null;
       try {
-        add(path, adapter.renderPermission(before, source), null, JSON.stringify(source, null, 2));
+        add(path, adapter.renderPermission(before, source));
       } catch (error) {
-        skips.push({ id, provider: to, reason: refusal(error) });
+        const reason = refusal(error);
+        if (reason === "format") rejectedPaths.add(path);
+        skips.push({ id, provider: to, reason });
       }
     } else if (source?.kind === "hook") {
       const path = paths.hooks;
-      add(
-        path,
-        adapter.renderHook(docs.get(path) ?? null, source),
-        destination ? JSON.stringify(destination, null, 2) : null,
-        JSON.stringify(source, null, 2),
-      );
+      add(path, adapter.renderHook(docs.get(path) ?? null, source));
     } else if (kind === "prompt" && paths.prompts) {
       const path = NodePath.join(paths.prompts, name + ".md");
       const text = source?.kind === "prompt" ? source.text : null;
-      add(path, text, docs.get(path) ?? null, text);
+      add(path, text);
     } else if (kind === "skill") {
       const files = source?.kind === "skill" ? source.files : {};
       const previous = destination?.kind === "skill" ? destination.files : {};
-      for (const file of new Set([...Object.keys(files), ...Object.keys(previous)])) {
-        const path = NodePath.join(paths.skills, name, file);
-        if (previous[file] !== files[file])
-          add(path, files[file] ?? null, previous[file] ?? null, files[file] ?? null);
+      try {
+        const changed = [...new Set([...Object.keys(files), ...Object.keys(previous)])].filter(
+          (file) => previous[file] !== files[file],
+        );
+        const definition = [...new Set([...Object.keys(files), ...Object.keys(previous)])].filter(
+          (file) => NodePath.basename(file) === "SKILL.md",
+        );
+        let approvals = false;
+        for (const file of definition) {
+          const prior = skillFrontmatter(previous[file] ?? null, secrets);
+          const next = skillFrontmatter(files[file] ?? null, secrets);
+          // An edit to a companion may also change what an installed hook uses.
+          if ((prior || next) && Object.hasOwn(files, file)) approvals = true;
+        }
+        for (const file of changed) {
+          const path = NodePath.join(paths.skills, name, file);
+          add(path, files[file] ?? null, approvals ? "hook" : undefined);
+        }
+      } catch (error) {
+        skips.push({ id, provider: to, reason: refusal(error) });
       }
     } else {
       skips.push({
@@ -412,17 +513,33 @@ export function planSetup(
       });
     }
   }
-  return { writes, hooks, conflicts, skips };
+  const finalWrites = writes.flatMap((write) => {
+    const { path } = write.file;
+    if (rejectedPaths.has(path)) {
+      skips.push({ id: write.change.id, provider: write.change.provider, reason: "format" });
+      return [];
+    }
+    const after = afterByPath.get(path)!;
+    return [
+      {
+        file: { ...write.file, after },
+        change: { ...write.change, after: { path, text: after } },
+      },
+    ];
+  });
+  return { writes: finalWrites, hooks, conflicts, skips };
 }
 
 export function planProposal(snapshot: ScanResult, id: string, provider: Provider, raw: string) {
   const [sourceKind, name, extra] = id.split(":");
+  if (snapshot.secrets.has(raw) || snapshot.secrets.has(name)) throw new Error("secret");
   if (!name || !safeName(name) || extra !== undefined || !safeText(raw)) throw new Error("unsafe");
   const adapter = adapters.find((entry) => entry.provider === provider)!;
   const target = snapshot.scan[provider];
   const payload: unknown = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
     throw new Error("unsupported");
+  if (snapshot.secrets.has(payload)) throw new Error("secret");
   const { kind: proposedKind, ...item } = payload as Record<string, unknown>;
   const kind = proposedKind ?? sourceKind;
   const promptOrSkill =
@@ -436,9 +553,17 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
 
   function file(path: string, after: string, kind: Portable["kind"], itemId = `${kind}:${name}`) {
     const before = target.docs.get(path) ?? null;
+    if (
+      snapshot.secrets.has(path) ||
+      documentHasSecret(kind, provider, before, snapshot.secrets) ||
+      documentHasSecret(kind, provider, after, snapshot.secrets)
+    )
+      throw new Error("secret");
     if (!portableDocument(kind, provider, before) || !portableDocument(kind, provider, after))
       throw new Error("unsafe");
-    const approval = kind === "hook" ? "hook" : "confirm";
+    const priorSkill = kind === "skill" && skillFrontmatter(before, snapshot.secrets);
+    const nextSkill = kind === "skill" && skillFrontmatter(after, snapshot.secrets);
+    const approval = kind === "hook" || priorSkill || nextSkill ? "hook" : "confirm";
     if (!safeText(path)) throw new Error("unsafe");
     return {
       file: { path, before, after, expected: target.stamps.get(path) ?? null },
@@ -466,6 +591,14 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
     return [file(path, item.text, "skill")];
   }
   if (kind === "server" && !Object.hasOwn(item, "disabled_tools")) {
+    if (
+      providers.some(
+        (entry) =>
+          snapshot.scan[entry].blocked.has("permission") ||
+          serverRules(snapshot.scan[entry], name).length > 0,
+      )
+    )
+      throw new Error("unsupported");
     const candidate = readServer(item, provider === "claudeCode");
     if (!("value" in candidate)) throw new Error("unsafe");
     const path = target.paths.servers;

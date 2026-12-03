@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 import type { FileStamp, SetupFile } from "./adapters.ts";
+import { journalRecord, type JournalRequest } from "./journalRecords.ts";
+import { sameStamp } from "./model.ts";
 
 const flags = NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK;
 
@@ -11,6 +13,8 @@ function stamp(bytes: string | Buffer, info: NodeFS.BigIntStats): FileStamp {
     hash: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
     mtime: String(info.mtimeNs),
     mode: Number(info.mode) & 0o7777,
+    uid: Number(info.uid),
+    gid: Number(info.gid),
   };
 }
 
@@ -50,12 +54,13 @@ export async function runDarwinSetupWorker() {
   try {
     const first = await lines.next();
     if (first.done) return;
-    const { parent, device, inode, name, change } = JSON.parse(first.value) as {
+    const { parent, device, inode, name, change, journal } = JSON.parse(first.value) as {
       parent: string;
       device: string;
       inode: string;
       name: string;
       change?: SetupFile;
+      journal?: JournalRequest;
     };
     if (!name || name === "." || name === ".." || name.includes("/")) throw new Error("protected");
     const checkDirectory = () => {
@@ -68,6 +73,10 @@ export async function runDarwinSetupWorker() {
         throw new Error("changed");
     };
     checkDirectory();
+    if (journal) {
+      send({ done: true, record: journalRecord(".", journal) });
+      return;
+    }
     if (!change) {
       try {
         NodeFS.mkdirSync(name, { mode: 0o700 });
@@ -75,7 +84,7 @@ export async function runDarwinSetupWorker() {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
     } else {
-      const { expected, after, restoreMode } = change;
+      const { expected, after, restore } = change;
       let next = null;
       if (after !== null) {
         const proposed = ".hub-sync-" + NodeCrypto.randomUUID();
@@ -83,10 +92,22 @@ export async function runDarwinSetupWorker() {
         temporary = proposed;
         try {
           NodeFS.writeFileSync(fd, after);
-          const mode = restoreMode ?? expected?.mode;
-          if (mode !== undefined) NodeFS.fchmodSync(fd, mode);
+          const attributes = restore ?? expected;
+          if (attributes) {
+            const staged = NodeFS.fstatSync(fd);
+            if (staged.uid !== attributes.uid || staged.gid !== attributes.gid) {
+              try {
+                NodeFS.fchownSync(fd, attributes.uid, attributes.gid);
+              } catch {
+                throw new Error("ownership");
+              }
+            }
+            NodeFS.fchmodSync(fd, attributes.mode);
+          }
           NodeFS.fsyncSync(fd);
           next = stamp(after, NodeFS.fstatSync(fd, { bigint: true }));
+          if (attributes && (next.uid !== attributes.uid || next.gid !== attributes.gid))
+            throw new Error("ownership");
         } finally {
           NodeFS.closeSync(fd);
         }
@@ -96,7 +117,7 @@ export async function runDarwinSetupWorker() {
       if (confirmation.done || confirmation.value !== "commit") throw new Error("changed");
       checkDirectory();
       const current = readStamp(name);
-      if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error("changed");
+      if (!sameStamp(current, expected)) throw new Error("changed");
       // Like an editor save, the final check and atomic commit have a small race window.
       if (after === null) NodeFS.unlinkSync(name);
       else if (expected !== null) {

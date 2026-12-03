@@ -212,3 +212,26 @@ it("previews a pasted proposal before enabling its apply button", async () => {
   await dialog.getByRole("button", { name: "Apply proposal" }).click();
   expect(send).toHaveBeenLastCalledWith({ kind: "apply", token: "proposal-preview" });
 });
+
+it("shows a secret refusal without offering to send the item to an agent", async () => {
+  const { Example } = harness({
+    ...on,
+    skips: [{ id: "prompt:review", provider: "codex", reason: "secret" }],
+  });
+  await using _screen = await render(<Example />);
+  await details();
+  await expect
+    .element(page.getByText("Contains something that looks like a secret — not synced"))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Fix with agent" }))
+    .not.toBeInTheDocument();
+});
+
+it("requests an instruction scan only when the person refreshes from the panel", async () => {
+  const { Example, send } = harness(off, () => off);
+  await using screen = await render(<Example />);
+  expect(send).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Refresh instructions" }).click();
+  expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "status", includeInstructions: true });
+});

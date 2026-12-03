@@ -1,17 +1,19 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
 import * as NodePath from "node:path";
-import { parse, stringify } from "smol-toml";
+import { parse } from "smol-toml";
+import { editServerTable } from "./tomlEdit.ts";
+import type { SecretScanner } from "../safety/secretScan.ts";
 import { scanMemory } from "../memory/files.ts";
 import type { Portable, Provider } from "./model.ts";
 
 type Fields = Record<string, unknown>;
-export type FileStamp = { hash: string; mtime: string; mode: number };
+export type FileStamp = { hash: string; mtime: string; mode: number; uid: number; gid: number };
 export type SetupFile = {
   path: string;
   before: string | null;
   after: string | null;
   expected: FileStamp | null;
-  restoreMode?: number;
+  restore?: Pick<FileStamp, "mode" | "uid" | "gid">;
 };
 export type Refusal =
   | "unsafe"
@@ -19,11 +21,19 @@ export type Refusal =
   | "protected"
   | "unreadable"
   | "unguarded"
-  | "changed";
-export type Item = { value: Portable } | { reason: Refusal; source?: string };
+  | "changed"
+  | "secret"
+  | "format"
+  | "ownership";
+export type Item =
+  | { value: Portable }
+  | { reason: Refusal; source?: string; server?: string; detail?: string };
 
 export interface SetupReader {
-  read(path: string): Promise<{ text: string; stamp: FileStamp } | null>;
+  read(
+    path: string,
+    options?: { allowTracked?: boolean },
+  ): Promise<{ text: string; stamp: FileStamp } | null>;
   list(path: string): Promise<readonly string[]>;
 }
 
@@ -175,7 +185,10 @@ function readPermissions(text: string, claude: boolean) {
     for (const [mode, rules] of Object.entries(permissions)) {
       if (!safeName(mode)) continue;
       if (!Array.isArray(rules)) {
-        items.set(mode, { reason: "unsupported" });
+        items.set(mode, {
+          reason: "unsupported",
+          ...(mode === "deny" || mode === "ask" ? { server: "*" } : {}),
+        });
         continue;
       }
       for (const [index, rule] of rules.entries()) {
@@ -185,7 +198,23 @@ function readPermissions(text: string, claude: boolean) {
           items.set(rule as string, {
             value: { kind: "permission", server: match[1]!, tool: match[2]! },
           });
-        } else items.set(`${mode}-rule-${index + 1}`, { reason: "unsupported" });
+        } else {
+          const restriction =
+            typeof rule === "string" &&
+            /^mcp__([a-zA-Z0-9_-]+?)(?:__|\s*\(|\s*$)/.exec(rule.trim());
+          const server =
+            restriction && literalName(restriction[1]!)
+              ? restriction[1]
+              : typeof rule === "string" && /^(?:mcp__|\*)/.test(rule.trim())
+                ? "*"
+                : undefined;
+          items.set(`${mode}-rule-${index + 1}`, {
+            reason: "unsupported",
+            ...(mode !== "allow" && server
+              ? { server, detail: "The server has a native restriction with no exact mapping." }
+              : {}),
+          });
+        }
       }
     }
   } else {
@@ -208,7 +237,7 @@ function readPermissions(text: string, claude: boolean) {
             "enabled",
           ].includes(key)
         ) {
-          items.set(`${id}-${key}`, { reason: "unsupported" });
+          items.set(`${id}-${key}`, { reason: "unsupported", server: id });
         }
       }
     }
@@ -244,8 +273,9 @@ function renderPermission(
   const server = record(record(config.mcp_servers)[value.server]);
   // Creating a list could replace denials inherited from a lower Codex config layer.
   if (!names(server.disabled_tools)) throw new Error("unsupported");
+  const previous = { ...server };
   server.disabled_tools = appendName(server.disabled_tools, value.tool);
-  return stringify(config);
+  return editServerTable(text ?? "", value.server, previous, server, config);
 }
 
 function appendName(existing: unknown, name: string) {
@@ -284,8 +314,33 @@ function renderServer(
   } else {
     delete servers[name];
   }
-  config[field] = servers;
-  return claude ? JSON.stringify(config, null, 2) + "\n" : stringify(config);
+  const previous = record(config[field])[name];
+  if (!claude && Object.keys(servers).length === 0) delete config[field];
+  else config[field] = servers;
+  return claude
+    ? JSON.stringify(config, null, 2) + "\n"
+    : editServerTable(
+        text ?? "",
+        name,
+        previous === undefined ? undefined : record(previous),
+        Object.hasOwn(servers, name) ? record(servers[name]) : undefined,
+        config,
+      );
+}
+
+export function documentHasSecret(
+  kind: Portable["kind"],
+  provider: Provider,
+  text: string | null,
+  secrets: Pick<SecretScanner, "has">,
+) {
+  if (text === null) return false;
+  if (secrets.has(text)) return true;
+  if (kind === "server" || kind === "permission" || kind === "hook") {
+    const toml = provider === "codex" && kind !== "hook";
+    return secrets.has(toml ? parse(text) : json(text));
+  }
+  return false;
 }
 
 export function portableDocument(kind: Portable["kind"], provider: Provider, text: string | null) {

@@ -1,3 +1,4 @@
+import type { FileStamp } from "./adapters.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Stable synchronous fingerprints let the comparison remain pure.
 import * as NodeCrypto from "node:crypto";
 
@@ -44,4 +45,14 @@ export function compare(
   if (changed.length === 2) return { kind: "conflict" };
   const from = changed[0]!;
   return { kind: "copy", from, to: from === claude ? codex : claude };
+}
+
+export function sameStamp(actual: FileStamp | null, expected: FileStamp | null) {
+  return (
+    actual?.hash === expected?.hash &&
+    actual?.mtime === expected?.mtime &&
+    actual?.mode === expected?.mode &&
+    actual?.uid === expected?.uid &&
+    actual?.gid === expected?.gid
+  );
 }

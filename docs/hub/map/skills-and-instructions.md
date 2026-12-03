@@ -190,7 +190,8 @@ Known gap below.
 **Settings → Agent setup sync** controls personal provider files on the selected machine. The workspace
 feature row links there. In the project sidebar, **Sync agent setup** opens the same controls for that
 checkout. Both scopes start off. Each choice belongs to the service on that machine. The server requires
-Settings write access for the setup sync endpoint and looks up the project path from the registered project ID.
+Settings write access for the setup sync endpoint and looks up the project path from the registered project ID. Agent setup sync is not supported on mobile
+in v1 because the native app has no setup diff and executable approval surface.
 
 | Provider    | Personal setup                                                                                              | Project setup                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -198,42 +199,49 @@ Settings write access for the setup sync endpoint and looks up the project path 
 | Codex       | `~/.agents/skills/`, `~/.codex/prompts/`, `~/.codex/hooks.json`, `~/.codex/config.toml` MCP table           | `.agents/skills/`, `.codex/hooks.json`, `.codex/config.toml` MCP table                   |
 | Cursor      | No adapter                                                                                                  | No adapter                                                                               |
 
-The first preview lists each item, its provider, the destination file and the portable values on either side
-of the change. Cancelling leaves the scope off. If the providers disagree, the review preselects **Keep both
+The first preview lists each item, its provider, the destination file and its sanitized whole-file before and after text. Cancelling leaves the scope off. If the providers disagree, the review preselects **Keep both
 versions separate**. That choice leaves both files in place and keeps the item outside subsequent batches.
 The person may otherwise select a provider and confirm a second preview. Other items remain eligible.
 
-| State           | Entry and next action                                                                                                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pending         | An eligible edit starts a five-minute wait in its scope. Another edit restarts the wait. The wait can be configured. **Sync now** prepares the preview immediately.                         |
-| Syncing         | A later portable addition or edit has a 30-second preview. Apply at expiry or stop it with **Cancel sync**.                                                                                 |
-| Synced          | The scope is up to date. Sync's own outputs do not start a batch.                                                                                                                           |
-| Needs attention | The scope has a conflict, skip, approval or confirmation. Deletions and server command or address changes require confirmation. Hooks have a separate approval for the reviewed definition. |
+| State           | Entry and next action                                                                                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pending         | An eligible edit starts a five-minute wait in its scope. Another edit invalidates an open preview and restarts the wait. The wait can be configured. **Sync now** prepares the preview immediately. |
+| Syncing         | A later portable addition or edit has a 30-second preview. Apply at expiry or stop it with **Cancel sync**.                                                                                         |
+| Synced          | The scope is up to date. Sync's own outputs do not start a batch.                                                                                                                                   |
+| Needs attention | The scope has a conflict, skip, approval or confirmation. Deletions and server command or address changes require confirmation. Hooks have a separate approval for the reviewed definition.         |
 
 The icon opens details for its own scope. The service stores approved choices, observed hashes and backups
 under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service journals its sanitized
-file changes. Completed changes remain available for undo for 30 days. A changed destination requires another
+file changes and every affected item. Each restored file is marked separately. Files skipped during undo
+remain eligible for a later retry within the 30-day retention period. A changed destination requires another
 preview. Turning off a scope stops polling its provider files and discards pending writes. Restart clears
 previews and starts a fresh wait for unsynced edits.
 
 The adapters carry bounded skill text and text companions, plain prompt text where both providers have a
 mapping, a narrow portable subset of MCP definitions, and literal `SessionStart` hooks. Secret-bearing and
-unfamiliar fields are skipped. A mixed document whose recovery would require saving unrecognized settings
-is ineligible for writes. Linked, tracked and managed paths are protected.
+unfamiliar fields are skipped. The shared secret scanner uses the active policy to check free text.
+A match is reported without its contents, and the text stays out of previews, recovery data and agent drafts.
+TOML edits preserve comments and unrelated formatting. Unsupported layouts are skipped. A mixed
+document whose recovery would require saving unrecognized settings is ineligible for writes.
+Linked, tracked and managed paths are protected in both scopes. The journal pins its storage folder
+and rejects linked records and recovery destinations outside the provider’s declared paths.
 
 On Linux and macOS, the service stages writes in the destination directory and syncs the staged file.
 It rechecks the exact destination, its Git and management protections, its content hash, and its
-modification time before committing. Replacements preserve file mode and deletions use the same check.
+modification time, owner and group before committing. Replacements preserve mode, owner and group.
+If preservation fails, the file is skipped. Deletions use the same checks.
 New files are published exclusively. **Changed since preview** leaves that destination alone and other
 files can still apply. The final check and atomic commit have the same small race window as an editor
 save. Undo checks the version written by sync and never replaces an intervening edit. Restored hook
-definitions require separate approval. Windows displays that setup sync is unavailable.
+definitions and changes to a skill’s executable or permission fields require separate approval.
+Windows displays that setup sync is unavailable.
 
 The adapters translate exact MCP tool denials for matching servers between Claude Code's
 `permissions.deny` and Codex's `disabled_tools`. For Codex, the destination must already declare a list
 to append to. Creating a list could replace denials from a lower configuration layer. Removing a synced
 denial would widen access, so the service does not propagate the removal or undo the addition.
-Other rules and provider-specific permission settings appear in the untranslated list.
+Other rules and provider-specific permission settings appear in the untranslated list. A server with a
+restriction that cannot be preserved stays with its original provider.
 
 **Fix with agent** opens a read-only Plan draft on the target provider in the project or **No project**.
 The person can paste the agent's JSON into **Sync details → Paste proposal → Review proposal**. The server
@@ -241,7 +249,8 @@ validates the item and derives its destination. The normal preview and guarded a
 any proposed hook requires its own approval.
 
 **Compare instructions** shows safe native text alongside the personal or project `AGENTS.md`, even when
-setup sync is off. Personal differences appear as proposals for review and project differences as
+setup sync is off. The comparison reads instruction files on settings open or explicit refresh. Both
+switches off leaves no setup polling active. Personal differences appear as proposals for review and project differences as
 read-only notices. Neither flow writes an instruction file or copies the text to a provider. The
 [canonical instructions PRD](../prd/PRD-MEM-canonical-instructions-and-shim.md) owns the broader personal
 merge and shim workflow.

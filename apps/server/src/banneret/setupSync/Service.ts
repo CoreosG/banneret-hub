@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -10,6 +11,8 @@ import * as Schedule from "effect/Schedule";
 import { ServerConfig } from "../../config.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { builtInSecrets } from "../safety/secretScan.ts";
 import { localAdapters } from "./localAdapters.ts";
 import { nativeFiles } from "./files.ts";
 import { makeSetupSync } from "./engine.ts";
@@ -29,6 +32,7 @@ const layer = Layer.effect(
     const home = yield* HostProcess.HomeDirectory;
     const projects = yield* ProjectStoreV2;
     const platform = yield* HostProcess.Platform;
+    const enrolment = yield* BanneretEnrolment;
     const registry = yield* ProviderInstanceRegistry;
     const invocation = platform === "darwin" ? yield* resolveSelfInvocation() : undefined;
     const runLocal = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -57,10 +61,27 @@ const layer = Layer.effect(
       (root) => nativeFiles(root, platform, invocation),
       Date.now,
       translate,
+      () =>
+        runLocal(
+          Effect.gen(function* () {
+            const scanners = [builtInSecrets];
+            for (const entry of yield* enrolment.list) {
+              if (entry.state !== "configured") continue;
+              const relay = yield* enrolment.relay(entry.relayOrigin);
+              if (!relay) return yield* new SetupSyncError({ reason: "failed" });
+              scanners.push(yield* relay.secretScanner);
+            }
+            return {
+              has: (value: unknown) => scanners.some((scanner) => scanner.has(value)),
+            };
+          }),
+        ),
+      invocation,
     );
     const scopeKey = (id: string) => `project:${id}`;
 
-    yield* Effect.gen(function* () {
+    const watching = yield* Latch.make();
+    const scanEnabled = Effect.gen(function* () {
       yield* Effect.promise(() => engine.tick(global, null)).pipe(
         Effect.catchDefect(() => Effect.void),
       );
@@ -73,7 +94,13 @@ const layer = Layer.effect(
           ),
         { discard: true },
       );
-    }).pipe(Effect.ignore, Effect.repeat(Schedule.spaced("3 seconds")), Effect.forkScoped);
+      if (engine.hasEnabled()) watching.openUnsafe();
+      else watching.closeUnsafe();
+    }).pipe(Effect.ignore);
+    yield* Effect.andThen(
+      scanEnabled,
+      watching.await.pipe(Effect.andThen(scanEnabled), Effect.repeat(Schedule.spaced("3 seconds"))),
+    ).pipe(Effect.forkScoped);
 
     const run = Effect.fn("SetupSync.run")(function* ({ projectId, action }: SetupSyncInput) {
       const project =
@@ -87,12 +114,16 @@ const layer = Layer.effect(
         return yield* new SetupSyncError({ reason: "unavailable" });
       }
       return yield* Effect.tryPromise({
-        try: () =>
-          engine.run(
+        try: async () => {
+          const view = await engine.run(
             projectId === null ? global : scopeKey(projectId),
             project?.workspaceRoot ?? null,
             action,
-          ),
+          );
+          if (engine.hasEnabled()) watching.openUnsafe();
+          else watching.closeUnsafe();
+          return view;
+        },
         catch: (error) =>
           new SetupSyncError({
             reason: (error as Error | undefined)?.message === "stale" ? "stale" : "failed",
