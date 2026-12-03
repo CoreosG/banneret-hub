@@ -1,3 +1,4 @@
+import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
   | "banneretRelay.feed"
@@ -159,6 +160,7 @@ export const BanneretEnrolmentView = Schema.Struct({
   /** The same in plain words. */
   message: Schema.optional(Schema.String),
   me: Schema.optional(RelayMe),
+  featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
   staleLogin: Schema.optional(Schema.String),
   replacedLabel: Schema.optional(Schema.String),
   health: Schema.optional(BanneretRelayHealth),

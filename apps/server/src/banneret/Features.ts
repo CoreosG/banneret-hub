@@ -1,6 +1,7 @@
 import {
   BanneretFeatureChoice,
   banneretFeatureEnabled,
+  banneretFeatureValue,
   BanneretFeatureError,
   type BanneretFeature,
   type BanneretFeatureSettings,
@@ -56,17 +57,14 @@ export const featureEnabled = (
 ) => Effect.flatMap(Features, (service) => service.enabled(feature, origin, localWorkspaceId));
 
 export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
-  function* (feature: "portsPanel" | "worktreeHousekeeping") {
-    if (!(yield* featureEnabled(feature))) return false;
+  function* (feature: "portsPanel" | "worktreeHousekeeping", workspaceId?: string | null) {
+    if (workspaceId == null) return yield* featureEnabled(feature);
     const workspaces = yield* Workspaces.readForMemory;
-    for (const workspace of workspaces) {
-      if (
-        !workspace.deleted &&
-        !(yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
-      )
-        return false;
-    }
-    return true;
+    const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
+    return (
+      workspace !== undefined &&
+      (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id))
+    );
   },
   Effect.orElseSucceed(() => false),
 );
@@ -82,7 +80,7 @@ const toolFeatureRules: ReadonlyArray<readonly [RegExp, readonly BanneretFeature
   [/^banneret_needs$/, ["needsYou"]],
   [/^banneret_task$/, ["tasksAndLeases"]],
   [/^(banneret_lease_|tasks_)/, ["tasksAndLeases", "providerIntegrations"]],
-  [/^banneret_(pool_|sandbox_)/, ["sharedMachines"]],
+  [/^banneret_sandbox_request$/, ["sharedMachines"]],
   [/^banneret_handoff_/, ["handoffs"]],
   [/^(banneret_chat_ask|banneret_agent_(ask|answer))$/, ["asks"]],
   [/^banneret_chat_search$/, ["teamChat", "companySearch"]],
@@ -140,16 +138,35 @@ export const layer = Layer.effect(
     }
     const member = (view: Effect.Success<ReturnType<typeof enrolment.status>>) =>
       view.state === "configured" && view.me ? view.me.id : undefined;
-    const membershipChanges = Stream.fromEffectRepeat(Effect.flatten(enrolment.nextChange));
+    const membershipChanges = Stream.unfold(Effect.void, (wait) =>
+      wait.pipe(
+        Effect.andThen(enrolment.nextChange),
+        Effect.map((next) => [undefined, next] as const),
+      ),
+    );
     const changes = Stream.unwrap(
       Effect.map(PubSub.subscribe(changed), (subscription) =>
         Stream.prepend(Stream.fromSubscription(subscription), [undefined]),
       ),
     );
-    const visible = Effect.gen(function* () {
-      const members = new Map(
-        (yield* enrolment.list).map((view) => [view.workspaceId, member(view)]),
+    const policiesOf = (views: Effect.Success<typeof enrolment.list>) =>
+      Object.fromEntries(
+        views.flatMap((view) =>
+          view.state === "configured" && view.featurePolicy !== undefined
+            ? [[view.workspaceId, view.featurePolicy] as const]
+            : [],
+        ),
       );
+    const policyChanges = membershipChanges.pipe(
+      Stream.mapEffect(() => Effect.map(enrolment.list, policiesOf)),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.as(undefined),
+    );
+    const visible = Effect.gen(function* () {
+      const views = yield* enrolment.list;
+      const members = new Map(views.map((view) => [view.workspaceId, member(view)]));
+      const policies = policiesOf(views);
       return {
         choices: choices.flatMap(({ memberId, ...choice }) =>
           memberId ===
@@ -157,23 +174,31 @@ export const layer = Layer.effect(
             ? [choice]
             : [],
         ),
+        ...(Object.keys(policies).length > 0 && { policies }),
         ...(problem !== undefined && { problem }),
       };
     });
     return {
       enabled: Effect.fn("BanneretFeatures.enabled")(function* (feature, origin, localWorkspaceId) {
-        const view = origin === undefined ? undefined : yield* enrolment.status(origin);
-        const workspaceId = origin === undefined ? (localWorkspaceId ?? null) : view?.workspaceId;
-        const memberId = origin === undefined ? null : view && member(view);
-        return banneretFeatureEnabled(
-          feature,
-          (key) =>
+        const view =
+          origin !== undefined
+            ? yield* enrolment.status(origin)
+            : localWorkspaceId !== undefined
+              ? (yield* enrolment.list).find((entry) => entry.workspaceId === localWorkspaceId)
+              : undefined;
+        const workspaceId = view?.workspaceId ?? localWorkspaceId ?? null;
+        const memberId = view ? member(view) : null;
+        return banneretFeatureEnabled(feature, (key) =>
+          banneretFeatureValue(
+            key,
+            view?.featurePolicy,
             choices.find(
               (choice) =>
                 choice.workspaceId === workspaceId &&
                 choice.memberId === memberId &&
                 choice.feature === key,
             )?.enabled,
+          ),
         );
       }),
       set: (choice) =>
@@ -198,12 +223,18 @@ export const layer = Layer.effect(
                   message: "Choose an available workspace.",
                 });
               if (workspace.kind === "enterprise") {
-                const id =
-                  workspace.relay && member(yield* enrolment.status(workspace.relay.origin));
+                const view = workspace.relay && (yield* enrolment.status(workspace.relay.origin));
+                const id = view && member(view);
                 if (id === undefined)
                   return yield* new BanneretFeatureError({
                     message: "Join this workspace on this machine first.",
                   });
+                if (view?.featurePolicy === null)
+                  return yield* new BanneretFeatureError({
+                    message: "Company feature settings are unavailable.",
+                  });
+                if (view?.featurePolicy?.[choice.feature] !== undefined)
+                  return yield* new BanneretFeatureError({ message: "Locked by your company" });
                 memberId = id;
               }
             }
@@ -234,8 +265,10 @@ export const layer = Layer.effect(
             );
           }),
         ),
-      watch: Stream.merge(changes, membershipChanges).pipe(Stream.mapEffect(() => visible)),
-      changes,
+      watch: Stream.merge(changes, membershipChanges.pipe(Stream.drop(1))).pipe(
+        Stream.mapEffect(() => visible),
+      ),
+      changes: Stream.merge(changes, policyChanges),
     } satisfies FeatureService;
   }),
 );

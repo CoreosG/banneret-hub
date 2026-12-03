@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { type BanneretEnrolmentView, ThreadId } from "@t3tools/contracts";
+import {
+  type BanneretFeaturePolicy,
+  type BanneretEnrolmentView,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -13,7 +17,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { rpcHandlers as leaseHandlers } from "./lease/LeaseService.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { makePause } from "./Pause.ts";
-import { Features, layer } from "./Features.ts";
+import { Features, layer, machineFeatureEnabled } from "./Features.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
 
@@ -22,12 +26,14 @@ it.effect("restores independent Personal and company choices for the enrolled me
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const origin = "https://relay.example.test";
     let memberId = "member-1";
+    let featurePolicy: BanneretFeaturePolicy | undefined;
     const view = Effect.sync(
       () =>
         ({
           state: "configured",
           workspaceId: "company",
           relayOrigin: origin,
+          ...(featurePolicy !== undefined && { featurePolicy }),
           me: {
             id: memberId,
             login: memberId,
@@ -42,7 +48,14 @@ it.effect("restores independent Personal and company choices for the enrolled me
       Layer.provideMerge(
         Layer.succeed(BanneretEnrolment, {
           ...BanneretEnrolment.defaultValue(),
-          status: () => view,
+          status: (requested) =>
+            requested === origin
+              ? view
+              : Effect.succeed({
+                  state: "configured",
+                  workspaceId: "company-b",
+                  relayOrigin: requested,
+                }),
           list: Effect.map(view, (current) => [current]),
         }),
       ),
@@ -79,6 +92,32 @@ it.effect("restores independent Personal and company choices for the enrolled me
       expect(yield* features.enabled("orchestrators")).toBe(true);
       expect(yield* features.enabled("orchestrators", origin)).toBe(false);
       expect(yield* leaseHandlers["memory.targets"]()).toEqual([]);
+      featurePolicy = { orchestrators: { enabled: true }, teamChat: { enabled: false } };
+      expect(yield* features.enabled("orchestrators", origin)).toBe(true);
+      expect(yield* features.enabled("teamChat", origin)).toBe(false);
+      expect(yield* features.enabled("asks", origin)).toBe(false);
+      expect(yield* features.enabled("teamChat", undefined, "company")).toBe(false);
+      expect(yield* features.enabled("teamChat", "https://other.example.test")).toBe(true);
+      expect(yield* features.enabled("teamChat")).toBe(true);
+      expect(
+        yield* Effect.flip(
+          features.set({
+            workspaceId: "company",
+            feature: "orchestrators",
+            enabled: true,
+          }),
+        ),
+      ).toMatchObject({ message: "Locked by your company" });
+      expect(yield* Stream.runHead(features.watch)).toMatchObject({
+        value: { policies: { company: featurePolicy } },
+      });
+      featurePolicy = {};
+      expect(yield* features.enabled("orchestrators", origin)).toBe(false);
+      expect(yield* features.enabled("asks", origin)).toBe(true);
+      featurePolicy = null;
+      expect(yield* features.enabled("boards", origin)).toBe(false);
+      expect(yield* features.enabled("boards")).toBe(true);
+      featurePolicy = undefined;
       memberId = "member-2";
       expect(yield* features.enabled("orchestrators", origin)).toBe(true);
       expect(yield* leaseHandlers["memory.targets"]()).toEqual(["company-main"]);
@@ -132,6 +171,74 @@ it.effect(
           message: "Agent setup sync is not available yet.",
         });
       }).pipe(Effect.provide(services));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "uses Personal for unscoped Ports and disk reads on a machine with multiple workspaces",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const updatedAt = "2026-12-03T08:00:00Z";
+      const lockedOrigin = "https://locked.example.test";
+      const openOrigin = "https://open.example.test";
+      const service = Layer.succeed(BanneretEnrolment, {
+        ...BanneretEnrolment.defaultValue(),
+        status: (origin) =>
+          Effect.succeed({
+            state: "configured",
+            relayOrigin: origin,
+            workspaceId: origin === lockedOrigin ? "locked" : "open",
+            ...(origin === lockedOrigin && {
+              featurePolicy: {
+                portsPanel: { enabled: false },
+                worktreeHousekeeping: { enabled: false },
+              },
+            }),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        yield* Workspaces.put({
+          workspaces: [
+            { id: "solo", name: "Solo", kind: "solo", projectKeys: [], updatedAt },
+            {
+              id: "locked",
+              name: "Locked",
+              kind: "enterprise",
+              projectKeys: [],
+              updatedAt,
+              relay: { origin: lockedOrigin, displayName: "Locked" },
+            },
+            {
+              id: "open",
+              name: "Open",
+              kind: "enterprise",
+              projectKeys: [],
+              updatedAt,
+              relay: { origin: openOrigin, displayName: "Open" },
+            },
+          ],
+        });
+        const features = yield* Features;
+        for (const feature of ["portsPanel", "worktreeHousekeeping"] as const) {
+          expect(yield* machineFeatureEnabled(feature)).toBe(true);
+          expect(yield* machineFeatureEnabled(feature, "locked")).toBe(false);
+          expect(yield* machineFeatureEnabled(feature, "open")).toBe(true);
+          expect(yield* machineFeatureEnabled(feature, "solo")).toBe(true);
+          yield* features.set({ feature, workspaceId: null, enabled: false });
+          expect(yield* machineFeatureEnabled(feature)).toBe(false);
+          expect(yield* machineFeatureEnabled(feature, null)).toBe(false);
+          expect(yield* machineFeatureEnabled(feature, "solo")).toBe(true);
+          expect(yield* machineFeatureEnabled(feature, "open")).toBe(true);
+        }
+      }).pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provideMerge(service),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)),
+          ),
+        ),
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

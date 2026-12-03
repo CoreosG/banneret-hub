@@ -18,6 +18,11 @@ company talks to it through the open `/relay/v1` contract [docs/banneret/enterpr
   [tasks-and-leases.md](tasks-and-leases.md)). There is no hosted relay; each company runs its own
   ([RELAY-01](../decisions/RELAY-01-self-hosted-outbound-only-relay.md)).
 
+An enrolled capabilities response can include `featureSwitchLocks` and `workflow.featureLocks`.
+These [workspace feature locks](../../banneret/relay-v1/README.md#workspace-feature-locks) come
+from relay configuration and follow capabilities invalidation through the ETag, heartbeat version
+and `capabilities.changed` event.
+
 ## Parts
 
 | Part                             | Where                                                                                                   | Role                                                                                                                                 |
@@ -187,6 +192,13 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 ### Capabilities
 
 `GET /relay/v1/capabilities` is how a relay tells a Hub what it offers [enrolment/machines.go:181-309].
+
+**Agent decision.** Feature locks use the same trust boundary as member permissions and named
+roles. The machine signs its request and accepts capabilities over HTTPS from its enrolled origin
+with redirects refused. Capabilities have no response signature or pinned verification key in
+enrolment. The loopback fake uses HTTP for testing.
+[RelayClient.ts](../../../apps/server/src/banneret/relay/RelayClient.ts)
+[Enrolment.ts](../../../apps/server/src/banneret/relay/Enrolment.ts)
 
 - **Anonymous** (no `Authorization`): `displayName`, `iconUrl` (or null), `enrolment {start, browser}`
   [enrolment/machines.go:212-214].

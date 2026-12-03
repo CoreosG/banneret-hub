@@ -6402,8 +6402,10 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me]}
       allOf:
+        - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
+          then: {properties: {workflow: {required: [featureLocks]}}}
         - if: {required: [owners], properties: {owners: {properties: {chat: {properties: {owner: {enum: ['off', external]}}}}}}}
           then: {not: {required: [chat]}}
         - if:
@@ -6439,6 +6441,13 @@ components:
         pauseResource:
           const: true
           description: Enrolled callers can read and write the pause resource independently of chat availability.
+        featureSwitchLocks:
+          type: boolean
+          description: When true, the enrolled response supplies workspace switch locks in workflow.featureLocks.
+        expiresAt:
+          type: string
+          format: date-time
+          description: If present, the Hub refuses to apply feature locks at or after this UTC timestamp.
         workflow: {$ref: '#/components/schemas/Workflow'}
         skills:
           description: Present for enrolled callers when the company registry is enabled.
@@ -7628,14 +7637,23 @@ components:
           allOf: [{ $ref: "#/components/schemas/OpenToken" }, { not: { enum: [other, lost_claim, take_failed] } }]
         label: { description: "Plain words a client shows for the reason.", type: string, minLength: 1, maxLength: 80 }
         freeToContinueDefault: { description: "Whether a release with this reason offers `free to continue` switched on.", type: boolean }
+    FeatureLocks:
+      description: Locks keyed by stable workspace feature IDs. Clients ignore keys they do not recognise.
+      type: object
+      additionalProperties:
+        type: object
+        required: [enabled]
+        properties:
+          enabled: {type: boolean}
     Workflow:
       description: |
         The company's workflow document: the policy values the product needs, served inline with the capabilities
         to an enrolled caller and changed only together with `capabilitiesVersion`. A key that is absent means the
-        product mechanism has no rule for it. Each key's content belongs to the area that owns it; only
-        `release.reasons` is specified here. Clients ignore keys they do not know.
+        product mechanism has no rule for it. Each key's content belongs to the area that owns it.
+        Clients ignore keys they do not know.
       type: object
       properties:
+        featureLocks: {$ref: '#/components/schemas/FeatureLocks'}
         release:
           type: object
           properties:

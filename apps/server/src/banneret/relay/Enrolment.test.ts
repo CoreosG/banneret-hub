@@ -580,6 +580,111 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live(
+    "retains the last valid feature locks across malformed refreshes and an offline restart",
+    () =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const baseDir = yield* makeBaseDir;
+          const locks = { teamChat: { enabled: false } };
+          yield* Effect.gen(function* () {
+            fake.setFeatureLocks(locks);
+            const joined = yield* join(
+              fake,
+              relay,
+              { login: "member", role: "founder" },
+              "Test machine",
+            );
+            expect(joined.featurePolicy).toEqual(locks);
+            const enrolment = yield* Enrolment.BanneretEnrolment;
+            const enrolled = yield* enrolment.relay(relay.origin);
+            const path = "/relay/v1/capabilities";
+            for (const candidate of [{ pause: { enabled: false } }, {}]) {
+              fake.setFeatureLocks(candidate);
+              for (const invalid of [
+                "malformed",
+                "expired",
+                "missing",
+                "unadvertised",
+                "bad identity",
+              ]) {
+                relay.rewrite = (request, body) => {
+                  if (request.url !== path || !body) return body;
+                  const capabilities = JSON.parse(body);
+                  switch (invalid) {
+                    case "malformed":
+                      capabilities.workflow.featureLocks.pause = { enabled: "false" };
+                      break;
+                    case "expired":
+                      capabilities.expiresAt = "2000-01-01T00:00:00Z";
+                      break;
+                    case "missing":
+                      delete capabilities.workflow.featureLocks;
+                      break;
+                    case "unadvertised":
+                      delete capabilities.featureSwitchLocks;
+                      break;
+                    case "bad identity":
+                      delete capabilities.me;
+                      break;
+                  }
+                  return JSON.stringify(capabilities);
+                };
+                yield* enrolled!.signedGet(path);
+                expect((yield* status).featurePolicy, invalid).toEqual(locks);
+              }
+              relay.intercept = (request) =>
+                request.url === path
+                  ? { status: 307, headers: { location: fake.url + path } }
+                  : undefined;
+              expect(yield* Effect.flip(enrolled!.signedGet(path))).toMatchObject({
+                code: "redirect",
+              });
+              expect((yield* status).featurePolicy).toEqual(locks);
+              relay.intercept = undefined;
+            }
+            yield* Effect.promise(() => relay.close());
+          }).pipe(Effect.provide(hubLayer(baseDir)));
+          yield* Effect.gen(function* () {
+            expect((yield* status).featurePolicy).toEqual(locks);
+            fake.setFeatureLocks({});
+            relay.rewrite = undefined;
+            yield* Effect.promise(() => relay.reopen());
+            yield* waitFor(
+              status,
+              (view) =>
+                view.featurePolicy !== undefined &&
+                view.featurePolicy !== null &&
+                Object.keys(view.featurePolicy).length === 0,
+            );
+            fake.setFeatureLocks({ teamChat: { enabled: true } });
+            yield* waitFor(status, (view) => view.featurePolicy?.teamChat?.enabled === true);
+          }).pipe(Effect.provide(hubLayer(baseDir)));
+        }),
+      ),
+  );
+
+  it.live("suspends advertised features before the first valid policy", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        fake.setFeatureLocks({ teamChat: { enabled: false } });
+        const path = "/relay/v1/capabilities";
+        relay.rewrite = (request, body) => {
+          if (request.url !== path || !body) return body;
+          const capabilities = JSON.parse(body);
+          if (capabilities.workflow) delete capabilities.workflow.featureLocks;
+          return JSON.stringify(capabilities);
+        };
+        expect((yield* join(fake, relay)).featurePolicy).toBeNull();
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const enrolled = (yield* enrolment.relay(relay.origin))!;
+        relay.rewrite = undefined;
+        yield* enrolled.signedGet(path);
+        expect((yield* status).featurePolicy).toEqual({ teamChat: { enabled: false } });
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live("refreshes advertised permission keys when the caller's grants stay the same", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

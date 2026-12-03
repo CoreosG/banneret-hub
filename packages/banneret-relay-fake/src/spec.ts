@@ -93,6 +93,7 @@ export type SchemaName =
   | "CapabilityOwners"
   | "CapabilitySource"
   | "Capabilities"
+  | "FeatureLocks"
   | "EnrolStartRequest"
   | "EnrolStartResponse"
   | "EnrolPollRequest"
@@ -368,6 +369,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "capabilities-public.json": "Capabilities",
   "source-missing-tools.json": "CapabilitySource",
   "capabilities-external.json": "Capabilities",
+  "capabilities-feature-locks.json": "Capabilities",
   "capabilities.json": "Capabilities",
   "enroll-start-request.json": "EnrolStartRequest",
   "enroll-start-response.json": "EnrolStartResponse",

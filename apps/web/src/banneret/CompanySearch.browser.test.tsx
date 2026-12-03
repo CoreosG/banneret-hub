@@ -61,6 +61,7 @@ const COMPANY: BanneretWorkspace = {
   updatedAt: "2026-11-26T10:00:00.000Z",
   relay: { origin: RELAY_ORIGIN, displayName: "Example Company" },
 };
+// This relay does not advertise feature locks, and the fixture sends no feature settings snapshot.
 const JOINED: BanneretEnrolmentView = {
   state: "configured",
   workspaceId: WORKSPACE_ID,

@@ -1,6 +1,11 @@
 import { LEASE_TAKEOVER_PATH, type TaskLeaseRef } from "@t3tools/contracts";
 import { featureEnabled, type FeatureService } from "../Features.ts";
-import { RelayMe, RelayPauseCapability } from "@t3tools/contracts";
+import {
+  BanneretFeaturePolicy,
+  readBanneretFeaturePolicy,
+  RelayMe,
+  RelayPauseCapability,
+} from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
 // Banneret Hub: this environment's enrolments in company relays. One enrolment per relay origin, so
 // a machine can join several companies; each relay is its own instance of the machine below, with
@@ -66,6 +71,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -172,6 +178,7 @@ const Persisted = Schema.Union([
     community: Schema.optional(Schema.Boolean),
     sharing: Schema.optional(OfficeSharing),
     me: CachedMe,
+    featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
     replacedLabel: Schema.optional(Schema.String),
     lastOkAt: Schema.optional(Schema.String),
     counterMark: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
@@ -586,6 +593,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const NEXT_KEY_SECRET = nextKeySecret(origin);
   const lock = yield* Semaphore.make(1);
   const locked = lock.withPermits(1);
+  const capabilityReads = yield* Semaphore.make(1);
   const nowMs = () => Clock.currentTimeMillis;
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -1118,7 +1126,6 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const finishSetup = Effect.fn("BanneretEnrolment.finishSetup")(function* (from: Approved) {
     const outcome = yield* Effect.gen(function* () {
       const capabilities = yield* signedCall(from, "GET", "/relay/v1/capabilities");
-      etag = capabilities.etag;
       const { me, team, pauseResource } = yield* decodeReply(EnrolledCapabilities, capabilities);
       const replacedLabel = yield* findReplaced(from, me.id);
       if (from.repairPending) {
@@ -1130,7 +1137,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           false,
         );
       }
-      return { me, replacedLabel, pauseResource, community: team?.preset === "community" };
+      return {
+        me,
+        replacedLabel,
+        pauseResource,
+        capabilities,
+        community: team?.preset === "community",
+      };
     }).pipe(Effect.result);
     if (Result.isFailure(outcome)) {
       if (outcome.failure.code === "token_revoked") return 0;
@@ -1142,12 +1155,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       return nextBackoff();
     }
     backoffMs = 0;
-    const { me, replacedLabel, community, pauseResource } = outcome.success;
+    const { me, replacedLabel, community, pauseResource, capabilities } = outcome.success;
     const lastOkAt = yield* nowIso;
     yield* whileStill(
       from,
       Effect.gen(function* () {
         yield* putWorkspace(from.relayOrigin, from.displayName);
+        const featurePolicy = readBanneretFeaturePolicy(capabilities.body, yield* nowMs());
         yield* persist(
           {
             state: "configured",
@@ -1158,6 +1172,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             kind: from.kind,
             community,
             me,
+            ...(featurePolicy !== undefined && { featurePolicy }),
             lastOkAt,
             ...(replacedLabel === undefined ? {} : { replacedLabel }),
             // The mark signedCall saved meanwhile, not the one this step started from.
@@ -1167,6 +1182,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           },
           false,
         );
+        etag = featurePolicy === null ? undefined : capabilities.etag;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
         unreachableSince = undefined;
@@ -1189,54 +1205,66 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     from: Configured,
     reply: RelayReply,
   ) {
+    if (reply.status === 304) return yield* touchLastOk(from);
+    const decoded = decodeEnrolledCapabilities(reply.body);
     const lastOkAt = yield* nowIso;
-    const decoded = reply.status === 304 ? Option.none() : decodeEnrolledCapabilities(reply.body);
-    if (Option.isNone(decoded)) return yield* touchLastOk(from);
-    if (reply.etag !== undefined) etag = reply.etag;
-    if (current.state === "configured" && current.machineId === from.machineId)
-      pauseAdvertisement = {
-        machineId: from.machineId,
-        supported: decoded.value.pauseResource === true,
-      };
-    const me = decoded.value.me;
-    const community = decoded.value.team?.preset === "community";
-    if (
-      !("role" in from.me) ||
-      community !== Boolean(from.community) ||
-      me.login !== from.me.login ||
-      me.id !== from.me.id ||
-      me.role.id !== from.me.role.id ||
-      me.role.name !== from.me.role.name ||
-      me.admission !== from.me.admission ||
-      me.permissions.join(",") !== from.me.permissions.join(",") ||
-      me.namedPermissions?.join(",") !== from.me.namedPermissions?.join(",")
-    ) {
-      yield* whileStill(
-        from,
-        Effect.suspend(() =>
-          current.state === "configured"
-            ? persist({ ...current, me, community, lastOkAt })
-            : Effect.void,
-        ),
-      );
-    } else {
-      yield* touchLastOk(from);
-    }
-  });
-
-  const refreshCapabilities = Effect.fn("BanneretEnrolment.capabilities")(function* (
-    from: Configured,
-  ) {
-    yield* signedCall(
+    yield* whileStill(
       from,
-      "GET",
-      "/relay/v1/capabilities",
-      "role" in from.me ? etag : undefined,
-    ).pipe(
-      Effect.flatMap((reply) => applyCapabilities(from, reply)),
-      Effect.ignore,
+      Effect.gen(function* () {
+        if (current.state !== "configured") return;
+        const advertised = readBanneretFeaturePolicy(reply.body, yield* nowMs());
+        const { featurePolicy: previous, me: previousMe, ...state } = current;
+        if (Option.isNone(decoded)) {
+          etag = undefined;
+          if (advertised !== undefined && previous === undefined)
+            yield* persist({ ...current, featurePolicy: null }).pipe(Effect.uninterruptible);
+          return;
+        }
+        const { me, team, pauseResource } = decoded.value;
+        const community = team?.preset === "community";
+        // Once advertised, only an explicit, fresh policy can change the locks.
+        const usable = advertised !== null && (advertised !== undefined || previous === undefined);
+        const featurePolicy = usable
+          ? advertised
+          : "id" in previousMe && previousMe.id === me.id
+            ? (previous ?? null)
+            : null;
+        if (
+          !Equal.equals(featurePolicy, previous) ||
+          community !== Boolean(state.community) ||
+          !Equal.equals(me, previousMe)
+        ) {
+          yield* persist({
+            ...state,
+            me,
+            community,
+            lastOkAt,
+            ...(featurePolicy !== undefined && { featurePolicy }),
+          }).pipe(Effect.uninterruptible);
+        } else {
+          current = { ...current, lastOkAt };
+        }
+        etag = usable ? reply.etag : undefined;
+        pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
+      }),
     );
   });
+
+  // One capabilities read at a time, so a response from before a config change cannot restore old locks.
+  const readCapabilities = (from: Configured, ifNoneMatch?: string, maxResponseBytes?: number) =>
+    capabilityReads.withPermits(1)(
+      signedCall(
+        from,
+        "GET",
+        "/relay/v1/capabilities",
+        ifNoneMatch,
+        undefined,
+        maxResponseBytes,
+      ).pipe(Effect.tap((reply) => applyCapabilities(from, reply))),
+    );
+
+  const refreshCapabilities = (from: Configured) =>
+    readCapabilities(from, "role" in from.me ? etag : undefined).pipe(Effect.ignore);
 
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
@@ -1374,6 +1402,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           label: state.label,
           ...(state.sharing && { sharing: state.sharing }),
           ...("role" in state.me ? { me: state.me } : { staleLogin: state.me.login }),
+          ...(state.featurePolicy !== undefined && {
+            featurePolicy: "id" in state.me ? state.featurePolicy : null,
+          }),
           ...(state.replacedLabel === undefined ? {} : { replacedLabel: state.replacedLabel }),
           ...(health === undefined ? {} : { health }),
           ...(state.lastOkAt === undefined ? {} : { lastOkAt: state.lastOkAt }),
@@ -1700,8 +1731,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.flatMap((from) => {
         if (pauseAdvertisement?.machineId === from.machineId)
           return Effect.succeed(pauseAdvertisement.supported);
-        return signedCall(from, "GET", "/relay/v1/capabilities").pipe(
-          Effect.tap((reply) => applyCapabilities(from, reply)),
+        return readCapabilities(from).pipe(
           Effect.flatMap((reply) => decodeReply(EnrolledCapabilities, reply)),
           Effect.map((capabilities) => capabilities.pauseResource === true),
         );
@@ -1820,18 +1850,16 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     signedGet: (target, options = {}) =>
       Effect.flatMap(configuredNow, (from) =>
-        signedCall(
-          from,
-          "GET",
-          target,
-          options.ifNoneMatch,
-          undefined,
-          options.maxResponseBytes,
-        ).pipe(
-          Effect.tap((reply) =>
-            target === "/relay/v1/capabilities" ? applyCapabilities(from, reply) : Effect.void,
-          ),
-        ),
+        target === "/relay/v1/capabilities"
+          ? readCapabilities(from, options.ifNoneMatch, options.maxResponseBytes)
+          : signedCall(
+              from,
+              "GET",
+              target,
+              options.ifNoneMatch,
+              undefined,
+              options.maxResponseBytes,
+            ),
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
@@ -2067,7 +2095,8 @@ export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
   relayOrigin: string;
   action: typeof SandboxAction.Type;
 }) {
-  yield* requireSharedMachines(input.relayOrigin);
+  if (input.action.kind === "launch" || input.action.kind === "extend")
+    yield* requireSharedMachines(input.relayOrigin);
   const service = yield* BanneretEnrolment;
   const relay = yield* service.relay(input.relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
@@ -2077,7 +2106,6 @@ export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
 export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (input: {
   readonly relayOrigin: string;
 }) {
-  yield* requireSharedMachines(input.relayOrigin);
   const service = yield* BanneretEnrolment;
   const relay = yield* service.relay(input.relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
@@ -2129,7 +2157,6 @@ export const rpcHandlers = {
   ),
   [BANNERET_RELAY_WS_METHODS.poolFounder]: Effect.fn("BanneretEnrolment.poolFounder")(
     function* (input: { relayOrigin: string; action?: PoolFounderAction | undefined }) {
-      yield* requireSharedMachines(input.relayOrigin);
       const service = yield* BanneretEnrolment;
       const relay = yield* service.relay(input.relayOrigin);
       if (!relay) return yield* fail("This machine has not joined the company.");

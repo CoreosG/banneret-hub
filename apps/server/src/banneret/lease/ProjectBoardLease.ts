@@ -1,6 +1,6 @@
 import {
   BANNERET_STATUS_COLUMNS_FLAG,
-  BanneretFeature,
+  banneretProjectBoardFeatures,
   IssueTrackerKind,
   TaskLeaseError,
   type ProjectLeaseSelection,
@@ -39,13 +39,11 @@ const readTracker = Schema.decodeOption(IssueTrackerKind);
 
 const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
-const isFeature = Schema.is(BanneretFeature);
-
 export const requireProjectActions = Effect.fn("ProjectBoardLease.requireActions")(function* (
   relayOrigin: string,
 ) {
-  for (const feature of ["tasksAndLeases", "providerIntegrations", "boards"]) {
-    if (isFeature(feature) && !(yield* featureEnabled(feature, relayOrigin)))
+  for (const feature of banneretProjectBoardFeatures) {
+    if (!(yield* featureEnabled(feature, relayOrigin)))
       return yield* new TaskLeaseError({
         reason: "feature_unavailable",
         detail: "Project board actions are off in this workspace.",

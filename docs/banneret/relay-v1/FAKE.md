@@ -48,6 +48,13 @@ the event log, so a test can prove the 24-hour `Last-Event-ID` bound and its `re
 day. `handoffClock` replaces the clock that ages finished hand-offs, so a test can show their removal after 30
 days.
 
+Set `workflow.featureLocks` when starting the fake to advertise locks to enrolled callers. While it runs,
+call `setFeatureLocks(locks)` or send `POST /conformance/v1/capabilities/feature-locks` with
+`{ "featureLocks": { "today": { "enabled": false } } }`. An empty object clears all locks and keeps the
+advertisement. Omitting `featureLocks` removes the advertisement. Bad values are rejected before the version
+changes. A valid update changes the capabilities version and ETag, and sends `capabilities.changed`.
+The lock conformance cases use their own fake and skip external relays.
+
 The fake names an owner for all nine capabilities, `banneret` unless a test sets `owners`, and serves a `workflow`
 document to every enrolled caller. Its board lives on the code host `github.com`, so a review ask must name
 `tracker: "github"` and `host: "github.com"` to find a pull request on it.

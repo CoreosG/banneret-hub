@@ -79,6 +79,8 @@ Both are snapshot-only: the relay writes immutable snapshot files and the Hub re
   machine. The selected machine converts the draft in place and takes the resulting issue. Retrying resolves the
   same item, so it can resume after the issue already exists. Existing issues use the company task owner’s
   claim path when one is configured. A task owner must support draft conversion to offer it.
+- Project draft conversion, mapped lease actions and status retries require Boards, Tasks and leases, and
+  Provider integrations to be on for that workspace. Company locks apply to those switches.
 - Take and Release use the existing claim path and release reasons. A board can map either action to a tracker
   status. Both writes use the selected machine's verified tracker login. The card follows the status from the
   refreshed snapshot.

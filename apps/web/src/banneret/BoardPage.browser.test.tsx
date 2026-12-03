@@ -36,6 +36,7 @@ import { BoardPage } from "./BoardPage";
 import { CompanySearchHost } from "./CompanySearch";
 import { enrolmentRpc, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
+import { storeFeatureSettings, useFeatureChoices, useFeaturePolicies } from "./featuresStore";
 import {
   leaseRpc,
   takeCommand,
@@ -1585,6 +1586,41 @@ describe("Tracker project board", () => {
         { relayOrigin: RELAY.relayOrigin, change, projectBoard },
         expect.objectContaining({ key: "42" }),
       );
+    },
+  );
+
+  it.each(["tasksAndLeases", "boards"] as const)(
+    "withdraws tracker actions when the company locks %s off",
+    async (feature) => {
+      using stack = new DisposableStack();
+      const { emit, screen } = await openBoard(stack);
+      await using _screen = screen;
+      projectChecks(stack);
+      const choices = useFeatureChoices.getState();
+      const policies = useFeaturePolicies.getState();
+      stack.defer(() => {
+        useFeatureChoices.setState(choices, true);
+        useFeaturePolicies.setState(policies, true);
+      });
+      const problems = stack
+        .use(vi.spyOn(leaseRpc, "projectProblems"))
+        .mockResolvedValue({ ok: true, value: [] });
+      const state = projectRead([projectDraft]);
+      await emit(state);
+      await openDraftConfirmation();
+      expect(problems).toHaveBeenCalledWith(RELAY);
+      problems.mockClear();
+
+      await act(() =>
+        storeFeatureSettings(LOCAL, {
+          choices: [],
+          policies: { [WORKSPACE_ID]: { [feature]: { enabled: false } } },
+        }),
+      );
+      await expect.element(draftDialog()).not.toBeInTheDocument();
+      expect(draftActions().elements()).toHaveLength(0);
+      await emit({ ...state, board: { ...state.board!, fetchedAt: ago(MINUTE) } });
+      expect(problems).not.toHaveBeenCalled();
     },
   );
 

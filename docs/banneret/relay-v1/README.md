@@ -1114,6 +1114,7 @@ thread when the environment is its own, and otherwise says which machine holds i
 
 - **Anonymous callers** get `displayName`, `iconUrl` (or null) and `enrolment` only.
 - **Enrolled callers** also get the following, none of it secret:
+  - `featureSwitchLocks`, an optional boolean that advertises company feature locks;
   - `workflow`, the company's workflow document (see "Workflow document"). An enrolled response always carries it,
     as `{}` when the company sets nothing;
   - `me {id, login, role, admission, permissions}`. Role references carry the current id and display name.
@@ -1139,9 +1140,37 @@ counters, permission checks and safety limits, and never a company's value. Clie
 | Key | Content | Specified |
 |---|---|---|
 | `release.reasons` | The reasons a person may pick when releasing a task, in display order: `[{id, label, freeToContinueDefault}]`. `id` is an open token, `label` is plain words of 1 to 80 characters, `freeToContinueDefault` says whether the release form starts with `free to continue` on. `other` is always accepted and is never listed; the system reasons `lost_claim` and `take_failed` are never listed. | here |
+| `featureLocks` | On or off values keyed by workspace feature ID. | [Workspace feature locks](#workspace-feature-locks) |
 | `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
 
 Until a relay serves a key, the Hub uses the defaults it ships.
+
+### Workspace feature locks
+
+A relay that supports company locks sends `featureSwitchLocks: true` and includes `workflow.featureLocks`.
+The object maps stable workspace feature IDs to `{ "enabled": true }` or `{ "enabled": false }`. See the
+[enrolled example](examples/capabilities-feature-locks.json). The relay reads locks from company configuration,
+validates that each lock has a boolean value, and sends them only to an authenticated enrolled machine.
+Requests made by clients cannot set these values.
+
+Clients ignore unknown feature IDs. A relay that has never advertised support supplies no locks.
+An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
+a missing or false flag after support is known, or a malformed policy leaves the last valid policy
+in force for that enrolment and member. A capabilities response may include an RFC 3339 UTC
+`expiresAt`. An expired response cannot set or clear locks. If the relay advertises support without a
+valid policy for the current member, the Hub suspends workspace features until it reads one.
+
+The machine signs its request. For capabilities, the Hub relies on HTTPS to the enrolled origin
+and refuses redirects. The loopback fake can use HTTP for testing. The Hub makes capabilities
+requests without using the HTTP cache. A 304 retains the current policy.
+
+A lock set to on takes precedence over the member's choice. Scope, access checks, prerequisites and separate
+opt-ins still apply. A lock set to off stops new use of the feature. Safety controls and limits still apply
+to work already running. A relay that serves a locked feature refuses new member operations for it with
+`403 feature_unavailable`. Enrolment, the capabilities and event feeds, and safety recovery stay reachable.
+
+Changing locks changes `capabilitiesVersion` and the capabilities `ETag`, and sends `capabilities.changed`.
+An enrolled conditional GET with the current ETag returns 304.
 
 ## Open sets
 

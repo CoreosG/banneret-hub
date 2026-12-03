@@ -72,6 +72,11 @@ Usage display. Memory groups Skills and Knowledge search. Provider integrations 
 groups locate their controls in Settings and leave each child independent unless its feature has a prerequisite.
 Workspace tabs falls back to Chats mode, and preserves the appearance choice.
 
+A company lock fixes the switch at the company's value and disables editing. The row says
+**Locked by your company**. If a prerequisite is unavailable, the row also shows the reason, including
+when the company has locked the prerequisite off. The feature stays unavailable until its prerequisites
+are met. When the lock is removed, Settings shows the saved choice or the default.
+
 Direct links to hidden company pages give the off reason and point back to Settings. Reopening a
 workspace tab whose previous page is off uses the workspace's usual landing view. Saved off choices
 hide Today and Team even while the relay's capabilities are loading.
@@ -97,8 +102,9 @@ where those descendants would land.
 **Agent decision.** A disabled or ambiguous descendant workspace blocks the entire recursive operation
 with `feature_unavailable`. This preserves complete archives and leaves the directory intact on refusal.
 
-Ports and worktree disk usage summarize the whole machine and require the corresponding choice to
-be on in Personal and in the machine's workspaces.
+Ports and worktree disk usage summarize the machine. A scoped read checks the choice and policy for
+its workspace. An omitted or null scope checks the Personal choice.
+Company pages wait for the machine's first feature settings snapshot before mounting their content.
 External board listing requires Boards, Provider integrations and Plugins. External claim operations
 require Tasks and leases, Provider integrations and Plugins.
 

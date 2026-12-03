@@ -8,11 +8,13 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { Button } from "../components/ui/button";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
+import { useProjectBoardActions } from "./featuresStore";
 import { leaseRpc, retryProjectChange, useLeaseEntry, useLeaseStore } from "./leaseStore";
 
 export type SavedProjectStatus = PendingProjectStatus & { readonly environmentId: EnvironmentId };
 
 export function useProjectStatusProblems(target: RelayTarget | null, revision: string | null) {
+  const actionsOn = useProjectBoardActions(target);
   const localRevision = useLeaseStore((state) => state.projectRevision);
   const views = useEnrolmentStore((state) => state.views);
   const connected = useConnectedEnvironmentIds();
@@ -28,6 +30,7 @@ export function useProjectStatusProblems(target: RelayTarget | null, revision: s
       ]
     : [];
   const key =
+    actionsOn &&
     environmentId &&
     relayOrigin &&
     revision &&
@@ -76,13 +79,14 @@ export function ProjectStatusNotice({
   readonly itemId: string;
   readonly saved?: SavedProjectStatus | undefined;
 }) {
+  const actionsOn = useProjectBoardActions(target);
   const entry = useLeaseEntry(target, task.id);
   const pending = entry?.projectProblem;
   const local =
     pending?.selection.boardId === boardId && pending.selection.itemId === itemId
       ? pending
       : undefined;
-  if (!local && !saved) return null;
+  if (!actionsOn || (!local && !saved)) return null;
   const change = local?.kind === "status" ? local.change : saved?.change;
   const message = change
     ? change.action === "take"

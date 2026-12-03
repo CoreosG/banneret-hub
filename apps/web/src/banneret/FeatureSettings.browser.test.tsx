@@ -1,10 +1,22 @@
 import "../index.css";
-import { type BanneretFeature, EnvironmentId } from "@t3tools/contracts";
+import {
+  type BanneretFeature,
+  type BanneretFeaturePolicy,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../test/render";
+import { page } from "vite-plus/test/browser";
+import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { FeatureSettings } from "./FeatureSettings";
-import { useActiveFeature, useFeatureChoices, useFeatureProblems } from "./featuresStore";
+import {
+  storeFeatureSettings,
+  useActiveFeature,
+  useFeatureChoices,
+  useFeaturePolicies,
+  useFeatureProblems,
+  WorkspaceFeaturePage,
+} from "./featuresStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -40,8 +52,13 @@ function fixture() {
   const cleanup = new DisposableStack();
   cleanup.use(keepBrowserStorage());
   const before = useFeatureChoices.getState();
-  cleanup.defer(() => useFeatureChoices.setState(before, true));
-  useFeatureChoices.setState({ [environmentId]: [] });
+  const policies = useFeaturePolicies.getState();
+  cleanup.defer(() => {
+    useFeatureChoices.setState(before, true);
+    useFeaturePolicies.setState(policies, true);
+  });
+  storeFeatureSettings(environmentId, { choices: [] });
+  save.mockClear();
   save.mockImplementation(async (_id, choice) => {
     useFeatureChoices.setState((state) => ({
       [environmentId]: [
@@ -102,7 +119,7 @@ it("shows a recoverable settings error while leaving the switches editable", asy
 const workspaceId = "workspace-a";
 const origin = "https://relay.example.test";
 
-function companyFixture(resources: DisposableStack) {
+function companyFixture(resources: DisposableStack, featurePolicy?: BanneretFeaturePolicy) {
   const workspaces = useWorkspacesStore.getState();
   const enrolment = useEnrolmentStore.getState();
   const feed = useRelayFeedStore.getState();
@@ -128,6 +145,7 @@ function companyFixture(resources: DisposableStack) {
     state: "configured",
     relayOrigin: origin,
     workspaceId,
+    ...(featurePolicy !== undefined && { featurePolicy }),
     me: {
       id: "member",
       login: "member",
@@ -262,9 +280,77 @@ it("retains a saved Ask choice while Team chat is off", async () => {
   await expect.element(screen.getByRole("switch", { name: "Agent setup sync" })).toBeDisabled();
 });
 
+it("shows company locks, explains a locked prerequisite and restores the member choice", async () => {
+  using resources = fixture();
+  companyFixture(resources);
+  const choices = [{ workspaceId, feature: "orchestrators", enabled: false }] as const;
+  storeFeatureSettings(environmentId, {
+    choices,
+    policies: {
+      [workspaceId]: {
+        orchestrators: { enabled: true },
+        teamChat: { enabled: false },
+        asks: { enabled: true },
+      },
+    },
+  });
+  await using screen = await render(<FeatureSettings />);
+  const orchestrators = screen.getByRole("switch", { name: "Orchestrators", exact: true });
+  const asks = screen.getByRole("switch", { name: "Asks", exact: true });
+  await expect.element(orchestrators).toBeDisabled();
+  await expect.element(orchestrators).toHaveAttribute("aria-checked", "true");
+  await expect.element(orchestrators).toHaveAccessibleDescription("Locked by your company");
+  await expect.element(asks).toBeDisabled();
+  await expect
+    .element(asks)
+    .toHaveAccessibleDescription(
+      "Locked by your company. Requires Team chat, which your company locked off.",
+    );
+  expect(save).not.toHaveBeenCalled();
+  storeFeatureSettings(environmentId, { choices });
+  await expect.element(orchestrators).toBeEnabled();
+  await expect.element(orchestrators).toHaveAttribute("aria-checked", "false");
+});
+
+it("waits for the first policy snapshot on a direct company page visit", async () => {
+  using resources = fixture();
+  companyFixture(resources, null);
+  const renderBoard = vi.fn(() => <h1>Company board</h1>);
+  function Board() {
+    return renderBoard();
+  }
+  await using screen = await render(
+    <WorkspaceFeaturePage feature="boards">
+      <Board />
+    </WorkspaceFeaturePage>,
+    { router: "/board" },
+  );
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Loading workspace settings…");
+  expect(renderBoard).not.toHaveBeenCalled();
+  await act(() =>
+    storeFeatureSettings(environmentId, {
+      choices: [],
+      policies: { [workspaceId]: { boards: { enabled: false } } },
+    }),
+  );
+  await expect.element(screen.getByText("Locked by your company")).toBeVisible();
+  expect(renderBoard).not.toHaveBeenCalled();
+  await act(() =>
+    storeFeatureSettings(environmentId, { choices: [], policies: { [workspaceId]: {} } }),
+  );
+  await expect.element(screen.getByRole("heading", { name: "Company board" })).toBeVisible();
+});
+
 for (const theme of ["light", "dark"]) {
   forEachViewport(`Banneret settings in ${theme} mode`, async (at) => {
     using resources = fixture();
+    companyFixture(resources);
+    storeFeatureSettings(environmentId, {
+      choices: [],
+      policies: {
+        [workspaceId]: { orchestrators: { enabled: true }, teamChat: { enabled: false } },
+      },
+    });
     const before = document.documentElement.className;
     resources.defer(() => {
       document.documentElement.className = before;
@@ -279,10 +365,15 @@ for (const theme of ["light", "dark"]) {
     const workspace = screen.getByRole("combobox", { name: "Workspace" });
     await expect.element(workspace).toBeVisible();
     expectClickable(workspace.element(), "Workspace");
-    expectClickable(
-      screen.getByRole("switch", { name: "Orchestrators" }).element(),
-      "Orchestrators",
-    );
+    const locked = screen.getByRole("switch", { name: "Orchestrators" });
+    await expect.element(locked).toBeDisabled();
+    await expect.element(locked).toHaveAttribute("aria-checked", "true");
+    const setting = page.elementLocator(screen.container.querySelector("#orchestrators")!);
+    await expect
+      .element(setting.getByText("Locked by your company", { exact: true }))
+      .toBeVisible();
+    const row = locked.element().getBoundingClientRect();
+    expect(row.right).toBeLessThanOrEqual(window.innerWidth);
     const more = screen.getByText("More workspace settings", { exact: true });
     expect(more.element().closest("details")?.open).toBe(false);
     expectNoPageScroll();

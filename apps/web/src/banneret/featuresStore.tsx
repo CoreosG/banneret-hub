@@ -14,7 +14,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   banneretFeatureEnabled,
-  type BanneretFeature,
+  banneretFeatureValue,
+  banneretProjectBoardFeatures,
+  BanneretFeature,
+  type BanneretFeaturePolicy,
+  type BanneretFeatureSettings,
   type BanneretFeatureChoice,
   type ScopedThreadRef,
   EnvironmentId,
@@ -26,7 +30,7 @@ import { create } from "zustand";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
-import { useEnrolmentStore } from "./enrolmentStore";
+import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
 import { effectiveWorkspaceId, resolveWorkspaces } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
@@ -42,6 +46,10 @@ export const setFeatureCommand = createEnvironmentRpcCommand(connectionAtomRunti
 
 export const useFeatureChoices = create<
   Record<string, ReadonlyArray<BanneretFeatureChoice> | undefined>
+>(() => ({}));
+
+export const useFeaturePolicies = create<
+  Record<string, Readonly<Record<string, BanneretFeaturePolicy>> | undefined>
 >(() => ({}));
 
 export const useFeatureProblems = create<Record<string, string | undefined>>(() => ({}));
@@ -100,15 +108,29 @@ export function readFeature(
   return enabled(useFeatureChoices.getState()[environmentId], workspaceId, feature);
 }
 
+function waitingForPolicy(
+  advertised: BanneretFeaturePolicy | undefined,
+  snapshot: BanneretFeaturePolicy | undefined,
+) {
+  return snapshot === null || (snapshot === undefined && advertised !== undefined);
+}
+
 export function readRelayFeature(
   environmentId: EnvironmentId,
   relayOrigin: string,
   feature: BanneretFeature,
 ) {
-  const workspaceId = useEnrolmentStore
+  const view = useEnrolmentStore
     .getState()
-    .views[environmentId]?.find((view) => view.relayOrigin === relayOrigin)?.workspaceId;
-  return workspaceId === undefined || readFeature(environmentId, workspaceId, feature);
+    .views[environmentId]?.find((view) => view.relayOrigin === relayOrigin);
+  return (
+    view === undefined ||
+    (!waitingForPolicy(
+      view.featurePolicy,
+      useFeaturePolicies.getState()[environmentId]?.[view.workspaceId],
+    ) &&
+      readFeature(environmentId, view.workspaceId, feature))
+  );
 }
 
 export function useFeature(
@@ -124,17 +146,32 @@ export function useFeature(
 export function useRelayFeature(
   environmentId: string | null | undefined,
   origin: string | null | undefined,
-  feature: BanneretFeature,
+  feature: BanneretFeature | readonly BanneretFeature[],
 ) {
-  const workspaceId = useEnrolmentStore((state) =>
+  const features = typeof feature === "string" ? [feature] : feature;
+  const view = useEnrolmentStore((state) =>
     environmentId
       ? state.views[EnvironmentId.make(environmentId)]?.find((view) => view.relayOrigin === origin)
-          ?.workspaceId
       : undefined,
   );
-  return useFeatureChoices((state) =>
-    enabled(environmentId ? state[environmentId] : undefined, workspaceId ?? null, feature),
+  const policy = useFeaturePolicies((state) =>
+    environmentId && view ? state[environmentId]?.[view.workspaceId] : undefined,
   );
+  return useFeatureChoices(
+    (state) =>
+      !waitingForPolicy(view?.featurePolicy, policy) &&
+      features.every((feature) =>
+        enabled(
+          environmentId ? state[environmentId] : undefined,
+          view?.workspaceId ?? null,
+          feature,
+        ),
+      ),
+  );
+}
+
+export function useProjectBoardActions(target: RelayTarget | null | undefined) {
+  return useRelayFeature(target?.environmentId, target?.relayOrigin, banneretProjectBoardFeatures);
 }
 
 export function useWorkspaceFeatures(
@@ -205,6 +242,24 @@ function closeUnavailablePanels(id: EnvironmentId) {
   }
 }
 
+export function storeFeatureSettings(id: EnvironmentId, settings: BanneretFeatureSettings) {
+  const { choices, policies } = settings;
+  const effective = choices.filter(
+    ({ workspaceId, feature }) =>
+      workspaceId === null ||
+      banneretFeatureValue(feature, policies?.[workspaceId], undefined) === undefined,
+  );
+  for (const [workspaceId, policy] of Object.entries(policies ?? {})) {
+    for (const feature of BanneretFeature.literals) {
+      const enabled = banneretFeatureValue(feature, policy, undefined);
+      if (enabled !== undefined) effective.push({ workspaceId, feature, enabled });
+    }
+  }
+  useFeatureChoices.setState({ [id]: effective });
+  useFeaturePolicies.setState({ [id]: policies });
+  useFeatureProblems.setState({ [id]: settings.problem });
+}
+
 function FeatureFollower({ id }: { id: EnvironmentId }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shares this machine's server subscription with the fork's entry points
   useEffect(
@@ -213,8 +268,7 @@ function FeatureFollower({ id }: { id: EnvironmentId }) {
         watch({ environmentId: id, input: {} }),
         (result) => {
           if (AsyncResult.isSuccess(result)) {
-            useFeatureChoices.setState({ [id]: result.value.choices });
-            useFeatureProblems.setState({ [id]: result.value.problem });
+            storeFeatureSettings(id, result.value);
             closeUnavailablePanels(id);
           }
         },
@@ -254,15 +308,37 @@ export function WorkspaceFeaturePage({
   feature: BanneretFeature;
   children: ReactNode;
 }) {
-  const available = useActiveFeature(feature);
-  return available ? (
+  const environmentId = usePrimaryEnvironmentId();
+  const workspaceId = useActiveWorkspaceId();
+  const choices = useFeatureChoices((state) => (environmentId ? state[environmentId] : undefined));
+  const policy = useFeaturePolicies((state) =>
+    environmentId && workspaceId ? state[environmentId]?.[workspaceId] : undefined,
+  );
+  const advertised = useEnrolmentStore((state) =>
+    environmentId && workspaceId
+      ? state.views[environmentId]?.find((view) => view.workspaceId === workspaceId)?.featurePolicy
+      : undefined,
+  );
+  if (waitingForPolicy(advertised, policy))
+    return (
+      <p className="p-6 text-sm" role="status">
+        Loading workspace settings…
+      </p>
+    );
+  return enabled(choices, workspaceId, feature) ? (
     children
   ) : (
     <main className="p-6 text-sm">
-      <p>This feature is off in this workspace.</p>
-      <Link to="/settings/banneret" hash={featureSection(feature)} className="underline">
-        Open Banneret settings
-      </Link>
+      {policy?.[feature]?.enabled === false ? (
+        <p>Locked by your company</p>
+      ) : (
+        <>
+          <p>This feature is off in this workspace.</p>
+          <Link to="/settings/banneret" hash={featureSection(feature)} className="underline">
+            Open Banneret settings
+          </Link>
+        </>
+      )}
     </main>
   );
 }

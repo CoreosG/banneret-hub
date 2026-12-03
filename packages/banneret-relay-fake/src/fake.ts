@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts/leaseProtocol";
 
 import {
+  banneretFeatureEnabled,
   clockState,
   leaseClock,
   readLeaseClockPolicy,
@@ -44,6 +45,8 @@ import type {
   BanneretBoardProject,
   BanneretBoardTask,
   BanneretProjectItem,
+  BanneretFeature,
+  BanneretFeatureLocks,
   ApprovalRequest,
   ApprovalRequestInput,
   ChatSecretPattern,
@@ -122,6 +125,7 @@ type ErrorCode =
   | "stale_offer"
   | "pool_limit_reached"
   | "level_not_offered"
+  | "feature_unavailable"
   | "capacity"
   | "malformed"
   | "secret_detected"
@@ -684,6 +688,7 @@ const STATUS: Record<ErrorCode, number> = {
   stale_offer: 409,
   pool_limit_reached: 409,
   level_not_offered: 403,
+  feature_unavailable: 403,
   rate_limited: 429,
   too_large: 413,
   unauthenticated: 401,
@@ -964,6 +969,7 @@ export interface FakeRelay {
   readonly seedRepositories: (count: number) => void;
   /** Changes the capabilities document and sends `capabilities.changed`. */
   readonly bumpCapabilities: () => string;
+  readonly setFeatureLocks: (locks?: BanneretFeatureLocks) => string;
   /**
    * A config change of owners and sources while running: validated as at start, then the capabilities
    * document changes. Chat and health keep their owners, since their routes are fixed at start.
@@ -1004,7 +1010,20 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     sources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
     ownershipError({ owners: next, sources });
   let pluginSources = checkedSources(options.sources);
-  const workflow: RelayWorkflow = options.workflow ?? DEFAULT_WORKFLOW;
+  const { featureLocks: initialLocks, ...workflow }: RelayWorkflow =
+    options.workflow ?? DEFAULT_WORKFLOW;
+  const validateLocks = (locks: unknown) => {
+    if (locks !== undefined && spec.check("FeatureLocks", locks))
+      throw new RelayError("malformed", "Invalid feature lock configuration.");
+  };
+  validateLocks(initialLocks);
+  let featureLocks = initialLocks === undefined ? undefined : structuredClone(initialLocks);
+  const featureOn = (feature: BanneretFeature) =>
+    banneretFeatureEnabled(feature, (key) => featureLocks?.[key]?.enabled);
+  const requireFeatures = (...features: BanneretFeature[]) => {
+    if (features.some((feature) => !featureOn(feature)))
+      throw new RelayError("feature_unavailable", "This feature is off in this workspace.");
+  };
   const invalid = spec.check("Workflow", workflow) ?? ownershipProblem(owners, pluginSources);
   if (invalid) throw new Error(invalid);
   const chatEnabled = owners.chat.owner === "banneret";
@@ -2959,6 +2978,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return capabilitiesVersion();
   };
 
+  const setFeatureLocks = (locks?: BanneretFeatureLocks) => {
+    validateLocks(locks);
+    featureLocks = locks === undefined ? undefined : structuredClone(locks);
+    return bumpCapabilities();
+  };
+
   const setOwnership = (next: Pick<FakeRelayOptions, "owners" | "sources">) => {
     const nextOwners = next.owners ?? owners;
     const nextSources = next.sources ? checkedSources(next.sources) : pluginSources;
@@ -4282,6 +4307,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         return;
       }
       const caller = authenticate(request, body);
+      const etag = `"${capabilitiesVersion()}"`;
+      if (matchesEtag(headerValue(request, "If-None-Match"), etag)) {
+        response.writeHead(304, { etag }).end();
+        return;
+      }
       sendJson(
         response,
         200,
@@ -4291,7 +4321,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ...(pauseResource ? { pauseResource: true as const } : {}),
           owners,
           sources: pluginSources,
-          workflow,
+          ...(featureLocks !== undefined && { featureSwitchLocks: true }),
+          workflow: { ...workflow, ...(featureLocks !== undefined && { featureLocks }) },
           ...(options.skills && { skills: { registry: true } }),
           me: {
             id: caller.person.id,
@@ -4461,13 +4492,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ],
           snapshot: { version: 1, head: `${PREFIX}/snapshot/head` },
         },
-        { etag: `"${capabilitiesVersion()}"` },
+        { etag },
       );
       return;
     }
 
     if (method === "GET" && route === "/skills" && options.skills) {
       authenticate(request, body);
+      requireFeatures("skills");
       sendJson(response, 200, "SkillsCatalog", { skills: options.skills });
       return;
     }
@@ -4551,6 +4583,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       isPool && (route.startsWith("/pool/hosts/") || !!statePath),
     );
     if (method === "POST" && route === "/leases/takeover") {
+      requireFeatures("tasksAndLeases", "providerIntegrations", "leaseTakeover");
       const { ref, requestId } = parseJson(body, "LeaseTakeoverRequest") as {
         ref: { tracker: string; host: string; scope: string; key: string };
         requestId?: string;
@@ -4906,12 +4939,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (method === "GET" && route === "/pool")
         return sendJson(response, 200, "PoolView", pool.list(owner));
       if (method === "POST" && route === "/pool/workspaces") {
+        requireFeatures("sharedMachines");
         const { hostId } = parseJson(body, "PoolWorkspaceRequest") as { hostId: string };
         const workspace = pool.ask(owner, hostId);
         refreshAllHeads();
         return sendJson(response, 200, "PoolWorkspace", workspace);
       }
       if (method === "POST" && route === "/pool/sandboxes") {
+        requireFeatures("sharedMachines");
         const input = parseJson(body, "PoolSandboxRequest") as PoolSandboxRequest;
         return sendJson(
           response,
@@ -4930,8 +4965,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return sendJson(response, 200, "PoolSandbox", pool.read(owner, sandbox[1]));
         if (method === "DELETE" && !sandbox[2])
           return sendJson(response, 200, "PoolSandbox", pool.cancel(owner, sandbox[1]));
-        if (method === "POST" && sandbox[2])
+        if (method === "POST" && sandbox[2]) {
+          requireFeatures("sharedMachines");
           return sendJson(response, 200, "PoolSandbox", pool.extend(owner, sandbox[1]));
+        }
       }
       if (method === "POST" && route === "/pool/hosts/facts") {
         const facts = parseJson(body, "PoolHostFacts") as PoolHostFacts;
@@ -4964,6 +5001,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       settleRequests();
       const { person } = caller;
       const [, , resource, id = "", action, memberId] = route.split("/");
+      const pauseRoute = resource === "pause" || (resource === "agents" && id === "pause");
+      if (!pauseRoute && route !== "/chat/me/settings") requireFeatures("teamChat");
+      if (resource === "asks") requireFeatures("asks");
+      if (resource === "handoffs") requireFeatures("handoffs");
+      if (resource === "search") requireFeatures("companySearch");
+      if (resource === "pins" || action === "pin") requireFeatures("pinnedChats");
       const send = (schema: SchemaName, value: unknown) => sendJson(response, 200, schema, value);
       if (route === "/chat/secret-patterns" && method === "GET") {
         if (!secretScan?.publishPatterns)
@@ -5704,6 +5747,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ? (parseJson(body, "ChatWriteProgress", true) as ChatWriteProgress)
             : undefined;
         const ask = progress ? undefined : (parseJson(body, "ChatNewAsk", true) as ChatNewAsk);
+        if (ask?.kind === "review") requireFeatures("reviewRequests", "providerIntegrations");
         const h = owned((progress ?? ask)!.asHandle).view;
         scanSecrets(
           progress?.text,
@@ -6144,6 +6188,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         return m.ask ? send("ChatAsk", m.ask) : send("ChatMessage", m);
       }
       if (resource === "messages" && action === "promote" && method === "POST") {
+        requireFeatures("reviewRequests", "providerIntegrations");
         if (options.promote === false || body.length)
           throw new RelayError("forbidden", "Promotion is unavailable.");
         const m = messageFor(id);
@@ -7296,6 +7341,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
 
     if (route.startsWith("/team/")) {
+      requireFeatures("teamOffice");
       if (!has(caller.person, "hub.team")) throw new RelayError("not_found", "Team unavailable.");
       const roomPath = /^\/team\/rooms\/([^/]+)(\/sessions)?$/.exec(route);
       const board = roomPath?.[1];
@@ -7486,6 +7532,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
 
     if (method === "GET" && route === "/today") {
+      requireFeatures("today");
       const since = query.get("since");
       if (
         [...query.keys()].some((key) => key !== "since") ||
@@ -7499,6 +7546,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
 
     if (method === "GET" && route === "/needs") {
+      requireFeatures("needsYou");
       sweepWork();
       const { offset, limit } = pageParams(query);
       const ordered = personalNeeds(caller.person);
@@ -7513,6 +7561,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
 
     if (method === "GET" && (route === "/feed" || route === "/graveyard")) {
+      requireFeatures("feed");
       const { offset, limit } = pageParams(query);
       const records = (route === "/feed" ? feedRecords : graveyardRecords).filter((r) =>
         historyAllowed(caller.person, r.scope),
@@ -7808,6 +7857,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
     if (request.method === "POST" && route === "/capabilities/bump") {
       reply({ capabilitiesVersion: bumpCapabilities() });
+      return;
+    }
+    if (request.method === "POST" && route === "/capabilities/feature-locks") {
+      const locks = input.featureLocks;
+      validateLocks(locks);
+      reply({ capabilitiesVersion: setFeatureLocks(locks as BanneretFeatureLocks | undefined) });
       return;
     }
     if (request.method === "POST" && route === "/bundle") {
@@ -8400,6 +8455,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     seedRepositories,
     bumpCapabilities,
     setOwnership,
+    setFeatureLocks,
     publishBundle,
     removeStaff,
   };
