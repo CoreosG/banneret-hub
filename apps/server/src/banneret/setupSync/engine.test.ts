@@ -26,21 +26,20 @@ async function fixture() {
     await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
     await NodeFSP.writeFile(path, value);
   };
-  const make = (fakeGuard = true) =>
+  const make = () =>
     makeSetupSync(
       state,
       home,
       "linux",
       (scope): SetupFiles => {
         const native = nativeFiles(scope, "linux");
-        if (!fakeGuard) return native;
         return {
           ...native,
-          async replace(change) {
-            await beforeWrite();
-            if ((await native.read(change.path)) !== change.before) throw new Error("changed");
-            if (change.after === null) await NodeFSP.unlink(change.path);
-            else await write(change.path, change.after);
+          replace(change, journal) {
+            return native.replace(change, async (stamp) => {
+              await journal(stamp);
+              await beforeWrite();
+            });
           },
         };
       },
@@ -61,14 +60,14 @@ async function fixture() {
     advance: (delta: number) => {
       now += delta;
     },
-    read: nativeFiles(project, "linux").read,
+    read: async (path: string) => (await nativeFiles(project, "linux").read(path))?.text ?? null,
   };
 }
 
 describe("agent setup sync", () => {
   it("translates native server, skill companion and prompt files without enabling global sync", async () => {
     const f = await fixture();
-    const engine = f.make(false);
+    const engine = f.make();
     const claude = NodePath.join(f.project, ".mcp.json");
     await f.write(
       claude,
@@ -133,7 +132,7 @@ describe("agent setup sync", () => {
     expect(await globalFiles.read(destination)).toBeNull();
     const personal = await engine.run("global", null, { kind: "preview" });
     await engine.run("global", null, { kind: "apply", token: personal.preview!.token });
-    expect(await globalFiles.read(destination)).toBe("Check the links.");
+    expect((await globalFiles.read(destination))?.text).toBe("Check the links.");
   });
 
   it("restarts the five-minute batch window and ignores its own writes", async () => {
@@ -182,7 +181,7 @@ describe("agent setup sync", () => {
 
   it("keeps hook definitions inactive until individually approved", async () => {
     const f = await fixture();
-    const engine = f.make(false);
+    const engine = f.make();
     const source = NodePath.join(f.project, ".claude", "settings.local.json");
     const target = NodePath.join(f.project, ".codex", "hooks.json");
     const hook = (command: string) =>
@@ -280,20 +279,81 @@ describe("agent setup sync", () => {
     expect((await restarted.run("p", f.project, { kind: "status" })).canUndo).toBe(false);
   });
 
-  it("leaves an existing destination intact if conditional replacement is unavailable", async () => {
+  it("edits and deletes an existing destination, and can undo the deletion", async () => {
     const f = await fixture();
-    const engine = f.make(false);
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const apply = async (kind: "preview" | "syncNow" | "undo") => {
+      const proposed = await run({ kind });
+      return run({ kind: "apply", token: proposed.preview!.token });
+    };
+    const source = f.skill(".claude");
+    const target = f.skill(".agents");
+    await f.write(source, "First version");
+    await apply("preview");
+    await NodeFSP.chmod(target, 0o640);
+    await f.write(source, "New version");
+    expect((await apply("syncNow")).skips).toHaveLength(0);
+    expect(await f.read(target)).toBe("New version");
+    expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
+    await NodeFSP.unlink(source);
+    expect((await apply("syncNow")).skips).toHaveLength(0);
+    expect(await f.read(target)).toBeNull();
+    await apply("undo");
+    expect(await f.read(target)).toBe("New version");
+    expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
+  });
+
+  it("checks mtime again just before apply and preserves unrelated writes", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const apply = (view: Awaited<ReturnType<typeof run>>) =>
+      run({ kind: "apply", token: view.preview!.token });
+    const target = f.skill(".agents");
     await f.write(f.skill(".claude"), "First version");
-    const first = await engine.run("p", f.project, { kind: "preview" });
-    await engine.run("p", f.project, { kind: "apply", token: first.preview!.token });
+    await apply(await run({ kind: "preview" }));
     await f.write(f.skill(".claude"), "New version");
-    const next = await engine.run("p", f.project, { kind: "syncNow" });
-    const after = await engine.run("p", f.project, { kind: "apply", token: next.preview!.token });
-    expect(after.skips).toContainEqual({
+    await f.write(f.skill(".claude", "other"), "Independent");
+    const preview = await run({ kind: "syncNow" });
+    f.guard(() => NodeFSP.utimes(target, 123, 123));
+    const result = await apply(preview);
+    expect(result.skips).toContainEqual({
       id: "skill:review",
       provider: "codex",
-      reason: "unguarded",
+      reason: "changed",
     });
-    expect(await f.read(f.skill(".agents"))).toBe("First version");
+    expect(await f.read(target)).toBe("First version");
+    expect(await f.read(f.skill(".agents", "other"))).toBe("Independent");
+    const undo = await run({ kind: "undo" });
+    f.guard(() => f.write(f.skill(".agents", "other"), "Edited by hand"));
+    expect((await apply(undo)).skips).toContainEqual({
+      id: "skill:other",
+      provider: "codex",
+      reason: "changed",
+    });
+    expect(await f.read(f.skill(".agents", "other"))).toBe("Edited by hand");
+  });
+
+  it("refuses a directory symlink swapped in after preview", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const outside = NodePath.join(f.home, "outside");
+    await f.write(NodePath.join(outside, "skills/review/SKILL.md"), "Outside");
+    await f.write(f.skill(".claude"), "Portable");
+    const preview = await engine.run("p", f.project, { kind: "preview" });
+    await NodeFSP.symlink(outside, NodePath.join(f.project, ".agents"), "dir");
+    const result = await engine.run("p", f.project, {
+      kind: "apply",
+      token: preview.preview!.token,
+    });
+    expect(result.skips).toContainEqual({
+      id: "skill:review",
+      provider: "codex",
+      reason: "protected",
+    });
+    expect(await NodeFSP.readFile(NodePath.join(outside, "skills/review/SKILL.md"), "utf8")).toBe(
+      "Outside",
+    );
   });
 });

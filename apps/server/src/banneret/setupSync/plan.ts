@@ -6,6 +6,7 @@ import {
   portableDocument,
   safeName,
   safeText,
+  type FileStamp,
   type Item,
   type Refusal,
   type SetupAdapter,
@@ -23,6 +24,7 @@ type ScopeScan = {
   items: Map<string, Entry>;
   blocked: Set<string>;
   docs: Map<string, string | null>;
+  stamps: Map<string, FileStamp | null>;
   paths: ReturnType<SetupAdapter["paths"]>;
 };
 export type Scan = Pair<ScopeScan>;
@@ -65,7 +67,7 @@ async function readFolder(reader: SetupReader, root: string): Promise<Record<str
         await visit(path, depth + 1);
         continue;
       }
-      const value = await reader.read(NodePath.join(root, path));
+      const value = (await reader.read(NodePath.join(root, path)))?.text ?? null;
       if (value === null || !safeText(value)) throw new Error("unsafe");
       files[path] = value;
     }
@@ -80,15 +82,18 @@ async function scanAdapter(
   home: string,
   project: string | null,
 ) {
+  const stamps = new Map<string, FileStamp | null>();
   let remainingBytes = 2 * 1024 * 1024;
-  const read = async (path: string) => {
+  const snapshot = async (path: string) => {
     if (remainingBytes <= 0) throw new Error("unsafe");
-    const text = await reader.read(path);
-    remainingBytes -= Buffer.byteLength(text ?? "");
+    const file = await reader.read(path);
+    stamps.set(path, file?.stamp ?? null);
+    remainingBytes -= Buffer.byteLength(file?.text ?? "");
     if (remainingBytes < 0) throw new Error("unsafe");
-    return text;
+    return file;
   };
-  const bounded: SetupReader = { list: reader.list, read };
+  const read = async (path: string) => (await snapshot(path))?.text ?? null;
+  const bounded: SetupReader = { list: reader.list, read: snapshot };
   const paths = adapter.paths(home, project);
   const items = new Map<string, Entry>();
   const docs = new Map<string, string | null>();
@@ -139,6 +144,7 @@ async function scanAdapter(
             docs.set(entryPath, text);
           } else if (kind === "skill") {
             const files = await readFolder(bounded, entryPath);
+            if (Object.keys(files).length === 0) continue;
             if (!files["SKILL.md"]) throw new Error("unsafe");
             const filePaths = Object.keys(files).map((file) => NodePath.join(entryPath, file));
             items.set(id, { value: { kind: "skill", files }, paths: filePaths });
@@ -154,7 +160,7 @@ async function scanAdapter(
       items.set(kind, { reason: refusal(error), paths: [] });
     }
   }
-  return { items, docs, blocked, paths };
+  return { items, docs, stamps, blocked, paths };
 }
 
 export function declaredPath(path: string, home: string, project: string | null) {
@@ -301,7 +307,7 @@ export function planSetup(
     const source = value(entries[from]);
     const destination = value(entries[to]);
     const adapter = adapters.find((adapter) => adapter.provider === to)!;
-    const { paths, docs } = scan[to];
+    const { paths, docs, stamps } = scan[to];
     function add(
       path: string,
       after: string | null,
@@ -329,7 +335,10 @@ export function planSetup(
               ? "confirm"
               : "automatic",
       };
-      (change.approval === "hook" ? hooks : writes).push({ change, file: { path, before, after } });
+      (change.approval === "hook" ? hooks : writes).push({
+        change,
+        file: { path, before, after, expected: stamps.get(path) ?? null },
+      });
       afterByPath.set(path, after);
     }
     if (kind === "server") {

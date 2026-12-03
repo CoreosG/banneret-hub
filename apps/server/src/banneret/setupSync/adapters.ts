@@ -5,7 +5,14 @@ import { scanMemory } from "../memory/files.ts";
 import type { Portable, Provider } from "./model.ts";
 
 type Fields = Record<string, unknown>;
-export type SetupFile = { path: string; before: string | null; after: string | null };
+export type FileStamp = { hash: string; mtime: string; mode: number };
+export type SetupFile = {
+  path: string;
+  before: string | null;
+  after: string | null;
+  expected: FileStamp | null;
+  restoreMode?: number;
+};
 export type Refusal =
   | "unsafe"
   | "unsupported"
@@ -16,7 +23,7 @@ export type Refusal =
 export type Item = { value: Portable } | { reason: Refusal; source?: string };
 
 export interface SetupReader {
-  read(path: string): Promise<string | null>;
+  read(path: string): Promise<{ text: string; stamp: FileStamp } | null>;
   list(path: string): Promise<readonly string[]>;
 }
 

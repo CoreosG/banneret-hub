@@ -4,7 +4,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
 
-import { nativeFiles, type SetupFiles } from "./files.ts";
+import type { FileStamp } from "./adapters.ts";
+import { nativeFiles, sameStamp, type SetupFiles } from "./files.ts";
 import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint } from "./model.ts";
 import { declaredPath, planSetup, refusal, scanSetup, type Versions, type Write } from "./plan.ts";
 
@@ -20,7 +21,8 @@ type Batch = {
 type Backup = {
   path: string;
   writes: readonly Write[];
-  hashes: readonly { before: string | null; after: string | null }[];
+  staged: Record<string, FileStamp | null>;
+  settled?: boolean;
   time: number;
   root: string | null;
   undoOf?: string;
@@ -144,15 +146,25 @@ export function makeSetupSync(
         await NodeFSP.rm(path, { force: true });
         continue;
       }
+      if (backup.settled) {
+        scope.backups.push({ ...backup, path });
+        continue;
+      }
       const completed: Write[] = [];
-      for (const [index, write] of backup.writes.entries()) {
+      for (const write of backup.writes) {
         if (!declaredPath(write.file.path, home, root)) continue;
-        const hash = backup.hashes?.[index];
-        if (!hash) continue;
         const current = await files.read(write.file.path).catch(() => undefined);
-        const version = current == null ? current : fingerprint(current);
-        if (version === hash.after) completed.push(write);
-        else if (version !== hash.before && current !== undefined) {
+        const staged = backup.staged?.[write.file.path];
+        if (
+          staged !== undefined &&
+          current !== undefined &&
+          sameStamp(current?.stamp ?? null, staged)
+        ) {
+          completed.push(write);
+        } else if (
+          current === undefined ||
+          !sameStamp(current?.stamp ?? null, write.file.expected)
+        ) {
           scope.skips = [
             ...scope.skips,
             { id: write.change.id, provider: write.change.provider, reason: "changed" },
@@ -272,10 +284,7 @@ export function makeSetupSync(
       root: scope.saved.root,
       time: now(),
       ...(undoOf ? { undoOf } : {}),
-      hashes: after.map(({ file }) => ({
-        before: file.before === null ? null : fingerprint(file.before),
-        after: file.after === null ? null : fingerprint(file.after),
-      })),
+      staged: {},
     };
     if (after.length) await saveJson(path, backup, platform);
     const writeSkips: SetupSyncView["skips"][number][] = [];
@@ -285,7 +294,11 @@ export function makeSetupSync(
       const group = grouped.get(write.file.path)!;
       try {
         if (!declaredPath(write.file.path, home, scope.saved.root)) throw new Error("protected");
-        await files.replace(write.file);
+        await files.replace(write.file, async (stamp) => {
+          backup.staged[write.file.path] = stamp;
+          await saveJson(path, backup, platform);
+          if (disablePending.has(key)) throw new Error("stale");
+        });
         completed.push(write);
         successful.push(...group.map(({ change }) => change));
       } catch (error) {
@@ -300,7 +313,11 @@ export function makeSetupSync(
     }
     scope.skips = [...scope.skips, ...writeSkips];
     scope.saved.writeSkips = writeSkips;
-    if (completed.length) scope.backups.push({ ...backup, writes: completed });
+    if (completed.length) {
+      const settled = { ...backup, writes: completed, settled: true };
+      await saveJson(path, settled, platform);
+      scope.backups.push(settled);
+    }
     if (after.length && completed.length === 0) await NodeFSP.rm(path, { force: true });
     const reviewed = scope.lastScan?.versions ?? {};
     const result = await scan(scope, files);
@@ -433,36 +450,46 @@ export function makeSetupSync(
             const backup = undoCandidate(scope);
             if (!backup) throw new Error("stale");
             await scan(scope, files);
-            const writes = backup.writes.flatMap(({ file, change }) => {
-              if (change.approval === "hook") return [];
-              return [
-                {
-                  file: { path: file.path, before: file.after, after: file.before },
+            const writes: Write[] = [];
+            for (const { file, change } of backup.writes) {
+              if (change.approval === "hook") continue;
+              const expected = backup.staged[file.path]!;
+              try {
+                const current = await files.read(file.path);
+                if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
+                writes.push({
+                  file: {
+                    path: file.path,
+                    before: file.after,
+                    after: file.before,
+                    expected,
+                    ...(file.expected ? { restoreMode: file.expected.mode } : {}),
+                  },
                   change: {
                     ...change,
                     before: change.after,
                     after: change.before,
-                    approval: "confirm" as const,
+                    approval: "confirm",
                   },
-                },
-              ];
-            });
+                });
+              } catch (error) {
+                scope.skips = [
+                  ...scope.skips,
+                  { id: change.id, provider: change.provider, reason: refusal(error) },
+                ];
+              }
+            }
             setPreview(scope, "undo", writes, []);
             break;
           }
           case "apply":
           case "approveHook": {
             const batch = expected(scope, action.token);
-            if (batch.revision !== (await scan(scope, files)).revision) {
-              scope.phase = { kind: "watching" };
-              throw new Error("stale");
-            }
             if (action.kind === "apply" && batch.preview.kind === "first")
               scope.saved.enabled = true;
             if (!scope.saved.enabled || disablePending.has(key)) throw new Error("stale");
             const candidate = batch.preview.kind === "undo" ? undoCandidate(scope) : undefined;
-            if (batch.preview.kind === "undo" && (!candidate || !batch.writes.length))
-              throw new Error("stale");
+            if (batch.preview.kind === "undo" && !candidate) throw new Error("stale");
             const writes =
               action.kind === "approveHook"
                 ? batch.hooks.filter(({ change }) => change.id === action.id)

@@ -4,7 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { safeText, type SetupFile, type SetupReader } from "./adapters.ts";
+import { safeText, type FileStamp, type SetupFile, type SetupReader } from "./adapters.ts";
+import { fingerprint } from "./model.ts";
 
 const git = NodeUtil.promisify(NodeChildProcess.execFile);
 const maxFileBytes = 512 * 1024;
@@ -19,7 +20,7 @@ function code(error: unknown) {
 async function validate(path: string) {
   const parent = NodePath.dirname(path);
   if (parent !== path) await validate(parent);
-  const info = await NodeFSP.lstat(path);
+  const info = await NodeFSP.lstat(path, { bigint: true });
   if (info.isSymbolicLink()) throw new Error("protected");
   return info;
 }
@@ -90,7 +91,7 @@ async function trackedFiles(root: string) {
 }
 
 export interface SetupFiles extends SetupReader {
-  replace(change: SetupFile): Promise<void>;
+  replace(change: SetupFile, journal: (stamp: FileStamp | null) => Promise<void>): Promise<void>;
 }
 
 export function nativeFiles(root: string | null, platform: NodeJS.Platform): SetupFiles {
@@ -105,18 +106,18 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
     await untracked(path);
     try {
       const info = await validate(path);
-      if (!info.isFile() || info.nlink !== 1 || info.size > maxFileBytes)
+      if (!info.isFile() || info.nlink !== 1n || info.size > maxFileBytes)
         throw new Error("protected");
       const parent = platform === "linux" ? await openDirectory(NodePath.dirname(path)) : null;
       const anchored = parent ? `${parent.anchored}/${NodePath.basename(path)}` : path;
       const file = await NodeFSP.open(anchored, flags).finally(() => parent?.directory.close());
       try {
-        const opened = await file.stat();
+        const opened = await file.stat({ bigint: true });
         const current = await validate(path);
         if (
           opened.ino !== current.ino ||
           opened.dev !== current.dev ||
-          opened.nlink !== 1 ||
+          opened.nlink !== 1n ||
           opened.ino !== info.ino ||
           opened.dev !== info.dev ||
           opened.size > maxFileBytes
@@ -130,7 +131,11 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
           buffer.subarray(0, bytesRead),
         );
         if (managed.test(text)) throw new Error("protected");
-        return text;
+        const version = await file.stat({ bigint: true });
+        if (opened.mtimeNs !== version.mtimeNs || opened.size !== BigInt(bytesRead)) {
+          throw new Error("changed");
+        }
+        return { text, stamp: stamp(text, version) };
       } finally {
         await file.close();
       }
@@ -158,38 +163,100 @@ export function nativeFiles(root: string | null, platform: NodeJS.Platform): Set
         throw error;
       }
     },
-    async replace({ path, before, after }) {
-      if ((await read(path)) !== before) throw new Error("changed");
-      // A regular rename has no expected-version precondition.
-      if (before !== null || after === null || platform !== "linux") {
-        throw new Error("unguarded");
-      }
-      if (!safeText(after)) throw new Error("unsafe");
+    async replace({ path, expected, after, restoreMode }, journal) {
+      if (platform !== "linux" && platform !== "darwin") throw new Error("unguarded");
+      if (after !== null && !safeText(after)) throw new Error("unsafe");
       const parent = NodePath.dirname(path);
-      const { directory, anchored } = await openDirectory(parent, true);
+      let directory: NodeFSP.FileHandle;
+      let anchored: string;
+      if (platform === "linux") {
+        ({ directory, anchored } = await openDirectory(
+          parent,
+          expected === null && after !== null,
+        ));
+      } else {
+        if (expected === null && after !== null) await createDirectories(parent);
+        await validate(parent);
+        directory = await NodeFSP.open(parent, flags | NodeFSP.constants.O_DIRECTORY);
+        anchored = parent;
+      }
+      const target = NodePath.join(anchored, NodePath.basename(path));
+      const temporary = NodePath.join(anchored, `.hub-sync-${NodeCrypto.randomUUID()}`);
+      let staged = false;
       try {
-        const temporary = `${anchored}/.hub-sync-${NodeCrypto.randomUUID()}`;
-        const file = await NodeFSP.open(temporary, "wx", 0o600);
-        try {
-          await file.writeFile(after);
-          await file.sync();
-          await untracked(path, true);
-          if ((await NodeFSP.readlink(anchored)) !== parent) throw new Error("changed");
-          // link fails if an editor created the destination after preview.
-          await NodeFSP.link(temporary, `${anchored}/${NodePath.basename(path)}`).catch(
-            (error: unknown) => {
-              if (code(error) === "EEXIST") throw new Error("changed");
-              throw error;
-            },
-          );
-          await directory.sync();
-        } finally {
-          await file.close();
-          await NodeFSP.unlink(temporary);
+        let next = null;
+        if (after !== null) {
+          const file = await NodeFSP.open(temporary, "wx", 0o600);
+          staged = true;
+          try {
+            await file.writeFile(after);
+            const mode = restoreMode ?? expected?.mode;
+            if (mode !== undefined) await file.chmod(mode);
+            await file.sync();
+            next = stamp(after, await file.stat({ bigint: true }));
+          } finally {
+            await file.close();
+          }
         }
+        await journal(next);
+        await untracked(path, true);
+        const current = await read(path);
+        if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
+        const visible = await validate(parent);
+        const opened = await directory.stat({ bigint: true });
+        if (visible.dev !== opened.dev || visible.ino !== opened.ino) throw new Error("changed");
+        if (platform === "linux" && (await NodeFSP.readlink(anchored)) !== parent)
+          throw new Error("changed");
+        // Like an editor save, the final check and atomic commit have a small race window.
+        if (after === null) await NodeFSP.unlink(target);
+        else if (expected !== null) {
+          await NodeFSP.rename(temporary, target);
+          staged = false;
+        } else {
+          await NodeFSP.link(temporary, target);
+        }
+        await directory.sync();
+      } catch (error) {
+        if (code(error) === "EEXIST" || code(error) === "ENOENT")
+          throw new Error("changed", { cause: error });
+        throw error;
       } finally {
-        await directory.close();
+        try {
+          if (staged) {
+            const visible = await validate(parent).catch(() => null);
+            const opened = await directory.stat({ bigint: true });
+            if (platform === "linux" || (visible?.dev === opened.dev && visible.ino === opened.ino))
+              await NodeFSP.unlink(temporary);
+          }
+        } finally {
+          await directory.close();
+        }
       }
     },
   };
+}
+
+async function createDirectories(path: string): Promise<void> {
+  try {
+    if (!(await validate(path)).isDirectory()) throw new Error("protected");
+  } catch (error) {
+    if (code(error) !== "ENOENT") throw error;
+    await createDirectories(NodePath.dirname(path));
+    await NodeFSP.mkdir(path, { mode: 0o700 }).catch((failure: unknown) => {
+      if (code(failure) !== "EEXIST") throw failure;
+    });
+    await validate(path);
+  }
+}
+
+function stamp(text: string, info: import("node:fs").BigIntStats): FileStamp {
+  return { hash: fingerprint(text), mtime: String(info.mtimeNs), mode: Number(info.mode) & 0o7777 };
+}
+
+export function sameStamp(actual: FileStamp | null, expected: FileStamp | null) {
+  return (
+    actual?.hash === expected?.hash &&
+    actual?.mtime === expected?.mtime &&
+    actual?.mode === expected?.mode
+  );
 }
