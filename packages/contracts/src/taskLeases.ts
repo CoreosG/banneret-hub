@@ -99,7 +99,7 @@ export type TaskLeaseOutcome = typeof TaskLeaseOutcome.Type;
 
 const ProjectLeaseSelection = Schema.Struct({
   boardId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
-  itemId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_\/+=-]{1,128}$/)),
+  itemId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_/+=-]{1,128}$/)),
   draftRepository: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
 });
 export type ProjectLeaseSelection = typeof ProjectLeaseSelection.Type;

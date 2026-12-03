@@ -675,7 +675,7 @@ export function BoardPage() {
         {active === null || (board?.project && board.cards.length === 0) ? null : (
           <BoardSwitcher boards={entries} active={active} onPick={pickBoardId} />
         )}
-        {canFilter ? (
+        {canFilter && (!board?.project || board.cards.length > 0) ? (
           <ToggleGroup
             aria-label="Whose tasks"
             variant="segmented"
@@ -741,21 +741,23 @@ export function BoardPage() {
             />
           ) : (
             <>
-              <FilterBar
-                cards={board.cards}
-                search={search}
-                onChange={(patch, replace) => {
-                  setSearch(patch, { replace: replace === true });
-                  if (active === null) return;
-                  const next = { ...search, ...patch };
-                  rememberFilters(workspace.id, `board:${active.id}`, {
-                    repo: next.repo,
-                    person: next.person,
-                    status: next.status,
-                    q: next.q,
-                  });
-                }}
-              />
+              {(!board.project || filtered || board.cards.length >= 20) && (
+                <FilterBar
+                  cards={board.cards}
+                  search={search}
+                  onChange={(patch, replace) => {
+                    setSearch(patch, { replace: replace === true });
+                    if (active === null) return;
+                    const next = { ...search, ...patch };
+                    rememberFilters(workspace.id, `board:${active.id}`, {
+                      repo: next.repo,
+                      person: next.person,
+                      status: next.status,
+                      q: next.q,
+                    });
+                  }}
+                />
+              )}
               {(active?.mode !== "status" || !board.project) && (
                 <StatusLegend
                   counts={counts}

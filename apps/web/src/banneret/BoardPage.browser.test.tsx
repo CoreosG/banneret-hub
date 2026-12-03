@@ -1703,6 +1703,7 @@ for (const theme of ["light", "dark"] as const) {
         expectUnclipped(draftDialog().element(), "draft confirmation");
         await userEvent.keyboard("{Escape}");
         await expect.element(draftDialog()).not.toBeInTheDocument();
+        await expect.element(draftActions()).toHaveFocus();
       }
     });
   }

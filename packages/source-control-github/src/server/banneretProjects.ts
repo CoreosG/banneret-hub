@@ -145,6 +145,7 @@ interface ProjectAddress {
 
 const TAKE_ACCESS = new Set(["TRIAGE", "WRITE", "MAINTAIN", "ADMIN"]);
 
+const isLeaseError = Schema.is(TaskLeaseError);
 const refused = (detail: string) => new TaskLeaseError({ reason: "refused", detail });
 
 export const make = Effect.gen(function* () {
@@ -171,9 +172,7 @@ export const make = Effect.gen(function* () {
       )
       .pipe(
         Effect.mapError((error) =>
-          Schema.is(TaskLeaseError)(error)
-            ? error
-            : new TaskLeaseError({ reason: "failed", detail }),
+          isLeaseError(error) ? error : new TaskLeaseError({ reason: "failed", detail }),
         ),
       );
   return {

@@ -7,6 +7,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentFeed } from "./relayFeedStore";
 import type { BanneretBoardCard, BanneretBoardTask } from "@t3tools/contracts";
 import { EllipsisVerticalIcon } from "lucide-react";
+import { useId } from "react";
 
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import type { RelayTarget } from "./enrolmentStore";
@@ -109,6 +110,7 @@ function DraftTakeItem(props: {
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
   readonly project: BoardLeaseContext;
+  readonly triggerId: string;
 }) {
   const repository = props.project.selection.draftRepository!;
   const route = useLeaseRoute(props.target, {
@@ -135,6 +137,7 @@ function DraftTakeItem(props: {
             title: props.card.task.title,
             route,
             project: props.project,
+            triggerId: props.triggerId,
           },
           "take",
         )
@@ -165,6 +168,7 @@ export function BoardCardMenu(props: {
   const entry = useLeaseEntry(props.target, props.card.task.id);
   const running = entry?.phase.kind === "running";
   const chat = useBoardChat();
+  const triggerId = useId();
   const draft = props.card.kind === "draft";
   if (draft && (!props.leases || !props.project?.selection.draftRepository)) return null;
   if (!props.leases && !chat) return null;
@@ -174,6 +178,7 @@ export function BoardCardMenu(props: {
         render={
           <button
             type="button"
+            id={triggerId}
             aria-label={`Actions for ${props.card.task.title}`}
             className="absolute top-2 right-2 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
@@ -215,7 +220,12 @@ export function BoardCardMenu(props: {
               A change to this task is running…
             </MenuItem>
           ) : draft && props.project ? (
-            <DraftTakeItem target={props.target} card={props.card} project={props.project} />
+            <DraftTakeItem
+              target={props.target}
+              card={props.card}
+              project={props.project}
+              triggerId={triggerId}
+            />
           ) : (
             <LeaseItems
               target={props.target}

@@ -201,29 +201,32 @@ export const takeProjectTask = Effect.fn("ProjectBoardLease.take")(function* <R>
   return yield* afterLease(context, ref, answer, "take");
 });
 
-export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* (
-  { relayOrigin, projectBoard, change }: RetryProjectStatusInput,
-  check: (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseStatus, TaskLeaseError>,
-) {
-  const context = yield* readProjectItem(relayOrigin, projectBoard);
-  const ref = projectBoard.draftRepository
-    ? yield* convertDraft(context, projectBoard.draftRepository, true)
-    : issueRef(context);
-  const status = yield* check(ref);
-  if (
-    status.busy ||
-    status.availability !== "available" ||
-    statusAt(context, status, change.action) !== change.at ||
-    mapping(context, change.action) !== change.optionId
-  )
-    return yield* new TaskLeaseError({
-      reason: "refused",
-      detail:
-        "The claim or the board’s status setting changed. This status update no longer applies.",
-    });
-  yield* writeStatus(context, ref, change.optionId);
-  return {
-    outcome: change.action === "take" ? "taken" : "released",
-    status,
-  } satisfies TaskLeaseResult;
-});
+export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(
+  function* (
+    { relayOrigin, projectBoard, change }: RetryProjectStatusInput,
+    check: (ref: TaskLeaseRef) => Effect.Effect<TaskLeaseStatus, TaskLeaseError>,
+  ) {
+    const context = yield* readProjectItem(relayOrigin, projectBoard);
+    const ref = projectBoard.draftRepository
+      ? yield* convertDraft(context, projectBoard.draftRepository, true)
+      : issueRef(context);
+    const status = yield* check(ref);
+    if (
+      status.busy ||
+      status.availability !== "available" ||
+      statusAt(context, status, change.action) !== change.at ||
+      mapping(context, change.action) !== change.optionId
+    )
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail:
+          "The claim or the board’s status setting changed. This status update no longer applies.",
+      });
+    yield* writeStatus(context, ref, change.optionId);
+    return {
+      outcome: change.action === "take" ? "taken" : "released",
+      status,
+    } satisfies TaskLeaseResult;
+  },
+  Effect.map((result): TaskLeaseResult => result),
+);

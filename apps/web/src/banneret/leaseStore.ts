@@ -464,6 +464,7 @@ export function openReleaseDialog(target: ReleaseTarget | null): void {
 
 /** A take, finish or withdraw waiting for the person to pick the machine; null when none is. */
 export interface LeaseConfirmTarget {
+  readonly triggerId?: string | undefined;
   readonly project?: BoardLeaseContext | undefined;
   readonly handoffId?: string;
   readonly source?: string | undefined;

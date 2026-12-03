@@ -203,6 +203,7 @@ export function startLease(
     readonly route: Extract<LeaseRoute, { kind: "ready" }>;
     readonly openDestination?: boolean;
     readonly project?: BoardLeaseContext | undefined;
+    readonly triggerId?: string | undefined;
   },
   operation: LeaseOperation,
 ): void {
@@ -229,6 +230,7 @@ export function startLease(
       title,
       operation,
       source: route.source,
+      triggerId: props.triggerId,
       openDestination: props.openDestination,
       machines: operation === "takeover" ? [route.chosen] : route.machines,
       chosen: route.chosen,
@@ -429,6 +431,7 @@ function LeaseConfirmDialog() {
   const takeoverOff = target.operation === "takeover" && !takeoverEnabled;
   const words = CONFIRM_WORDS[target.operation];
   const draft = target.project?.selection.draftRepository;
+  const triggerId = target.triggerId;
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (takeoverOff) return;
@@ -478,7 +481,11 @@ function LeaseConfirmDialog() {
         if (!open) openLeaseConfirm(null);
       }}
     >
-      <DialogPopup className="max-w-md" data-testid="lease-confirm-dialog">
+      <DialogPopup
+        className="max-w-md"
+        data-testid="lease-confirm-dialog"
+        finalFocus={triggerId ? () => document.getElementById(triggerId) : undefined}
+      >
         <DialogHeader>
           <DialogTitle>{draft ? "Create issue and take" : words.title}</DialogTitle>
           <DialogDescription className="break-words">{target.title}</DialogDescription>
@@ -503,7 +510,7 @@ function LeaseConfirmDialog() {
           )}
           <MachinePicker
             entry={entry}
-            target={target.operation === "take" ? target.relay : undefined}
+            target={target.operation === "take" && !draft ? target.relay : undefined}
             machines={target.machines}
             value={machine.environmentId}
             onChange={setMachine}
