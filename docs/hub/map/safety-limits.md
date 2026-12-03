@@ -93,9 +93,20 @@ lost. The Hub scans strings in every kind of activity item before storing or emi
 The server scans formatted console output and serialized OTLP log bodies. A console entry or OTLP batch
 above the 1 MiB size budget or the scanner's match budget is replaced with a fixed notice. Provider event
 logs mask matches before writing, including global and rotated files. Per-thread filenames include a hash
-of the exact thread ID. Store startup clears unhashed per-thread files and rotations. Thread deletion
-removes its hashed files and ignores later writes for that ID. A log store initialization failure
-surfaces as a cleanup failure. Before appending terminal history, the Hub scans the bounded persisted file
+of the exact thread ID. Store startup removes per-thread files and rotations that have no matching
+live thread. A committed thread deletion, including one in a project cascade, drops buffered records,
+removes that thread's files and rotations, and ignores later writes for that ID.
+
+The server starts a background scrub after publishing readiness. A company policy refresh queues a
+pass when the effective patterns change. The job reads files in 16 KiB chunks and yields to I/O. It
+replaces records longer than 64 Ki UTF-16 code units with a redaction notice. Per-file completion
+records store the policy fingerprint and the resulting file's inode, size, and timestamps. Restart
+skips matching records, including files that rotated to another name. The job scans outside the log store lock and takes the lock to verify file
+identity, atomically replace a changed file, and reset its writer. If writes or rotation change a file
+during the pass, the job retries after one second. File errors retry after 30 seconds. It logs counts at start, every 50 files, and at
+the end of each pass.
+
+Before appending terminal history, the Hub scans the bounded persisted file
 together with the new chunk and rewrites masked history when the combined text matches.
 
 Local diagnostics use built-in patterns and the current published policies of enrolled companies. If a

@@ -749,7 +749,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 
     const write = Effect.fnUntraced(function* (event: unknown, threadId: ThreadId | null) {
       if (!shouldPersistProviderEvent(stream, event)) return;
-      const serializeEvent = privacy.wrapSerializer(encodeEvent);
+      const { serializeEvent, isCurrentPolicy } = privacy.wrapSerializer(encodeEvent);
       let payload = yield* serializeEvent(boundProviderEventForLogging(event));
       if (payload === undefined) return;
       // Escaping can expand strings beyond their input size.
@@ -763,7 +763,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const bytes = Buffer.byteLength(line);
       const threadSegment = threadId ?? "";
       const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        if (state.closed || privacy.isDeleted(threadSegment)) {
+        if (state.closed || privacy.isDeleted(threadSegment) || !isCurrentPolicy()) {
           return Effect.succeed([{ flush: false }, state] as const);
         }
         const pending = state.pending;

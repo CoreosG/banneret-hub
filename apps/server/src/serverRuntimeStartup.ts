@@ -1,3 +1,4 @@
+import { ProviderLogCleanup } from "./banneret/safety/providerLogFiles.ts";
 import {
   CommandId,
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
@@ -629,6 +630,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         : importPendingTranscripts
     ).pipe(forkParked);
 
+    const headlessPresented = yield* Deferred.make<void>();
     yield* forkParked(
       Effect.gen(function* () {
         yield* Effect.logDebug("startup phase: recording startup heartbeat");
@@ -642,6 +644,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           yield* Effect.logDebug("startup phase: headless access info");
           const output = yield* headlessServeOutput({ serviceManaged: launcher.managed });
           yield* runStartupPhase("headless.output", Console.log(output));
+          yield* Deferred.succeed(headlessPresented, undefined);
         } else {
           yield* Effect.logDebug("startup phase: browser open check");
           const startupBrowserTarget = yield* resolveStartupBrowserTarget;
@@ -695,6 +698,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         },
       }),
     );
+    const presented =
+      serverConfig.startupPresentation === "headless"
+        ? Deferred.await(headlessPresented)
+        : Effect.void;
+    yield* presented.pipe(Effect.andThen((yield* ProviderLogCleanup).runScrub), Effect.forkScoped);
     yield* Effect.logDebug("startup phase: complete");
     yield* flushCompileCache;
   }).pipe(

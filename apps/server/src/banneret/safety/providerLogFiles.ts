@@ -1,13 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The old filename hash must match the original writer.
 import * as NodeCrypto from "node:crypto";
-import type { ThreadId } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import type { OrchestrationV2StoredEvent, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -21,14 +21,14 @@ import {
   resolveThreadSegment,
   type StoreState,
 } from "../../provider/EventNdjsonLogger.ts";
+import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
-  LocalSecretPolicy,
-  REDACTED,
-  REDACTED_JSON,
-  redactSecretJson,
-  redactSecretText,
-} from "./localSecretPolicy.ts";
-import { builtInSecrets, type SecretScanner } from "./secretScan.ts";
+  fileIdentity,
+  scrubPolicy,
+  scrubProviderLogs,
+  threadLogBasename,
+} from "./providerLogScrub.ts";
+import { builtInSecrets } from "./secretScan.ts";
 
 const removeLogFiles = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
@@ -77,12 +77,6 @@ function legacyThreadSegment(threadId: string): string | null {
   return segment + "-" + suffix;
 }
 
-function threadLogBasename(name: string, prefix: string): string | undefined {
-  if (!name.startsWith(prefix)) return;
-  const match = /^(.*)\.log(?:\.\d+)?$/s.exec(name.slice(prefix.length));
-  if (match && match[1] !== "_global") return prefix + match[1] + ".log";
-}
-
 const reconcileThreadLogs = Effect.fn("ProviderLogCleanup.reconcile")(function* (
   fs: FileSystem.FileSystem,
   path: Path.Path,
@@ -121,39 +115,6 @@ const reconcileThreadLogs = Effect.fn("ProviderLogCleanup.reconcile")(function* 
   return legacyFiles;
 });
 
-function maskLine(line: string, scanners: readonly SecretScanner[]): string {
-  const header = /^\[[^\]]+\] (?:NTIVE|CANON|ORCH): /.exec(line)?.[0];
-  if (header) {
-    try {
-      line = header + (redactSecretJson(line.slice(header.length), scanners) ?? REDACTED_JSON);
-    } catch {
-      // A partial record can remain after an interrupted write.
-    }
-  }
-  return redactSecretText(line, scanners) ?? REDACTED;
-}
-
-const scrubFiles = Effect.fn("ProviderLogCleanup.scrub")(function* (
-  fs: FileSystem.FileSystem,
-  path: Path.Path,
-  directory: string,
-  prefix: string,
-  scanners: readonly SecretScanner[],
-  changed: Set<string>,
-) {
-  for (const name of yield* fs.readDirectory(directory)) {
-    const basename = threadLogBasename(name, prefix);
-    if (basename === undefined) continue;
-    const filePath = path.join(directory, name);
-    if ((yield* fs.lstat(filePath)).type !== "File") continue;
-    const original = yield* fs.readFileString(filePath);
-    const masked = original.replace(/[^\r\n]+/g, (line) => maskLine(line, scanners));
-    if (masked === original) continue;
-    if (name === basename) changed.add(basename);
-    yield* writeFileStringAtomically({ filePath, contents: masked });
-  }
-});
-
 type DeleteThread = (threadId: ThreadId) => Effect.Effect<void, Error>;
 
 class ProviderLogCleanupUnavailable extends Schema.TaggedError<ProviderLogCleanupUnavailable>()(
@@ -168,14 +129,30 @@ function makeCleanup() {
         message: "Provider event logs could not be deleted because the log store is unavailable.",
       }),
     );
-  let scrubCurrentPolicy = Effect.void;
+  let requestScrub = Effect.void;
+  let runScrub = Effect.void;
   return {
-    register: (deleteThread: DeleteThread, scrub: Effect.Effect<void>) => {
+    onCommitted: Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
+      for (const { event } of events) {
+        if (event.type === "thread.deleted") {
+          yield* cleanup(event.threadId).pipe(
+            Effect.catch(() => Effect.logWarning("Could not delete provider event logs")),
+          );
+        }
+      }
+    }),
+    register: (
+      deleteThread: DeleteThread,
+      request: Effect.Effect<void>,
+      run: Effect.Effect<void>,
+    ) => {
       cleanup = deleteThread;
-      scrubCurrentPolicy = scrub;
+      requestScrub = request;
+      runScrub = run;
     },
     deleteThread: ((threadId) => cleanup(threadId)) satisfies DeleteThread,
-    scrubCurrentPolicy: Effect.suspend(() => scrubCurrentPolicy),
+    requestScrub: Effect.suspend(() => requestScrub),
+    runScrub: Effect.suspend(() => runScrub),
   };
 }
 
@@ -183,9 +160,11 @@ export class ProviderLogCleanup extends Context.Reference<ReturnType<typeof make
   "banneret/ProviderLogCleanup",
   {
     defaultValue: () => ({
+      onCommitted: () => Effect.void,
       register: () => {},
       deleteThread: () => Effect.void,
-      scrubCurrentPolicy: Effect.void,
+      requestScrub: Effect.void,
+      runScrub: Effect.void,
     }),
   },
 ) {
@@ -216,67 +195,65 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
   const secrets = yield* LocalSecretPolicy;
   const deletedSegments = new Set<string>();
 
-  const versions = new Map<string, string>();
-  const scrub = Effect.fn("ProviderLogCleanup.scrubVersion")(function* (
-    kind: "built-in" | "company",
-    scanners: readonly SecretScanner[],
-    changed: Set<string>,
-  ) {
-    if (scanners.length === 0) return;
-    const version =
-      "1:" +
-      scanners
-        .map((scanner) => scanner.version)
-        .toSorted()
-        .join(",");
-    if (versions.get(kind) === version) return;
-    const filePath = path.join(directory, prefix + "scrub-" + kind);
-    const saved = yield* fs.readFileString(filePath).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(""),
-      ),
+  const wake = yield* Queue.sliding<void>(1);
+  let requested = scrubPolicy([]);
+  let completedVersion: string | undefined;
+  const requestScrub = Effect.sync(() => {
+    requested = scrubPolicy(
+      (secrets.scanners() ?? []).filter((scanner) => scanner !== builtInSecrets),
     );
-    if (saved !== version) {
-      yield* scrubFiles(fs, path, directory, prefix, scanners, changed);
-      yield* writeFileStringAtomically({ filePath, contents: version });
-    }
-    versions.set(kind, version);
+    Queue.offerUnsafe(wake, undefined);
   });
-  const companyScanners = () =>
-    (secrets.scanners() ?? []).filter((scanner) => scanner !== builtInSecrets);
-  if (readThreadIds) {
-    yield* scrub("built-in", [builtInSecrets], new Set()).pipe(
-      Effect.mapError(initializationError),
-    );
-    yield* scrub("company", companyScanners(), new Set()).pipe(
-      Effect.mapError(initializationError),
-    );
-  }
-  const scrubCurrentPolicy = readThreadIds
-    ? SynchronizedRef.updateEffect(stateRef, (state) =>
-        Effect.gen(function* () {
-          if (state.closed) return state;
-          const changed = new Set<string>();
-          yield* scrub("company", companyScanners(), changed).pipe(
-            Effect.catch(() => Effect.logWarning("Could not scrub provider event logs")),
-          );
-          if (changed.size === 0) return state;
-          const sinks = new Map(state.sinks);
-          for (const segment of sinks.keys()) {
-            if (changed.has(path.basename(threadLogPath(directory, prefix, segment)))) {
-              sinks.delete(segment);
-            }
-          }
-          return { ...state, sinks };
-        }),
-      ).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        Effect.uninterruptible,
-        Effect.asVoid,
-      )
-    : Effect.void;
+
+  const runScrub = Effect.gen(function* () {
+    yield* Queue.take(wake);
+    const policy = requested;
+    if (policy.version === completedVersion) return;
+    const isCurrent = () => requested.version === policy.version;
+    // Let already-admitted records reach disk through the normal writer before scanning.
+    const pending = new Set((yield* SynchronizedRef.get(stateRef)).pending);
+    while (
+      isCurrent() &&
+      (yield* SynchronizedRef.get(stateRef)).pending.some((record) => pending.has(record))
+    ) {
+      yield* Effect.sleep("100 millis");
+    }
+    while (isCurrent()) {
+      const result = yield* scrubProviderLogs(
+        directory,
+        prefix,
+        policy,
+        ({ file, before, temporary, basename }) =>
+          SynchronizedRef.modifyEffect(stateRef, (state) =>
+            Effect.gen(function* () {
+              if (state.closed || !isCurrent() || (yield* fileIdentity(fs, file)) !== before) {
+                return [false, state] as const;
+              }
+              yield* fs.rename(temporary, file);
+              if (path.basename(file) !== basename) return [true, state] as const;
+              const sinks = new Map(state.sinks);
+              for (const id of sinks.keys()) {
+                if (path.basename(threadLogPath(directory, prefix, id)) === basename)
+                  sinks.delete(id);
+              }
+              return [true, { ...state, sinks }] as const;
+            }),
+          ).pipe(Effect.uninterruptible),
+        isCurrent,
+      );
+      if (!isCurrent()) return;
+      if (!result.retry && result.failed === 0) {
+        completedVersion = policy.version;
+        return;
+      }
+      yield* Effect.sleep(result.failed > 0 ? "30 seconds" : "1 second");
+    }
+  }).pipe(
+    Effect.catch(() => Effect.logWarning("Could not run provider log scrub")),
+    Effect.forever,
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
 
   const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
     const filename = path.basename(threadLogPath(directory, prefix, segment));
@@ -310,16 +287,29 @@ export const makeProviderLogPrivacy = Effect.fnUntraced(function* (
 
   const wrapSerializer = (serialize: (value: unknown) => Effect.Effect<string | undefined>) => {
     const scanners = secrets.scanners();
-    return (value: unknown) =>
-      serialize(value).pipe(
-        Effect.map((json) =>
-          json === undefined ? undefined : (redactSecretJson(json, scanners) ?? REDACTED_JSON),
+    return {
+      serializeEvent: (value: unknown) =>
+        serialize(value).pipe(
+          Effect.map((json) =>
+            json === undefined ? undefined : (redactSecretJson(json, scanners) ?? REDACTED_JSON),
+          ),
         ),
-      );
+      isCurrentPolicy: () => {
+        const current = secrets.scanners();
+        return current === undefined
+          ? scanners === undefined
+          : scanners?.length === current.length &&
+              scanners.every((scanner) => current.includes(scanner));
+      },
+    };
   };
 
   const cleanup = yield* ProviderLogCleanup;
-  cleanup.register(deleteThread, scrubCurrentPolicy);
+  cleanup.register(
+    deleteThread,
+    readThreadIds ? requestScrub : Effect.void,
+    readThreadIds ? requestScrub.pipe(Effect.andThen(runScrub)) : Effect.void,
+  );
   return {
     deleteThread,
     isDeleted: (segment: string) => deletedSegments.has(segment),

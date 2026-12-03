@@ -613,7 +613,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const locked = lock.withPermits(1);
   const capabilityReads = yield* Semaphore.make(1);
   const secretPolicy = makeSecretPolicy();
-  const { scrubCurrentPolicy } = yield* ProviderLogCleanup;
+  const { requestScrub } = yield* ProviderLogCleanup;
   const chatPolicy = makeChatPolicy();
   const policyFor = (from: Configured) =>
     chatPolicy.current(from.machineId, "id" in from.me ? from.me.id : undefined);
@@ -1328,7 +1328,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         readCapabilities(from),
         signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
       )
-      .pipe(Effect.tap(() => scrubCurrentPolicy));
+      .pipe(Effect.tap(() => requestScrub));
 
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
