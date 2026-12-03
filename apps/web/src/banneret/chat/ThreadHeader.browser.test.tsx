@@ -8,8 +8,10 @@ import {
   type PauseStatus,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../../test/render";
+import type { CDPSession } from "playwright";
+import { ToastProvider, toastManager } from "../../components/ui/toast";
 import { MemoryStrip } from "../MemoryStrip";
 import { expectNoDragControls } from "../test/dragRegions";
 import { PauseHost, pauseKey, usePause } from "../Pause";
@@ -233,7 +235,7 @@ async function open({
         }
       },
     );
-  const screen = await render(
+  const view = (
     <div className="flex h-dvh">
       {withPauseHost && <PauseHost />}
       <aside className="hidden w-64 shrink-0 border-r bg-muted p-4 md:block">Threads</aside>
@@ -282,8 +284,9 @@ async function open({
           <EmbeddedThreadTitle thread={embedded} title="Embedded thread" />
         </aside>
       )}
-    </div>,
+    </div>
   );
+  const screen = await render(personalMain ? <ToastProvider>{view}</ToastProvider> : view);
   try {
     await vi.waitFor(() =>
       expect(useMemoryAvailability.getState().threads[memoryThreadKey(thread)]).toBe(
@@ -347,7 +350,7 @@ it("opens empty Memory, shows its chip and restores conversation focus from eith
   await expect.element(conversation).toHaveFocus();
 });
 
-it("opens the Personal main orchestrator's Memory and shows counts without a relay", async () => {
+it("opens and closes the Personal main orchestrator's Memory while a notification is visible", async () => {
   using _storage = keepBrowserStorage();
   using restore = new DisposableStack();
   const workspaces = useWorkspacesStore.getState();
@@ -367,12 +370,40 @@ it("opens the Personal main orchestrator's Memory and shows counts without a rel
   });
 
   await using _screen = await open({ flags: [], memory: "populated", personalMain: true });
-  await choose("Memory…");
+  const notification = await act(() =>
+    toastManager.add({
+      title: "Main orchestrator ready",
+      description: "Change its setup from the thread menu.",
+      timeout: 0,
+    }),
+  );
+  restore.defer(() => toastManager.close(notification));
+  await title().click();
+  await expect.element(item("Wake settings…")).not.toBeInTheDocument();
+  await item("Memory…").click();
   await expect.element(memoryPanel().getByText("1 note · 1 proposed · 0 disputed")).toBeVisible();
   await expect.element(memoryPanel().getByText(note.text)).toBeVisible();
   await expect
     .element(memoryPanel().getByRole("button", { name: "Review my workflow" }))
     .toBeVisible();
+  const close = memoryPanel().getByRole("button", { name: "Close Memory" }).element();
+  const { x, y, width, height } = close.getBoundingClientRect();
+  const position = { x: x + width / 2, y: y + height / 2 };
+  const mouse = cdp() as unknown as CDPSession;
+  await mouse.send("Input.dispatchMouseEvent", {
+    ...position,
+    type: "mousePressed",
+    button: "left",
+    clickCount: 1,
+  });
+  await mouse.send("Input.dispatchMouseEvent", {
+    ...position,
+    type: "mouseReleased",
+    button: "left",
+    clickCount: 1,
+  });
+  await expect.element(memoryPanel()).not.toBeInTheDocument();
+  await expect.element(page.getByText("Main orchestrator ready")).toBeVisible();
 });
 
 it("loads and saves tool levels and restores focus to either opener", async () => {
@@ -489,6 +520,9 @@ it("requires a workspace for Stop all and sends only the confirmed request", asy
   });
   await choose("Stop all…");
   await expect.element(cancel()).toHaveFocus();
+  const cancelStyle = getComputedStyle(cancel().element());
+  expect(cancelStyle.outlineStyle).toBe("solid");
+  expect(cancelStyle.outlineWidth).toBe("2px");
   await expect.element(stop()).toBeDisabled();
   await stopDialog().getByRole("combobox", { name: "Workspace" }).selectOptions(relayOrigin);
   await cancel().click();

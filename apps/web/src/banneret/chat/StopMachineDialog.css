@@ -1,0 +1,5 @@
+/* Opening with a pointer focuses Cancel without matching :focus-visible. */
+[data-banneret-stop-cancel]:focus:not(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

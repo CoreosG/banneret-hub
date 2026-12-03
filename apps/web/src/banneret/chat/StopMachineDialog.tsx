@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
+import "./StopMachineDialog.css";
 
 export function StopMachineDialog({
   open,
@@ -35,7 +36,11 @@ export function StopMachineDialog({
           {children}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose ref={cancel} render={<Button variant="outline" />}>
+          <AlertDialogClose
+            ref={cancel}
+            data-banneret-stop-cancel
+            render={<Button variant="outline" />}
+          >
             Cancel
           </AlertDialogClose>
           <Button

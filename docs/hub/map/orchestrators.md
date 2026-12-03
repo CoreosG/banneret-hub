@@ -368,12 +368,14 @@ The thread title opens the thread menu in ordinary and orchestrator threads, inc
 and workflow transcripts opened in a pane. **Memory** is offered in designated orchestrator threads with
 access to the notes. **Tool access** opens a dialog with one level per tool source for that thread.
 **Wake settings** opens the thread's wake dialog when the relay offers agent handles. A relay with only a
-shared wake preference opens Chat settings at that preference. Personal and relays without wake support omit
-the item.
+shared wake preference opens Chat settings at that preference. The item appears only in company workspaces
+whose relay supports waking agents from chat. If an explanation is needed in Personal, use "Wake settings
+control who can wake your agent from company chat."
 
 **Pause new work** holds new automatic work on the thread's machine. It uses the machine switch in Personal
 and the selected relay in a company workspace. **Stop all** also interrupts the machine's running turns after
-confirmation. From Personal, the title-menu confirmation offers Personal and the machine's joined company
+confirmation. The dialog opens with a visible focus ring on **Cancel**. From Personal, the title-menu
+confirmation offers Personal and the machine's joined company
 workspaces when there are company choices. This choice applies only to the confirmed stop. When the machine
 banner already offers Stop all for the active scope, use that action.
 
