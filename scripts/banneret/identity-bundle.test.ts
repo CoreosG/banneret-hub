@@ -25,7 +25,7 @@ export { buildPairingAppLink, readPairingAppLink } from "@t3tools/shared/remote"
 export { promptLinkAppPath, promptLinkDeepLink } from "@t3tools/shared/promptLinks";
 export { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 export { DESKTOP_RENDERER_ORIGINS } from "${serverRoot}/src/httpCors.ts";
-export { renderBootServiceUnit, renderBootServicePlist, BOOT_SERVICE_UNIT_FILE } from "${serverRoot}/src/cloud/bootService.ts";
+export { renderBootServiceUnit, renderBootServicePlist, renderBootServiceTask, BOOT_SERVICE_UNIT_FILE } from "${serverRoot}/src/cloud/bootService.ts";
 export { SERVICE_UNIT_ENV, SERVICE_LAUNCHER_CONTEXT_ENV } from "${serverRoot}/src/cloud/serviceProtocol.ts";
 `;
 
@@ -38,6 +38,7 @@ interface Identity {
   DESKTOP_RENDERER_ORIGINS: ReadonlyArray<string>;
   renderBootServiceUnit: (plan: unknown) => string;
   renderBootServicePlist: (plan: unknown, options: unknown) => string;
+  renderBootServiceTask: (plan: unknown, options: unknown) => string;
   BOOT_SERVICE_UNIT_FILE: string;
   SERVICE_UNIT_ENV: string;
   SERVICE_LAUNCHER_CONTEXT_ENV: string;
@@ -163,6 +164,21 @@ describe("the built service", () => {
     expect(plist).toContain("<string>com.coreosg.banneret-hub.service</string>");
     expect(plist).toContain("<key>BANNERET_BOOT_SERVICE_UNIT</key>");
     for (const text of [unit, plist]) expect(text).not.toMatch(/t3code|T3_BOOT|T3CODE_/);
+  });
+  it("passes the Banneret task filename to the Windows launcher", () => {
+    const homeDir = "C:\\Users\\theo";
+    const baseDir = `${homeDir}\\.banneret`;
+    const task = identity.renderBootServiceTask(
+      {
+        program: [`${baseDir}\\runtime\\versions\\1.2.3\\t3.exe`, "__service-launcher"],
+        baseDir,
+        logPath: `${baseDir}\\userdata\\logs\\boot-service.log`,
+        unitPath: `${homeDir}\\AppData\\Local\\banneret-hub\\banneret-hub-task.xml`,
+      },
+      { userId: "PC\\theo", homeDir, conhostPath: "C:\\Windows\\System32\\conhost.exe" },
+    );
+
+    expect(task).toContain('"--service-unit" "banneret-hub-task.xml"');
   });
 });
 

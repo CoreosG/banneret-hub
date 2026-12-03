@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Measures changes to upstream-owned files against the pinned upstream tag.
+// --by-file ranks the breakdown by changed lines.
 // --update records the measured totals. --summary [previous-release-tag] prints the release delta.
 // Fetch the pinned tags into refs/upstream-tags/ first (docs/banneret/maintaining.md).
 import * as NodeChildProcess from "node:child_process";
@@ -31,6 +32,8 @@ const git = (args) =>
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
+
+const changedLines = (row) => (row.added ?? 0) + (row.deleted ?? 0);
 
 function measure(revision, tag) {
   const upstreamRef = `refs/upstream-tags/${tag}`;
@@ -67,7 +70,7 @@ function measure(revision, tag) {
     rows,
     totals: {
       files: rows.length,
-      lines: rows.reduce((sum, row) => sum + (row.added ?? 0) + (row.deleted ?? 0), 0),
+      lines: rows.reduce((sum, row) => sum + changedLines(row), 0),
     },
   };
 }
@@ -93,6 +96,10 @@ if (process.argv[2] === "--summary") {
   }
   console.log(summary);
   process.exit(0);
+}
+
+if (process.argv.includes("--by-file")) {
+  rows.sort((a, b) => changedLines(b) - changedLines(a));
 }
 
 const show = (count) => (count === null ? "bin" : String(count));
