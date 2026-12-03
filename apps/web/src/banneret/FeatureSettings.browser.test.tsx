@@ -283,6 +283,8 @@ for (const theme of ["light", "dark"]) {
       screen.getByRole("switch", { name: "Orchestrators" }).element(),
       "Orchestrators",
     );
+    const more = screen.getByText("More workspace settings", { exact: true });
+    expect(more.element().closest("details")?.open).toBe(false);
     expectNoPageScroll();
     await at.screenshot();
   });

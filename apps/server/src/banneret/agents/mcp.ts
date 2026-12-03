@@ -193,8 +193,8 @@ const offeredOnly = McpServer.visibility(
         if (target === "banneret_kb_search")
           return (
             (yield* serves("search")) &&
-            (yield* memoryAccess(thread.threadId, caller.environmentId).pipe(
-              Effect.flatMap((a) => a.open((s) => s.folders().length > 0)),
+            (yield* memoryAccess(thread.threadId, caller.environmentId, "search").pipe(
+              Effect.flatMap((a) => a.open((s) => s.folders().length > 0, "watcher")),
               Effect.provideContext(memoryContext),
             ))
           );

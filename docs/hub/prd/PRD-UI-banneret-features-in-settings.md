@@ -21,18 +21,11 @@ not supply those blocks. See [TodayPage](../../../apps/web/src/banneret/TodayPag
 [useEnterpriseFeed](../../../apps/web/src/banneret/useEnterpriseFeed.ts) and
 [RelayFeed](../../../apps/server/src/banneret/relay/RelayFeed.ts).
 
-## Current behaviour
+## Feature boundary
 
-Hub features live in the workspace sidebar, thread controls, command palette, and several Settings pages. Some
-already have their own preferences or depend on a relay capability. There is no single workspace-level control for
-removing a feature and stopping the work it does.
-
-The inventory below uses the [Hub map](../INDEX.md#the-map) and the source at `0a3f4c9cf1`. The current upstream
-Settings routes, scheduled tasks, provider drivers, and ordinary thread actions set the boundary for what this page
-controls. Banneret's own Settings entries are in
-[settingsSearch.ts](../../../apps/web/src/banneret/settingsSearch.ts), and its workspace navigation is in
-[EnterpriseSidebarRows.tsx](../../../apps/web/src/banneret/EnterpriseSidebarRows.tsx) and
-[PersonalRows.tsx](../../../apps/web/src/banneret/PersonalRows.tsx).
+The [Hub map](../INDEX.md#the-map) describes shipped behaviour. The workspace controls cover
+Banneret's sidebar entries, thread actions and feature settings. Built-in agent providers, source
+control and ordinary thread actions belong to their existing Settings categories.
 
 ## Delivery coverage
 

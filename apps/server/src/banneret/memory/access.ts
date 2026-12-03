@@ -42,7 +42,7 @@ const featureOff = () =>
 
 const hasPluginCapability = (
   owner: { kind: string; id: string } | undefined,
-  capability: "memory" | "skills" = "memory",
+  capability: "memory" | "skills" | "search" = "memory",
 ) =>
   owner?.kind === "solo"
     ? readPlugins(owner.id).pipe(
@@ -87,7 +87,6 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   )
     return false;
   if (owner?.kind === "enterprise") return !(yield* relayElsewhere(owner))?.[capability];
-  if (capability === "search") return true;
   if (yield* hasPluginCapability(owner, capability)) return false;
   return capability !== "skills" || (yield* soloSkillsEnabled);
 });
@@ -106,7 +105,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
   function* (
     threadId: ThreadId,
     environment: EnvironmentId,
-    capability: "memory" | "skills" = "memory",
+    capability: "memory" | "skills" | "search" = "memory",
   ) {
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
     if (thread.linkOrigin || thread.guestShare || thread.deletedAt || thread.archivedAt)
@@ -118,7 +117,11 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const origin = owner?.relay?.origin;
     const available = Effect.gen(function* () {
       return (
-        (yield* features.enabled(capability, origin, owner?.id)) &&
+        (yield* features.enabled(
+          capability === "search" ? "knowledgeSearch" : capability,
+          origin,
+          owner?.id,
+        )) &&
         (capability !== "memory" ||
           owner !== undefined ||
           (yield* features.enabled("orchestrators")))

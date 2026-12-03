@@ -319,11 +319,13 @@ const make = Effect.gen(function* () {
   });
   const pauseDatabase = yield* Effect.serviceOption(SqlClient.SqlClient);
   const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
-  const accessForCaller = Effect.gen(function* () {
+  const accessForCaller = Effect.fn("BanneretMemory.caller")(function* (
+    capability: "memory" | "search" = "memory",
+  ) {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     if (!scope.thread) return yield* unavailable();
     const thread = scope.thread.threadId;
-    const access = yield* memoryAccess(thread, scope.environmentId).pipe(
+    const access = yield* memoryAccess(thread, scope.environmentId, capability).pipe(
       Effect.provideContext(memoryContext),
     );
     return { thread, access };
@@ -331,7 +333,7 @@ const make = Effect.gen(function* () {
   const memory = Effect.fn("BanneretMemory.invoke")(function* <T>(
     run: (store: NoteStore, thread: ThreadId) => T,
   ) {
-    const { access, thread } = yield* accessForCaller;
+    const { access, thread } = yield* accessForCaller();
     const data = yield* access.open((store) => run(store, thread));
     return {
       data: yield* encodeMemory(data).pipe(
@@ -374,7 +376,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_skills_propose: McpToolAccess.actsAsCaller(({ text, scope, why }) =>
       Effect.gen(function* () {
-        const { access } = yield* accessForCaller;
+        const { access } = yield* accessForCaller();
         yield* catalog;
         const key = yield* access.open((s) => String(s.proposeSkill(text, scope, why).key));
         return { key, status: "proposed" as const };
@@ -438,7 +440,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_kb_search: McpToolAccess.readsAsCaller(({ query }) =>
       Effect.gen(function* () {
-        const { access } = yield* accessForCaller;
+        const { access } = yield* accessForCaller("search");
         const folders = yield* access.open((s) => s.folders());
         if (!folders.length) return yield* unavailable();
         const hits = yield* Effect.tryPromise({
@@ -467,7 +469,7 @@ const make = Effect.gen(function* () {
     banneret_memory_propose: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
         if (!input.raisedAgain) return yield* memory((s) => s.propose(input));
-        const { thread } = yield* accessForCaller;
+        const { thread } = yield* accessForCaller();
         const records = yield* (yield* ThreadManagementService)
           .getThreadRecords(thread, ["messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(() => unavailable()));
