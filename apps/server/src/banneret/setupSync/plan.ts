@@ -7,6 +7,7 @@ import {
   mcpCandidates,
   portableDocument,
   readClaudePermissions,
+  readCursorRestrictions,
   hooks as readHooks,
   server as readServer,
   safeName,
@@ -19,12 +20,24 @@ import {
   type SetupReader,
 } from "./adapters.ts";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
-import { classifyWrite, markdownFrontmatter } from "./markdownFrontmatter.ts";
+import {
+  classifyWrite,
+  markdownFrontmatter,
+  validateCursorMarkdown,
+} from "./markdownFrontmatter.ts";
 import { preserveTextStyle, requireUniformLineEndings } from "./textStyle.ts";
-import { compare, fingerprint, providers, version, type Portable, type Provider } from "./model.ts";
+import {
+  compare,
+  fingerprint,
+  providers,
+  version,
+  type Portable,
+  type Provider,
+  type ProviderVersions,
+} from "./model.ts";
 
 type Pair<T> = Record<Provider, T>;
-export type Versions = Record<string, Pair<string | null>>;
+export type Versions = Record<string, ProviderVersions>;
 type Change = NonNullable<SetupSyncView["preview"]>["changes"][number];
 
 type Entry = Item & { paths: readonly string[] };
@@ -36,7 +49,7 @@ type ScopeScan = {
   paths: ReturnType<SetupAdapter["paths"]>;
 };
 export type Scan = Pair<ScopeScan>;
-export type Write = { file: SetupFile; change: Change };
+export type Write = { file: SetupFile; change: Change; from?: Provider };
 type ScanResult = {
   scan: Scan;
   versions: Versions;
@@ -44,6 +57,7 @@ type ScanResult = {
   skips: SetupSyncView["skips"];
   secrets: Pick<SecretScanner, "has">;
   inventory: readonly string[];
+  active: readonly Provider[];
 };
 
 function refusal(error: unknown): Refusal {
@@ -105,12 +119,14 @@ async function scanAdapter(
   home: string,
   project: string | null,
   secrets: Pick<SecretScanner, "has">,
+  available: boolean,
 ) {
   const stamps = new Map<string, FileStamp | null>();
   let remainingBytes = 2 * 1024 * 1024;
   const snapshot: SetupReader["read"] = async (path, options) => {
     if (remainingBytes <= 0) throw new Error("unsafe");
     const file = await reader.read(path, options);
+    requireUniformLineEndings(file?.text ?? null);
     stamps.set(path, file?.stamp ?? null);
     remainingBytes -= Buffer.byteLength(file?.text ?? "");
     if (remainingBytes < 0) throw new Error("unsafe");
@@ -123,6 +139,12 @@ async function scanAdapter(
   const docs = new Map<string, string | null>();
   const blocked = new Set<string>();
   const serverNames: string[] = [];
+  const scanned = { items, docs, stamps, blocked, paths, serverNames, collectClaudePermissions };
+  if (!available) return scanned;
+
+  function checkCursorHooks(hooks: Map<string, Item>) {
+    if (hooks.has("beforeMCPExecution") || hooks.has("preToolUse")) blocked.add("permission");
+  }
 
   function collect(kind: string, path: string, entries: Map<string, Item>) {
     for (const [name, item] of entries) {
@@ -148,9 +170,11 @@ async function scanAdapter(
     ],
     [
       paths.hooks,
-      adapter.provider === "claudeCode" ? ["hook", "permission"] : ["hook"],
+      adapter.provider === "codex" ? ["hook"] : ["hook", "permission"],
       (text: string) => {
-        collect("hook", paths.hooks, adapter.readHooks(text));
+        const hooks = adapter.readHooks(text);
+        collect("hook", paths.hooks, hooks);
+        if (adapter.provider === "cursor") checkCursorHooks(hooks);
       },
     ],
   ] as const) {
@@ -163,6 +187,34 @@ async function scanAdapter(
         blocked.add(kind);
         items.set(kind, { reason: refusal(error), paths: [] });
       }
+    }
+  }
+
+  if (project && adapter.provider === "cursor") {
+    const path = adapter.paths(home, null).hooks;
+    try {
+      const text = await read(path);
+      docs.set(path, text);
+      if (text !== null) checkCursorHooks(adapter.readHooks(text));
+    } catch (error) {
+      blocked.add("permission");
+      items.set("permission:global-hooks", { reason: refusal(error), paths: [] });
+    }
+  }
+
+  for (const path of paths.permissions ?? []) {
+    const name = NodePath.basename(path);
+    try {
+      const text = (await snapshot(path, { allowTracked: true }))?.text ?? null;
+      docs.set(path, text);
+      if (text === null) continue;
+      if (secrets.has(text)) throw new Error("secret");
+      for (const [id, rule] of readCursorRestrictions(text)) {
+        collect("permission", path, new Map([[`${name}-${id}`, rule]]));
+      }
+    } catch (error) {
+      blocked.add("permission");
+      items.set(`permission:${name}`, { reason: refusal(error), paths: [] });
     }
   }
 
@@ -238,6 +290,7 @@ async function scanAdapter(
             if (secrets.has(text)) throw new Error("secret");
             if (!safeText(text)) throw new Error("unsafe");
             markdownFrontmatter(entryPath, text, secrets);
+            if (adapter.provider === "cursor") validateCursorMarkdown(text, secrets);
             docs.set(entryPath, text);
             if (/\$[1-9]|\$ARGUMENTS|!\x60|@(?:\.\/|\/)/.test(text)) {
               items.set(id, { reason: "unsupported", source: text, paths: [entryPath] });
@@ -248,6 +301,8 @@ async function scanAdapter(
             const files = await readFolder(bounded, entryPath, secrets);
             if (Object.keys(files).length === 0) continue;
             if (!files["SKILL.md"]) throw new Error("unsafe");
+            if (adapter.provider === "cursor")
+              validateCursorMarkdown(files["SKILL.md"], secrets, name);
             const filePaths = Object.keys(files).map((file) => NodePath.join(entryPath, file));
             items.set(id, { value: { kind: "skill", files }, paths: filePaths });
             for (const [file, text] of Object.entries(files))
@@ -262,7 +317,7 @@ async function scanAdapter(
       items.set(kind, { reason: refusal(error), paths: [] });
     }
   }
-  return { items, docs, stamps, blocked, paths, serverNames, collectClaudePermissions };
+  return scanned;
 }
 
 export function declaredPath(path: string, home: string, project: string | null) {
@@ -293,27 +348,33 @@ export async function scanSetup(
   home: string,
   project: string | null,
   secrets: Pick<SecretScanner, "has"> = builtInSecrets,
+  includeCursor = true,
 ): Promise<ScanResult> {
-  const [claudeCode, codex] = await Promise.all(
-    adapters.map((adapter) => scanAdapter(reader, adapter, home, project, secrets)),
+  const active: readonly Provider[] = includeCursor
+    ? providers
+    : providers.filter((provider) => provider !== "cursor");
+  const [claudeCode, codex, cursor] = await Promise.all(
+    adapters.map((adapter) =>
+      scanAdapter(reader, adapter, home, project, secrets, active.includes(adapter.provider)),
+    ),
   );
-  const scan = { claudeCode: claudeCode!, codex: codex! };
-  const inventory = [...new Set(providers.flatMap((provider) => scan[provider].serverNames))];
+  const scan = { claudeCode: claudeCode!, codex: codex!, cursor: cursor! };
+  const inventory = [...new Set(active.flatMap((provider) => scan[provider].serverNames))];
   scan.claudeCode.collectClaudePermissions(inventory);
-  const ids = new Set([...scan.claudeCode.items.keys(), ...scan.codex.items.keys()]);
-  const skips = providers.flatMap((provider) =>
+  const ids = new Set(active.flatMap((provider) => [...scan[provider].items.keys()]));
+  const skips = active.flatMap((provider) =>
     [...scan[provider].items].flatMap(([id, entry]) =>
       "reason" in entry
-        ? [
-            {
+        ? (entry.source ? active.filter((other) => other !== provider) : [provider]).map(
+            (target) => ({
               id,
-              provider: entry.source ? providers.find((other) => other !== provider)! : provider,
+              provider: target,
               reason: entry.reason,
               ...(entry.detail ? { detail: entry.detail } : {}),
               ...(entry.server ? { server: entry.server } : {}),
               ...(entry.source ? { source: entry.source } : {}),
-            },
-          ]
+            }),
+          )
         : [],
     ),
   );
@@ -323,6 +384,7 @@ export async function scanSetup(
       {
         claudeCode: version(value(scan.claudeCode.items.get(id))),
         codex: version(value(scan.codex.items.get(id))),
+        ...(includeCursor ? { cursor: version(value(scan.cursor.items.get(id))) } : {}),
       },
     ]),
   );
@@ -330,7 +392,7 @@ export async function scanSetup(
     JSON.stringify([
       versions,
       skips,
-      providers.map((provider) =>
+      active.map((provider) =>
         [...scan[provider].docs].map(([path, text]) => [
           path,
           text === null ? null : fingerprint(text),
@@ -339,7 +401,7 @@ export async function scanSetup(
       ),
     ]),
   );
-  return { scan, versions, revision, skips, secrets, inventory };
+  return { scan, versions, revision, skips, secrets, inventory, active };
 }
 
 function display(entry: Entry | undefined) {
@@ -396,6 +458,7 @@ export function permissionTranslatable(
   to: Provider,
   id: string,
 ) {
+  if (to === "cursor" || from === "cursor") return false;
   if (snapshot.scan[from].blocked.has("permission") || snapshot.scan[to].blocked.has("permission"))
     return false;
   const rule = value(snapshot.scan[from].items.get(id));
@@ -417,53 +480,68 @@ export function planSetup(
   separate: readonly string[],
   resolution?: { id: string; from: Provider },
 ) {
-  const { scan, versions, secrets } = snapshot;
+  const { scan, versions, secrets, active } = snapshot;
   const conflicts: SetupSyncView["conflicts"][number][] = [];
   const skips = [...snapshot.skips];
   const writes: Write[] = [];
   const hooks: Write[] = [];
   const rejectedPaths = new Set<string>();
   const afterByPath = new Map<string, string | null>();
-  const absent = { claudeCode: null, codex: null };
+  const absent = { claudeCode: null, codex: null, cursor: null };
   for (const id of new Set([...Object.keys(versions), ...Object.keys(agreed)])) {
     if (resolution ? id !== resolution.id : separate.includes(id)) continue;
     const separator = id.indexOf(":");
     if (separator === -1) continue;
     const kind = id.slice(0, separator);
     const name = id.slice(separator + 1);
-    const entries = { claudeCode: scan.claudeCode.items.get(id), codex: scan.codex.items.get(id) };
-    const refused = providers.some((provider) => {
-      const entry = entries[provider];
+    const entryFor = (provider: Provider) => scan[provider].items.get(id);
+    const refused = active.some((provider) => {
+      const entry = entryFor(provider);
       return entry && "reason" in entry;
     });
     if (refused) continue;
-    const comparison = resolution
-      ? {
-          kind: "copy" as const,
-          from: resolution.from,
-          to: providers.find((provider) => provider !== resolution.from)!,
-        }
-      : compare(versions[id] ?? absent, agreed[id]);
+    const eligible = active.filter((provider) => !scan[provider].blocked.has(kind));
+    const current = versions[id] ?? absent;
+    const comparison =
+      resolution && eligible.includes(resolution.from)
+        ? {
+            kind: "copy" as const,
+            from: resolution.from,
+            to: eligible.filter((provider) => current[provider] !== current[resolution.from]),
+          }
+        : compare(current, agreed[id], eligible);
     if (comparison.kind === "unchanged") continue;
     if (comparison.kind === "conflict") {
       conflicts.push({
         id,
-        versions: { claudeCode: display(entries.claudeCode), codex: display(entries.codex) },
+        versions: {
+          claudeCode: display(entryFor("claudeCode")),
+          codex: display(entryFor("codex")),
+          ...(eligible.includes("cursor") && (current.cursor != null || agreed[id]?.cursor != null)
+            ? { cursor: display(entryFor("cursor")) }
+            : {}),
+        },
       });
       continue;
     }
-    const { from, to } = comparison;
-    const source = value(entries[from]);
-    if (scan[from].blocked.has(kind) || scan[to].blocked.has(kind)) {
+    const { from } = comparison;
+    const source = value(entryFor(from));
+    for (const to of active.filter((provider) => !eligible.includes(provider))) {
+      const failure = scan[to].items.get(kind);
+      const reason = failure && "reason" in failure ? failure.reason : "unsupported";
       skips.push({
         id,
         provider: to,
-        reason: "unsupported",
-        ...(source ? { source: JSON.stringify(source) } : {}),
+        reason,
+        ...(source && reason === "unsupported" ? { source: JSON.stringify(source) } : {}),
       });
-      continue;
     }
-    const destination = value(entries[to]);
+    for (const to of comparison.to) planCopy(id, kind, name, from, to);
+  }
+
+  function planCopy(id: string, kind: string, name: string, from: Provider, to: Provider) {
+    const source = value(scan[from].items.get(id));
+    const destination = value(scan[to].items.get(id));
     const adapter = adapters.find((adapter) => adapter.provider === to)!;
     const { paths, docs, stamps } = scan[to];
     function add(path: string, after: string | null, approval?: Change["approval"]) {
@@ -472,6 +550,8 @@ export function planSetup(
       requireUniformLineEndings(after);
       if ((kind === "prompt" || kind === "skill") && after !== null)
         after = preserveTextStyle(before, after);
+      if (kind === "prompt" && (from === "cursor" || to === "cursor"))
+        validateCursorMarkdown(after, secrets);
       if (
         secrets.has(path) ||
         documentHasSecret(kind as Portable["kind"], to, before, secrets) ||
@@ -511,6 +591,7 @@ export function planSetup(
       };
       (change.approval === "hook" ? hooks : writes).push({
         change,
+        from,
         file: { path, before, after, expected: stamps.get(path) ?? null },
       });
       if (change.approval !== "hook") afterByPath.set(path, after);
@@ -526,7 +607,7 @@ export function planSetup(
           reason: "unsupported",
           detail: "The server has a native restriction that cannot be preserved by this change.",
         });
-        continue;
+        return;
       }
       try {
         add(path, adapter.renderServer(before, name, source));
@@ -538,7 +619,7 @@ export function planSetup(
     } else if (kind === "permission") {
       if (source?.kind !== "permission" || !permissionTranslatable(snapshot, from, to, id)) {
         skips.push({ id, provider: to, reason: "unsupported" });
-        continue;
+        return;
       }
       const path = to === "claudeCode" ? paths.hooks : paths.servers;
       const before = afterByPath.get(path) ?? docs.get(path) ?? null;
@@ -568,6 +649,8 @@ export function planSetup(
       const files = source?.kind === "skill" ? source.files : {};
       const previous = destination?.kind === "skill" ? destination.files : {};
       try {
+        if (from === "cursor" || to === "cursor")
+          validateCursorMarkdown(files["SKILL.md"] ?? null, secrets, name);
         const changed = [...new Set([...Object.keys(files), ...Object.keys(previous)])].filter(
           (file) => previous[file] !== files[file],
         );
@@ -582,6 +665,8 @@ export function planSetup(
         for (const file of definition) {
           const prior = markdownFrontmatter(file, previous[file] ?? null, secrets);
           const next = markdownFrontmatter(file, files[file] ?? null, secrets);
+          if ((prior || next) && (from === "cursor" || to === "cursor"))
+            throw new Error("unsupported");
           // An edit to a companion may also change what an installed hook uses.
           if ((prior || next) && Object.hasOwn(files, file)) approvals = true;
         }
@@ -619,6 +704,7 @@ export function planSetup(
 }
 
 export function planProposal(snapshot: ScanResult, id: string, provider: Provider, raw: string) {
+  if (!snapshot.active.includes(provider)) throw new Error("unsupported");
   const [sourceKind, name, extra] = id.split(":");
   if (snapshot.secrets.has(raw) || snapshot.secrets.has(name)) throw new Error("secret");
   if (!name || !safeName(name) || extra !== undefined || !safeText(raw)) throw new Error("unsafe");
@@ -643,6 +729,8 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
     const before = target.docs.get(path) ?? null;
     requireUniformLineEndings(before);
     requireUniformLineEndings(after);
+    if (provider === "cursor" && (kind === "skill" || kind === "prompt"))
+      validateCursorMarkdown(after, snapshot.secrets, kind === "skill" ? name : undefined);
     if (
       snapshot.secrets.has(path) ||
       documentHasSecret(kind, provider, before, snapshot.secrets) ||
@@ -688,14 +776,14 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
   if (kind === "server" && !Object.hasOwn(item, "disabled_tools")) {
     if (
       !snapshot.inventory.includes(name) ||
-      providers.some(
+      snapshot.active.some(
         (entry) =>
           snapshot.scan[entry].blocked.has("permission") ||
           serverRules(snapshot.scan[entry], name).length > 0,
       )
     )
       throw new Error("unsupported");
-    const candidate = readServer(item, provider === "claudeCode");
+    const candidate = readServer(item, provider);
     if (!("value" in candidate)) throw new Error("unsafe");
     const path = target.paths.servers;
     const after = adapter.renderServer(target.docs.get(path) ?? null, name, candidate.value);

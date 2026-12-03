@@ -25,7 +25,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await NodeFSP.rm(root, { recursive: true, force: true });
 });
 
-async function fixture(platform: NodeJS.Platform = platformUnderTest) {
+async function fixture(platform: NodeJS.Platform = platformUnderTest, cursorInstalled = false) {
   const root = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-setup-sync-")),
   );
@@ -61,6 +61,7 @@ async function fixture(platform: NodeJS.Platform = platformUnderTest) {
       undefined,
       secrets,
       worker,
+      async () => cursorInstalled,
     );
   const skill = (provider: ".claude" | ".agents", name = "review") =>
     NodePath.join(project, provider, "skills", name, "SKILL.md");
@@ -82,6 +83,40 @@ async function fixture(platform: NodeJS.Platform = platformUnderTest) {
 }
 
 describe("agent setup sync", () => {
+  it.skipIf(platformUnderTest !== "linux" && platformUnderTest !== "darwin")(
+    "round-trips a Cursor server edit and restores the original bytes on undo",
+    async () => {
+      const f = await fixture(platformUnderTest, true);
+      const engine = f.make();
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+      const cursor = NodePath.join(f.project, ".cursor", "mcp.json");
+      const original =
+        '\uFEFF{\r\n  "mcpServers": {"docs": {"url": "https://example.invalid/old"}}\r\n}\r\n';
+      await f.write(cursor, original);
+      const first = await run({ kind: "preview" });
+      expect(first.preview?.changes.map(({ provider }) => provider)).toEqual([
+        "claudeCode",
+        "codex",
+      ]);
+      await run({ kind: "apply", token: first.preview!.token });
+
+      const codex = NodePath.join(f.project, ".codex", "config.toml");
+      await f.write(codex, (await f.read(codex))!.replace("/old", "/new"));
+      const edit = await run({ kind: "syncNow" });
+      expect(edit.preview?.changes.map(({ provider }) => provider)).toEqual([
+        "claudeCode",
+        "cursor",
+      ]);
+      await run({ kind: "apply", token: edit.preview!.token });
+      expect(await f.read(cursor)).toContain("https://example.invalid/new");
+
+      const undo = await run({ kind: "undo" });
+      await run({ kind: "apply", token: undo.preview!.token });
+      expect(await NodeFSP.readFile(cursor)).toEqual(Buffer.from(original));
+      expect(await f.read(codex)).toContain("https://example.invalid/new");
+    },
+  );
+
   it("translates native server, skill companion and prompt files without enabling global sync", async () => {
     const f = await fixture();
     const engine = f.make();

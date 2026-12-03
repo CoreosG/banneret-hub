@@ -169,6 +169,36 @@ it("requires a separate hook approval and shows the destination command", async 
     kind: "approveHook",
     token: "confirm-preview",
     id: "hook:SessionStart",
+    provider: hook.provider,
+  });
+});
+
+it("shows Cursor support and reviews its hook separately from Codex", async () => {
+  const cursorHook = {
+    ...hook,
+    provider: "cursor",
+    before: { path: "/fixture/project/.cursor/hooks.json", text: null },
+    after: { path: "/fixture/project/.cursor/hooks.json", text: "echo 'Check Cursor format'" },
+  } as const;
+  const { Example, send } = harness({
+    ...on,
+    status: "attention",
+    hooks: [hook, cursorHook],
+    preview: preview("confirm", []),
+  });
+  await using screen = await render(<Example />);
+  await expect.element(screen.getByText("Supported", { exact: true })).toBeVisible();
+  await details();
+  await page.getByRole("button", { name: "Review hook" }).last().click();
+  const dialog = page.getByRole("dialog", { name: "Approve synced hook?" });
+  await expect.element(dialog.getByText(/echo 'Check Cursor format'/)).toBeVisible();
+  await expect.element(dialog.getByText(hook.after.path)).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Approve hook" }).click();
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    kind: "approveHook",
+    token: "confirm-preview",
+    id: cursorHook.id,
+    provider: "cursor",
   });
 });
 
