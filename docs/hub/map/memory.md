@@ -74,6 +74,27 @@ Visibility: a chat sees personal notes plus the project notes of its own project
 [apps/server/src/banneret/memory/store.ts:19]. The main orchestrator also sees correction proposals from every
 project [apps/server/src/banneret/memory/store.ts:18, 299].
 
+### Personal
+
+A Personal thread has no workspace owner. Its store uses `[null, null]` as the workspace and login
+pair. On a default install it lives under `~/.banneret/userdata/banneret/memory/` on the machine
+running the thread. Its notes and review state survive a restart.
+[apps/server/src/banneret/memory/access.ts], [apps/server/src/os-jank.ts].
+
+With the machine's memory switch on, the Personal main orchestrator can propose and use notes through
+the memory tools. The person opens **Memory** from the thread title menu to see counts and review
+notes. The thread reads its pinned and trusted notes through `banneret://join`, even when Banneret
+skills are off. When Personal Orchestrators is on, the designated threads also appear in
+**Manage memory and workflow reviews** in Chat settings.
+[apps/server/src/banneret/agents/mcp.ts], [apps/server/src/banneret/lease/LeaseService.ts].
+
+A Personal main orchestrator can run a workflow review and enable rule reminders. Note storage and
+evidence counts are local and work without a relay or relay login. A configured text
+generator judges reminders. The thread's model can suggest changes in a workflow review when the
+provider is available. Copies are optional.
+[apps/server/src/banneret/memory/watcher.ts], [apps/server/src/banneret/memory/workflowHandlers.ts],
+[apps/server/src/banneret/memory/workflowModel.ts].
+
 ### Note trust (worked out on every read, never stored)
 
 Trust is computed from the stored times and counts each time a note is read

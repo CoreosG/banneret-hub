@@ -14,7 +14,8 @@ import { MemoryStrip } from "../MemoryStrip";
 import { PauseHost, pauseKey, usePause } from "../Pause";
 import { useFeatureChoices } from "../featuresStore";
 import { useWorkspacesStore } from "../workspacesStore";
-import { useEnrolmentStore } from "../enrolmentStore";
+import { relayKey, useEnrolmentStore } from "../enrolmentStore";
+import { useOrchestrators } from "../orchestratorStore";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { keepBrowserStorage } from "../test/browserStorage";
 import {
@@ -154,6 +155,7 @@ async function open({
   scope,
   withEmbedded = false,
   withPauseHost = false,
+  personalMain = false,
 }: {
   memory?: "empty" | "populated" | "none";
   level?: "read" | "read_write";
@@ -163,6 +165,7 @@ async function open({
   scope?: string;
   withEmbedded?: boolean;
   withPauseHost?: boolean;
+  personalMain?: boolean;
 } = {}) {
   fixture.denied.clear();
   for (const tag of denied) fixture.denied.add(tag);
@@ -200,14 +203,19 @@ async function open({
                 ? null
                 : {
                     total: memory === "populated" ? 1 : 0,
-                    proposed: 0,
+                    proposed: personalMain ? 1 : 0,
                     disputed: 0,
+                    main: personalMain,
                   },
             );
           case TASK_LEASE_WS_METHODS.orchestrator:
-            return success({ main: null, projects: {} });
+            return success({ main: personalMain ? thread.threadId : null, projects: {} });
           case "memory.list":
-            return success(memory === "populated" ? [note] : []);
+            return success(
+              memory === "populated"
+                ? [{ ...note, trust: personalMain ? "proposed" : note.trust }]
+                : [],
+            );
           case "plugins.levels":
             return success([{ source: "banneret", level: toolLevel }]);
           case "plugins.setLevel":
@@ -332,6 +340,34 @@ it("opens empty Memory, shows its chip and restores conversation focus from eith
   await expect.element(memoryPanel()).not.toBeInTheDocument();
   await expect.element(memoryChip()).not.toBeInTheDocument();
   await expect.element(conversation).toHaveFocus();
+});
+
+it("opens the Personal main orchestrator's Memory and shows counts without a relay", async () => {
+  using _storage = keepBrowserStorage();
+  using restore = new DisposableStack();
+  const workspaces = useWorkspacesStore.getState();
+  const enrolments = useEnrolmentStore.getState();
+  const orchestrators = useOrchestrators.getState();
+  restore.defer(() => {
+    useWorkspacesStore.setState(workspaces, true);
+    useEnrolmentStore.setState(enrolments, true);
+    useOrchestrators.setState(orchestrators, true);
+  });
+  useWorkspacesStore.setState({ activeId: null, local: [], byEnvironment: {} });
+  useEnrolmentStore.setState({ views: { [environmentId]: [] } });
+  useOrchestrators.setState({
+    byRelay: {
+      [relayKey({ environmentId, relayOrigin: "" })]: { main: thread.threadId, projects: {} },
+    },
+  });
+
+  await using _screen = await open({ flags: [], memory: "populated", personalMain: true });
+  await choose("Memory…");
+  await expect.element(memoryPanel().getByText("1 note · 1 proposed · 0 disputed")).toBeVisible();
+  await expect.element(memoryPanel().getByText(note.text)).toBeVisible();
+  await expect
+    .element(memoryPanel().getByRole("button", { name: "Review my workflow" }))
+    .toBeVisible();
 });
 
 it("loads and saves tool levels and restores focus to either opener", async () => {
