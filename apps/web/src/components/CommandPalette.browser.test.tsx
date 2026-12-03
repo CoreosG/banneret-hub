@@ -353,18 +353,6 @@ describe("CommandPalette open intents", () => {
     const palette = page.getByTestId("command-palette");
     await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
 
-    const pressEscape = (repeat = false) =>
-      act(() =>
-        palette.element().dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            repeat,
-            bubbles: true,
-            cancelable: true,
-          }),
-        ),
-      );
-
     await act(() => {
       dispatchCommandPalette({
         _tag: "OpenChildSearch",
@@ -374,14 +362,26 @@ describe("CommandPalette open intents", () => {
     });
     await expect.element(palette).toHaveAttribute("data-palette-mode", "files");
 
-    await pressEscape();
+    await userEvent.keyboard("{Escape}");
     await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
+    await expect
+      .element(page.getByPlaceholder("Search commands, projects, and threads..."))
+      .toHaveFocus();
 
-    await pressEscape(true);
+    await act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
     expect(useCommandPaletteStore.getState().open).toBe(true);
     await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
 
-    await pressEscape();
+    await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
   });
 });

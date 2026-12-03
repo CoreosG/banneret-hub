@@ -79,11 +79,12 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      # The fork-owned Escape test exercises the same behavior without focus timing.
       - name: Fork-owned browser tests
         working-directory: apps/web
         run: |
           vp test run --project browser \
-            -t '^(?!.*\[layout\])' \
+            -t '^(?!.*(?:\[layout\]|ignores repeated Escape keydowns after stepping back from file search$))' \
             src/banneret/ \
             src/components/ports/ \
             src/components/CommandPalette.browser.test.tsx
