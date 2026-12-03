@@ -10,8 +10,9 @@ Built-in memory is a private store of notes that a person keeps across every pro
 Layered mode adds built-in notes alongside provider memory. Banneret-only supplies session launch switches
 for supported providers. Instruction files still load in both modes.
 Agents propose notes. Only the person confirms, edits, pins, dismisses or removes them.
-Review happens inside the person's orchestrator thread: a panel in the conversation area, cards in the timeline, and the
-`/memory` command.
+Pending proposals appear in the composer's **Review** popover. In an orchestrator thread they are also
+available in the Memory panel and through `/memory`. Confirmed notes tied to the current thread can appear
+in its timeline.
 Three helpers sit on top of the store:
 
 - a repeated-corrections check that turns a repeated correction into a proposed rule;
@@ -183,6 +184,20 @@ Who may review [apps/server/src/banneret/memory/store.ts:341-412], [apps/server/
 - Agents never confirm, pin or resolve. Their tools only search, read, use, propose and flag
   [apps/server/src/banneret/agents/tools.ts:492-545], [docs/banneret/agents.md:499].
 
+### Pending proposals
+
+Every review surface puts its pending proposals in one group, including notes from agents, provider
+capture, imports and repeated corrections. A note from another thread shows **From** and the thread title.
+The group shows five rows until expanded. **Review** opens one proposal to inspect or edit, and **×**
+dismisses that row. The individual dismissal confirmation opens above the popover. Closing the popover
+returns focus to the composer.
+
+| State     | Action          | Result                                                                                                                                                                                        |
+| --------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Proposed  | Confirm all     | Send every proposal in the group, including collapsed rows, to `memory.confirmProposals` with its version. The server confirms them together and returns one receipt with an id and deadline. |
+| Confirmed | Undo            | Submit the receipt id from the same thread. The server restores the group if the receipt is within its five-second window and none of the notes has changed or been used.                     |
+| Confirmed | Deadline passes | Keep the notes confirmed and remove the Undo control.                                                                                                                                         |
+
 ### Secret refusal (safety)
 
 The Hub checks proposals, edits, imports and Git copies against the [shared secret list](safety-limits.md#secret-scans).
@@ -227,9 +242,7 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
 With the machine switch on, the shipped defaults check at task end and after every ten authored user messages.
 The turn provider supplies its default text-generation model when it has one. A machine can override triggers
 and model selection with `banneret/memory-capture.json` in its state directory. Only proposed sentences and
-source message IDs are retained as capture output. Proposals from one capture share a review card. The card previews
-five notes and expands the rest in place. Each row can be reviewed or dismissed. **Confirm all** applies to the
-entire group and offers **Undo** for five seconds. The review shows file pointers and their path and provider
+source message IDs are retained as capture output. The review shows file pointers and their path and provider
 restrictions before confirmation. Secret matches in review fields stay redacted.
 
 ### Repeated corrections

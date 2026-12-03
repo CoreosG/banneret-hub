@@ -11,7 +11,7 @@ import { Button } from "../components/ui/button";
 import { countLabel } from "./countLabel";
 import { memoryNoteCountLabel } from "./memoryCounts";
 import type {
-  MemoryCaptureConfirmation,
+  MemoryProposalConfirmation,
   MemoryReviewAction,
   MemoryReviewNote,
 } from "@t3tools/contracts";
@@ -19,14 +19,9 @@ import { useEffect, useRef, useState } from "react";
 import { Section } from "./ui/Section";
 
 type Apply = (action: MemoryReviewAction) => Promise<void>;
-export type CaptureAction = (
-  input:
-    | { batch: string; notes: readonly MemoryReviewNote[] }
-    | {
-        confirmationId: string;
-        sourceThread?: NonNullable<MemoryReviewNote["origin"]>["threadId"] | undefined;
-      },
-) => Promise<MemoryCaptureConfirmation | null>;
+type ProposalAction = (
+  input: { notes: readonly MemoryReviewNote[] } | { confirmationId: string },
+) => Promise<MemoryProposalConfirmation | null>;
 
 function NoteRestrictions({ note }: { note: MemoryReviewNote }) {
   if (!note.file && !note.pathGlobs?.length && !note.providers?.length) return null;
@@ -71,6 +66,7 @@ export function MemoryReview({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const cancel = useRef<HTMLButtonElement>(null);
+  const dismiss = useRef<HTMLButtonElement>(null);
   const proposed = note.trust === "proposed";
   const disputed = note.trust === "disputed";
   async function save(action: MemoryReviewAction) {
@@ -85,9 +81,14 @@ export function MemoryReview({
     }
     setBusy(false);
   }
-  function button(label: string, action: () => void) {
+  function button(label: string, action: () => void, ref?: typeof dismiss) {
     return (
-      <button type="button" className="rounded border px-2 py-1 hover:bg-accent" onClick={action}>
+      <button
+        ref={ref}
+        type="button"
+        className="rounded border px-2 py-1 hover:bg-accent"
+        onClick={action}
+      >
         {label}
       </button>
     );
@@ -186,10 +187,14 @@ export function MemoryReview({
                     button("Keep it", () => void save({ kind: "refresh" }))}
                 </>
               )}
-              {button(proposed ? "Dismiss" : "Remove", () => {
-                setError("");
-                setMode("delete");
-              })}
+              {button(
+                proposed ? "Dismiss" : "Remove",
+                () => {
+                  setError("");
+                  setMode("delete");
+                },
+                dismiss,
+              )}
             </>
           )}
         </fieldset>
@@ -203,7 +208,10 @@ export function MemoryReview({
           }
         }}
       >
-        <AlertDialogPopup initialFocus={cancel}>
+        <AlertDialogPopup
+          initialFocus={cancel}
+          finalFocus={() => (dismiss.current?.isConnected ? dismiss.current : false)}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {proposed ? "Dismiss this proposal?" : "Remove this note?"}
@@ -235,26 +243,26 @@ export function MemoryReview({
   );
 }
 
-function CaptureCard({
+function ProposalCard({
   notes,
   from,
   apply,
   onConfirm,
+  lockedSkills,
   writable,
 }: {
   notes: readonly MemoryReviewNote[];
   from: (note: MemoryReviewNote) => string | undefined;
   apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
-  onConfirm: () => Promise<void>;
+  onConfirm: (pending: readonly MemoryReviewNote[]) => Promise<void>;
+  lockedSkills: readonly string[] | undefined;
   writable: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [dismissed, setDismissed] = useState<readonly string[]>([]);
-  const remaining = notes.filter((note) => !dismissed.includes(note.key));
-  if (!remaining.length) return null;
+
   async function save(run: () => Promise<void>) {
     setBusy(true);
     setError(false);
@@ -271,20 +279,16 @@ function CaptureCard({
       className="min-w-0 rounded-lg border bg-card p-3 text-card-foreground sm:p-4"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">{countLabel(remaining.length, "proposed note")}</h2>
+        <h2 className="text-sm font-semibold">{countLabel(notes.length, "proposed note")}</h2>
         {writable && (
-          <Button
-            size="sm"
-            disabled={busy || remaining.length !== notes.length}
-            onClick={() => void save(onConfirm)}
-          >
-            Confirm all {remaining.length}
+          <Button size="sm" disabled={busy} onClick={() => void save(() => onConfirm(notes))}>
+            Confirm all {notes.length}
           </Button>
         )}
       </header>
       <ul className="mt-3 divide-y border-y">
-        {remaining.slice(0, expanded ? remaining.length : 5).map((note) => (
-          <li key={note.key} className="min-w-0 py-2">
+        {notes.slice(0, expanded ? notes.length : 5).map((note) => (
+          <li key={note.key + ":" + note.version} className="min-w-0 py-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1 basis-44 break-words text-sm">
                 {selected !== note.key && (
@@ -315,12 +319,7 @@ function CaptureCard({
                     variant="ghost"
                     disabled={busy}
                     aria-label={`Dismiss ${note.key}`}
-                    onClick={() =>
-                      void save(async () => {
-                        await apply(note, { kind: "dismiss" });
-                        setDismissed((keys) => [...keys, note.key]);
-                      })
-                    }
+                    onClick={() => void save(() => apply(note, { kind: "dismiss" }))}
                   >
                     ×
                   </Button>
@@ -331,7 +330,7 @@ function CaptureCard({
               <MemoryReview
                 note={note}
                 from={from(note)}
-                locked={false}
+                locked={note.kind === "skill" && Boolean(lockedSkills?.includes(note.source))}
                 writable={writable && !busy}
                 apply={(action) => apply(note, action)}
               />
@@ -339,14 +338,14 @@ function CaptureCard({
           </li>
         ))}
       </ul>
-      {remaining.length > 5 && (
+      {notes.length > 5 && (
         <Button
           size="xs"
           variant="ghost"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? "Show fewer" : `+${remaining.length - 5} more`}
+          {expanded ? "Show fewer" : `+${notes.length - 5} more`}
         </Button>
       )}
       {error && (
@@ -358,18 +357,12 @@ function CaptureCard({
   );
 }
 
-export function useMemoryCaptureReview(scope = "") {
+export function useMemoryProposalReview(scope: string, send: ProposalAction) {
   const [undo, setUndo] = useState<
-    readonly (MemoryCaptureConfirmation & {
-      scope: string;
-      batch: string;
-      count: number;
-      sourceThread?: NonNullable<MemoryReviewNote["origin"]>["threadId"] | undefined;
-    })[]
+    readonly (MemoryProposalConfirmation & { scope: string; count: number })[]
   >([]);
-  const [confirmed, setConfirmed] = useState<
-    ReadonlyMap<string, { scope: string; versions: ReadonlyMap<string, string> }>
-  >(new Map());
+  const [resolved, setResolved] = useState<ReadonlyMap<string, string>>(new Map());
+  const keyOf = (note: MemoryReviewNote) => JSON.stringify([scope, note.key, note.version]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expire the mounted Undo notices against the browser clock
   useEffect(() => {
     if (!undo.length) return;
@@ -382,34 +375,27 @@ export function useMemoryCaptureReview(scope = "") {
   }, [undo]);
   return {
     undo: undo.filter((item) => item.scope === scope),
-    confirmed(note: MemoryReviewNote) {
-      const batch = note.captureBatch && confirmed.get(note.captureBatch);
-      return Boolean(
-        note.trust === "proposed" &&
-        batch &&
-        batch.scope === scope &&
-        batch.versions.get(note.key) === note.version,
+    resolved: (note: MemoryReviewNote) => note.trust === "proposed" && resolved.has(keyOf(note)),
+    dismiss(note: MemoryReviewNote) {
+      setResolved((current) => new Map(current).set(keyOf(note), ""));
+    },
+    async confirm(notes: readonly MemoryReviewNote[]) {
+      const receipt = await send({ notes });
+      if (!receipt) throw new Error("Missing confirmation receipt.");
+      setResolved(
+        (current) =>
+          new Map([...current, ...notes.map((note) => [keyOf(note), receipt.id] as const)]),
       );
-    },
-    record(receipt: MemoryCaptureConfirmation, batch: string, notes: readonly MemoryReviewNote[]) {
-      const versions = new Map(notes.map(({ key, version }) => [key, version]));
-      setConfirmed((batches) => new Map(batches).set(batch, { scope, versions }));
       if (receipt.expiresAt > Date.now())
-        setUndo((items) => [
-          ...items,
-          {
-            ...receipt,
-            scope,
-            batch,
-            count: notes.length,
-            sourceThread: notes[0]?.origin?.threadId,
-          },
-        ]);
+        setUndo((items) => [...items, { ...receipt, scope, count: notes.length }]);
     },
-    finish(item: (typeof undo)[number], restored: boolean) {
-      if (restored)
-        setConfirmed((batches) => new Map([...batches].filter(([batch]) => batch !== item.batch)));
-      setUndo((items) => items.filter(({ id }) => id !== item.id));
+    async restore(id: string) {
+      try {
+        await send({ confirmationId: id });
+        setResolved((current) => new Map([...current].filter(([, receipt]) => receipt !== id)));
+      } finally {
+        setUndo((items) => items.filter((item) => item.id !== id));
+      }
     },
   };
 }
@@ -417,8 +403,7 @@ export function useMemoryCaptureReview(scope = "") {
 export function MemoryNotes({
   notes,
   lockedSkills,
-  confirmBatch,
-  capture,
+  proposals,
   threadId,
   expanded,
   writable,
@@ -427,27 +412,21 @@ export function MemoryNotes({
   notes: readonly MemoryReviewNote[];
   lockedSkills?: readonly string[];
   expanded: boolean;
-  confirmBatch?: (batch: string, notes: readonly MemoryReviewNote[]) => Promise<void>;
-  capture?: (ReturnType<typeof useMemoryCaptureReview> & { apply: CaptureAction }) | undefined;
+  proposals: ReturnType<typeof useMemoryProposalReview>;
   threadId?: string | undefined;
   writable: boolean;
   apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
 }) {
   const [kind, setKind] = useState("");
   const [scope, setScope] = useState("");
-  const [confirming, setConfirming] = useState(false);
-  const [batchError, setBatchError] = useState("");
+  const [undoError, setUndoError] = useState(false);
   const [undoing, setUndoing] = useState(false);
-  const captures = new Map<string, MemoryReviewNote[]>();
-  if (!expanded && capture)
-    for (const note of notes) {
-      if (note.trust !== "proposed" || !note.captureBatch || capture.confirmed(note)) continue;
-      const group = captures.get(note.captureBatch) ?? [];
-      group.push(note);
-      captures.set(note.captureBatch, group);
-    }
+  const pending = notes.filter((note) => note.trust === "proposed" && !proposals.resolved(note));
+  const matches = (note: MemoryReviewNote) =>
+    !expanded || ((!kind || note.kind === kind) && (!scope || note.scope === scope));
+  const shown = pending.filter(matches);
   const from = (note: MemoryReviewNote) =>
-    threadId && note.origin?.threadId !== threadId ? note.origin?.title : undefined;
+    note.origin?.threadId !== threadId ? note.origin?.title : undefined;
   const row = (note: MemoryReviewNote) => (
     <MemoryReview
       key={note.key + ":" + note.version}
@@ -459,142 +438,86 @@ export function MemoryNotes({
     />
   );
   return (
-    <div
-      data-captured={captures.size > 0}
-      className="max-h-[35dvh] overflow-y-auto overscroll-contain data-[captured=true]:max-h-[60dvh] in-data-[memory-scroll]:max-h-none in-data-[memory-scroll]:overflow-visible"
-    >
+    <div className="grid gap-2">
       {expanded && (
-        <div className="grid gap-2 p-2">
-          <div className="flex gap-3 text-xs">
-            <label>
-              Kind{" "}
-              <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option value="">All kinds</option>
-                {["user", "feedback", "project", "reference", "skill"].map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Scope{" "}
-              <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
-                <option value="">All scopes</option>
-                {["personal", "project"].map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {writable &&
-            confirmBatch &&
-            [
-              ...new Set(
-                notes.flatMap((n) => (n.trust === "proposed" && n.batch ? [n.batch] : [])),
-              ),
-            ].map((batch) => {
-              const pending = notes.filter((n) => n.trust === "proposed" && n.batch === batch);
-              return (
-                <button
-                  key={batch}
-                  disabled={confirming}
-                  onClick={async () => {
-                    setConfirming(true);
-                    setBatchError("");
-                    try {
-                      await confirmBatch(batch, pending);
-                    } catch {
-                      setBatchError("Confirmation interrupted. Review remaining proposals.");
-                    }
-                    setConfirming(false);
-                  }}
-                >
-                  Confirm {countLabel(pending.length, "imported note")} from batch{" "}
-                  {batch?.slice(0, 8)}
-                </button>
-              );
-            })}
-          {batchError && <p role="alert">{batchError}</p>}
-          {!notes.length && <p>No matching notes.</p>}
-          {["proposed", "disputed", "pinned", "trusted", "confirmed", "stale", "archived"].map(
-            (trust) => {
-              const group = notes.filter(
-                (n) =>
-                  n.trust === trust && (!kind || n.kind === kind) && (!scope || n.scope === scope),
-              );
-              return (
-                group.length > 0 && (
-                  <Section key={trust} title={memoryNoteCountLabel(group.length, trust)}>
-                    {group.map(row)}
-                  </Section>
-                )
-              );
-            },
-          )}
+        <div className="flex flex-wrap gap-3 p-2 text-xs">
+          <label>
+            Kind{" "}
+            <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">All kinds</option>
+              {["user", "feedback", "project", "reference", "skill"].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Scope{" "}
+            <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <option value="">All scopes</option>
+              {["personal", "project"].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
         </div>
       )}
-      {!expanded &&
-        notes
-          .filter(
-            (n) =>
-              (n.trust === "proposed" && (!n.captureBatch || !capture)) || n.trust === "disputed",
-          )
-          .map((n) => (
-            <Section
-              key={n.key}
-              title={n.trust === "proposed" ? "Proposed note · unconfirmed" : "Disputed note"}
-              attention
-            >
-              {row(n)}
-            </Section>
-          ))}
-      {capture &&
-        Array.from(captures, ([batch, pending]) => (
-          <CaptureCard
-            key={batch}
-            notes={pending}
-            from={from}
-            apply={apply}
-            writable={writable}
-            onConfirm={async () => {
-              const receipt = await capture.apply({ batch, notes: pending });
-              if (!receipt) throw new Error("Missing confirmation receipt.");
-              setBatchError("");
-              capture.record(receipt, batch, pending);
+      {shown.length > 0 && (
+        <ProposalCard
+          notes={shown}
+          from={from}
+          lockedSkills={lockedSkills}
+          apply={async (note, action) => {
+            await apply(note, action);
+            proposals.dismiss(note);
+          }}
+          writable={writable && !undoing}
+          onConfirm={proposals.confirm}
+        />
+      )}
+      {proposals.undo.map((item) => (
+        <div
+          key={item.id}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm text-card-foreground"
+        >
+          <span role="status">Confirmed {countLabel(item.count, "note")}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={undoing || !writable}
+            onClick={async () => {
+              setUndoing(true);
+              setUndoError(false);
+              try {
+                await proposals.restore(item.id);
+              } catch {
+                setUndoError(true);
+              }
+              setUndoing(false);
             }}
-          />
-        ))}
-      {!expanded &&
-        capture &&
-        capture.undo.map((item) => (
-          <div
-            key={item.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm text-card-foreground"
           >
-            <span role="status">Confirmed {countLabel(item.count, "note")}</span>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={undoing || !writable}
-              onClick={async () => {
-                setUndoing(true);
-                try {
-                  await capture.apply({
-                    confirmationId: item.id,
-                    ...(item.sourceThread && { sourceThread: item.sourceThread }),
-                  });
-                  capture.finish(item, true);
-                } catch {
-                  setBatchError("Could not undo this confirmation.");
-                  capture.finish(item, false);
-                }
-                setUndoing(false);
-              }}
+            Undo
+          </Button>
+        </div>
+      ))}
+      {undoError && <p role="alert">Could not undo this confirmation.</p>}
+      {expanded && !notes.length && <p>No matching notes.</p>}
+      {(expanded
+        ? ["disputed", "pinned", "trusted", "confirmed", "stale", "archived"]
+        : ["disputed"]
+      ).map((trust) => {
+        const group = notes.filter((note) => note.trust === trust && matches(note));
+        return (
+          group.length > 0 && (
+            <Section
+              key={trust}
+              title={memoryNoteCountLabel(group.length, trust)}
+              attention={trust === "disputed"}
             >
-              Undo
-            </Button>
-          </div>
-        ))}
-      {!expanded && batchError && <p role="alert">{batchError}</p>}
+              {group.map(row)}
+            </Section>
+          )
+        );
+      })}
     </div>
   );
 }

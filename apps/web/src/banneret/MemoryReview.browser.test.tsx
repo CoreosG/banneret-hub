@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
-import { MemoryNotes, useMemoryCaptureReview, type CaptureAction } from "./MemoryReview";
+import { MemoryNotes, useMemoryProposalReview } from "./MemoryReview";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
@@ -29,32 +29,37 @@ const note = {
   reason: "",
   version: "1",
 };
-const captured = Array.from({ length: 8 }, (_, i) => ({
+const pending = Array.from({ length: 8 }, (_, i) => ({
   ...note,
   key: `proposal-${i + 1}`,
   text: i === 0 ? "Use [redacted] in release notes" : `Proposal ${i + 1}`,
-  captureBatch: "release-batch",
+  ...(i % 2 === 0 ? { captureBatch: "release-batch" } : { batch: "import-batch" }),
   ...(i === 0
     ? { file: "apps/web/rules.md", pathGlobs: ["apps/web/**"], providers: ["codex"] }
     : {}),
 }));
 
-function CaptureNotes({
-  confirmCapture,
+function ReviewNotes({
+  confirmProposals,
   ...props
-}: Omit<ComponentProps<typeof MemoryNotes>, "capture"> & { confirmCapture: CaptureAction }) {
-  const capture = useMemoryCaptureReview();
-  return <MemoryNotes {...props} capture={{ ...capture, apply: confirmCapture }} />;
+}: Omit<ComponentProps<typeof MemoryNotes>, "proposals"> & {
+  confirmProposals?: Parameters<typeof useMemoryProposalReview>[1];
+}) {
+  const proposals = useMemoryProposalReview(
+    "test",
+    confirmProposals ?? (() => Promise.resolve(null)),
+  );
+  return <MemoryNotes {...props} proposals={proposals} />;
 }
 
 it("reviews restrictions, expands in place and offers a quick dismissal", async () => {
   const apply = vi.fn().mockResolvedValue(undefined);
   await using screen = await render(
-    <CaptureNotes
+    <ReviewNotes
       expanded={false}
-      notes={captured}
+      notes={pending}
       apply={apply}
-      confirmCapture={vi.fn()}
+      confirmProposals={vi.fn()}
       writable
     />,
   );
@@ -67,7 +72,7 @@ it("reviews restrictions, expands in place and offers a quick dismissal", async 
   await card.getByRole("button", { name: "+3 more" }).click();
   await expect.element(card.getByText("Proposal 8")).toBeVisible();
   await card.getByRole("button", { name: "Dismiss proposal-8" }).click();
-  expect(apply).toHaveBeenCalledWith(captured[7], { kind: "dismiss" });
+  expect(apply).toHaveBeenCalledWith(pending[7], { kind: "dismiss" });
   await expect.element(card.getByText("Proposal 8")).not.toBeInTheDocument();
 });
 
@@ -79,16 +84,16 @@ it("confirms hidden proposals too and undoes the entire batch", async () => {
     )
     .mockResolvedValue(null);
   await using screen = await render(
-    <CaptureNotes
+    <ReviewNotes
       expanded={false}
-      notes={captured}
+      notes={pending}
       apply={vi.fn()}
-      confirmCapture={confirm}
+      confirmProposals={confirm}
       writable
     />,
   );
   await screen.getByRole("button", { name: "Confirm all 8" }).click();
-  expect(confirm).toHaveBeenCalledWith({ batch: "release-batch", notes: captured });
+  expect(confirm).toHaveBeenCalledWith({ notes: pending });
   await expect.element(screen.getByRole("status")).toHaveTextContent("Confirmed 8 notes");
   await screen.getByRole("button", { name: "Undo" }).click();
   expect(confirm).toHaveBeenLastCalledWith({ confirmationId: "first-confirmation" });
@@ -97,11 +102,11 @@ it("confirms hidden proposals too and undoes the entire batch", async () => {
 
 it("uses the time remaining in the server deadline", async () => {
   await using screen = await render(
-    <CaptureNotes
+    <ReviewNotes
       expanded={false}
-      notes={captured}
+      notes={pending}
       apply={vi.fn()}
-      confirmCapture={vi
+      confirmProposals={vi
         .fn()
         .mockImplementation(() =>
           Promise.resolve({ id: "confirmation", expiresAt: Date.now() + 1000 }),
@@ -118,12 +123,12 @@ it("uses the time remaining in the server deadline", async () => {
 
 it("does not offer Undo after an already expired receipt arrives", async () => {
   await using screen = await render(
-    <CaptureNotes
+    <ReviewNotes
       expanded={false}
-      notes={captured}
+      notes={pending}
       apply={vi.fn()}
       writable
-      confirmCapture={vi
+      confirmProposals={vi
         .fn()
         .mockResolvedValue({ id: "expired-confirmation", expiresAt: Date.now() - 1 })}
     />,
@@ -138,11 +143,11 @@ it("does not offer Undo after an already expired receipt arrives", async () => {
 forEachViewport("memory proposal card and controls", async ({ screenshot }) => {
   await using screen = await render(
     <div className="chat-content-lane">
-      <CaptureNotes
+      <ReviewNotes
         expanded={false}
-        notes={captured}
+        notes={pending}
         apply={vi.fn()}
-        confirmCapture={vi.fn()}
+        confirmProposals={vi.fn()}
         writable
       />
     </div>,
@@ -165,22 +170,23 @@ forEachViewport("memory proposal card and controls", async ({ screenshot }) => {
 it("reviews proposals and disputes directly in a collapsed conversation", async () => {
   const apply = vi.fn().mockResolvedValue(undefined);
   const show = (n: typeof note) => (
-    <MemoryNotes expanded={false} notes={[n]} apply={apply} writable />
+    <ReviewNotes key={n.version} expanded={false} notes={[n]} apply={apply} writable />
   );
   await using screen = await render(show(note));
+  await screen.getByRole("button", { name: "Review", exact: true }).click();
   await expect.element(screen.getByText(/Style guide/)).toBeVisible();
   await expect.element(screen.getByText(/Keep indentation consistent/)).toBeVisible();
   await screen.getByRole("button", { name: "Edit then confirm" }).click();
   await screen.getByRole("textbox").fill("Four spaces");
   await screen.getByRole("button", { name: "Save and confirm" }).click();
   expect(apply).toHaveBeenCalledWith(note, { kind: "editConfirm", text: "Four spaces" });
-  await screen.getByRole("button", { name: "Confirm", exact: true }).click();
-  expect(apply).toHaveBeenCalledWith(note, { kind: "confirm" });
+  await screen.rerender(show({ ...note, version: "dismiss-version" }));
+  await screen.getByRole("button", { name: "Review", exact: true }).click();
   await screen.getByRole("button", { name: "Dismiss", exact: true }).click();
-  expect(apply).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenCalledTimes(1);
   const dialog = page.getByRole("alertdialog", { name: "Dismiss this proposal?" });
   await dialog.getByRole("button", { name: "Dismiss proposal" }).click();
-  expect(apply).toHaveBeenCalledWith(note, { kind: "dismiss" });
+  expect(apply).toHaveBeenCalledWith({ ...note, version: "dismiss-version" }, { kind: "dismiss" });
   const disputed = {
     ...note,
     trust: "disputed",
@@ -205,7 +211,7 @@ it("filters the expanded trust groups by kind and scope", async () => {
     scope: "personal",
   };
   await using screen = await render(
-    <MemoryNotes expanded notes={[pinned, personal]} apply={apply} writable />,
+    <ReviewNotes expanded notes={[pinned, personal]} apply={apply} writable />,
   );
   await expect.element(screen.getByRole("heading", { name: "1 pinned" })).toBeVisible();
   await expect.element(screen.getByRole("heading", { name: "1 confirmed note" })).toBeVisible();

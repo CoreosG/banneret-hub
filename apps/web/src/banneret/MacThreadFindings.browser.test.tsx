@@ -31,7 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -64,7 +64,7 @@ import { setMemoryPanel } from "./chat/memoryPanel";
 import { relayKey } from "./enrolmentStore";
 import { useOrchestrators } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
-import { expectUnclipped, forEachViewport } from "./test/viewports";
+import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -1295,11 +1295,181 @@ it("references a foreign proposal in the decision banner and omits it from histo
   expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
   await page.getByRole("button", { name: "Review decisions" }).click();
   await expect.element(page.getByText(`From ${source.title}`, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect
     .element(page.getByText("1 waiting for your decision", { exact: true }))
     .not.toBeInTheDocument();
   expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
+});
+
+function mockProposalReview(stack: DisposableStack, thread: FakeThread, count: number) {
+  const notes = Array.from({ length: count }, (_, index) => ({
+    key: `review-${index + 1}`,
+    text: `Review proposal ${index + 1}`,
+    kind: "feedback",
+    scope: "project",
+    source: index % 2 ? "Provider capture" : "Orchestrator",
+    ...(index % 2 ? { captureBatch: "capture" } : {}),
+    why: "Example proposal",
+    flaggedBy: "",
+    reason: "",
+    version: "proposal-version",
+    origin: { threadId: thread.id, title: thread.title },
+    trust: "proposed",
+  }));
+  let pending = notes;
+  stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
+  stack.use(
+    answerRpc("memory.summary", () =>
+      Effect.succeed({ total: pending.length, proposed: pending.length, disputed: 0 }),
+    ),
+  );
+  stack.use(answerRpc("memory.list", () => Effect.succeed(pending)));
+  const review = vi.fn(({ key }: { key: string }) =>
+    Effect.sync(() => {
+      pending = pending.filter((note) => note.key !== key);
+    }),
+  );
+  stack.use(answerRpc("memory.review", review));
+  const confirm = vi.fn(
+    (
+      input: { notes: readonly { key: string; version: string }[] } | { confirmationId: string },
+    ) => {
+      const expiresAt = Date.now() + 5000;
+      return Effect.sync(() => {
+        if ("confirmationId" in input) {
+          expect(input.confirmationId).toBe("review-receipt");
+          pending = notes;
+          return null;
+        }
+        const keys = new Set(input.notes.map((note) => note.key));
+        pending = pending.filter((note) => !keys.has(note.key));
+        return { id: "review-receipt", expiresAt };
+      });
+    },
+  );
+  stack.use(answerRpc("memory.confirmProposals", confirm));
+  return { review, confirm, notes };
+}
+
+async function clickAtCenter(element: Element, overlay?: Element) {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  const center = { x: x + width / 2, y: y + height / 2 };
+  if (overlay) {
+    const bounds = overlay.getBoundingClientRect();
+    expect(center.x).toBeGreaterThan(bounds.left);
+    expect(center.x).toBeLessThan(bounds.right);
+    expect(center.y).toBeGreaterThan(bounds.top);
+    expect(center.y).toBeLessThan(bounds.bottom);
+  }
+  await commands.clickAt(center.x, center.y);
+}
+
+async function desktopViewport() {
+  const viewport = [window.innerWidth, window.innerHeight] as const;
+  await page.viewport(900, 700);
+  return { [Symbol.asyncDispose]: () => page.viewport(...viewport) };
+}
+
+it("puts the proposal dismissal dialog above Review for pointer clicks", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  await using _viewport = await desktopViewport();
+  const thread = threadWithHistory("Review dialog", 1);
+  const { review } = mockProposalReview(stack, thread, 7);
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const popup = page.getByRole("dialog", { name: "Pending decisions" });
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  await popup.getByRole("button", { name: "Review", exact: true }).first().click();
+  const dismiss = popup.getByRole("button", { name: "Dismiss", exact: true });
+  const dialog = page.getByRole("alertdialog", { name: "Dismiss this proposal?" });
+  const popupElement = popup.element();
+  await dismiss.click();
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await expect.element(cancel).toHaveFocus();
+  await clickAtCenter(cancel.element(), popupElement);
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(dismiss).toHaveFocus();
+  expect(review).not.toHaveBeenCalled();
+  await dismiss.click();
+  const confirm = dialog.getByRole("button", { name: "Dismiss proposal" });
+  await expect.element(confirm).toBeVisible();
+  await clickAtCenter(confirm.element(), popupElement);
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(popup.getByRole("button", { name: "Confirm all 6" })).toBeVisible();
+  expect(review).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      key: "review-1",
+      action: { kind: "dismiss" },
+    }),
+  );
+});
+
+it.each(["Escape", "outside click", "last decision"] as const)(
+  "returns Review focus to the composer and sends once after %s",
+  async (close) => {
+    using _storage = keepBrowserStorage();
+    using stack = new DisposableStack();
+    const thread = threadWithHistory(`Review focus ${close}`, 1);
+    await using _viewport = await desktopViewport();
+    gateProviderCatalog(stack).ready();
+    mockProposalReview(stack, thread, 1);
+    await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+    const editor = page.getByTestId("composer-editor");
+    await editor.fill("Send once.");
+    await page.getByRole("button", { name: "Review decisions" }).click();
+    const popup = page.getByRole("dialog", { name: "Pending decisions" });
+    await expect.element(popup).toBeVisible();
+    if (close === "Escape") await userEvent.keyboard("{Escape}");
+    else if (close === "outside click")
+      await clickAtCenter(page.getByText(`${thread.id}: question 0`).element());
+    else await popup.getByRole("button", { name: "Dismiss review-1" }).click();
+    await expect.element(popup, { timeout: 2500 }).not.toBeInTheDocument();
+    await expect.element(editor, { timeout: 2500 }).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().filter(({ type }) => type === "message.dispatch")).toEqual([
+        expect.objectContaining({ threadId: thread.id, text: "Send once." }),
+      ]),
+    );
+  },
+);
+
+it("confirms all seven mixed proposals and restores them using the server receipt", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const thread = threadWithHistory("Mixed review", 1);
+  const { confirm, notes } = mockProposalReview(stack, thread, 7);
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  const popup = page.getByRole("dialog", { name: "Pending decisions" });
+  await expect.element(popup.getByRole("button", { name: "+2 more" })).toBeVisible();
+  expect(popup.getByText("Review proposal 7", { exact: true }).query()).toBeNull();
+  await popup.getByRole("button", { name: "Confirm all 7" }).click();
+  expect(confirm).toHaveBeenCalledWith({
+    threadId: thread.id,
+    notes: notes.map(({ key, version }) => ({ key, version })),
+  });
+  await popup.getByRole("button", { name: "Undo" }).click();
+  await expect.element(popup.getByRole("button", { name: "Confirm all 7" })).toBeVisible();
+});
+
+it("uses the same group in the expanded Memory panel", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const thread = threadWithHistory("Panel proposals", 1);
+  mockProposalReview(stack, thread, 7);
+  const ref = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  stack.defer(() => setMemoryPanel(ref, false));
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByRole("button", { name: "Review decisions" })).toBeVisible();
+  await act(() => setMemoryPanel(ref, true));
+  const panel = page.getByRole("region", { name: "Memory", exact: true });
+  const proposals = panel.getByRole("region", { name: "Memory proposals" });
+  await expect.element(proposals.getByRole("button", { name: "Confirm all 7" })).toBeVisible();
+  await proposals.getByRole("button", { name: "+2 more" }).click();
+  await expect.element(proposals.getByText("Review proposal 7", { exact: true })).toBeVisible();
 });
 
 it("keeps resolved call approvals and notes above the next prompt and reply", async () => {
@@ -1350,7 +1520,7 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   };
   stack.use(answerRpc("memory.list", () => Effect.succeed([note])));
   stack.use(
-    answerRpc("memory.confirmImport", (input) =>
+    answerRpc("memory.confirmProposals", (input) =>
       Effect.sync(() => {
         if ("confirmationId" in input) {
           note.trust = "proposed";
@@ -1420,11 +1590,14 @@ it.each([
   { entry: "palette picker", target: "Other project" },
   { entry: "palette picker", target: "No project (project)" },
   { entry: "sidebar button", target: "No project" },
+  { entry: "sidebar button", target: "No project", activeLegacy: true },
   { entry: "sidebar button", target: "Other project" },
   { entry: "project menu", target: "No project" },
+  { entry: "project menu", target: "No project", activeLegacy: true },
   { entry: "project menu", target: "Other project" },
   { entry: "chat breadcrumb", target: "No project" },
-])("launches a thread in $target from the $entry", async ({ entry, target }) => {
+])("launches a thread in $target from the $entry", async (row) => {
+  const { entry, target, activeLegacy } = row;
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
   const scratch = ProjectId.make("scratch-target");
@@ -1441,7 +1614,7 @@ it.each([
         ? scratch
         : entry === "palette search"
           ? prior
-          : fromSidebar && target === "No project"
+          : activeLegacy
             ? legacy
             : PROJECT_ID,
   };
@@ -1578,4 +1751,19 @@ it.each([
       }),
     ),
   );
+});
+
+forEachViewport("grouped proposals in the Review popover", async (at) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const thread = threadWithHistory("Review layout", 1);
+  mockProposalReview(stack, thread, 7);
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  const popup = page.getByRole("dialog", { name: "Pending decisions" });
+  await expect.element(popup.getByRole("button", { name: "Confirm all 7" })).toBeInViewport();
+  await expect.element(popup.getByRole("button", { name: "+2 more" })).toBeVisible();
+  expectInside(popup.element(), windowRect(), "Review popover");
+  expectUnclipped(popup.element(), "Review popover", "x");
+  await at.screenshot();
 });

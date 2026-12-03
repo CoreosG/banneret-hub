@@ -488,11 +488,9 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       });
       expect(
         yield* Effect.flip(
-          rpcHandlers["memory.confirmImport"]({
+          rpcHandlers["memory.confirmProposals"]({
             threadId,
-            batch: "missing",
-            capture: true,
-            notes: [],
+            notes: [{ key: "missing", version: "missing" }],
           }),
         ),
       ).toMatchObject({ reason: "feature_unavailable" });
@@ -518,18 +516,16 @@ it.effect("captures a builder's task in the background and waits for confirmatio
           origin: { threadId, title: shell.title, turn: message.runId },
         },
       ]);
-      const confirmation = yield* rpcHandlers["memory.confirmImport"]({
+      const confirmation = yield* rpcHandlers["memory.confirmProposals"]({
         threadId,
-        capture: true,
-        batch: notes[0]!.captureBatch!,
-        notes,
+        notes: [notes[0]!],
       });
       expect(confirmation).toMatchObject({ id: expect.any(String), expiresAt: expect.any(Number) });
       expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
       expect(
         yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: false, forTimeline: true }),
       ).toMatchObject([{ text, trust: "confirmed", origin: { threadId, turn: message.runId } }]);
-      yield* rpcHandlers["memory.confirmImport"]({ threadId, confirmationId: confirmation!.id });
+      yield* rpcHandlers["memory.confirmProposals"]({ threadId, confirmationId: confirmation!.id });
       expect(yield* rpcHandlers["memory.list"](input)).toMatchObject([{ text, trust: "proposed" }]);
     }).pipe(
       Effect.provide(

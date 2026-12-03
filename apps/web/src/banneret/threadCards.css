@@ -1,0 +1,4 @@
+/* Leave the shared dialog and menu layers above the decision popover. */
+[data-slot="popover-positioner"]:has(> [data-banneret-decision-popup]) {
+  z-index: 49;
+}
