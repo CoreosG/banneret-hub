@@ -784,7 +784,7 @@ export const takeTask = Effect.fn("LeaseService.takeTask")(function* (input: Tas
     ? yield* ProviderLeases.take(input, owner)
     : yield* (yield* LeaseService).take(input);
   const { handoff, ...answer } = result;
-  if (!handoff) return answer;
+  if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
   return yield* Orchestrator.sendTask({ ...input, ...handoff.ref }, handoff).pipe(
     Effect.match({
       onSuccess: (thread) => ({
