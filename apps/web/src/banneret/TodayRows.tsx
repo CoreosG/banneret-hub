@@ -28,7 +28,7 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import { chatHref } from "./chat/ChannelRows";
-import { chatRpc } from "./chat/client";
+import { chatErrorMessage, chatRpc } from "./chat/client";
 import type { RelayTarget } from "./enrolmentStore";
 import { useState, type ReactNode } from "react";
 
@@ -205,7 +205,7 @@ function StandardNeedsRow(props: Parameters<typeof NeedsRow>[0]) {
       await chatRpc.run(props.target, { kind: "answer", id: item.ask.id, answer: value });
       setAnswered(true);
     } catch (e) {
-      setError(String(e));
+      setError(chatErrorMessage(e));
     }
     setSending(false);
   }
@@ -290,7 +290,7 @@ function StandardNeedsRow(props: Parameters<typeof NeedsRow>[0]) {
               onClick={() =>
                 void chatRpc
                   .run(props.target, { kind: "read", read })
-                  .catch((e) => setError(String(e)))
+                  .catch((e) => setError(chatErrorMessage(e)))
               }
             >
               Mark read

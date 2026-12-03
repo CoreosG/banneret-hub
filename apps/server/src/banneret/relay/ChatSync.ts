@@ -4,6 +4,8 @@ import {
   CHAT_PREFERENCES_UNAVAILABLE,
   callChannel,
   CHAT_SEARCH_TOO_LONG,
+  CHAT_SECRET_NOTICE,
+  SECRET_DETECTED,
   ChatSettings,
   chatSearchFits,
   type ChannelAction,
@@ -66,7 +68,13 @@ export function channelAction(
     }
     return { ok: true as const, value: reply.body };
   }).pipe(
-    Effect.catch((e) => Effect.succeed({ ok: false as const, message: e.message, code: e.code })),
+    Effect.catch((e) =>
+      Effect.succeed({
+        ok: false as const,
+        message: e.code === SECRET_DETECTED ? CHAT_SECRET_NOTICE : e.message,
+        code: e.code,
+      }),
+    ),
   );
 }
 

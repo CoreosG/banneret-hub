@@ -5,7 +5,12 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { scanMemory } from "./files.ts";
 
-export async function providerRules(root: string, activity: string, home = NodeOS.homedir()) {
+export async function providerRules(
+  root: string,
+  activity: string,
+  home = NodeOS.homedir(),
+  scan = scanMemory,
+) {
   const memory = NodePath.join(
     home,
     ".claude",
@@ -50,7 +55,7 @@ export async function providerRules(root: string, activity: string, home = NodeO
             const text = line.trim();
             if (!text || text.length > 512) return [];
             try {
-              scanMemory(text);
+              scan(text);
             } catch {
               return [];
             }

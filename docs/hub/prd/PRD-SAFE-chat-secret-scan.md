@@ -2,16 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Relay-v1 contract adopted. Hub UI pending. Shared Hub pattern integration is pending.
-
-## Current behaviour
-
-- Relay-v1 defines [scan before storage and signed discovery](../../banneret/relay-v1/README.md#chat-secret-scan).
-- The Hub composer shows no warning before a chat message with a token is sent.
-- Three pattern lists exist and differ:
-  - relay `internal/hub/secretscan/patterns.json` (private keys, `Bearer`, `client_secret`, …);
-  - fork `apps/server/src/banneret/agents/handlers.ts:60-64` (answer masking: Slack, GitLab, Google, JWT, …);
-  - fork `apps/server/src/banneret/memory/files.ts:11-17` (memory notes).
+Approved PRD · 2026-12-01. The relay contract and server-side scan have shipped.
+The Hub implementation and map update are in review for issue #230.
 
 ## Requirements
 

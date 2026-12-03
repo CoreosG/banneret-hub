@@ -23,7 +23,6 @@ import {
   selectedReminders,
 } from "./reminders.ts";
 import { readDesignations } from "../OrchestratorState.ts";
-import { scanMemory } from "./files.ts";
 
 import { bothHooks, installHook, reminderDelivery, type PromptHook } from "./promptHook.ts";
 import { setupSwitchNote } from "./providerSwitch.ts";
@@ -77,9 +76,11 @@ export const setupWatcher = Effect.gen(function* () {
       if (!access.orchestrator) return [];
       const setting = yield* access.open((s) => s.reminders(thread).setting(), "watcher");
       if (!setting) return [];
-      const value = (yield* activity)?.slice(0, 2000);
-      if (!value) return [];
-      yield* Effect.sync(() => scanMemory(value));
+      const content = yield* activity;
+      if (!content) return [];
+      const scan = yield* access.secretScan;
+      yield* Effect.sync(() => scan(content));
+      const value = content.slice(0, 2000);
       const { notes, recent } = yield* access.open((s) => {
         const watcher = s.reminders(thread);
         const notes =
@@ -96,7 +97,7 @@ export const setupWatcher = Effect.gen(function* () {
       if (!runner) return [];
       const providers =
         compareRules && access.root
-          ? yield* Effect.promise(() => providerRules(access.root!, value))
+          ? yield* Effect.promise(() => providerRules(access.root!, value, undefined, scan))
           : [];
       const { keys, conflicts } = yield* runner({
         operation: "generateThreadTitle",

@@ -3,7 +3,12 @@ import { memoryNoteCountLabel } from "./memoryCounts";
 import { Switch } from "../components/ui/switch";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  CHAT_SECRET_NOTICE,
+  SECRET_DETECTED,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -77,8 +82,12 @@ function CompanyDraft({ target, text }: { target: RelayTarget; text: string }) {
       );
       setChannel(available?.id);
       setStatus(available ? "" : "No writable #feedback channel here.");
-    } catch {
-      setStatus("Could not reach the feedback channel.");
+    } catch (error) {
+      setStatus(
+        (error as { code?: string } | null)?.code === SECRET_DETECTED
+          ? CHAT_SECRET_NOTICE
+          : "Could not reach the feedback channel.",
+      );
     }
     setState("idle");
   }

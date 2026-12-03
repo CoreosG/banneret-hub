@@ -37,6 +37,7 @@ import {
   channelMembers,
   history,
   replyAuthors,
+  chatErrorMessage,
   chatRpc,
   useChatRead,
 } from "./client";
@@ -259,7 +260,7 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                           chatsChanged();
                           setError("");
                         } catch (e) {
-                          setError(String(e));
+                          setError(chatErrorMessage(e));
                         }
                       }}
                     >
@@ -460,7 +461,7 @@ function ThreadFollow({ enterprise, root }: { enterprise: EnterpriseFeed; root: 
             setFollowing(follow);
             setError("");
           } catch (e) {
-            setError(String(e));
+            setError(chatErrorMessage(e));
           }
           setPending(false);
         }}
@@ -573,7 +574,7 @@ function Timeline({
       )
       .catch((e) => {
         if (sentRead.current === seen) sentRead.current = 0;
-        setError(String(e));
+        setError(chatErrorMessage(e));
       });
   }, [seen, query, root, environmentId, relayOrigin, channel.id, channel.me.member]);
   async function write(action: ChannelAction) {
@@ -588,7 +589,7 @@ function Timeline({
       return true;
     } catch (e) {
       if (action.kind === "cancelRequest" || action.kind === "request") membershipChanged();
-      setError(String(e));
+      setError(chatErrorMessage(e));
       setBusy(false);
       return false;
     }
@@ -880,7 +881,7 @@ function Timeline({
                               .writeText(
                                 new URL(chatHref(channel.id, root, m.id), location.origin).href,
                               )
-                              .catch((e) => setError(String(e)))
+                              .catch((e) => setError(chatErrorMessage(e)))
                           }
                         >
                           Copy link

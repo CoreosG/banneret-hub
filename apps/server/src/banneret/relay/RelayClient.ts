@@ -1,4 +1,5 @@
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - one bounded fetch per relay call; redirects, size and time are capped here.
+import { CHAT_SECRET_NOTICE, SECRET_DETECTED } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -19,6 +20,14 @@ export class RelayCallError extends Schema.TaggedError<RelayCallError>()("RelayC
   retryAfterMs: Schema.optional(Schema.Number),
   details: Schema.optional(Schema.Unknown),
 }) {}
+
+export const secretRefusal = () =>
+  new RelayCallError({
+    status: 400,
+    code: SECRET_DETECTED,
+    message: CHAT_SECRET_NOTICE,
+    retryable: false,
+  });
 
 export interface RelayReply {
   readonly status: number;
@@ -221,6 +230,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
   }
   const fields = errorFields(body);
   const status = response.status;
+  if (status === 400 && fields.code === SECRET_DETECTED) return yield* secretRefusal();
   // Unknown codes are handled by their HTTP status alone.
   const retryable = status === 429 || status >= 500;
   const retryAfter = retryAfterMs(response.headers.get("retry-after"));

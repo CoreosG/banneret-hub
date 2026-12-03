@@ -2,6 +2,7 @@ import { useFeatureChoices } from "../featuresStore";
 import { JoinRequests } from "./JoinRequests";
 import appCss from "../../index.css?inline";
 import {
+  CHAT_SECRET_NOTICE,
   EnvironmentId,
   type BanneretFeedState,
   type BanneretFeedNeedsItem,
@@ -977,6 +978,43 @@ it("hides Archive channel from non-managers and explains why a default channel k
   await expect.element(button).toHaveAccessibleDescription(/default channel.*cannot be archived/);
 });
 
+const syntheticDraft = () => ["fixture", "0000"].join("-");
+
+async function openSecretScanComposer(resources: AsyncDisposableStack, size: null | undefined) {
+  const { router, rpc, show } = await setupChannel(resources, "messages", size);
+  const send = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (target, action) => {
+    if (action.kind === "post" && action.text === syntheticDraft())
+      throw Object.assign(new Error("Relay refused the content."), { code: "secret_detected" });
+    return send(target, action);
+  });
+  const screen = await render(<RouterProvider router={router} />, { router: false });
+  resources.use(screen);
+  await show(["chat"]);
+  await screen.getByRole("button", { name: /^platform\b/ }).click();
+  const input = screen.getByRole("textbox", { name: "Channel message" });
+  await expect.element(input).toBeVisible();
+  return { screen, input, rpc };
+}
+
+it("keeps a refused draft editable and shows only the plain refusal", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, input, rpc } = await openSecretScanComposer(resources, undefined);
+  const draft = syntheticDraft();
+  await input.fill(draft);
+  await screen.getByRole("button", { name: "Send message" }).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(CHAT_SECRET_NOTICE);
+  expect(screen.getByRole("alert").element().textContent).not.toContain(draft);
+  await expect.element(input).toHaveValue(draft);
+  await expect.element(input).toBeEnabled();
+  expect(rpc.mock.calls.filter(([, action]) => action.kind === "post")).toHaveLength(1);
+  await input.fill("The draft is safe to send.");
+  await screen.getByRole("button", { name: "Send message" }).click();
+  await expect.element(screen.getByText("The draft is safe to send.")).toBeVisible();
+  await expect.element(input).toHaveValue("");
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+});
+
 // The layout cases stay last: each takes the shared browser storage and gives it back.
 forEachViewport("the members panel adds your own agents", async (at) => {
   await using resources = new AsyncDisposableStack();
@@ -1013,5 +1051,27 @@ forEachViewport("the members panel once all your agents are in", async (at) => {
     expectInside(panel, windowRect(), "the members panel");
   });
   expectUnclipped(last.element(), "the last added agent");
+  await at.screenshot();
+});
+
+forEachViewport("the chat composer before a refusal", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  await openSecretScanComposer(resources, null);
+  await at.screenshot();
+});
+
+forEachViewport("the secret refusal fits beside the composer", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, input } = await openSecretScanComposer(resources, null);
+  await input.fill(syntheticDraft());
+  await screen.getByRole("button", { name: "Send message" }).click();
+  const alert = screen.getByRole("alert");
+  await expect.element(alert).toHaveTextContent(CHAT_SECRET_NOTICE);
+  await vi.waitFor(() => {
+    expectNoPageScroll();
+    expectInside(alert.element(), windowRect(), "the secret notice");
+    expectNoOverlap({ notice: alert.element(), composer: input.element() });
+  });
+  expectClickable(input.element(), "the draft");
   await at.screenshot();
 });

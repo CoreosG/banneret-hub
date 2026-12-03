@@ -44,6 +44,7 @@ export function withNotes<T>(
   run: (store: NoteStore) => T,
   changed?: () => void,
   waitForLock = true,
+  scan = scanMemory,
 ) {
   const db = new NodeSqlite.DatabaseSync(file);
   try {
@@ -73,7 +74,7 @@ export function withNotes<T>(
         insert into search(search,rowid,key,text) values('delete',old.rowid,old.key,old.text);
         delete from uses where key=old.key; delete from review where key=old.key; end;`);
     db.exec("begin immediate");
-    const result = run(notes(db, project, now));
+    const result = run(notes(db, project, now, scan));
     const wrote = changed && Number(db.prepare("select total_changes() as n").get()?.n) > 0;
     db.exec("commit");
     if (wrote) changed();
@@ -83,7 +84,7 @@ export function withNotes<T>(
   }
 }
 
-function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
+function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: typeof scanMemory) {
   const params = { project, now };
   const fields = `notes.*, case when projectId is null then 'personal' else 'project' end as scope, ${trust} as trust`;
   const read = (key: string) => {
@@ -122,7 +123,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
       if (!state) return;
       if (message) {
         if (state.lastId === message.id) return;
-        for (const sentence of correctives(message.text).slice(0, 8))
+        for (const sentence of correctives(message.text, scan).slice(0, 8))
           db.prepare("insert or ignore into pendingCorrections values(?,?,?)").run(
             thread,
             message.id,
@@ -147,7 +148,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
       suggestedKey?: string,
     ) {
       const { thread, id, sentence } = input;
-      scanMemory(sentence);
+      scan(sentence);
       const today = Math.floor(now / day);
       const sourceDay = Math.floor((input.at ?? now) / day);
       if (sourceDay < today - 90) return { raised: 0 };
@@ -215,7 +216,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
     },
     importFile(name: string, content: string, batch: string) {
       try {
-        const proposals = parseImport(name, content);
+        const proposals = parseImport(name, content, scan);
         let proposed = 0;
         for (const note of proposals) {
           if (db.prepare("select 1 from notes where key=?").get(note.key)) continue;
@@ -243,8 +244,8 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
       return this.propose({ key, text, kind: "skill", scope, source: name, why });
     },
     propose(input: Proposal) {
+      for (const value of [input.key, input.text, input.source, input.why ?? ""]) scan(value);
       const source = input.kind === "skill" ? parseSkill(input.text).name : input.source;
-      scanMemory([input.key, input.text, input.source, input.why].join("\n"));
       db.prepare(
         "insert into notes(key,text,kind,projectId,source,createdAt) values(?,?,?,?,?,?)",
       ).run(
@@ -263,6 +264,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
       return read(input.key);
     },
     flag(key: string, reason: string, actor = "Person") {
+      scan(reason);
       this.reminders(actor).respond(
         key,
         String(db.prepare("select version from review where key=?").get(key)?.version ?? ""),
@@ -408,14 +410,19 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number) {
             )
             .get(key)?.projectId
         : project;
-      notes(db, typeof target === "string" ? target : project, now).review(key, version, action);
+      notes(db, typeof target === "string" ? target : project, now, scan).review(
+        key,
+        version,
+        action,
+      );
     },
     review(key: string, version: string, action: MemoryReviewAction) {
       if ("id" in action) throw new Error("Resolve through the chat card.");
       if ("text" in action) {
         if (action.text.length > 4096) throw new Error("Note is too long.");
-        scanMemory(action.text);
+        scan(action.text);
       }
+      if ("reason" in action) scan(action.reason);
       const row = read(key);
       const current = db.prepare("select version from review where key=?").get(key)?.version ?? "";
       if (current !== version) throw new Error("The note changed.");

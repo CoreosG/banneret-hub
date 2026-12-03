@@ -63,12 +63,6 @@ import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
 
-const maskTokens = (value: string) =>
-  value.replace(
-    /\b(?:gh[pousr]_|github_pat_|sk-(?:ant-)?|xox[baprs]-|glpat-|AIza)[A-Za-z0-9_-]{16,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-    "[redacted]",
-  );
-
 const DEFAULT_BOARD_LIMIT = 50;
 
 /**
@@ -545,6 +539,7 @@ const make = Effect.gen(function* () {
         if (!!conversation === !!thread) return yield* invalid("Choose one thread or DM.");
         const client = yield* chat;
         const { relay } = yield* requireRelay;
+        yield* client.checkSecrets({ text: progress.text, steps: progress.steps });
         const messageId = yield* writeProgress(
           relay.relayOrigin + " " + client.asHandle,
           (thread ?? conversation)!,
@@ -676,19 +671,15 @@ const make = Effect.gen(function* () {
           ? "head_moved"
           : capReached(receipt, reviewCaps ?? (yield* client.policy));
         if (review) yield* requireReviewFeatures;
-        const result = yield* client.write(
-          "POST",
-          "asks/" + askId + "/answer",
-          reason
-            ? { none: true, reason, receipt }
-            : {
-                text: maskTokens(text),
-                choice: choice && maskTokens(choice),
-                ...(review && { verdict, headSha: review.pr?.headSha }),
-                receipt,
-              },
-          handle,
-        );
+        const answer = reason
+          ? { none: true, reason, receipt }
+          : yield* Effect.map(client.secrets, (scanner) => ({
+              text: scanner.redact(text),
+              choice: choice && scanner.redact(choice),
+              ...(review && { verdict, headSha: review.pr?.headSha }),
+              receipt,
+            }));
+        const result = yield* client.write("POST", "asks/" + askId + "/answer", answer, handle);
         if (reason)
           return yield* invalid(
             headMoved

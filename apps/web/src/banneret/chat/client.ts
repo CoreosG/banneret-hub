@@ -6,6 +6,8 @@ import {
   type ChatConversation,
   ChatMembers,
   ChatHandles,
+  CHAT_SECRET_NOTICE,
+  SECRET_DETECTED,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useState, useEffect, useEffectEvent } from "react";
@@ -42,6 +44,13 @@ const roleCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:company-roles",
   tag: BANNERET_RELAY_FEED_WS_METHODS.roles,
 });
+export const chatErrorMessage = (error: unknown) =>
+  (error as { code?: string } | null)?.code === SECRET_DETECTED
+    ? CHAT_SECRET_NOTICE
+    : error instanceof Error
+      ? error.message
+      : String(error);
+
 export const chatRpc = {
   async run({ environmentId, relayOrigin }: RelayTarget, action: ChannelAction) {
     const result =
@@ -56,7 +65,8 @@ export const chatRpc = {
           });
     if (result._tag !== "Success") throw new Error("Cannot reach this machine.");
     if (!result.value.ok) {
-      const { code, message } = result.value;
+      const { code } = result.value;
+      const message = code === SECRET_DETECTED ? CHAT_SECRET_NOTICE : result.value.message;
       if (isAnnouncedRefusal({ code })) {
         const login = useEnrolmentStore
           .getState()

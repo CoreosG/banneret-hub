@@ -11,7 +11,12 @@ import {
   RelayClient,
 } from "@t3tools/banneret-relay-fake";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { type BanneretBoard, type BanneretEnrolmentView, EnvironmentId } from "@t3tools/contracts";
+import {
+  CHAT_SECRET_NOTICE,
+  type BanneretBoard,
+  type BanneretEnrolmentView,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,6 +25,8 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Tracer from "effect/Tracer";
+import * as NodeUtil from "node:util";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -28,6 +35,8 @@ import * as Workspaces from "../Workspaces.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { addCommentAt, leases, ME, newTracker, OTHER, ref } from "../lease/leaseTracker.testkit.ts";
 import * as Enrolment from "./Enrolment.ts";
+import { chatClient } from "../chat/AgentChat.ts";
+import { channelAction } from "./ChatSync.ts";
 import * as Facts from "./Facts.ts";
 import { readWorkflow } from "./WorkflowDocument.ts";
 import { focus, type Forwarder, type Recorded, withFake } from "./relayHarness.testkit.ts";
@@ -194,6 +203,127 @@ const requestsDuring = (relay: Forwarder, windowMs = 500) =>
   });
 
 describe("BanneretEnrolment", () => {
+  it.live("checks chat writes before relay traffic and gives agent tools the same refusal", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        const fixture = ["xox", "b-", "FAKE".repeat(4)].join("");
+        const refusal = { code: "secret_detected", message: CHAT_SECRET_NOTICE };
+        for (const action of [
+          { kind: "post", id: "c_test", root: "m_test", text: fixture, key: "key" },
+          { kind: "edit", id: "m_test", text: fixture },
+          { kind: "answer", id: "a_test", answer: { text: fixture } },
+          { kind: "askConfirm", id: "a_test", confirm: { post: true, text: fixture } },
+          { kind: "askDecision", id: "a_test", decision: { decline: true, reason: fixture } },
+        ] as const) {
+          expect(yield* channelAction(device.signedChat, action)).toEqual({
+            ok: false,
+            ...refusal,
+          });
+        }
+        const error = yield* chatClient(device, "test-thread", "fixture", "desk")
+          .write("POST", "asks", { question: "Choose an option", choices: [fixture] })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject(refusal);
+        expect(relay.requests.some((r) => r.url.startsWith("/relay/v1/chat/"))).toBe(false);
+        expect(JSON.stringify(error)).not.toContain(fixture);
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("uses the signed effective list and drops all relay refusal details", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          const created = yield* device.signedChat("POST", "conversations", {
+            kind: "channel",
+            name: "test",
+            template: "general",
+          });
+          const channel = (created.body as { id: string }).id;
+          const post = (text: string) =>
+            channelAction(device.signedChat, {
+              kind: "post",
+              id: channel,
+              text,
+              key: text === "Clean example" ? "example" : "fixture",
+            });
+          expect(yield* post(["fixture", "0000"].join("-"))).toMatchObject({
+            code: "secret_detected",
+            message: CHAT_SECRET_NOTICE,
+          });
+          const patternReads = () =>
+            relay.requests.filter((r) => r.url === "/relay/v1/chat/secret-patterns");
+          expect(patternReads()).toHaveLength(1);
+          expect(patternReads()[0]?.headers["x-banneret-signature"]).toEqual(expect.any(String));
+
+          const fixture = ["xox", "b-", "FAKE".repeat(4)].join("");
+          const path = "/relay/v1/chat/messages";
+          expect(relay.requests.some((r) => r.url === path)).toBe(false);
+          expect(yield* post(fixture)).toMatchObject({ ok: true });
+          relay.intercept = (request) =>
+            request.url === path
+              ? {
+                  status: 400,
+                  headers: { "retry-after": "0" },
+                  body: JSON.stringify({
+                    error: {
+                      code: "secret_detected",
+                      message: fixture,
+                      retryable: true,
+                      details: { value: fixture },
+                    },
+                  }),
+                }
+              : undefined;
+          // The company's complete list omits the built-in pattern. The edited or rejected copy
+          // still gets one relay attempt, even if a stale or misbehaving relay asks to retry.
+          const logs: Array<Logger.Options<unknown>> = [];
+          const spans: Tracer.Span[] = [];
+          const tracer = Tracer.make({
+            span: (options) => {
+              const span = Tracer.nativeTracer.span(options);
+              spans.push(span);
+              return span;
+            },
+          });
+          expect(
+            yield* post("Clean example").pipe(
+              Effect.withTracer(tracer),
+              Effect.provide(Logger.layer([Logger.make((entry) => logs.push(entry))])),
+            ),
+          ).toEqual({
+            ok: false,
+            code: "secret_detected",
+            message: CHAT_SECRET_NOTICE,
+          });
+          expect(relay.requests.filter((r) => r.url === path)).toHaveLength(2);
+          expect(patternReads()).toHaveLength(1);
+          expect(spans.length).toBeGreaterThan(0);
+          expect(logs.map((entry) => Logger.formatLogFmt.log(entry)).join("\n")).not.toContain(
+            fixture,
+          );
+          expect(
+            NodeUtil.inspect(
+              spans.map((span) => [span.name, span.attributes, span.status]),
+              { depth: null },
+            ),
+          ).not.toContain(fixture);
+        }).pipe(onFreshHub()),
+      {
+        chat: {
+          secretScan: {
+            publishPatterns: true,
+            patterns: [{ id: "fixture", pattern: "fixture-[0-9]{4}", ignoreCase: false }],
+          },
+        },
+      },
+    ),
+  );
+
   it.live("keeps the fake board and Hub on the transferred holder with takeovers off", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

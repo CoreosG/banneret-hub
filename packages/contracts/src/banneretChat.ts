@@ -863,6 +863,8 @@ export const ChatPromotion = Schema.Struct({ text: Schema.String, link: Schema.S
 export type ChatPromotion = typeof ChatPromotion.Type;
 
 export const CHAT_SECRET_SCAN_FLAG = "secret_scan";
+export const SECRET_DETECTED = "secret_detected";
+export const CHAT_SECRET_NOTICE = "This message looks like it contains a secret. It was not sent.";
 export const SecretPatternVersion = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/));
 export const ChatSecretPattern = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),

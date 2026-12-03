@@ -1,3 +1,5 @@
+import { CHAT_SECRET_NOTICE, SECRET_DETECTED } from "@t3tools/contracts";
+import { builtInSecrets } from "../safety/secretScan.ts";
 // @effect-diagnostics nodeBuiltinImport:off - stable synchronous SHA-256 identifiers shared with delivery receipt validation.
 import * as NodeCrypto from "node:crypto";
 import {
@@ -162,12 +164,17 @@ type OwnerLookup = "me/settings" | `handles?${string}` | `asks?role=answerer&sta
  * `ensure`.
  */
 export function chatClient(
-  relay: Pick<RelayEnrolment, "signedChat">,
+  relay: Pick<RelayEnrolment, "signedChat"> & Partial<Pick<RelayEnrolment, "secretScanner">>,
   thread: string,
   provider: string,
   machineId: string,
 ) {
   const asHandle = handleId(thread);
+  const secretFailure = () =>
+    new OrchestratorMcpFailure({ code: SECRET_DETECTED, message: CHAT_SECRET_NOTICE });
+  const secrets = (relay.secretScanner ?? Effect.succeed(builtInSecrets)).pipe(
+    Effect.mapError((error) => invalid(error.message)),
+  );
   const request = (
     method: Parameters<RelayEnrolment["signedChat"]>[0],
     path: string,
@@ -178,7 +185,11 @@ export function chatClient(
     relay.signedChat(method, path, body).pipe(
       Effect.map((r) => r.body),
       Effect.catch((e) =>
-        refusal(e, path, asked).pipe(Effect.flatMap((message) => Effect.fail(invalid(message)))),
+        e.code === SECRET_DETECTED
+          ? Effect.fail(secretFailure())
+          : refusal(e, path, asked).pipe(
+              Effect.flatMap((message) => Effect.fail(invalid(message))),
+            ),
       ),
     );
   const read = (path: AgentRead, params: Record<string, string> = {}) =>
@@ -478,6 +489,11 @@ export function chatClient(
       );
     }),
     ensure,
+    secrets,
+    checkSecrets: (body: object) =>
+      Effect.flatMap(secrets, (scanner) =>
+        scanner.has(body) ? Effect.fail(secretFailure()) : Effect.void,
+      ),
     // The relay consumes on this read, so a delivery this Hub cannot read is lost to the agent.
     // The loss is logged once; the other deliveries still arrive.
     consumeInbox: send("POST", "inbox", {}).pipe(

@@ -18,8 +18,7 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { loginItemPlistLines, writeLoginItem } from "../banneret/service/loginItem.ts";
-import { loginItemCurrent } from "../banneret/service/loginItem.ts";
+import * as LoginItem from "../banneret/service/loginItem.ts";
 import { forgetStartAtSignIn } from "../banneret/service/startAtSignIn.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -170,7 +169,7 @@ export function renderBootServicePlist(
     `<dict>`,
     `  <key>Label</key>`,
     `  <string>${BOOT_SERVICE_LAUNCHD_LABEL}</string>`,
-    ...loginItemPlistLines(plan.baseDir, escapeXmlText),
+    ...LoginItem.loginItemPlistLines(plan.baseDir, escapeXmlText),
     ...plan.program.map((argument) => `    <string>${escapeXmlText(argument)}</string>`),
     `  </array>`,
     `  <key>EnvironmentVariables</key>`,
@@ -1478,7 +1477,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             }
           }
           const unit = manager.render(plan);
-          if (manager.kind === "launchd") yield* writeLoginItem(fs, path, input.baseDir);
+          if (manager.kind === "launchd") yield* LoginItem.writeLoginItem(fs, path, input.baseDir);
           yield* writeDurably(
             unitPath,
             manager.kind === "schtasks" ? encodeServiceTask(unit) : unit,
@@ -1661,7 +1660,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         !(manager.kind === "systemd" && systemdUnsafeValue(planForUnit(unit))) &&
         normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(planForUnit(unit))) &&
         runtimeEntryExists &&
-        (yield* loginItemCurrent(fs, manager.kind, input.baseDir)) &&
+        (yield* LoginItem.loginItemCurrent(fs, manager.kind, input.baseDir)) &&
         Option.isSome(runtimeSentinel) &&
         runtimeSentinel.value.trim() === input.cliVersion &&
         state?.activeVersion === input.cliVersion &&

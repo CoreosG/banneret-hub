@@ -143,13 +143,10 @@ Who may review [apps/server/src/banneret/memory/store.ts:341-412], [apps/server/
 
 ### Secret refusal (safety)
 
-Every proposal, edit and import is scanned. A match refuses the write with "Refused: this note appears to
-contain a token, password or private key." [apps/server/src/banneret/memory/files.ts:11-24],
-[apps/server/src/banneret/memory/store.ts:247, 417], [apps/server/src/banneret/memory/files.ts:65, 123]. The Git
-copy skips a matching note and reports it [apps/server/src/banneret/memory/gitCopy.ts:194-201]. Export is not
-scanned [apps/server/src/banneret/memory/store.ts:210-215].
-Patterns: PEM private keys, AWS key ids, GitHub, Anthropic/OpenAI, Slack, GitLab and Google API key prefixes,
-`token|password|api key|secret|authorization = value`, and JWTs [apps/server/src/banneret/memory/files.ts:11-17].
+The Hub checks proposals, edits, imports and Git copies against the [shared secret list](safety-limits.md#secret-scans).
+Enterprise memory uses the relay's effective list. Solo memory uses the built-in list.
+A match refuses the write with “Refused: this note appears to contain a token, password or private key.”
+The Git copy skips a matching note and reports the refusal.
 
 ### Agent tools
 
@@ -378,7 +375,7 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 | Trust thresholds (3 uses, 30 days; stale 45/90; archived 90/180) | default, fixed in code | as listed                                                                                      | code                                                  | [apps/server/src/banneret/memory/store.ts:20-27]                |
 | Index size 6,144 bytes, 256 rows, 128-character excerpts         | safety (context size)  | as listed                                                                                      | code                                                  | [apps/server/src/banneret/memory/store.ts:532-543]              |
 | Note text 4,096; key 96; source and reason 512                   | safety                 | as listed                                                                                      | code                                                  | [apps/server/src/banneret/agents/tools.ts:420-424, 521-545]     |
-| Secret refusal                                                   | safety                 | on, built-in list                                                                              | code                                                  | [apps/server/src/banneret/memory/files.ts:11-24]                |
+| Secret refusal                                                   | safety                 | on, uses the shared list                                                                       | code                                                  | [apps/server/src/banneret/memory/files.ts:11-24]                |
 | Watcher limits: 1,500 ms, 2 per run, 10 min repeat               | safety                 | as listed                                                                                      | code                                                  | [apps/server/src/banneret/memory/reminders.ts:124-151, 222-227] |
 | Correction evidence window                                       | default, fixed in code | 90 days                                                                                        | code                                                  | [apps/server/src/banneret/memory/store.ts:153-154]              |
 | Correction trigger words                                         | default, fixed in code | English list (always, never, stop, don't, do not, instead, remember to, use, avoid, make sure) | code                                                  | [apps/server/src/banneret/memory/corrections.ts:25]             |

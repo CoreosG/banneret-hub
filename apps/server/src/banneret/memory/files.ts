@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { parse, stringify } from "yaml";
+import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import type { Proposal } from "./store.ts";
 
 class MemoryFileError extends Schema.TaggedError<
@@ -8,20 +9,22 @@ class MemoryFileError extends Schema.TaggedError<
 >()("MemoryFileError", { message: Schema.String }) {}
 export const isMemoryFileError = Schema.is(MemoryFileError);
 
-const secretPatterns = [
-  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/i,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
-  /\b(?:gh[pousr]_|github_pat_|sk-(?:ant-)?|xox[baprs]-|glpat-|AIza)[A-Za-z0-9_-]{16,}/,
-  /(?:\b|_)(?:token|password|api[_-]?key|secret|authorization)["']?\s*[:=]\s*["']?(?:bearer\s+)?[A-Za-z0-9+/_=.-]{8,}/i,
-  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
-];
+export type MemoryScan = (value: string) => void;
 
-export function scanMemory(value: string) {
-  if (secretPatterns.some((pattern) => pattern.test(value)))
-    throw new MemoryFileError({
-      message: "Refused: this note appears to contain a token, password or private key.",
-    });
-}
+export const makeMemoryScan =
+  (scanner: SecretScanner): MemoryScan =>
+  (value) => {
+    if (scanner.has(value))
+      throw new MemoryFileError({
+        message: "Refused: this note appears to contain a token, password or private key.",
+      });
+  };
+export const scanMemory = makeMemoryScan(builtInSecrets);
+export const memoryScanUnavailable: MemoryScan = () => {
+  throw new MemoryFileError({
+    message: "Could not check the note for secrets. Try again when the relay is available.",
+  });
+};
 
 export function formatNote(row: Record<string, unknown>) {
   const {
@@ -59,10 +62,11 @@ export function formatNote(row: Record<string, unknown>) {
   return `---\n${header}---\n${text}\n`;
 }
 
-export function parseNote(filename: string, content: string) {
+export function parseNote(filename: string, content: string, scan = scanMemory) {
   if (!/^[^/\\\x00-\x1f]+\.md$/i.test(filename))
     throw new MemoryFileError({ message: "Choose a Markdown file." });
-  scanMemory(filename + "\n" + content);
+  scan(filename);
+  scan(content);
   const normalized = content.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
   const match = /^---\n([\s\S]*?)^---[ \t]*(?:\n|$)/m.exec(normalized);
   let meta: Record<string, unknown> = {};
@@ -117,10 +121,10 @@ export function parseNote(filename: string, content: string) {
   return { note, meta };
 }
 
-export function parseImport(name: string, content: string) {
+export function parseImport(name: string, content: string, scan = scanMemory) {
   if (!/^(?:AGENTS|CLAUDE)\.md$/i.test(name) || content.length <= 4096)
-    return [parseNote(name, content).note];
-  scanMemory(content);
+    return [parseNote(name, content, scan).note];
+  scan(content);
   const parts: Proposal[] = [];
   let rest = content.replaceAll("\r\n", "\n");
   while (rest.length) {

@@ -182,6 +182,8 @@ A DM can be pinned; it cannot be muted. Only the participants can list or read a
 - **Reactions** are in the contract and the message shape, but the relay registers no reaction route.
   [relay-v1/README.md:1040] [relay enrolment/chat.go:270]
 
+A send checks for secrets before contacting the relay. The same check applies to replies, DMs and edits. The draft stays editable after a refusal. See [Secret scans](safety-limits.md#secret-scans).
+
 ### Read state, unread and notifications
 
 - **Read cursor.** Each person has one private position per conversation and per reply thread, with no timestamp.
@@ -511,7 +513,6 @@ A company's own values are its configuration, not part of this map.
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R7–R8
 - Agent post rates, channel count and member cap have no configuration key. →
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)
-- No secret scan or warning on chat writes. → [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md)
 - Reactions are in the contract but not served. → no PRD.
 - System line `detail` is specified but not sent. → no PRD.
 - Handles are not retired when their agent thread is deleted, their machine is revoked, or their owner (a member, not an

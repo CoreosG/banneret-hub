@@ -1,3 +1,4 @@
+import { builtInSecrets } from "../safety/secretScan.ts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -30,6 +31,7 @@ describe("human GitHub promotion", () => {
             login: "ada",
           },
         }),
+        secretScanner: Effect.succeed(builtInSecrets),
         signedChat: () =>
           Effect.succeed({
             status: 200,

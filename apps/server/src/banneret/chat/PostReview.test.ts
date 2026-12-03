@@ -1,3 +1,4 @@
+import { builtInSecrets } from "../safety/secretScan.ts";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -87,6 +88,7 @@ it.effect.each([
               admission: "member",
             },
           }),
+          secretScanner: Effect.succeed(builtInSecrets),
           signedChat: () =>
             Effect.succeed({
               status: 200,
@@ -155,6 +157,7 @@ it.effect("posts only through the ask's tracker, on a host the person has a logi
               admission: "member",
             },
           }),
+          secretScanner: Effect.succeed(builtInSecrets),
           signedChat: () =>
             Effect.succeed({
               status: 200,

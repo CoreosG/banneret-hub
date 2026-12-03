@@ -18,7 +18,7 @@ these ship on. The main page is [safety.md](safety.md).
 | Agent posting and chain checks | relay `chat/handles.go:315-350`, `chat/asks.go:77-103, 650-825`, `chat/asks_person.go:60-75`                           |
 | Channel caps                   | relay `chat/conversations.go:162-168, 416`, `chat/requests.go:13, 39, 136`, `chat/dms.go:16-21`                        |
 | Request body caps              | relay `enrolment/server.go:30`, `enrolment/signed.go:63-68`                                                            |
-| Relay secret scan              | relay `internal/hub/secretscan/scan.go`, `patterns.json`                                                               |
+| Secret scans                   | Hub `apps/server/src/banneret/safety/patterns.json`, relay `internal/hub/secretscan/patterns.json`                     |
 | Hub secret checks              | app server `agents/handlers.ts:60-64` (answers), `memory/files.ts:11-24` (memory notes)                                |
 
 ## Behaviour
@@ -70,20 +70,31 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 
 ### Secret scans
 
-| Where                                                                                                        | What happens on a match                                                                                   | Patterns        | Source                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
-| Relay: task-thread text posted to the tracker, work actions, persona memory, approval requests and decisions | refused                                                                                                   | relay list      | [relay taskthreads/text.go:52; work/actions.go:199-205; personas/memory.go:32; requests/requests.go:84, 196] |
-| Hub: an agent's answer to an ask                                                                             | token shapes replaced with `[redacted]`                                                                   | Hub answer list | [agents/handlers.ts:60-64, 587-588]                                                                          |
-| Hub: a memory note                                                                                           | refused: `Refused: this note appears to contain a token, password or private key.`                        | Hub memory list | [memory/files.ts:11-24]                                                                                      |
-| Hub: an agent asks the person for a secret                                                                   | T3's private `request_secret` card; the value never enters the conversation                               | none            | [docs/user/secrets.md:22-27]                                                                                 |
-| Relay chat writes                                                                                            | Refused before storage or chat events with 400 `secret_detected`, a generic message, and no match details | relay list      | [Chat secret scan](../../banneret/relay-v1/README.md#chat-secret-scan)                                       |
+| Where                                                                                 | What happens on a match                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hub chat composer                                                                     | Before the Hub server forwards a post, edit, reply, DM, answer or decline reason, it checks the content. The composer shows “This message looks like it contains a secret. It was not sent.” The draft stays editable. |
+| Hub agent chat writes                                                                 | Posts, asks, replies and progress updates fail with `secret_detected` and the same message. The Hub checks progress before holding an update for later.                                                                |
+| Hub agent answers                                                                     | The Hub replaces matches in answer text and choice with `[redacted]` before the write.                                                                                                                                 |
+| Hub posts from chat to a tracker                                                      | The Hub checks the text again before posting a message to an issue or posting a review.                                                                                                                                |
+| Hub private memory                                                                    | A matching proposal, edit, import or Git copy is refused.                                                                                                                                                              |
+| Relay chat writes                                                                     | The relay refuses matching content before storage and events, with HTTP 400 `secret_detected`. The Hub uses the same notice and keeps the draft. The write is attempted once.                                          |
+| Relay task-thread text, work actions, persona memory, approval requests and decisions | The relay refuses matching content using the same effective list.                                                                                                                                                      |
 
-The relay contract covers text and structured content in posts, edits, replies, DMs, progress updates,
-asks and answers, including receipt tool names, draft edits and decline reasons. A signed chat section with
-`secret_scan` carries `chat.secretPatternVersion` and enables `GET /chat/secret-patterns`. The route serves the effective RE2 list
-only to joined clients. A company can extend the built-in list or disable individual entries through
-`chat.secretScan.patternsFile` and publishes the effective list when it does. Discovery is optional for the
-built-in list. Relay chat scanning runs independently of discovery.
+The Hub server and relay ship the same built-in list. The web client sends the draft to its Hub server for the
+check and receives a generic refusal code and message. Refusals include no matched text, details or pattern id.
+The private `request_secret` card keeps the entered value outside the conversation.
+
+When signed chat capabilities advertise `secret_scan`, the Hub reads `chat.secretPatternVersion` and gets the
+effective list with a signed `GET /chat/secret-patterns`. A company can add patterns or disable built-in entries
+using `chat.secretScan.patternsFile`. The published list replaces the built-ins for that enrolment, including
+when the list is empty. The Hub caches the list in memory for the advertised version. When the version changes,
+it loads the new list before allowing the affected write. If the advertised list cannot be loaded or validated,
+the Hub keeps the draft and reports that it could not check for secrets. When discovery is off, the Hub uses the
+built-in list. Solo memory uses the built-in list. Feature switches control which actions are available.
+
+[Relay contract](../../banneret/relay-v1/README.md#chat-secret-scan)
+[Hub relay policy](../../../apps/server/src/banneret/relay/SecretPolicy.ts)
+[Hub scanner](../../../apps/server/src/banneret/safety/secretScan.ts)
 
 ## Interactions
 
