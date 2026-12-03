@@ -195,6 +195,24 @@ export const layerPrivacy = Layer.merge(ProviderLogCleanup.layer, LocalSecretPol
 export const deleteProviderLogs = (threadId: Parameters<DeleteThread>[0]) =>
   Effect.flatMap(ProviderLogCleanup, (cleanup) => cleanup.deleteThread(threadId));
 
+type Flush = (timerFired: boolean, close: boolean) => Effect.Effect<void>;
+type SerializeEvent = (value: unknown) => Effect.Effect<string | undefined>;
+
+interface LogPrivacy {
+  readonly deleteThread: DeleteThread;
+  readonly register: (flush: Flush) => void;
+  readonly providerLogPath: typeof providerLogPath;
+  readonly rotate: (file: string, maxFiles: number) => Effect.Effect<void, Error> | undefined;
+  readonly writer: (
+    threadId: ThreadId | null,
+    serialize: SerializeEvent,
+  ) => {
+    readonly segment: string;
+    readonly serialize: SerializeEvent;
+    readonly isBlocked: () => boolean;
+  };
+}
+
 interface LogBuffers {
   readonly pending: readonly PendingRecord[];
   readonly pendingBytes: number;
@@ -207,8 +225,11 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
   directory: string,
   prefix: string,
   { privacy }: { readonly privacy?: Options },
-  flush: (timerFired: boolean, close: boolean) => Effect.Effect<void>,
-) {
+): Effect.fn.Return<
+  LogPrivacy | undefined,
+  EventNdjsonLogDirectoryError,
+  FileSystem.FileSystem | Path.Path
+> {
   if (!privacy) return;
   const { loadThreadIds: readThreadIds } = privacy;
   const fs = yield* FileSystem.FileSystem;
@@ -259,7 +280,7 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
     }),
   ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
 
-  const runScrub = Effect.gen(function* () {
+  const runScrub = Effect.fnUntraced(function* (flush: Flush) {
     const policy = yield* Queue.take(wake);
     const isCurrent = () => requested === policy;
     yield* flush(false, false);
@@ -285,11 +306,7 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
       if (!isCurrent() || completed) return;
       yield* Effect.sleep("30 seconds");
     }
-  }).pipe(
-    Effect.forever,
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-  );
+  });
 
   const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
     const filename = path.basename(providerLogPath(directory, prefix, segment));
@@ -343,13 +360,20 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
   };
 
   const cleanup = yield* ProviderLogCleanup;
-  cleanup.register(
-    deleteThread,
-    readThreadIds ? requestScrub : Effect.void,
-    readThreadIds ? requestScrub.pipe(Effect.andThen(runScrub)) : Effect.void,
-  );
   return {
     deleteThread,
+    register: (flush) => {
+      const scrub = runScrub(flush).pipe(
+        Effect.forever,
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      cleanup.register(
+        deleteThread,
+        readThreadIds ? requestScrub : Effect.void,
+        readThreadIds ? requestScrub.pipe(Effect.andThen(scrub)) : Effect.void,
+      );
+    },
     providerLogPath,
     rotate: (file: string, maxFiles: number) =>
       readThreadIds ? rotateProviderLog(file, maxFiles) : undefined,
@@ -357,16 +381,14 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
   };
 });
 
-type Privacy = Effect.Success<ReturnType<typeof make>>;
-type SerializeEvent = (value: unknown) => Effect.Effect<string | undefined>;
-
-export const prepareEvent =
-  (
-    privacy: Privacy,
-    serializeEvent: SerializeEvent,
-    resolveThreadSegment: (threadId: ThreadId | null) => string,
-  ) =>
-  (threadId: ThreadId | null) => {
+export const prepareEvent = (
+  privacy: LogPrivacy | undefined,
+  serializeEvent: SerializeEvent,
+  resolveThreadSegment: (threadId: ThreadId | null) => string,
+  flush: Flush,
+) => {
+  privacy?.register(flush);
+  return (threadId: ThreadId | null) => {
     const writer = privacy?.writer(threadId, serializeEvent);
     return writer
       ? {
@@ -376,6 +398,7 @@ export const prepareEvent =
         }
       : { serializeEvent, resolveThreadSegment, isBlocked: () => false };
   };
+};
 
-export const deleteThreadOf = (privacy: Privacy): DeleteThread =>
+export const deleteThreadOf = (privacy: LogPrivacy | undefined): DeleteThread =>
   privacy?.deleteThread ?? (() => Effect.void);

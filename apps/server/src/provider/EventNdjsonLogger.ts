@@ -680,6 +680,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     lastRetentionAt: initializedAt,
   });
   const timerScope = yield* Scope.make();
+  const privacy = yield* Privacy.make(stateRef, directory, filePrefix, options);
 
   const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
     const startedAt = yield* Clock.currentTimeMillis;
@@ -728,8 +729,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       );
     }
   }, Effect.uninterruptible);
-  const privacy = yield* Privacy.make(stateRef, directory, filePrefix, options, flush);
-  const prepareEvent = Privacy.prepareEvent(privacy, serializeEvent, resolveThreadSegment);
+  const prepareEvent = Privacy.prepareEvent(privacy, serializeEvent, resolveThreadSegment, flush);
 
   const scheduleFlush = Effect.fnUntraced(function* () {
     yield* Effect.forkIn(
