@@ -1,8 +1,15 @@
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - one bounded fetch per relay call; redirects, size and time are capped here.
-import { CHAT_SECRET_NOTICE, SECRET_DETECTED } from "@t3tools/contracts";
+import {
+  CHAT_SECRET_NOTICE,
+  CHAT_SECRET_PATTERNS_NOTICE,
+  LEASE_TAKEOVER_PATH,
+  SECRET_DETECTED,
+  SECRET_PATTERNS_UNAVAILABLE,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import { type MachineKey, rfc3339, sign } from "./RelaySigning.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -29,6 +36,30 @@ export const secretRefusal = () =>
     message: CHAT_SECRET_NOTICE,
     retryable: false,
   });
+
+export const secretPatternsUnavailable = () =>
+  new RelayCallError({
+    status: 0,
+    code: SECRET_PATTERNS_UNAVAILABLE,
+    message: CHAT_SECRET_PATTERNS_NOTICE,
+    retryable: false,
+  });
+
+export const RELAY_BODY_SCAN_EXEMPTIONS: ReadonlySet<string> = new Set([
+  "POST /relay/v1/enroll/poll", // The relay issued the pairing ID.
+  "POST /relay/v1/pool/workspaces", // The only field is the selected host's ID.
+  `POST ${LEASE_TAKEOVER_PATH}`, // Tracker coordinates and a request ID identify the lease.
+]);
+
+export function relayBodyNeedsScan(method: string, target: string, body: unknown): boolean {
+  return body !== undefined && !RELAY_BODY_SCAN_EXEMPTIONS.has(`${method} ${target}`);
+}
+
+export function scanRelayBody(scanner: SecretScanner, bytes: Uint8Array) {
+  const json = new TextDecoder().decode(bytes);
+  // Match wire JSON and decoded values for patterns that depend on whitespace or anchors.
+  if (scanner.has(json) || scanner.has(JSON.parse(json))) return secretRefusal();
+}
 
 export interface RelayReply {
   readonly status: number;
@@ -149,6 +180,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return yield* notRelayApiError();
   }
   const bodyBytes = request.body === undefined ? new Uint8Array() : jsonBytes(request.body);
+  const scanBody = relayBodyNeedsScan(request.method, request.target, request.body);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (request.body !== undefined) headers["Content-Type"] = "application/json";
   if (request.ifNoneMatch !== undefined) headers["If-None-Match"] = request.ifNoneMatch;
@@ -178,8 +210,15 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
       : (request.maxResponseBytes ?? MAX_RESPONSE_BYTES);
   const { response, bytes } = yield* Effect.tryPromise({
     try: async (signal) => {
-      const refusal = request.checkBody?.(bodyBytes);
-      if (refusal) throw refusal;
+      if (scanBody) {
+        const check = request.checkBody;
+        const refusal = check
+          ? check(bodyBytes)
+          : request.signer?.kind === "device"
+            ? secretPatternsUnavailable()
+            : scanRelayBody(builtInSecrets, bodyBytes);
+        if (refusal) throw refusal;
+      }
       const response = await fetch(`${request.origin}${request.target}`, {
         method: request.method,
         headers,

@@ -102,8 +102,8 @@ import { projectKeyFromRemote } from "./projectKey.ts";
 import {
   isRelayApiCall,
   notRelayApiError,
+  relayBodyNeedsScan,
   RelayCallError,
-  type RelayRequest,
   type RelayReply,
   relayFetch,
 } from "./RelayClient.ts";
@@ -533,7 +533,8 @@ export class BanneretEnrolment extends Context.Reference<EnrolmentService>(
 const fail = (message: string) => Effect.fail(new BanneretRelayError({ message }));
 
 const plainFailure = (error: RelayCallError, relay: string): BanneretRelayError => {
-  if (error.status === 0) return new BanneretRelayError({ message: `Cannot reach ${relay}.` });
+  if (error.status === 0 && error.code !== SECRET_PATTERNS_UNAVAILABLE)
+    return new BanneretRelayError({ message: `Cannot reach ${relay}.` });
   if (error.code === "redirect")
     return new BanneretRelayError({ message: `${relay} redirects; Banneret Hub does not follow.` });
   if (error.retryable)
@@ -941,8 +942,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     ifNoneMatch?: string,
     body?: unknown,
     maxResponseBytes?: number,
-    checkBody?: RelayRequest["checkBody"],
-  ) {
+  ): Effect.fn.Return<RelayReply, RelayCallError> {
+    const policy =
+      from.state === "configured" && relayBodyNeedsScan(method, target, body)
+        ? yield* scannerFor(from)
+        : undefined;
     const credentials = yield* loadCredentials.pipe(Effect.tapError(updateHealth));
     yield* awaitClock.pipe(Effect.tapError(updateHealth));
     const attempt = Effect.suspend(() =>
@@ -955,7 +959,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           nowMs: now,
           ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
           ...(body === undefined ? {} : { body }),
-          ...(checkBody === undefined ? {} : { checkBody }),
+          ...(policy === undefined ? {} : { checkBody: policy.checkBody }),
           ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
           signer: {
             kind: "device",
@@ -1291,6 +1295,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       }),
     );
 
+  const scannerFor = (from: Configured) =>
+    secretPolicy.scanner(
+      from.machineId,
+      readCapabilities(from),
+      signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
+    );
+
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
   // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
   // signedCall. A failed send only reschedules, so nothing waits on it.
@@ -1318,6 +1329,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     if (Result.isFailure(outcome)) {
       const error = outcome.failure;
       if (error.code === "token_revoked") return 0;
+      if (error.code === SECRET_PATTERNS_UNAVAILABLE && secretPolicy.pending(from.machineId)) {
+        yield* readCapabilities(from).pipe(Effect.ignore);
+        return options.healthIntervalMs;
+      }
       if (error.retryable || error.status === 0) {
         return error.retryAfterMs === undefined ? nextBackoff() : clampDelay(error.retryAfterMs);
       }
@@ -1729,13 +1744,6 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     current.state === "configured" ? Effect.succeed(current) : notConfigured,
   );
 
-  const scannerFor = (from: Configured) =>
-    secretPolicy.scanner(
-      from.machineId,
-      readCapabilities(from),
-      signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
-    );
-
   const signStream = Effect.fn("BanneretEnrolment.signStream")(function* (target: string) {
     const from = yield* configuredNow;
     if (!isRelayApiCall(from.relayOrigin, target)) return yield* notRelayApiError();
@@ -1804,18 +1812,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
               });
             target = path.replace(/\/members\/@me$/, "/members/" + encodeURIComponent(from.me.id));
           }
-          const policy =
-            namespace !== "roles" && method !== "GET" && body !== undefined
-              ? yield* scannerFor(from)
-              : undefined;
           return yield* signedCall(
             from,
             method,
             (namespace === "roles" ? "/relay/v1/" : "/relay/v1/chat/") + target,
             undefined,
             body,
-            undefined,
-            policy?.checkBody,
           );
         }),
       ),

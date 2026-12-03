@@ -1,7 +1,5 @@
 import {
   CHAT_SECRET_SCAN_FLAG,
-  CHAT_SECRET_PATTERNS_NOTICE,
-  SECRET_PATTERNS_UNAVAILABLE,
   ChatSecretPatterns,
   SecretPatternVersion,
 } from "@t3tools/contracts";
@@ -10,7 +8,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { builtInSecrets, compileSecretPatterns, type SecretScanner } from "../safety/secretScan.ts";
-import { type RelayReply, RelayCallError, secretRefusal } from "./RelayClient.ts";
+import {
+  type RelayReply,
+  type RelayCallError,
+  scanRelayBody,
+  secretPatternsUnavailable as unavailable,
+} from "./RelayClient.ts";
 
 const decode = Schema.decodeUnknownOption(ChatSecretPatterns);
 const version = Schema.decodeUnknownOption(SecretPatternVersion);
@@ -30,14 +33,6 @@ const advertisement = Schema.decodeUnknownOption(
   }),
 );
 
-const unavailable = () =>
-  new RelayCallError({
-    status: 0,
-    code: SECRET_PATTERNS_UNAVAILABLE,
-    message: CHAT_SECRET_PATTERNS_NOTICE,
-    retryable: false,
-  });
-
 type Policy =
   | { machineId: string; kind: "built-in" }
   | { machineId: string; kind: "pending" }
@@ -54,9 +49,7 @@ export function makeSecretPolicy() {
     scanner,
     checkBody(bytes: Uint8Array) {
       if (selected !== policy) return unavailable();
-      const json = new TextDecoder().decode(bytes);
-      // Match the wire JSON and decoded values for patterns that depend on whitespace or anchors.
-      if (scanner.has(json) || scanner.has(JSON.parse(json))) return secretRefusal();
+      return scanRelayBody(scanner, bytes);
     },
   });
   const reads = Semaphore.makeUnsafe(1);

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { isRelayApiCall, relayFetch } from "./RelayClient.ts";
+import { isRelayApiCall, RELAY_BODY_SCAN_EXEMPTIONS, relayFetch } from "./RelayClient.ts";
 import { keyFromSeed } from "./RelaySigning.ts";
 
 const ORIGIN = "https://banneret-dev.tail1a1d69.ts.net:10000";
@@ -34,6 +34,48 @@ describe("isRelayApiCall", () => {
 });
 
 describe("relayFetch", () => {
+  it("only exempts the known identifier-only relay writes", () => {
+    expect([...RELAY_BODY_SCAN_EXEMPTIONS].sort()).toEqual([
+      "POST /relay/v1/enroll/poll",
+      "POST /relay/v1/leases/takeover",
+      "POST /relay/v1/pool/workspaces",
+    ]);
+  });
+
+  it.effect("blocks a body on a new device route without a policy and scans bootstrap writes", () =>
+    Effect.gen(function* () {
+      const original = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls++;
+        return new Response("{}");
+      };
+      try {
+        const request = {
+          origin: ORIGIN,
+          method: "POST",
+          nowMs: 0,
+          body: { text: ["xox", "b-", "FAKE".repeat(4)].join("") },
+        } as const;
+        const device = yield* relayFetch({
+          ...request,
+          target: "/relay/v1/new-route",
+          signer: { kind: "device", key, token: "t", machineId: "m_1", counter: 1n },
+        }).pipe(Effect.flip);
+        expect(device.code).toBe("secret_patterns_unavailable");
+        const bootstrap = yield* relayFetch({
+          ...request,
+          target: "/relay/v1/enroll/start",
+          signer: { kind: "enrolment", key },
+        }).pipe(Effect.flip);
+        expect(bootstrap.code).toBe("secret_detected");
+        expect(calls).toBe(0);
+      } finally {
+        globalThis.fetch = original;
+      }
+    }),
+  );
+
   it.effect("caps secret pattern documents before decoding", () =>
     Effect.gen(function* () {
       const original = globalThis.fetch;

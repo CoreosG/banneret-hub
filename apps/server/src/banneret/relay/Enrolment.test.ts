@@ -389,7 +389,10 @@ describe("BanneretEnrolment", () => {
         yield* device.signedGet("/relay/v1/capabilities");
         expect(yield* send).toMatchObject({ ok: false, code: "secret_patterns_unavailable" });
         refresh = "fresh";
-        yield* device.signedGet("/relay/v1/capabilities");
+        yield* waitFor(
+          device.secretScanner.pipe(Effect.result),
+          (result) => result._tag === "Success",
+        );
         expect(yield* send).toMatchObject({ ok: false, code: "secret_detected" });
         expect(relay.requests.some((r) => r.url === "/relay/v1/chat/messages")).toBe(false);
       }).pipe(onFreshHub()),
@@ -509,6 +512,42 @@ describe("BanneretEnrolment", () => {
         expect(relay.requests.some((r) => r.url === "/relay/v1/chat/messages")).toBe(false);
         expect(error).toMatchObject({ code: "secret_detected", message: CHAT_SECRET_NOTICE });
       }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("refuses a role name and an office status with zero relay calls", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          yield* device.secretScanner;
+          const fixture = ["fixture", "0000"].join("-");
+          const before = relay.requests.length;
+          expect(
+            yield* channelAction(device.signedChat, {
+              kind: "roles",
+              action: {
+                op: "save",
+                id: "helper",
+                role: { name: fixture, forOutside: false, permissions: {} },
+              },
+            }),
+          ).toEqual({ ok: false, code: "secret_detected", message: CHAT_SECRET_NOTICE });
+          const refusal = yield* device
+            .officeEdit({ kind: "presence", status: { text: fixture } })
+            .pipe(Effect.flip);
+          expect(refusal.message).toBe(CHAT_SECRET_NOTICE);
+          expect(relay.requests).toHaveLength(before);
+        }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+      {
+        chat: {
+          secretScan: {
+            publishPatterns: true,
+            patterns: [{ id: "fixture", pattern: "fixture-[0-9]{4}", ignoreCase: false }],
+          },
+        },
+      },
     ),
   );
 
@@ -1044,13 +1083,12 @@ describe("BanneretEnrolment", () => {
         relay.requests.length = 0;
         const refreshed = yield* waitFor(
           status,
-          (view) => view.me?.role.name === joined.me!.role.name,
+          (view) =>
+            view.me?.role.name === joined.me!.role.name &&
+            relay.requests.some((r) => r.url === "/relay/v1/facts" && r.status === 200),
         ).pipe(Effect.provide(hubLayer(base)));
         expect(refreshed.machineId).toBe(joined.machineId);
         expect(refreshed.label).toBe(joined.label);
-        expect(relay.requests.some((r) => r.url === "/relay/v1/facts" && r.status === 200)).toBe(
-          true,
-        );
         expect(JSON.parse(yield* fs.readFileString(file)).me).toEqual(joined.me);
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
@@ -1079,7 +1117,16 @@ describe("BanneretEnrolment", () => {
         relay.requests.length = 0;
         yield* Effect.gen(function* () {
           const service = yield* Enrolment.BanneretEnrolment;
-          yield* waitFor(status, (view) => view.health === "healthy");
+          yield* waitFor(
+            status,
+            (view) =>
+              view.health === "healthy" &&
+              relay.requests.some(
+                (r) =>
+                  r.url === "/relay/v1/facts" &&
+                  r.headers["x-banneret-device"] === joined.machineId,
+              ),
+          );
           expect(yield* service.list).toEqual([
             expect.objectContaining({
               machineId: joined.machineId,
@@ -1088,12 +1135,6 @@ describe("BanneretEnrolment", () => {
             }),
           ]);
           expect(yield* service.unreadableWorkspaces).toEqual([]);
-          expect(
-            relay.requests.some(
-              (r) =>
-                r.url === "/relay/v1/facts" && r.headers["x-banneret-device"] === joined.machineId,
-            ),
-          ).toBe(true);
         }).pipe(
           Effect.provide(
             hubLayer(base).pipe(

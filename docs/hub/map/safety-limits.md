@@ -85,8 +85,11 @@ instructions without repeating the requested handle. Turn details omit the suppl
 replies and asks, agent asks, and agent answers. Providers can report arguments before the write policy is known.
 A private Git copy reports a scan refusal without the note key.
 
-The Hub server and relay ship the same built-in list. The web client sends the draft to its Hub server for the
-check and receives a generic refusal code and message. Refusals include no matched text, details or pattern id.
+The Hub server and relay ship the same built-in list. Before each relay request with a body, including a retry,
+the Hub server checks that the policy is current and scans the serialized body. Enrolment starts with the
+built-in list. Pairing polls, workspace requests and lease takeovers carry only identifiers and skip scanning.
+Role saves and office status edits show the same plain refusal as chat and keep the draft editable.
+Refusals include no matched text, details or pattern id.
 The private `request_secret` card keeps the entered value outside the conversation.
 
 When signed chat capabilities advertise `secret_scan`, the Hub reads `chat.secretPatternVersion` and gets the
