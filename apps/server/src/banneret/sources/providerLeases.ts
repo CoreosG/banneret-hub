@@ -32,6 +32,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -45,6 +46,7 @@ import { openSource, SourceCallError } from "./sourceClient.ts";
 const refused = (detail: string) => new TaskLeaseError({ reason: "refused", detail });
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
 const failed = (detail: string) => new TaskLeaseError({ reason: "failed", detail });
+const quoteIdempotencyKey = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 /**
  * Who answers a lease call for this relay, from the saved owners the server trusts. Null: Banneret does,
@@ -592,7 +594,7 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
       status: "unconfirmed",
       retryable: true,
       idempotencyKey: answer.key,
-      detail: `Claim sent, not yet confirmed. Retry with idempotencyKey ${JSON.stringify(answer.key)}.`,
+      detail: `Claim sent, not yet confirmed. Retry with idempotencyKey ${quoteIdempotencyKey(answer.key)}.`,
     };
   return {
     status: isCurrentClaim(answer.after, answer.key, answer.person) ? "claimed" : "conflict",
