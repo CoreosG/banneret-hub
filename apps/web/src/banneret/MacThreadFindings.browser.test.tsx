@@ -1307,6 +1307,9 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   using stack = new DisposableStack();
   const history = threadWithHistory("Card order", 2);
   const followup = DateTime.makeUnsafe("2026-03-17T19:12:32.000Z");
+  const now = DateTime.toEpochMillis(followup);
+  vi.setSystemTime(now);
+  stack.defer(() => vi.useRealTimers());
   const thread = { ...history, runs: history.runs.slice(0, 1), items: history.items.slice(0, 2) };
   const pending = exactCall(thread);
   const resolved = { ...pending, state: "ran" as const, actor: "Owner" };
@@ -1342,13 +1345,19 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
     flaggedBy: "",
     reason: "",
     version: "proposal-version",
+    captureBatch: "card-order-batch",
     origin: { threadId: thread.id, title: thread.title, turn: thread.runs[0]!.id },
   };
   stack.use(answerRpc("memory.list", () => Effect.succeed([note])));
   stack.use(
-    answerRpc("memory.review", () =>
+    answerRpc("memory.confirmImport", (input) =>
       Effect.sync(() => {
+        if ("confirmationId" in input) {
+          note.trust = "proposed";
+          return null;
+        }
         note.trust = "confirmed";
+        return { id: "card-order-confirmation", expiresAt: now + 5000 };
       }),
     ),
   );
@@ -1360,8 +1369,22 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   await page.getByRole("button", { name: "Review decisions" }).click();
   await card.getByRole("button", { name: "Approve once" }).click();
   await expect.element(card.getByText(/Decision saved/)).toBeVisible();
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  const batch = page.getByRole("region", { name: "Memory proposals" });
+  await expect.element(batch.getByText(note.text, { exact: true })).toBeVisible();
+  expect(page.getByText(note.text, { exact: true }).all()).toHaveLength(1);
+  await batch.getByRole("button", { name: "Confirm all 1" }).click();
   await expect.element(proposal).toBeVisible();
+  await expect.element(page.getByText("Memory proposals confirmed", { exact: true })).toBeVisible();
+  await first.click();
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect
+    .element(page.getByText("1 waiting for your decision", { exact: true }))
+    .toBeVisible();
+  await first.click();
+  await page.getByRole("button", { name: "Review decisions" }).click();
+  await expect.element(batch.getByText(note.text, { exact: true })).toBeVisible();
+  await batch.getByRole("button", { name: "Confirm all 1" }).click();
 
   const run = history.runs[1]!;
   await emitThreadEvent(thread.id, {
@@ -1404,7 +1427,6 @@ it.each([
 ])("launches a thread in $target from the $entry", async ({ entry, target }) => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
-  gateProviderCatalog(stack).ready();
   const scratch = ProjectId.make("scratch-target");
   const legacy = ProjectId.make("legacy-scratch");
   const other = ProjectId.make("other-target");
@@ -1412,16 +1434,6 @@ it.each([
   const projectId =
     target === "No project" ? scratch : target === "No project (project)" ? prior : other;
   const fromSidebar = entry === "sidebar button" || entry === "project menu";
-  const viewport = [window.innerWidth, window.innerHeight] as const;
-  await using _viewport = {
-    [Symbol.asyncDispose]: async () => {
-      if (fromSidebar) await page.viewport(...viewport);
-    },
-  };
-  if (fromSidebar) {
-    await page.viewport(1440, 900);
-    localStorage.setItem("chat_thread_sidebar_open", "true");
-  }
   const thread = {
     ...threadWithHistory("Prior tab", 1),
     projectId:
@@ -1475,6 +1487,17 @@ it.each([
     ),
   );
   stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  const viewport = [window.innerWidth, window.innerHeight] as const;
+  await using _viewport = {
+    [Symbol.asyncDispose]: async () => {
+      if (fromSidebar) await page.viewport(...viewport);
+    },
+  };
+  if (fromSidebar) {
+    await page.viewport(1440, 900);
+    localStorage.setItem("chat_thread_sidebar_open", "true");
+  }
+  gateProviderCatalog(stack).ready();
   const path = `/${ENVIRONMENT_ID}/${thread.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await using _app = await openRoute(path, router, { boringSidebarEnabled: true });
@@ -1502,20 +1525,32 @@ it.each([
         })
         .click();
       break;
-    case "sidebar button":
-      await expect.element(page.getByTestId("sidebar-project-folder").first()).toBeVisible();
-      await page
+    // Loading the sidebar can move folders. Its shift guard deliberately drops pointer
+    // presses on moved rows, so use the keyboard to exercise the destination actions.
+    case "sidebar button": {
+      const button = page
         .getByTestId("sidebar-project-folder")
-        .getByRole("button", { name: `New thread in ${target}`, exact: true })
-        .click();
+        .getByRole("button", { name: `New thread in ${target}`, exact: true });
+      await expect.element(button).toBeVisible();
+      button.element().focus();
+      await expect.element(button).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
       break;
-    case "project menu":
-      await page
+    }
+    case "project menu": {
+      const folder = page
         .getByTestId("sidebar-project-folder")
-        .getByRole("button", { name: target, exact: true })
-        .click({ button: "right" });
-      await page.getByRole("menuitem", { name: "New thread", exact: true }).click();
+        .getByRole("button", { name: target, exact: true });
+      await expect.element(folder).toBeVisible();
+      folder.element().focus();
+      await expect.element(folder).toHaveFocus();
+      await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+      await expect
+        .element(page.getByRole("menuitem", { name: "New thread", exact: true }))
+        .toHaveFocus();
+      await userEvent.keyboard("{Enter}");
       break;
+    }
     case "chat breadcrumb":
       await page
         .getByRole("navigation", { name: "Thread breadcrumb" })

@@ -262,9 +262,8 @@ function CaptureCard({
       await run();
     } catch {
       setError(true);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   return (
     <section
@@ -368,7 +367,9 @@ export function useMemoryCaptureReview(scope = "") {
       sourceThread?: NonNullable<MemoryReviewNote["origin"]>["threadId"] | undefined;
     })[]
   >([]);
-  const [confirmed, setConfirmed] = useState<ReadonlyMap<string, string>>(new Map());
+  const [confirmed, setConfirmed] = useState<
+    ReadonlyMap<string, { scope: string; versions: ReadonlyMap<string, string> }>
+  >(new Map());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expire the mounted Undo notices against the browser clock
   useEffect(() => {
     if (!undo.length) return;
@@ -381,9 +382,18 @@ export function useMemoryCaptureReview(scope = "") {
   }, [undo]);
   return {
     undo: undo.filter((item) => item.scope === scope),
-    confirmed: (batch: string) => confirmed.get(batch) === scope,
+    confirmed(note: MemoryReviewNote) {
+      const batch = note.captureBatch && confirmed.get(note.captureBatch);
+      return Boolean(
+        note.trust === "proposed" &&
+        batch &&
+        batch.scope === scope &&
+        batch.versions.get(note.key) === note.version,
+      );
+    },
     record(receipt: MemoryCaptureConfirmation, batch: string, notes: readonly MemoryReviewNote[]) {
-      setConfirmed((batches) => new Map(batches).set(batch, scope));
+      const versions = new Map(notes.map(({ key, version }) => [key, version]));
+      setConfirmed((batches) => new Map(batches).set(batch, { scope, versions }));
       if (receipt.expiresAt > Date.now())
         setUndo((items) => [
           ...items,
@@ -431,8 +441,7 @@ export function MemoryNotes({
   const captures = new Map<string, MemoryReviewNote[]>();
   if (!expanded && capture)
     for (const note of notes) {
-      if (note.trust !== "proposed" || !note.captureBatch || capture.confirmed(note.captureBatch))
-        continue;
+      if (note.trust !== "proposed" || !note.captureBatch || capture.confirmed(note)) continue;
       const group = captures.get(note.captureBatch) ?? [];
       group.push(note);
       captures.set(note.captureBatch, group);
@@ -577,9 +586,8 @@ export function MemoryNotes({
                 } catch {
                   setBatchError("Could not undo this confirmation.");
                   capture.finish(item, false);
-                } finally {
-                  setUndoing(false);
                 }
+                setUndoing(false);
               }}
             >
               Undo

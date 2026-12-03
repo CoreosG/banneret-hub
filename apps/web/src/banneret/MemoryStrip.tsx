@@ -238,9 +238,7 @@ export function useMemoryStrip(
   );
   const capture = useMemoryCaptureReview(scope);
   const canUndo = allowed && capture.undo.length > 0;
-  const count = pendingNotes.filter(
-    (note) => !note.captureBatch || !capture.confirmed(note.captureBatch),
-  ).length;
+  const count = pendingNotes.filter((note) => !capture.confirmed(note)).length;
   const pending = {
     count: forTimeline ? count : 0,
     canUndo: forTimeline && canUndo,
