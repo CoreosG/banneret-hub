@@ -1,12 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the sidecar is replaced within its own directory.
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as EffectFileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { LocalSecretPolicy, redactSecretText } from "./localSecretPolicy.ts";
 
-export const removeOrphanedSidecar = Effect.fnUntraced(function* (
-  fs: FileSystem.FileSystem,
+const removeOrphanedSidecar = Effect.fnUntraced(function* (
+  fs: EffectFileSystem.FileSystem,
   source: string,
   sidecar: string,
 ) {
@@ -19,7 +19,7 @@ class AttachmentTextPolicyUnavailable extends Schema.TaggedError<AttachmentTextP
   {},
 ) {}
 
-export const makeSidecarAccess = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
+const makeSidecarAccess = Effect.fnUntraced(function* (fs: EffectFileSystem.FileSystem) {
   const policy = yield* LocalSecretPolicy;
   const redact = (content: string) => redactSecretText(content, policy.scanners());
   const redactForWrite = Effect.fnUntraced(function* (content: string) {
@@ -53,7 +53,17 @@ export const makeSidecarAccess = Effect.fnUntraced(function* (fs: FileSystem.Fil
   return { has, redactForWrite };
 });
 
-export const hasSidecar = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, path: string) {
-  const sidecar = yield* makeSidecarAccess(fs);
-  return yield* sidecar.has(path);
+// Restricted to extracted document sidecars and the source file's size check.
+export const FileSystem = Effect.gen(function* () {
+  const fs = yield* EffectFileSystem.FileSystem;
+  const { has, redactForWrite } = yield* makeSidecarAccess(fs);
+  return {
+    exists: has,
+    stat: fs.stat,
+    writeFileString: fs.writeFileString,
+    redactForWrite,
+    rename: fs.rename,
+    remove: fs.remove,
+    removeOrphan: (source: string, sidecar: string) => removeOrphanedSidecar(fs, source, sidecar),
+  };
 });

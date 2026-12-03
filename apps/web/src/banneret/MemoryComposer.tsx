@@ -1,8 +1,7 @@
 import { useFeature, useThreadWorkspaceId } from "./featuresStore";
 import { memo } from "react";
-import type { ScopedThreadRef, ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts";
 import { ChatComposer as Composer, type ChatComposerProps } from "../components/chat/ChatComposer";
-import { useRightPanelStore } from "../rightPanelStore";
 import type { ProviderInstanceEntry } from "../providerInstances";
 import { memoryThreadKey, useMemoryAvailability, openMemoryCommand } from "./memoryCommand";
 import { isWorkflowPhrase } from "./WorkflowReview";
@@ -92,7 +91,3 @@ export const ChatComposer = memo(function ChatComposer({
 export { ThreadTimeline } from "./ThreadCards";
 export { DraftHeroHeadline } from "./DraftHeroHeadline";
 export { linkOriginLabel } from "./linkOriginLabel";
-
-export const openThreadPorts = (ref: ScopedThreadRef | null) => () => {
-  if (ref) useRightPanelStore.getState().open(ref, "ports");
-};

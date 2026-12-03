@@ -16,13 +16,13 @@ export type PromptHook = (
 let promptHook: PromptHook | undefined;
 let indexHook: PromptHook | undefined;
 export const replayContextEntries = Effect.fn("BanneretMemory.replayContextEntries")(function* <T>(
-  context: Record<string, T>,
+  context: Record<string, T> | undefined,
   turn?: { threadId: ThreadId; runId: RunId; message: { messageId: MessageId } },
 ) {
   const fresh =
     turn && indexHook ? yield* indexHook(turn.threadId, turn.runId, turn.message.messageId) : [];
   return [
-    ...Object.entries(context).filter(([key]) => !key.startsWith("banneret_memory_")),
+    ...Object.entries(context ?? {}).filter(([key]) => !key.startsWith("banneret_memory_")),
     ...fresh.map(({ key, text }) => [key, { kind: "untrusted" as const, value: text }] as const),
   ];
 });

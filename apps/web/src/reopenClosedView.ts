@@ -121,7 +121,7 @@ export async function reopenClosedView(
     (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
   )
     return false;
-  if (reopenBanneretPanel(ref, surface, panels.openTask)) return true;
+  if (reopenBanneretPanel(ref, surface, panels.openBanneretPanel)) return true;
   switch (surface.kind) {
     case "preview":
       if (surface.resourceId !== null) return false;

@@ -1,4 +1,3 @@
-import * as ProviderLogTest from "../banneret/safety/providerLogs.testkit.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
@@ -504,7 +503,6 @@ const layerProjectDeletionTest = Layer.mergeAll(
     }),
   ),
   Layer.provideMerge(layerResourceCleanupTest),
-  Layer.provideMerge(ProviderLogTest.layer),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
@@ -601,7 +599,6 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           bound.id,
         );
 
-        const assertLogsDeleted = yield* ProviderLogTest.trackDeletion(threadId, otherThreadId);
         if (deletion === "thread") {
           yield* orchestrator.dispatch({
             type: "thread.delete",
@@ -615,7 +612,6 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             force: true,
           });
         }
-        yield* assertLogsDeleted;
         yield* worker.drain();
         const remainingIds = (yield* tasks.list()).tasks.map((task) => task.id);
         assert.notInclude(remainingIds, bound.id);

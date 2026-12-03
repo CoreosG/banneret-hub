@@ -31,6 +31,6 @@ export function useOpenTask(target: RelayTarget | null): (task: BanneretBoardTas
     if (target === null || !enabled) return;
     const surface = taskSurface(target, task);
     if (panelRef === null) openTaskDialog(surface);
-    else useRightPanelStore.getState().openTask(panelRef, surface);
+    else useRightPanelStore.getState().openBanneretPanel(panelRef, surface);
   };
 }

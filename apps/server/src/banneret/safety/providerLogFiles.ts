@@ -14,7 +14,10 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { EventNdjsonLogDirectoryError, type StoreState } from "../../provider/EventNdjsonLogger.ts";
+import {
+  EventNdjsonLogDirectoryError,
+  type PendingRecord,
+} from "../../provider/EventNdjsonLogger.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
   mutateLogFile,
@@ -192,12 +195,19 @@ export const layerPrivacy = Layer.merge(ProviderLogCleanup.layer, LocalSecretPol
 export const deleteProviderLogs = (threadId: Parameters<DeleteThread>[0]) =>
   Effect.flatMap(ProviderLogCleanup, (cleanup) => cleanup.deleteThread(threadId));
 
-export const make = Effect.fnUntraced(function* (
-  stateRef: SynchronizedRef.SynchronizedRef<StoreState>,
+interface LogBuffers {
+  readonly pending: readonly PendingRecord[];
+  readonly pendingBytes: number;
+  readonly sinks: ReadonlyMap<string, unknown>;
+  readonly writtenSinceRetention: ReadonlySet<string>;
+}
+
+export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
+  stateRef: SynchronizedRef.SynchronizedRef<State>,
   directory: string,
   prefix: string,
   { privacy }: { readonly privacy?: Options },
-  flush: () => Effect.Effect<void>,
+  flush: (timerFired: boolean, close: boolean) => Effect.Effect<void>,
 ) {
   if (!privacy) return;
   const { loadThreadIds: readThreadIds } = privacy;
@@ -252,7 +262,7 @@ export const make = Effect.fnUntraced(function* (
   const runScrub = Effect.gen(function* () {
     const policy = yield* Queue.take(wake);
     const isCurrent = () => requested === policy;
-    yield* flush();
+    yield* flush(false, false);
     if (!isCurrent()) return;
     let snapshot: readonly string[] | undefined;
     while (isCurrent()) {
@@ -346,3 +356,26 @@ export const make = Effect.fnUntraced(function* (
     writer,
   };
 });
+
+type Privacy = Effect.Success<ReturnType<typeof make>>;
+type SerializeEvent = (value: unknown) => Effect.Effect<string | undefined>;
+
+export const prepareEvent =
+  (
+    privacy: Privacy,
+    serializeEvent: SerializeEvent,
+    resolveThreadSegment: (threadId: ThreadId | null) => string,
+  ) =>
+  (threadId: ThreadId | null) => {
+    const writer = privacy?.writer(threadId, serializeEvent);
+    return writer
+      ? {
+          serializeEvent: writer.serialize,
+          resolveThreadSegment: () => writer.segment,
+          isBlocked: writer.isBlocked,
+        }
+      : { serializeEvent, resolveThreadSegment, isBlocked: () => false };
+  };
+
+export const deleteThreadOf = (privacy: Privacy): DeleteThread =>
+  privacy?.deleteThread ?? (() => Effect.void);

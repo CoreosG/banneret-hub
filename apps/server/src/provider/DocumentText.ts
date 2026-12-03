@@ -5,12 +5,11 @@ import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "../banneret/safety/documentTextCache.ts";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as DocumentTextCache from "../banneret/safety/documentTextCache.ts";
 
 const extensions = new Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb"]);
 
@@ -30,7 +29,7 @@ export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtracted
     const extension = path.split(".").at(-1)?.toLowerCase();
     if (!extension || !extensions.has(extension)) return;
     const fs = yield* FileSystem.FileSystem;
-    return yield* DocumentTextCache.hasSidecar(fs, path + ".txt").pipe(
+    return yield* fs.exists(path + ".txt").pipe(
       Effect.map((exists) => (exists ? path + ".txt" : undefined)),
       Effect.orElseSucceed(() => undefined),
     );
@@ -46,7 +45,6 @@ export class DocumentText extends Context.Service<
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const sidecars = yield* DocumentTextCache.makeSidecarAccess(fs);
   const executable = yield* HostProcess.ExecutablePath;
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
@@ -63,7 +61,7 @@ const make = Effect.gen(function* () {
   const extract = Effect.fn("DocumentText.extract")(function* (path: string) {
     const extension = path.split(".").at(-1)!.toLowerCase();
     const sidecar = `${path}.txt`;
-    if (yield* sidecars.has(sidecar)) return sidecar;
+    if (yield* fs.exists(sidecar)) return sidecar;
     if ((failed.get(path) ?? 0) > clock.currentTimeMillisUnsafe()) return;
     const info = yield* fs.stat(path);
     if (Number(info.size) > 16 * 1024 * 1024) return;
@@ -103,13 +101,13 @@ const make = Effect.gen(function* () {
     );
     const pending = `${sidecar}.${attempt++}.part`;
     yield* fs
-      .writeFileString(pending, yield* sidecars.redactForWrite(content))
+      .writeFileString(pending, yield* fs.redactForWrite(content))
       .pipe(
         Effect.andThen(fs.rename(pending, sidecar)),
         Effect.ensuring(fs.remove(pending, { force: true }).pipe(Effect.ignore)),
         Effect.uninterruptible,
       );
-    return yield* DocumentTextCache.removeOrphanedSidecar(fs, path, sidecar);
+    return yield* fs.removeOrphan(path, sidecar);
   }, lock.withPermits(1));
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
   const ensure = Effect.fn("DocumentText.ensure")(
@@ -117,7 +115,7 @@ const make = Effect.gen(function* () {
       const extension = path.split(".").at(-1)?.toLowerCase();
       if (!extension || !extensions.has(extension)) return;
       const sidecar = `${path}.txt`;
-      if (yield* sidecars.has(sidecar)) return sidecar;
+      if (yield* fs.exists(sidecar)) return sidecar;
       return yield* Cache.get(extracting, path);
     },
     Effect.orElseSucceed(() => undefined),

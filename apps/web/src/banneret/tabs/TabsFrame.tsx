@@ -5,7 +5,7 @@ import { useActiveFeature } from "../featuresStore";
 import "./tabsFrame.css";
 
 import { Outlet, useLocation, useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
@@ -17,7 +17,7 @@ import { WorkspaceTabsBar } from "./WorkspaceTabsBar";
 import { WorkspaceTabsFollower } from "./WorkspaceTabsFollower";
 import { useWorkspaceTabsStore } from "./workspaceTabsStore";
 
-export function TabsFrame() {
+export function TabsFrame({ children }: { children?: ReactNode }) {
   const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
   const hidden = useTabsStore((state) => state.hidden);
@@ -42,7 +42,7 @@ export function TabsFrame() {
         inert={workspaceTabs && selecting}
         data-selecting={workspaceTabs && selecting ? "" : undefined}
       >
-        <Outlet />
+        {children ?? <Outlet />}
       </div>
       {pathname === "/welcome" ? null : <NarrowSwitcher />}
     </div>

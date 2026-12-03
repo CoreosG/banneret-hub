@@ -124,7 +124,7 @@ export interface PendingRecord {
 
 type AsyncFileSink = Effect.Success<ReturnType<typeof makeAsyncRotatingFileSink>>;
 
-export interface StoreState {
+interface StoreState {
   readonly pending: Array<PendingRecord>;
   readonly pendingBytes: number;
   readonly sinks: ReadonlyMap<string, AsyncFileSink>;
@@ -499,7 +499,7 @@ function resolveOptions(options: EventNdjsonLogStoreOptions): Effect.Effect<Reso
 }
 
 const drainPending = Effect.fnUntraced(function* (input: {
-  providerLogPath: typeof providerLogPath;
+  readonly providerLogPath: typeof providerLogPath;
   readonly directory: string;
   readonly options: ResolvedOptions;
   readonly state: StoreState;
@@ -614,7 +614,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   ];
 });
 
-const encodeEvent = Effect.fnUntraced(function* (event: unknown) {
+const serializeEvent = Effect.fnUntraced(function* (event: unknown) {
   return yield* encodeUnknownJsonString(event).pipe(
     Effect.catch((error) =>
       logWarning("failed to serialize provider event log record", {
@@ -728,8 +728,8 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       );
     }
   }, Effect.uninterruptible);
-  const flushBuffered = (): Effect.Effect<void> => flush(false, false);
-  const privacy = yield* Privacy.make(stateRef, directory, filePrefix, options, flushBuffered);
+  const privacy = yield* Privacy.make(stateRef, directory, filePrefix, options, flush);
+  const prepareEvent = Privacy.prepareEvent(privacy, serializeEvent, resolveThreadSegment);
 
   const scheduleFlush = Effect.fnUntraced(function* () {
     yield* Effect.forkIn(
@@ -751,8 +751,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 
     const write = Effect.fnUntraced(function* (event: unknown, threadId: ThreadId | null) {
       if (!shouldPersistProviderEvent(stream, event)) return;
-      const writer = privacy?.writer(threadId, encodeEvent);
-      const serializeEvent = writer?.serialize ?? encodeEvent;
+      const { serializeEvent, resolveThreadSegment, isBlocked } = prepareEvent(threadId);
       let payload = yield* serializeEvent(boundProviderEventForLogging(event));
       if (payload === undefined) return;
       // Escaping can expand strings beyond their input size.
@@ -764,9 +763,9 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const observedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       const line = `[${observedAt}] ${resolveStreamLabel(stream)}: ${payload}\n`;
       const bytes = Buffer.byteLength(line);
-      const threadSegment = writer?.segment ?? resolveThreadSegment(threadId);
+      const threadSegment = resolveThreadSegment(threadId);
       const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        if (state.closed || writer?.isBlocked()) {
+        if (state.closed || isBlocked()) {
           return Effect.succeed([{ flush: false }, state] as const);
         }
         const pending = state.pending;
@@ -802,5 +801,5 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     return view;
   };
 
-  return { filePath, logger, close, deleteThread: privacy?.deleteThread ?? (() => Effect.void) };
+  return { filePath, logger, close, deleteThread: Privacy.deleteThreadOf(privacy) };
 });

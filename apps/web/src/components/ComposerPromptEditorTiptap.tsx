@@ -163,7 +163,8 @@ export interface ComposerPromptEditorHandle {
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
-  readSnapshot: (options?: { flushPendingInput?: boolean }) => {
+  flushPendingInput: () => void;
+  readSnapshot: () => {
     value: string;
     cursor: number;
     expandedCursor: number;
@@ -1691,10 +1692,9 @@ function ComposerPromptEditorTiptapInner(
     editor.view.setProps({ attributes: editorAttributes });
   }, [editor, editorAttributes]);
 
-  const readSnapshot: ComposerPromptEditorHandle["readSnapshot"] = (options) => {
+  const readSnapshot = () => {
     const snapshot = snapshotRef.current;
     if (!editor) return snapshot;
-    if (options?.flushPendingInput && !editor.isDestroyed) flushComposerDomInput(editor.view);
     const map = serializeEditorDoc(editor.state.doc);
     const { from, to } = editor.state.selection;
     const fromFlat = pmToFlat(map, from);
@@ -1965,6 +1965,7 @@ function ComposerPromptEditorTiptapInner(
           });
         }
       },
+      flushPendingInput: () => flushComposerDomInput(editor),
       readSnapshot,
       isCaretOnVisualEdge: (edge) => {
         const snapshot = readSnapshot();

@@ -1,6 +1,5 @@
-import { codexMemoryRequests } from "../../banneret/memory/modeLaunch.ts";
+import * as Memory from "../../banneret/memory/codex.ts";
 import { chatToolHistoryInput } from "@t3tools/contracts";
-import { replayContextEntries } from "../../banneret/memory/promptHook.ts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -2171,7 +2170,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
-        const memory = codexMemoryRequests(client, input, adapterOptions.instanceId);
+        const memory = Memory.codexMemoryRequests(client, input, adapterOptions.instanceId);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -2182,7 +2181,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
           function* (threadId: string, turn?: ActiveCodexTurnContext) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            const entries = yield* replayContextEntries(context ?? {}, turn?.input);
+            const entries = yield* Memory.replayContextEntries(context, turn?.input);
             if (!entries.length) return;
             yield* client.request("thread/inject_items", {
               threadId,
@@ -8053,12 +8052,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // one it is still unloading after thread/unsubscribe until it emits thread/closed.
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
-          params: Record<string, unknown> & { memoryThread?: ThreadId | null },
+          params: Memory.CodexResumeParams,
         ) {
-          const resume = memory.resume(appThreadByNativeThread.get(threadId), {
-            threadId,
-            ...params,
-          });
+          const resume = memory.resume(threadId, params, appThreadByNativeThread);
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {

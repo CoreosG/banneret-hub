@@ -5,7 +5,9 @@ import { CableIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { usePortForwards } from "~/state/portForwards";
 
-import type { SVGProps } from "react";
+import { use, type SVGProps } from "react";
+import { FileMetadataThreadContext } from "~/hooks/FileMetadataThreadProvider";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 export function PortsIcon({ className }: Pick<SVGProps<SVGSVGElement>, "className">) {
   const count = usePortForwards().length;
@@ -25,9 +27,10 @@ export function PortsIcon({ className }: Pick<SVGProps<SVGSVGElement>, "classNam
 }
 
 /** The add-tab menu and empty-state entry for Ports; empty where the host offers no Ports. */
-export function usePortsSurfaceActions(onAddPorts: (() => void) | undefined) {
+export function usePortsSurfaceActions() {
+  const threadRef = use(FileMetadataThreadContext);
   const available = useActiveFeature("portsPanel");
-  return available && onAddPorts
+  return available && threadRef
     ? [
         {
           label: "Ports",
@@ -35,7 +38,10 @@ export function usePortsSurfaceActions(onAddPorts: (() => void) | undefined) {
           shortcut: "O",
           available: true,
           disabledReason: "",
-          onClick: onAddPorts,
+          onClick: () =>
+            useRightPanelStore
+              .getState()
+              .openBanneretPanel(threadRef, { id: "ports", kind: "ports" }),
         },
       ]
     : [];

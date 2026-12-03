@@ -75,7 +75,7 @@ export function useTeamDock(args: { target: RelayTarget; people: readonly Person
   };
   const select = (next: Person) => {
     store().closeAllSurfaces(TEAM_PANEL_REF);
-    store().openTask(
+    store().openBanneretPanel(
       TEAM_PANEL_REF,
       personSurface(target, { id: next.id, name: personName(next) }),
     );

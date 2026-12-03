@@ -319,7 +319,7 @@ import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ChatComposer, type ChatComposerHandle, ThreadTimeline } from "../banneret/MemoryComposer";
 import { ProviderSubagentBar, ThreadCards } from "../banneret/ThreadCards";
 import { ChatHeader, embeddedThreadHeader } from "../banneret/chatSeams";
-import { DraftHeroHeadline, linkOriginLabel, openThreadPorts } from "../banneret/MemoryComposer";
+import { DraftHeroHeadline, linkOriginLabel } from "../banneret/MemoryComposer";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
@@ -4289,7 +4289,6 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
-          onAddPorts={openThreadPorts(activeThreadRef)}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

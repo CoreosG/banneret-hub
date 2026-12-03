@@ -1,9 +1,4 @@
-import {
-  turnReminders,
-  answerPolicyForTurn,
-  withAnswerTurn,
-  withInlineMemoryIndex,
-} from "../banneret/chat/turnPolicy.ts";
+import * as TurnPolicy from "../banneret/chat/turnPolicy.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -2282,7 +2277,7 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
         );
-        appContext.push(...(yield* turnReminders(input)));
+        const banneretTurn = yield* TurnPolicy.prepareTurn(input, appContext);
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2300,10 +2295,10 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: withInlineMemoryIndex(input, appContext),
+          message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
-          ...(yield* answerPolicyForTurn(input.run.threadId, input.message, input.runtimePolicy)),
+          ...banneretTurn,
           ...(appContext.length === 0 ? {} : { appContext }),
         };
         // Check after the context read: ingestion can settle the run while
@@ -2352,7 +2347,7 @@ export const layer: Layer.Layer<
                 ))
               : input.session.startTurn(turnInput);
         yield* Effect.andThen(shouldStart, startTurn).pipe(
-          withAnswerTurn(turnInput.answerTurn),
+          TurnPolicy.withAnswerTurn(turnInput.answerTurn),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
