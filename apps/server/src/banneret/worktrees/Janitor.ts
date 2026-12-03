@@ -739,9 +739,11 @@ export const make = Effect.gen(function* () {
         path,
         home,
       ).at(-1) ?? config.worktreesDir;
-    return yield* Effect.tryPromise(() =>
-      disk.read(directories.includes(current) ? current : config.worktreesDir, directories),
-    );
+    return yield* Effect.tryPromise({
+      try: () =>
+        disk.read(directories.includes(current) ? current : config.worktreesDir, directories),
+      catch: () => refuse("Disk use could not be read"),
+    });
   }).pipe(Effect.catch(asFailure("Disk use could not be read")));
 
   return {
