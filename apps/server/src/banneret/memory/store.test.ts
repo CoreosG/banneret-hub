@@ -290,6 +290,22 @@ it("round trips note files and imports Claude notes and rules as proposals", () 
   });
 });
 
+it("stages large learned-memory files as proposals without bypassing the secret scan", () => {
+  withNotes(":memory:", "project", 100, (store) => {
+    const content = "Use UTC when writing timestamps.\n".repeat(150);
+    expect(store.importFile("memory_summary.md", content, "batch")).toMatchObject({
+      proposed: 2,
+    });
+    expect(store.list(true)).toMatchObject([
+      { key: "memory-summary-1", trust: "proposed" },
+      { key: "memory-summary-2", trust: "proposed" },
+    ]);
+    expect(
+      store.importFile("MEMORY.md", content + "-----BEGIN PRIVATE KEY-----", "private"),
+    ).toMatchObject({ proposed: 0, reason: expect.stringMatching(/^Refused:/) });
+  });
+});
+
 it("refuses secrets on import and propose without storing or echoing them", () => {
   const token = "ghp_" + "a".repeat(36);
   withNotes(fixture(), "project", 1, (s) => {

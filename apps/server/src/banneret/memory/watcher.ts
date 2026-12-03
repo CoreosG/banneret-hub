@@ -14,6 +14,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { safeMemoryPayload } from "./files.ts";
+import { allowsLearnedRules } from "./modeLaunch.ts";
 import { providerRules } from "./providerRules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { personalMessage } from "./corrections.ts";
@@ -96,9 +97,25 @@ export const setupWatcher = Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make(setting.generator);
       const runner = yield* generators.runner(instanceId);
       if (!runner) return [];
+      const learnedRules = Effect.gen(function* () {
+        const { runs, providerThreads } = yield* threads.getThreadRecords(
+          thread,
+          ["runs", "providerThreads"],
+          { runIds: [run] },
+        );
+        const providerThreadId = runs.find(({ id }) => id === run)?.providerThreadId;
+        const provider = providerThreads.find(({ id }) => id === providerThreadId);
+        return (
+          !!provider &&
+          provider.providerInstanceId === access.providerInstanceId &&
+          allowsLearnedRules(thread, provider.providerInstanceId, provider.providerSessionId)
+        );
+      });
+      const root = access.root;
+      const includeLearned = compareRules && !!root && (yield* learnedRules);
       const rules =
-        compareRules && access.root
-          ? yield* Effect.promise(() => providerRules(access.root!, value, undefined, scan))
+        compareRules && root
+          ? yield* Effect.promise(() => providerRules(root, value, undefined, scan, includeLearned))
           : [];
       const currentScan = yield* access.secretScan;
       const { notes, recent } = yield* access.open((s) => {
@@ -119,14 +136,17 @@ export const setupWatcher = Effect.gen(function* () {
       const prompt = reminderPrompt(value, notes, recent, providers, currentScan);
       if (!prompt) return [];
       const checkedPrompt = yield* modelOutput(thread, environment, (current) =>
-        current.open((store) => {
-          if (
-            current.storeId !== access.storeId ||
-            notes.some((note) => !store.modelNote(note.key, { thread }))
-          )
-            throw new Error("Memory changed.");
-          return prompt;
-        }, "watcher"),
+        Effect.gen(function* () {
+          if (includeLearned && !(yield* learnedRules)) throw new Error("Memory mode changed.");
+          return yield* current.open((store) => {
+            if (
+              current.storeId !== access.storeId ||
+              notes.some((note) => !store.modelNote(note.key, { thread }))
+            )
+              throw new Error("Memory changed.");
+            return prompt;
+          }, "watcher");
+        }),
       );
       const { keys, conflicts } = yield* runner({
         operation: "generateThreadTitle",

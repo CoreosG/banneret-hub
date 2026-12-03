@@ -3,7 +3,12 @@ import { Features, featureEnabled } from "../Features.ts";
 import { readPlugins } from "../plugins/registry.ts";
 // @effect-diagnostics nodeBuiltinImport:off - hashes a private store name.
 import * as NodeCrypto from "node:crypto";
-import { OrchestratorMcpFailure, type ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type ThreadId,
+  type EnvironmentId,
+  type BanneretWorkspace,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -67,6 +72,16 @@ const ownerOfThread = Effect.fn("Banneret.ownerOfThread")(
   Effect.catchCause(() => Effect.undefined),
 );
 
+export const workspaceServesMemory = Effect.fn("Banneret.workspaceServesMemory")(function* (
+  owner: BanneretWorkspace | undefined,
+) {
+  if (!(yield* memoryEnabled)) return false;
+  if (!(yield* featureEnabled("memory", owner?.relay?.origin, owner?.id))) return false;
+  return owner?.kind === "enterprise"
+    ? !(yield* relayElsewhere(owner))?.memory
+    : !(yield* hasPluginCapability(owner, "memory"));
+});
+
 /**
  * Whether the Hub offers its own memory, skills or search to a thread's agent. In an Enterprise
  * workspace the relay's owners decide. In a Solo one, a plugin that provides the capability takes it,
@@ -79,6 +94,7 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
 ) {
   if (capability === "memory" && !(yield* memoryEnabled)) return false;
   const owner = yield* ownerOfThread(threadId, environment);
+  if (capability === "memory") return yield* workspaceServesMemory(owner);
   if (
     !(yield* featureEnabled(
       capability === "search" ? "knowledgeSearch" : capability,

@@ -2,15 +2,14 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Implementation includes the server and the approved Settings and Memory strip
+design. Live provider and macOS acceptance checks are pending.
 
 ## Current behaviour
 
-The [local Personal memory layer](../map/memory.md#personal) is available without a relay or login.
-
-There is no memory mode. The Hub starts no session with a provider's memory switched off; profiles only declare
-the switch's shape [docs/banneret/provider-profiles.md:115]. No code reads a mode
-(no `banneret_only` or `layered` value in `apps/` or `packages/`).
+The [memory map](../map/memory.md#workspace-memory-mode) describes workspace settings, launch behaviour,
+Memory notices and the explicit import flow. The provider replies do not establish the effective learned-memory
+state, so an applied override is reported as unconfirmed.
 
 ## Requirements
 

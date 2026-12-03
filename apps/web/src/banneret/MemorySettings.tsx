@@ -1,6 +1,7 @@
 import { useActiveFeature } from "./featuresStore";
 import { AgentWakeSetting } from "./chat/AgentSettings";
 import { useSearchableSetting } from "../components/settings/settingsSearch";
+import { MemoryModeSettings } from "./MemoryModeSettings";
 import { MemoryImportSetting } from "./MemoryTransfer";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import { CompanySignInSettings } from "./SourceSignIns";
@@ -116,10 +117,12 @@ function MemoryRow({
   environmentId,
   label,
   first,
+  showMemorySwitch,
 }: {
   environmentId: EnvironmentId;
   label: string;
   first: boolean;
+  showMemorySwitch: boolean;
 }) {
   const setting = useSearchableSetting();
   const { writable, status, checked, disabled, onCheckedChange } = useMachineSwitch(
@@ -128,22 +131,30 @@ function MemoryRow({
     memoryFailures,
   );
   return (
-    <SettingsRow
-      title={`${setting("banneret-memory").title} on ${label}`}
-      description={`Adds Banneret's shared memory to Hub chats on ${label}. Claude and Codex keep their own memory.`}
-      id={first ? setting("banneret-memory").id : undefined}
-      status={status}
-      control={
-        <Switch
-          aria-label={`Use Banneret memory on ${label}`}
-          disabled={disabled}
-          checked={checked}
-          onCheckedChange={onCheckedChange}
+    <>
+      {showMemorySwitch && (
+        <SettingsRow
+          title={`${setting("banneret-memory").title} on ${label}`}
+          description={`Makes built-in memory available to Hub chats on ${label}.`}
+          id={first ? setting("banneret-memory").id : undefined}
+          status={status}
+          control={
+            <Switch
+              aria-label={`Use Banneret memory on ${label}`}
+              disabled={disabled}
+              checked={checked}
+              onCheckedChange={onCheckedChange}
+            />
+          }
         />
-      }
-    >
-      {writable && <MemoryImportSetting environmentId={environmentId} />}
-    </SettingsRow>
+      )}
+      <MemoryModeSettings environmentId={environmentId} enabled={checked} />
+      {showMemorySwitch && writable && (
+        <div className="px-3 sm:px-4">
+          <MemoryImportSetting environmentId={environmentId} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -158,24 +169,22 @@ export function MemorySettings() {
   return (
     <>
       {chat && <AgentWakeSetting />}
-      {(memory || skills) && (
-        <SettingsSection {...setting("memory")}>
-          <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />
-          {memory &&
-            connectedEnvironments.map(({ environmentId, label }, index) => (
-              <MemoryRow
-                first={index === 0}
-                key={environmentId}
-                environmentId={environmentId}
-                label={label}
-              />
-            ))}
-          {skills &&
-            connectedEnvironments.map(({ environmentId, label }) => (
-              <SkillsRow key={environmentId} environmentId={environmentId} label={label} />
-            ))}
-        </SettingsSection>
-      )}
+      <SettingsSection {...setting("memory")}>
+        <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />
+        {connectedEnvironments.map(({ environmentId, label }, index) => (
+          <MemoryRow
+            first={index === 0}
+            showMemorySwitch={memory}
+            key={environmentId}
+            environmentId={environmentId}
+            label={label}
+          />
+        ))}
+        {skills &&
+          connectedEnvironments.map(({ environmentId, label }) => (
+            <SkillsRow key={environmentId} environmentId={environmentId} label={label} />
+          ))}
+      </SettingsSection>
       <CompanySignInSettings />
     </>
   );

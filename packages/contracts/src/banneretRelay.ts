@@ -435,6 +435,7 @@ export type * from "./banneretPool.ts";
 
 export {
   WorkflowJudgment,
+  MemoryMode,
   memoryReviewInput,
   isProviderHandoff,
   providerHandoffEnds,
@@ -446,5 +447,6 @@ export {
   type MemoryCaptureConfirmation,
   type MemoryConfirmImportInput,
   type MemoryPreferencesInput,
+  type MemoryProviderImport,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";

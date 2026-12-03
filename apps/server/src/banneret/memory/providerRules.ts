@@ -10,6 +10,7 @@ export async function providerRules(
   activity: string,
   home = NodeOS.homedir(),
   scan = scanMemory,
+  includeLearned = true,
 ) {
   const memory = NodePath.join(
     home,
@@ -19,7 +20,7 @@ export async function providerRules(
     "memory",
   );
   const topics =
-    (await NodeFSP.realpath(memory).catch(() => "")) === memory
+    includeLearned && (await NodeFSP.realpath(memory).catch(() => "")) === memory
       ? (await NodeFSP.readdir(memory).catch(() => []))
           .filter((n) => n.endsWith(".md") && n !== "MEMORY.md")
           .sort()
@@ -31,9 +32,13 @@ export async function providerRules(
     NodePath.join(root, ".claude", "CLAUDE.md"),
     NodePath.join(home, ".claude", "CLAUDE.md"),
     NodePath.join(home, ".codex", "AGENTS.md"),
-    NodePath.join(home, ".codex", "memories", "MEMORY.md"),
-    NodePath.join(memory, "MEMORY.md"),
-    ...topics.map((n) => NodePath.join(memory, n)),
+    ...(includeLearned
+      ? [
+          NodePath.join(home, ".codex", "memories", "MEMORY.md"),
+          NodePath.join(memory, "MEMORY.md"),
+          ...topics.map((n) => NodePath.join(memory, n)),
+        ]
+      : []),
   ];
   const words = new Set(activity.toLowerCase().match(/[a-z0-9_-]{3,}/g));
   const matches = await Promise.all(

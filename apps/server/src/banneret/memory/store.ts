@@ -281,13 +281,13 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
           content: formatNote({ ...read(String(key)), ...scopeFor(String(key)) }),
         }));
     },
-    importFile(name: string, content: string, batch: string) {
+    importFile(name: string, content: string, batch: string, provider?: string) {
       try {
         const proposals = parseImport(name, content, scan);
         let proposed = 0;
         for (const note of proposals) {
           if (db.prepare("select 1 from notes where key=?").get(note.key)) continue;
-          this.propose(note);
+          this.propose(provider ? { ...note, source: `${provider} · ${name}` } : note);
           db.prepare("insert into imports values(?,?)").run(note.key, batch);
           proposed++;
         }

@@ -239,3 +239,21 @@ it("drops a provider rule whose source path matches the scanner", async () => {
     await NodeFSP.rm(root, { force: true, recursive: true });
   }
 });
+
+it("keeps instructions available when provider learned memory is excluded", async () => {
+  const home = await NodeFSP.realpath(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "memory-mode-")),
+  );
+  try {
+    const memory = NodePath.join(home, ".codex", "memories");
+    await NodeFSP.mkdir(memory, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(memory, "MEMORY.md"), "Use npm test.");
+    await NodeFSP.writeFile(NodePath.join(home, "AGENTS.md"), "Run tests with npm test.");
+    expect(await providerRules(home, "Run npm test.", home)).toHaveLength(2);
+    expect(await providerRules(home, "Run npm test.", home, scanMemory, false)).toMatchObject([
+      { text: "Run tests with npm test." },
+    ]);
+  } finally {
+    await NodeFSP.rm(home, { force: true, recursive: true });
+  }
+});
