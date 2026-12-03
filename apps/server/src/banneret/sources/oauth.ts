@@ -1,3 +1,4 @@
+import { featureEnabled } from "../Features.ts";
 // Banneret Hub: signing a person in to a company source from their own machine. For `oauth` this is the
 // MCP authorization flow with PKCE, ending on this Hub's own callback address. For `bearer_per_person`
 // the person pastes a token and the Hub checks it with the source. Waiting sign-ins live in memory
@@ -252,6 +253,12 @@ export const finishSignIn = Effect.fn("BanneretSignIn.finish")(function* (return
   if (!entry || entry[1].used || entry[1].expiresAt <= now) return yield* failure(notWaiting);
   const [key, attempt] = entry;
   const { relayOrigin, source, metadata } = attempt;
+  if (!(yield* featureEnabled("providerIntegrations", relayOrigin)) ||
+      !(yield* featureEnabled("plugins", relayOrigin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Company source sign-ins are off in this workspace.",
+    });
   const foreign = "This address does not belong to the current sign-in.";
   const callback = yield* parsed(
     () => oauthCallbackUrl(returned, attempt.redirectUri, attempt.state),

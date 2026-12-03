@@ -13,8 +13,8 @@ const listCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: BANNERET_PORTS_WS_METHODS.list,
 });
 
-export async function listListeningPorts(environmentId: EnvironmentId) {
-  const result = await runAtomCommand(appAtomRegistry, listCommand, { environmentId, input: {} });
+export async function listListeningPorts(environmentId: EnvironmentId, workspaceId?: string | null) {
+  const result = await runAtomCommand(appAtomRegistry, listCommand, { environmentId, input: workspaceId === undefined ? {} : { workspaceId } });
   if (result._tag === "Success") return result.value;
   throw Cause.squash(result.cause);
 }

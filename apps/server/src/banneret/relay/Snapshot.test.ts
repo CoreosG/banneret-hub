@@ -1575,6 +1575,60 @@ describe("BanneretRelayFeed team from the snapshot", () => {
     ),
   );
 
+  it.live.each(["boards", "feed"] as const)("hides snapshots snapshot files for %s", (feature) =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const events = yield* subscribe;
+        const joined = yield* join(fake, relay);
+        const switches = yield* FeatureSettings.Features;
+        const section = feature === "boards" ? "board" : "feed";
+        const before = yield* events.next(
+          (event) => event[section]?.value != null,
+          "feature snapshot loaded",
+        );
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+        yield* events.next((event) => event[section] === null, "feature snapshot hidden");
+        // Needs is read through the same relay even when this independent surface is off.
+        const feed = yield* RelayFeed.BanneretRelayFeed;
+        expect((yield* feed.needs(relay.origin, undefined)).joined).toBe(true);
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: true });
+        const restored = yield* events.next(
+          (event) => event[section]?.value != null,
+          "feature snapshot restored",
+        );
+        expect(restored[section]?.value).toEqual(before[section]?.value);
+      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+    ),
+  );
+
+  it.live.each(["asks", "teamChat", "tasksAndLeases", "needsYou", "feed"] as const)(
+    "rejects disabled relay calls for %s before contacting the relay",
+    (feature) => withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const events = yield* subscribe;
+        const joined = yield* join(fake, relay);
+        const switches = yield* FeatureSettings.Features;
+        const feed = yield* RelayFeed.BanneretRelayFeed;
+        yield* events.next((event) => event.live, "relay connected");
+        yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
+        const before = relay.requests.length;
+        const result = yield* (
+          feature === "asks" ? feed.chat(relay.origin, { kind: "ownerAsks", state: "waiting_owner" }) :
+          feature === "teamChat" ? feed.chat(relay.origin, { kind: "list" }) :
+          feature === "tasksAndLeases" ? feed.task(relay.origin, "t_free") :
+          feature === "needsYou" ? feed.needs(relay.origin, undefined) :
+          feed.feedPage(relay.origin, "older")
+        );
+        expect(result).toHaveProperty("code", "feature_unavailable");
+        const disabled = relay.requests.slice(before).filter((request) =>
+          /^\/relay\/v1\/(chat|tasks|needs|feed)(\/|\?|$)/.test(request.url),
+        );
+        expect(disabled).toEqual([]);
+      }).pipe(onFreshHub({ threads: [], reads: 0 })),
+      { chat: true },
+    ),
+  );
+
   it.live("reads no team while the relay does not advertise it", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

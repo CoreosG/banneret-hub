@@ -1,3 +1,5 @@
+import { groups, details } from "./featureRows";
+
 export const banneretCategoryLabels = {
   "/settings/accounts": "Accounts",
   "/settings/banneret": "Banneret",
@@ -80,10 +82,15 @@ export const banneretSettings = [
     targetId: "automatic-work",
     searchTerms: ["stop all agents", "interrupt running turns"],
   },
-  { id: "orchestrators", title: "Orchestrators", to: "/settings/banneret" },
-  { id: "today", title: "Today", to: "/settings/banneret" },
-  { id: "teamOffice", title: "Team office", to: "/settings/banneret" },
-  { id: "pinnedChats", title: "Pinned chats", to: "/settings/banneret" },
+  ...groups.flatMap(([id, title]) => id === "pause" ? [] : [{
+    id: id === "memory" ? "memory-feature" : id,
+    title,
+    to: "/settings/banneret" as const,
+    targetId: id,
+  }]),
+  ...Object.entries(details).flatMap(([parent, rows]) =>
+    rows.map(([id, title]) => ({ id, title, to: "/settings/banneret" as const, targetId: parent })),
+  ),
   {
     id: "agent-wake",
     title: "Wake agents",

@@ -144,7 +144,7 @@ function BoardCard(props: {
   readonly me: string;
   /** Reviewing the person's expired or incomplete claims: the card shows its lease buttons. */
   readonly review: boolean;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { card } = props;
   const entry = useLeaseEntry(props.target, card.task.id);
@@ -226,7 +226,7 @@ function BoardCard(props: {
             </span>
           )
         }
-        onOpen={() => props.onOpen(card.task)}
+        onOpen={props.onOpen && (() => props.onOpen?.(card.task))}
       />
       <BoardCardMenu
         leases={props.claimActions}
@@ -319,7 +319,7 @@ function BoardColumn(props: {
   readonly claimActions: boolean;
   readonly me: string;
   readonly review: boolean;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { column } = props;
   const hint = columnHint(column.id);
@@ -780,7 +780,7 @@ export function BoardPage() {
                       claimActions={claimActions}
                       me={me}
                       review={review}
-                      onOpen={openTask}
+                      onOpen={tasksEnabled ? openTask : undefined}
                     />
                   ))}
                 </div>

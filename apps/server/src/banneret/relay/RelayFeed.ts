@@ -707,6 +707,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.Services<ReturnType<typeof writeSavedOwnership | typeof readSavedOwnership>>
     >();
   const features = yield* Features;
+  if (enrolment.installFeatureChoices) yield* enrolment.installFeatureChoices(features.enabled);
   const enabled = (feature: BanneretFeature) => features.enabled(feature, enrolment.origin);
   const changes = yield* PubSub.unbounded<BanneretFeedState>();
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -929,6 +930,25 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
 
   const withProblem = () => (problem === null ? {} : { problem });
 
+  const visibleToday = Effect.fn("BanneretRelayFeed.visibleToday")(function* (value: BanneretFeedToday) {
+    const { health, ...summary } = value;
+    const needsEnabled = yield* enabled("needsYou");
+    const healthEnabled = yield* enabled("health");
+    const asksEnabled = yield* enabled("asks");
+    const tasksEnabled = yield* enabled("tasksAndLeases");
+    const visibleNeed = (item: BanneretFeedNeedsPage["items"][number]) =>
+      (item.kind !== "health" || healthEnabled) &&
+      (item.kind !== "ask" || asksEnabled) &&
+      (item.kind !== "lease" || tasksEnabled);
+    return {
+      ...summary,
+      needsYou: needsEnabled
+        ? { ...value.needsYou, items: value.needsYou.items.filter(visibleNeed) }
+        : { state: "off", items: [], nextCursor: null, notMeasured: [] },
+      ...(healthEnabled && health !== undefined && { health }),
+    };
+  });
+
   const readToday = Effect.fn("BanneretRelayFeed.today")(function* (since?: string) {
     if (!(yield* enabled("today")))
       return {
@@ -945,12 +965,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     if (outcome.ok) {
       if (stillJoined(outcome.key))
         today = { since, value: outcome.value, fetchedAt: outcome.fetchedAt };
-      return { joined: true, value: outcome.value, fetchedAt: outcome.fetchedAt };
+      return { joined: true, value: yield* visibleToday(outcome.value), fetchedAt: outcome.fetchedAt };
     }
     if (!outcome.joined) return NOT_JOINED;
     return {
       joined: true,
-      value: today?.since === since ? (today?.value ?? null) : null,
+      value: today && today.since === since ? yield* visibleToday(today.value) : null,
       fetchedAt: today?.since === since ? (today?.fetchedAt ?? null) : null,
       ...withProblem(),
     };

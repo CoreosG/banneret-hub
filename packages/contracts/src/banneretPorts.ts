@@ -22,11 +22,12 @@ export const ListeningPortsResult = Schema.Struct({
   ports: Schema.Array(ListeningPort),
   /** The environment server's own port; it cannot be forwarded through itself. */
   serverPort: Schema.NullOr(Schema.Number),
+  code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
 });
 export type ListeningPortsResult = typeof ListeningPortsResult.Type;
 
 export const WsBanneretPortsListRpc = Rpc.make(BANNERET_PORTS_WS_METHODS.list, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({ workspaceId: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
   success: ListeningPortsResult,
   error: EnvironmentAuthorizationError,
 });

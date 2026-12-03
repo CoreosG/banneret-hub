@@ -1,3 +1,4 @@
+import { ServerConfig } from "../../config.ts";
 // @effect-diagnostics nodeBuiltinImport:off - lists a scratch folder just before it is deleted.
 // Banneret Hub: what automatic cleanup never removes, whatever its settings say. Storage cleanup
 // asks while it picks what to remove, again under the workspace lease, and right before
@@ -50,7 +51,26 @@ export const runningProcessReason = Effect.fn("BanneretWorktrees.runningProcess"
       : `running processes could not be checked (${check.detail})`;
 });
 
+const housekeeping = new Map<string, (cwd: string) => Effect.Effect<boolean>>();
+
+export const installHousekeepingScope = (
+  stateDir: string,
+  allows: (cwd: string) => Effect.Effect<boolean>,
+) => Effect.acquireRelease(
+  Effect.sync(() => housekeeping.set(stateDir, allows)),
+  () => Effect.sync(() => {
+    if (housekeeping.get(stateDir) === allows) housekeeping.delete(stateDir);
+  }),
+);
+
+const housekeepingOff = Effect.fn("BanneretWorktrees.housekeepingOff")(function* (cwd: string) {
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const scope = config._tag === "Some" ? housekeeping.get(config.value.stateDir) : undefined;
+  return scope !== undefined && !(yield* scope(cwd));
+});
+
 const worktreeReason = Effect.fn("BanneretWorktrees.keepReason")(function* (git: Git, cwd: string) {
+  if (yield* housekeepingOff(cwd)) return "worktree housekeeping is off in this workspace";
   // The files are read last, so the answer about them is as fresh as it can be.
   return (yield* runningProcessReason(cwd)) ?? (yield* unsavedWorkReason(git, cwd));
 });
@@ -60,6 +80,7 @@ const worktreeReason = Effect.fn("BanneretWorktrees.keepReason")(function* (git:
  * Installed packages are the exception, as in upstream's own check.
  */
 const folderReason = Effect.fn("BanneretWorktrees.keepFolderReason")(function* (folder: string) {
+  if (yield* housekeepingOff(folder)) return "worktree housekeeping is off in this workspace";
   const running = yield* runningProcessReason(folder);
   if (running !== null) return running;
   return yield* Effect.promise(() =>

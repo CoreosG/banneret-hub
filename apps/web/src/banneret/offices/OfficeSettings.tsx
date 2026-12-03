@@ -1,3 +1,4 @@
+import { useFeature } from "../featuresStore";
 import { useState } from "react";
 import {
   OfficePresence,
@@ -125,6 +126,7 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
   );
   const { busy, save, message } = useSave(enterprise.target);
   const label = enterprise.enrolment.label ?? "This machine";
+  const usage = useFeature(enterprise.environmentId, enterprise.workspace.id, "usageDisplay");
   const named = choice.share === "agents_and_name";
   return (
     <section
@@ -146,7 +148,7 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
           <option value="hidden">Hidden</option>
         </select>
       </label>
-      <label>
+      {usage && <label>
         <input
           type="checkbox"
           disabled={choice.share === "hidden"}
@@ -154,7 +156,7 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
           onChange={(e) => choose({ ...choice, shareUsage: e.target.checked })}
         />{" "}
         Share stopped-agent reasons
-      </label>
+      </label>}
       <div aria-live="polite" className="rounded-md bg-muted p-3">
         <h4 className="font-medium">What others see</h4>
         <p>
@@ -168,7 +170,7 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
           Claims: {enterprise.enrolment.me?.login}/
           {named ? label.replace(/[^A-Za-z0-9._-]+/g, "-") : "private"}
         </p>
-        {choice.shareUsage && choice.share !== "hidden" && <p>Stopped-agent reasons</p>}
+        {usage && choice.shareUsage && choice.share !== "hidden" && <p>Stopped-agent reasons</p>}
       </div>
       <Button
         className="justify-self-start"

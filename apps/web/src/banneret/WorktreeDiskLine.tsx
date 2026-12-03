@@ -1,3 +1,4 @@
+import { useActiveWorkspaceId, useFeature } from "./featuresStore";
 // Banneret Hub: one line per machine in the Machines dialog with the disk its worktrees use.
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -16,8 +17,8 @@ const diskCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 
 export const worktreeDiskRpc = {
-  disk: async (environmentId: EnvironmentId) => {
-    const reply = await runAtomCommand(appAtomRegistry, diskCommand, { environmentId, input: {} });
+  disk: async (environmentId: EnvironmentId, workspaceId?: string | null) => {
+    const reply = await runAtomCommand(appAtomRegistry, diskCommand, { environmentId, input: workspaceId === undefined ? {} : { workspaceId } });
     return reply._tag === "Success"
       ? { ok: true as const, value: reply.value }
       : { ok: false as const, message: "Disk use could not be read." };
@@ -39,7 +40,13 @@ function worktreeDiskText(usage: WorktreeDiskUsage) {
 }
 
 export function WorktreeDiskLine(props: { readonly environmentId: EnvironmentId }) {
-  const usage = useReading(props.environmentId, () => worktreeDiskRpc.disk(props.environmentId));
+  const workspaceId = useActiveWorkspaceId();
+  const available = useFeature(props.environmentId, workspaceId, "worktreeHousekeeping");
+  return available ? <WorktreeDiskValue {...props} workspaceId={workspaceId} /> : null;
+}
+
+function WorktreeDiskValue(props: { readonly environmentId: EnvironmentId; readonly workspaceId: string | null }) {
+  const usage = useReading(props.environmentId, () => worktreeDiskRpc.disk(props.environmentId, props.workspaceId));
   return usage === null ? null : (
     <p className="text-muted-foreground text-xs">{worktreeDiskText(usage)}</p>
   );

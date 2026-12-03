@@ -1,3 +1,4 @@
+import { useActiveWorkspaceId, useFeature } from "../../banneret/featuresStore";
 // Banneret Hub: the Ports panel in a dialog, for when no thread or draft is open to hold it.
 import { useAtomValue } from "@effect/atom-react";
 
@@ -10,7 +11,8 @@ import PortsPanel from "./PortsPanel";
 export function PortsDialogHost() {
   const environmentId = useAtomValue(portsDialogEnvironmentAtom);
   const environment = useEnvironment(environmentId);
-  if (environmentId === null) return null;
+  const available = useFeature(environmentId, useActiveWorkspaceId(), "portsPanel");
+  if (environmentId === null || !available) return null;
   return (
     <Dialog
       open

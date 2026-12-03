@@ -20,7 +20,12 @@ export const handlers = Effect.fnUntraced(function* (
 ) {
   return {
     ...WorkspaceFiles.rpcHandlers,
-    ...ListeningPorts.rpcHandlers,
+    "banneretPorts.list": ({ workspaceId }: { workspaceId?: string | null }) =>
+      Effect.flatMap(BanneretFeatures.featureForWorkspace("portsPanel", workspaceId), (on) =>
+        on
+          ? ListeningPorts.rpcHandlers["banneretPorts.list"]()
+          : Effect.succeed({ ports: [], serverPort: null, code: "feature_unavailable" as const }),
+      ),
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
     ...BanneretFeatures.rpcHandlers,

@@ -137,6 +137,7 @@ export class BanneretFacts extends Context.Service<
     readonly collect: (
       relayOrigin: string,
       taskIdFor?: TaskIdFor,
+      shareUsage?: boolean,
     ) => Effect.Effect<FactsCollection>;
   }
 >()("t3/banneret/relay/Facts/BanneretFacts") {}
@@ -488,6 +489,7 @@ const makeFromInputs = (inputs: FactsInputs) =>
     const collect = Effect.fn("BanneretFacts.collect")(function* (
       relayOrigin: string,
       taskIdFor?: TaskIdFor,
+      shareUsage = true,
     ) {
       const activity = yield* readActivity(relayOrigin, taskIdFor).pipe(
         Effect.tap((read) => Effect.sync(() => (lastActivity = read))),
@@ -497,10 +499,9 @@ const makeFromInputs = (inputs: FactsInputs) =>
           ),
         ),
       );
-      const usage = yield* inputs.providers.pipe(
-        Effect.map(buildUsage),
-        Effect.orElseSucceed((): UsageFact[] => []),
-      );
+      const usage = shareUsage
+        ? yield* inputs.providers.pipe(Effect.map(buildUsage), Effect.orElseSucceed((): UsageFact[] => []))
+        : [];
       const policyFingerprint = yield* inputs.policyFingerprint.pipe(
         Effect.orElseSucceed(() => null),
       );

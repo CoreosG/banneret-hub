@@ -1,3 +1,4 @@
+import { useActiveWorkspaceId, useFeature } from "../../banneret/featuresStore";
 // Banneret Hub: VS Code-style Ports panel. Lists every port listening on the environment's host
 // and forwards any of them to localhost on this computer through the desktop app's tunnel.
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -70,7 +71,17 @@ export default function PortsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly visible: boolean;
 }) {
-  const { environmentId, visible } = props;
+  const workspaceId = useActiveWorkspaceId();
+  const on = useFeature(props.environmentId, workspaceId, "portsPanel");
+  return on ? <PortsPanelContent {...props} workspaceId={workspaceId} /> : null;
+}
+
+function PortsPanelContent(props: {
+  readonly environmentId: EnvironmentId;
+  readonly visible: boolean;
+  readonly workspaceId: string | null;
+}) {
+  const { environmentId, visible, workspaceId } = props;
   const environment = useEnvironment(environmentId);
   const forwards = usePortForwards();
   const canOperate = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -93,7 +104,7 @@ export default function PortsPanel(props: {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      setListing(await listListeningPorts(environmentId));
+      setListing(await listListeningPorts(environmentId, workspaceId));
       setListError(null);
     } catch (error) {
       setListError(thrownErrorMessage(error, m) ?? String(error));
@@ -107,7 +118,7 @@ export default function PortsPanel(props: {
     if (!visible) return;
     let cancelled = false;
     const tick = () =>
-      listListeningPorts(environmentId).then(
+      listListeningPorts(environmentId, workspaceId).then(
         (next) => {
           if (cancelled) return;
           setListing(next);
@@ -123,7 +134,7 @@ export default function PortsPanel(props: {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [environmentId, visible]);
+  }, [environmentId, visible, workspaceId]);
 
   const reportError = (title: string, error: unknown) =>
     toastManager.add({

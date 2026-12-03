@@ -1,3 +1,8 @@
+import { featureEnabled } from "./Features.ts";
+import { threadWorkspace } from "./plugins/workspace.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { ownerOf, ownersByKey } from "./relay/Facts.ts";
+import { readForMemory } from "./Workspaces.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
 // project, then the thread's scheduled tasks. A failure of the project step puts the folder back.
@@ -183,9 +188,28 @@ const tasksBehind = Effect.fn("BanneretThreadMove.tasksBehind")(function* (
   return tasks.some((task) => task.threadId === thread.id && task.projectId !== thread.projectId);
 });
 
+const requireTransfer = Effect.fn("BanneretThreadMove.feature")(function* (
+  thread: OrchestrationV2ThreadShell,
+  destination: ProjectId | null,
+) {
+  const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
+  if (Option.isNone(identity)) return;
+  const environment = yield* identity.value.getEnvironmentId;
+  const source = (yield* threadWorkspace(thread.id, thread.projectId, environment))?.owner;
+  const project = destination === null ? Option.none() : yield* (yield* ProjectService).getShell(destination);
+  const target = Option.isNone(project) ? undefined : ownerOf(ownersByKey(yield* readForMemory), project.value, environment);
+  if (!(yield* featureEnabled("threadTransfer", source?.relay?.origin, source?.id)) ||
+      !(yield* featureEnabled("threadTransfer", target?.relay?.origin, target?.id)))
+    return yield* new BanneretThreadMoveError({
+      code: "feature_unavailable",
+      message: "Move and copy threads is off in one of these workspaces.",
+    });
+});
+
 /** What a move would do, decided the way `move` decides it. */
 export const plan = Effect.fn("BanneretThreadMove.plan")(function* (input: ThreadMoveInput) {
   const thread = yield* readThread(input.threadId);
+  yield* requireTransfer(thread, input.projectId);
   const target = yield* resolveTarget(input.projectId, false);
   const base = { endedRoles: [] } as const;
   const refused = (reason: string): ThreadMovePlan => ({ mode: "refused", reason, ...base });
@@ -296,6 +320,7 @@ export const moveLocked = Effect.fn("BanneretThreadMove.moveLocked")(function* (
     );
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
   const thread = yield* readThread(input.threadId);
+  yield* requireTransfer(thread, input.projectId);
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");
   yield* relocate(thread, target, yield* progressOf(thread, target));
@@ -333,6 +358,7 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
   asker: "person" | "agent" = "person",
 ) {
   const thread = yield* readThread(input.threadId);
+  yield* requireTransfer(thread, input.projectId);
   if (thread.archivedAt) return yield* refuse("Restore this thread before copying it.");
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");

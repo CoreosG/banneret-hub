@@ -407,7 +407,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
       onClick: props.onAddPullRequests,
     },
-    ...BanneretSurfaces.portsSurfaceActions(props.onAddPorts),
+    ...BanneretSurfaces.usePortsSurfaceActions(props.onAddPorts),
     {
       label: msg("Device"),
       description: msg("Watch an iOS Simulator or Android Emulator."),
@@ -1211,7 +1211,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),
       onClick: props.onAddPullRequests,
     },
-    ...BanneretSurfaces.portsSurfaceActions(props.onAddPorts),
+    ...BanneretSurfaces.usePortsSurfaceActions(props.onAddPorts),
     {
       label: msg("Device"),
       icon: Smartphone,

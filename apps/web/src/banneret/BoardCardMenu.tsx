@@ -1,3 +1,4 @@
+import { useRelayFeature } from "./featuresStore";
 // Banneret Hub: a board card's menu. Take, Continue, Release, Finish and Withdraw follow the server's
 // `leases.check`, read only when the menu opens, never for every card on the board, on the machine the
 // route picked (leaseRoute.logic).
@@ -108,10 +109,11 @@ export function BoardCardMenu(props: {
   readonly leases: boolean;
   readonly target: RelayTarget;
   readonly card: BanneretBoardCard;
-  readonly onOpen: (task: BanneretBoardTask) => void;
+  readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const entry = useLeaseEntry(props.target, props.card.task.id);
   const running = entry?.phase.kind === "running";
+  const pool = useRelayFeature(props.target.environmentId, props.target.relayOrigin, "sharedMachines");
   const chat = useBoardChat();
   if (!props.leases && !chat) return null;
   return (
@@ -128,7 +130,7 @@ export function BoardCardMenu(props: {
         <EllipsisVerticalIcon aria-hidden className="size-4" />
       </MenuTrigger>
       <MenuPopup align="end" sideOffset={4} className="min-w-48">
-        <MenuItem onClick={() => props.onOpen(props.card.task)}>Open task</MenuItem>
+        {props.onOpen && <MenuItem onClick={() => props.onOpen?.(props.card.task)}>Open task</MenuItem>}
         {chat?.channelId ? (
           <MenuItem
             render={
@@ -153,9 +155,9 @@ export function BoardCardMenu(props: {
             </MenuItem>
           )
         )}
-        <SandboxMenuItem target={props.target} taskId={props.card.task.id} />
+        {pool && props.onOpen && <SandboxMenuItem target={props.target} taskId={props.card.task.id} />}
         {props.leases && <MenuSeparator />}
-        {props.leases &&
+        {props.leases && props.onOpen &&
           (running ? (
             <MenuItem disabled data-testid="lease-menu-off">
               A change to this task is running…

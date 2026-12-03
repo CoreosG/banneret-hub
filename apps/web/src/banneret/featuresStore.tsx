@@ -1,3 +1,9 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useRightPanelStore } from "../rightPanelStore";
+import { readProject, readThreadShell } from "../state/entities";
+import { openPortsDialog, portsDialogEnvironmentAtom } from "../state/banneretPorts";
+import { openTaskDialog, useTaskDialogStore } from "./taskStore";
+import { workspaceIdForProject } from "./workspaces.logic";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {
@@ -19,7 +25,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnrolmentStore } from "./enrolmentStore";
-import { effectiveWorkspaceId } from "./workspaces.logic";
+import { effectiveWorkspaceId, resolveWorkspaces } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 const watch = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -137,6 +143,11 @@ export function useWorkspaceFeatures(
   return (key: BanneretFeature) => enabled(choices, workspaceId, key);
 }
 
+export function readActiveWorkspaceId() {
+  const { activeId, local, byEnvironment } = useWorkspacesStore.getState();
+  return effectiveWorkspaceId(activeId, resolveWorkspaces(local, ...Object.values(byEnvironment)));
+}
+
 export function useActiveWorkspaceId() {
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
@@ -146,6 +157,33 @@ export function useActiveWorkspaceId() {
 export function useActiveFeature(feature: BanneretFeature) {
   const machine = usePrimaryEnvironmentId();
   return useFeature(machine, useActiveWorkspaceId(), feature);
+}
+
+function closeUnavailablePanels(id: EnvironmentId) {
+  const active = readActiveWorkspaceId();
+  if (appAtomRegistry.get(portsDialogEnvironmentAtom) === id && !readFeature(id, active, "portsPanel"))
+    openPortsDialog(null);
+  const task = useTaskDialogStore.getState().surface;
+  if (task?.environmentId === id && !readRelayFeature(id, task.relayOrigin, "tasksAndLeases"))
+    openTaskDialog(null);
+  const panels = useRightPanelStore.getState();
+  const { local, byEnvironment } = useWorkspacesStore.getState();
+  const workspaces = resolveWorkspaces(local, ...Object.values(byEnvironment));
+  for (const [key, panel] of Object.entries(panels.byThreadKey)) {
+    const ref = parseScopedThreadKey(key);
+    if (!ref) continue;
+    for (const surface of panel.surfaces) {
+      if (surface.kind === "task" && surface.environmentId === id &&
+          !readRelayFeature(id, surface.relayOrigin, "tasksAndLeases")) {
+        panels.closeSurface(ref, surface.id);
+      }
+      if (surface.kind !== "ports" || ref.environmentId !== id) continue;
+      const thread = readThreadShell(ref);
+      const project = thread ? readProject({ environmentId: id, projectId: thread.projectId }) : null;
+      const workspace = project ? workspaceIdForProject(project, workspaces) : active;
+      if (!readFeature(id, workspace, "portsPanel")) panels.closeSurface(ref, surface.id);
+    }
+  }
 }
 
 function FeatureFollower({ id }: { id: EnvironmentId }) {
@@ -158,6 +196,7 @@ function FeatureFollower({ id }: { id: EnvironmentId }) {
           if (AsyncResult.isSuccess(result)) {
             useFeatureChoices.setState({ [id]: result.value.choices });
             useFeatureProblems.setState({ [id]: result.value.problem });
+            closeUnavailablePanels(id);
           }
         },
         { immediate: true },

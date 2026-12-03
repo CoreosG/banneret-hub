@@ -28,7 +28,7 @@ type StoredChoice = typeof StoredChoice.Type;
 const File = Schema.fromJsonString(Schema.Array(StoredChoice));
 const encodeFile = Schema.encodeEffect(File);
 
-interface FeatureService {
+export interface FeatureService {
   readonly enabled: (
     feature: BanneretFeature,
     origin?: string,
@@ -54,6 +54,17 @@ export const featureEnabled = (
   origin?: string,
   localWorkspaceId?: string,
 ) => Effect.flatMap(Features, (service) => service.enabled(feature, origin, localWorkspaceId));
+
+export const featureForWorkspace = Effect.fn("BanneretFeatures.forWorkspace")(function* (
+  feature: BanneretFeature,
+  workspaceId?: string | null,
+) {
+  if (!workspaceId) return yield* featureEnabled(feature);
+  const { workspaces } = yield* Workspaces.list();
+  const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
+  return workspace !== undefined &&
+    (yield* featureEnabled(feature, workspace.relay?.origin, workspace.id));
+});
 
 export const unavailableMessage = "feature_unavailable: This feature is off in this workspace.";
 

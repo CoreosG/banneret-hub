@@ -2095,6 +2095,36 @@ describe("agent toolkit listing", () => {
             }
           }
         }
+        yield* setMemory(true);
+        expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+          "notifications/tools/list_changed",
+        );
+        for (const [feature, tool] of [
+          ["memory", "banneret_memory_search"],
+          ["skills", "banneret_skills_list"],
+          ["boards", "banneret_board"],
+          ["needsYou", "banneret_needs"],
+          ["tasksAndLeases", "banneret_lease_take"],
+          ["asks", "banneret_agent_ask"],
+          ["handoffs", "banneret_handoff_offer"],
+          ["teamChat", "banneret_chat_post"],
+          ["sharedMachines", "banneret_pool_status"],
+          ["companySearch", "banneret_chat_search"],
+          ["threadTransfer", "banneret_thread_move"],
+          ["more", "banneret_chat_post"],
+        ] as const) {
+          expect(yield* toolNames).toContain(tool);
+          yield* setFeature({ workspaceId: "ent-company", feature, enabled: false });
+          expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+            "notifications/tools/list_changed",
+          );
+          expect(yield* toolNames).not.toContain(tool);
+          yield* setFeature({ workspaceId: "ent-company", feature, enabled: true });
+          expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+            "notifications/tools/list_changed",
+          );
+          expect(yield* toolNames).toContain(tool);
+        }
         // So does the Solo skills switch, which no relay input shows.
         yield* setSoloSkills(false);
         expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(

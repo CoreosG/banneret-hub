@@ -1,3 +1,4 @@
+import { featureForWorkspace } from "../banneret/Features.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- rename, link, streaming zip and exclusive publish are filesystem boundaries missing from Effect's API.
 // Banneret Hub: file-explorer operations. Every path goes through WorkspaceFileSystem's write guard
 // (known workspace, inside the real root, never in .git), at signing time and again at use.
@@ -93,6 +94,7 @@ const refreshEntries = (cwd: string) =>
   WorkspaceEntries.WorkspaceEntries.pipe(Effect.flatMap((entries) => entries.refresh(cwd)));
 
 const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMoveInput) {
+  yield* checkFeature(input.workspaceId);
   const source = yield* resolveEntry(input.cwd, input.fromPath);
   const destination = yield* resolveEntry(input.cwd, input.toPath);
   const sourceStat = yield* Effect.promise(() => lstatOrNull(source.absolutePath));
@@ -133,6 +135,7 @@ const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMo
 });
 
 const deleteEntry = Effect.fn("WorkspaceFiles.delete")(function* (input: WorkspaceFilesPathInput) {
+  yield* checkFeature(input.workspaceId);
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
   if (!(yield* Effect.promise(() => lstatOrNull(entry.absolutePath)))) {
     return yield* filesError("not_found", `'${input.relativePath}' no longer exists.`);
@@ -147,6 +150,7 @@ const deleteEntry = Effect.fn("WorkspaceFiles.delete")(function* (input: Workspa
 const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
   input: WorkspaceFilesPathInput,
 ) {
+  yield* checkFeature(input.workspaceId);
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
   if (yield* Effect.promise(() => lstatOrNull(entry.absolutePath))) {
     return yield* filesError("exists", `'${input.relativePath}' already exists.`);
@@ -158,7 +162,15 @@ const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
   return { relativePath: entry.relativePath };
 });
 
+const checkFeature = Effect.fn("WorkspaceFiles.feature")(function* (workspaceId?: string | null) {
+  if (!(yield* featureForWorkspace("workspaceFileTransfer", workspaceId)))
+    return yield* filesError("feature_unavailable", "Workspace file transfer is off in this workspace.");
+});
+
+const workspaceClaim = { workspaceId: Schema.optionalKey(Schema.NullOr(Schema.String)) };
+
 const UploadClaims = Schema.Struct({
+  ...workspaceClaim,
   version: Schema.Literal(1),
   kind: Schema.Literal("workspace-files-upload"),
   cwd: Schema.String,
@@ -170,6 +182,7 @@ const UploadClaims = Schema.Struct({
 type UploadClaims = typeof UploadClaims.Type;
 
 const DownloadClaims = Schema.Struct({
+  ...workspaceClaim,
   version: Schema.Literal(1),
   kind: Schema.Literal("workspace-files-download"),
   cwd: Schema.String,
@@ -225,6 +238,7 @@ const verify = Effect.fn("WorkspaceFiles.verify")(function* <A extends { expires
 const createUploadUrl = Effect.fn("WorkspaceFiles.createUploadUrl")(function* (
   input: WorkspaceFilesCreateUploadUrlInput,
 ) {
+  yield* checkFeature(input.workspaceId);
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
   const existing = yield* Effect.promise(() => lstatOrNull(entry.absolutePath));
   if (existing && (existing.isDirectory() || !input.overwrite)) {
@@ -234,6 +248,7 @@ const createUploadUrl = Effect.fn("WorkspaceFiles.createUploadUrl")(function* (
   const claims: UploadClaims = {
     version: 1,
     kind: "workspace-files-upload",
+    ...(input.workspaceId !== undefined && { workspaceId: input.workspaceId }),
     cwd: input.cwd,
     relativePath: entry.relativePath,
     sizeBytes: input.sizeBytes,
@@ -269,6 +284,7 @@ const resolveDownload = Effect.fn("WorkspaceFiles.resolveDownload")(function* (
 const createDownloadUrl = Effect.fn("WorkspaceFiles.createDownloadUrl")(function* (
   input: WorkspaceFilesCreateDownloadUrlInput,
 ) {
+  yield* checkFeature(input.workspaceId);
   const entry = yield* resolveDownload(input.cwd, input.relativePath);
   const info = yield* io(`'${input.relativePath}' no longer exists.`, () =>
     NodeFSP.stat(entry.absolutePath),
@@ -277,6 +293,7 @@ const createDownloadUrl = Effect.fn("WorkspaceFiles.createDownloadUrl")(function
   const claims: DownloadClaims = {
     version: 1,
     kind: "workspace-files-download",
+    ...(input.workspaceId !== undefined && { workspaceId: input.workspaceId }),
     cwd: input.cwd,
     relativePath: entry.relativePath,
     expiresAt,
@@ -372,6 +389,8 @@ export const layerUploadRoute = HttpRouter.add(
     const token = tokenAfter(request, WORKSPACE_FILES_UPLOAD_ROUTE_PREFIX);
     const claims = token ? yield* verify(decodeUploadClaims, token) : null;
     if (!claims) return HttpServerResponse.text("Not Found", { status: 404 });
+    if (!(yield* featureForWorkspace("workspaceFileTransfer", claims.workspaceId)))
+      return HttpServerResponse.text("feature_unavailable", { status: 403, headers: noStore });
     const contentLength = request.headers["content-length"];
     if (contentLength !== undefined && Number(contentLength) !== claims.sizeBytes) {
       return HttpServerResponse.text("Content-Length must match the upload size.", { status: 400 });
@@ -565,6 +584,8 @@ export const layerDownloadRoute = HttpRouter.add(
     const token = tokenAfter(request, WORKSPACE_FILES_DOWNLOAD_ROUTE_PREFIX);
     const claims = token ? yield* verify(decodeDownloadClaims, token) : null;
     if (!claims) return HttpServerResponse.text("Not Found", { status: 404 });
+    if (!(yield* featureForWorkspace("workspaceFileTransfer", claims.workspaceId)))
+      return HttpServerResponse.text("feature_unavailable", { status: 403, headers: noStore });
     return yield* downloadResponse(claims).pipe(
       Effect.catchTags({
         WorkspaceFilesError: (error) =>
