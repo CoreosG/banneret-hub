@@ -28,6 +28,7 @@ import {
   memoryCardQuery,
   setMemoryCard,
 } from "./memoryCommand";
+import type { TimelineCard } from "./timelineCards";
 import { MemoryNotes } from "./MemoryReview";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./chat/memoryPanel";
 const skills = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -70,7 +71,10 @@ export function MemoryStrip({
   threadId,
   renderTimeline,
   working,
-}: ScopedThreadRef & { renderTimeline?: (cards: ReactNode) => ReactNode; working?: boolean }) {
+}: ScopedThreadRef & {
+  renderTimeline?: (footer: ReactNode, cards: readonly TimelineCard[]) => ReactNode;
+  working?: boolean;
+}) {
   const permitted = useAtomValue(summary.permissionAtom(environmentId));
   const expanded = useMemoryPanel((state) =>
     Boolean(state[memoryThreadKey({ environmentId, threadId })]),
@@ -209,6 +213,14 @@ export function MemoryStrip({
     if (result._tag !== "Success") throw new Error("Import batch changed.");
     return result.value;
   };
+  const pendingNotes = loadNotes
+    ? (notes.value ?? []).filter((note) => note.trust === "disputed" || note.trust === "proposed")
+    : [];
+  const timedNotes =
+    renderTimeline && query === undefined
+      ? pendingNotes.filter((note) => note.trust === "proposed" && !note.captureBatch)
+      : [];
+  const footerNotes = pendingNotes.filter((note) => !timedNotes.includes(note));
   const reviewCards =
     visible && query !== undefined ? (
       <section aria-label="Memory command" className="chat-content-lane rounded border p-3">
@@ -263,7 +275,7 @@ export function MemoryStrip({
           </p>
         )}
         <MemoryNotes
-          notes={notes.value ?? []}
+          notes={footerNotes}
           expanded={false}
           writable={writable}
           apply={apply}
@@ -380,7 +392,24 @@ export function MemoryStrip({
         </section>
       )}
       <div className="contents" inert={visible && expanded}>
-        {renderTimeline ? renderTimeline(cards) : cards}
+        {renderTimeline
+          ? renderTimeline(
+              cards,
+              timedNotes.map((note) => ({
+                createdAt: note.createdAt,
+                content: (
+                  <div className="chat-content-lane" key={note.key}>
+                    <MemoryNotes
+                      notes={[note]}
+                      expanded={false}
+                      writable={writable}
+                      apply={apply}
+                    />
+                  </div>
+                ),
+              })),
+            )
+          : cards}
       </div>
     </>
   );

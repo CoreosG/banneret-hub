@@ -362,7 +362,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
     },
     list(pendingOnly: boolean, main = false) {
       return db
-        .prepare(`select notes.key,alternative,imports.batch,captured_proposals.batch as captureBatch,text,kind,
+        .prepare(`select notes.key,notes.createdAt,alternative,imports.batch,captured_proposals.batch as captureBatch,text,kind,
         case when notes.kind='skill' and notes.confirmedAt is null then
           (select old.text from notes old where old.kind='skill' and old.source=notes.source
            and old.projectId is notes.projectId and old.confirmedAt is not null limit 1)
@@ -375,6 +375,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
           const { file, pathGlobs, providers } = scopeFor(String(row.key));
           return {
             key: String(row.key),
+            createdAt: Number(row.createdAt),
             previousSkill: row.previousSkill ? masked(String(row.previousSkill)) : undefined,
             alternative: row.alternative ? masked(String(row.alternative)) : undefined,
             batch: row.batch ? String(row.batch) : undefined,

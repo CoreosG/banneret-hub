@@ -5,6 +5,7 @@ import type { SideThreadKind } from "@t3tools/client-runtime/side-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { cn } from "../../lib/utils";
+import { newThreadProjectLabel } from "../sidebarProjectSnapshots";
 import { linkOriginLabel } from "../linkOriginLabel";
 import { ChatHeader as BaseHeader } from "../../components/chat/ChatHeader";
 import { Badge } from "../../components/ui/badge";
@@ -43,9 +44,13 @@ export function ChatHeader({
   hidden = false,
   ...props
 }: HeaderProps & { hidden?: boolean }) {
+  const project = props.activeProject;
   const title = (
     <BaseHeader
       {...props}
+      activeProject={
+        project && { ...project, title: newThreadProjectLabel(project.title, project) }
+      }
       activeThreadLinkOrigin={linkOriginLabel(
         activeThreadLinkOrigin == null ? null : { label: activeThreadLinkOrigin },
       )}

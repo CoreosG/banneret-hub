@@ -414,17 +414,22 @@ export function ThreadTimeline(props: ComponentProps<typeof Timeline>) {
       key={thread.environmentId + ":" + thread.threadId}
       {...thread}
       working={props.isWorking}
-      renderTimeline={(cards) => (
-        <Timeline
-          {...props}
-          footer={
-            <>
-              {props.footer}
-              {cards}
-              <ThreadSignIns {...thread} />
-              <CallApprovals {...thread} />
-            </>
-          }
+      renderTimeline={(memoryFooter, notes) => (
+        <CallApprovals
+          {...thread}
+          render={(approvals) => (
+            <Timeline
+              {...props}
+              timelineCards={[...notes, ...approvals]}
+              footer={
+                <>
+                  {props.footer}
+                  {memoryFooter}
+                  <ThreadSignIns {...thread} />
+                </>
+              }
+            />
+          )}
         />
       )}
     />

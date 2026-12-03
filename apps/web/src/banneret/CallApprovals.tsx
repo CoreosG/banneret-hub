@@ -6,7 +6,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CallApproval, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { KeyRoundIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { TimelineCard } from "./timelineCards";
 import { toastManager } from "../components/ui/toast";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -137,38 +138,39 @@ export function CallApprovalCard({
 export function CallApprovals({
   environmentId,
   threadId,
+  render,
 }: {
   environmentId: EnvironmentId;
   threadId?: ThreadId;
+  render?: (cards: readonly TimelineCard[]) => ReactNode;
 }) {
   const result = useAtomValue(feed({ environmentId, input: threadId ? { threadId } : {} }));
-  if (result._tag !== "Success") return null;
-  return (
-    <>
-      {result.value.map((call) => (
-        <CallApprovalCard
-          key={call.id}
-          call={call}
-          decide={async (choice, reason) => {
-            const reply = await runAtomCommand(appAtomRegistry, decision, {
-              environmentId,
-              input: { id: call.id, choice, reason },
+  const cards = (result._tag === "Success" ? result.value : []).map((call) => ({
+    turn: call.turn,
+    content: (
+      <CallApprovalCard
+        key={call.id}
+        call={call}
+        decide={async (choice, reason) => {
+          const reply = await runAtomCommand(appAtomRegistry, decision, {
+            environmentId,
+            input: { id: call.id, choice, reason },
+          });
+          if (reply._tag !== "Success") throw new Error("Decision failed.");
+          if (!threadId)
+            toastManager.add({
+              type: "info",
+              title: reply.value.actor
+                ? "Decided by " + reply.value.actor
+                : "Call " + reply.value.state,
+              description: call.name,
             });
-            if (reply._tag !== "Success") throw new Error("Decision failed.");
-            if (!threadId)
-              toastManager.add({
-                type: "info",
-                title: reply.value.actor
-                  ? "Decided by " + reply.value.actor
-                  : "Call " + reply.value.state,
-                description: call.name,
-              });
-            return reply.value;
-          }}
-        />
-      ))}
-    </>
-  );
+          return reply.value;
+        }}
+      />
+    ),
+  }));
+  return render ? render(cards) : cards.map((card) => card.content);
 }
 export function LocalCallApprovals() {
   const environmentId = usePrimaryEnvironmentId();

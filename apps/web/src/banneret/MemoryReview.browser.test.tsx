@@ -26,6 +26,7 @@ const note = {
   trust: "proposed",
   flaggedBy: "",
   reason: "",
+  createdAt: 0,
   version: "1",
 };
 const captured = Array.from({ length: 8 }, (_, i) => ({

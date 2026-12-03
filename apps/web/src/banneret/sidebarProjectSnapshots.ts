@@ -10,6 +10,14 @@ import {
 /** The title the server gives a No project home. */
 const HOME_TITLE = "No project";
 
+export function newThreadProjectLabel(
+  label: string,
+  project: Pick<SidebarProjectSnapshot, "isScratch" | "legacyScratch" | "workspaceRoot">,
+) {
+  if (label !== HOME_TITLE || project.isScratch) return label;
+  return project.legacyScratch ? `${label} · ${project.workspaceRoot}` : "No project (project)";
+}
+
 type Group = Pick<
   SidebarProjectSnapshot,
   "displayName" | "isScratch" | "memberProjects" | "workspaceRoot"
@@ -43,5 +51,13 @@ export const buildSidebarProjectSnapshots = (
     .map((project) => ({ ...project, isScratch: true as const, repositoryIdentity: null }));
   return labelNoProjectTwins(
     buildUpstreamSnapshots({ ...input, projects: [...ordinary, ...legacy] }, resolve),
-  );
+  ).map(withNewThreadLabel);
 };
+
+function withNewThreadLabel(group: SidebarProjectSnapshot) {
+  const displayName = newThreadProjectLabel(group.displayName, group);
+  return displayName === group.displayName ? group : { ...group, displayName };
+}
+
+export const buildPaletteProjectSnapshots = (input: Parameters<typeof buildUpstreamSnapshots>[0]) =>
+  buildUpstreamSnapshots(input).map(withNewThreadLabel);

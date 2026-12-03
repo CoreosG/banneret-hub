@@ -50,6 +50,7 @@ const reviewAction = Schema.Union([
 ]);
 export type MemoryReviewAction = typeof reviewAction.Type;
 const reviewNote = Schema.Struct({
+  createdAt: Schema.Number,
   previousSkill: Schema.optional(Schema.String),
   alternative: Schema.optional(Schema.String),
   key: Schema.String,

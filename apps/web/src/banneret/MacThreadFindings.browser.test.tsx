@@ -197,10 +197,12 @@ vi.mock(import("~/connection/storage"), async (importOriginal) => {
 function openRoute(
   path: string,
   router = getRouter(createMemoryHistory({ initialEntries: [path] })),
+  settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>,
 ) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...settings,
   });
   // AppRoot mounts this router itself.
   return router.load().then(() => render(<AppRoot router={router} />, { router: false }));
@@ -419,6 +421,7 @@ forEachViewport(
           id: "weekend-call",
           threadId: thread.id,
           threadTitle: thread.title,
+          turn: thread.runs.at(-1)!.id,
           source: "banneret",
           name: "memory.propose",
           args: JSON.stringify({ notes: Array.from({ length: 18 }, (_, i) => `Note ${i}`) }),
@@ -1184,3 +1187,243 @@ it.each(["message", "notification"] as const)(
     await vi.waitFor(expectOrder);
   },
 );
+
+it("keeps projected call approvals and proposed notes above the next prompt and reply", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const history = threadWithHistory("Card order", 2);
+  const proposed = DateTime.makeUnsafe("2026-03-17T19:12:30.000Z");
+  const followup = DateTime.makeUnsafe("2026-03-17T19:12:32.000Z");
+  const thread = { ...history, runs: history.runs.slice(0, 1), items: history.items.slice(0, 2) };
+  const pending = {
+    id: "proposal-call",
+    threadId: thread.id,
+    threadTitle: thread.title,
+    turn: thread.runs[0]!.id,
+    source: "banneret",
+    name: "banneret_memory_propose",
+    args: JSON.stringify({ key: "small-batches" }),
+    sensitive: false,
+    allowAlways: false,
+    state: "pending" as const,
+    actor: "",
+    reason: "",
+  };
+  const resolved = { ...pending, state: "ran" as const, actor: "Owner" };
+  const approval = Deferred.makeUnsafe<readonly CallApproval[]>();
+  stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
+  stack.use(
+    answerRpc("plugins.approvals", () =>
+      Stream.succeed<readonly CallApproval[]>([pending]).pipe(
+        Stream.concat(Stream.fromEffect(Deferred.await(approval))),
+        Stream.concat(Stream.never),
+      ),
+    ),
+  );
+  stack.use(
+    answerRpc("plugins.decide", () => {
+      Deferred.doneUnsafe(approval, Effect.succeed([resolved]));
+      return Effect.succeed(resolved);
+    }),
+  );
+  stack.use(
+    answerRpc("memory.summary", () => Effect.succeed({ total: 1, proposed: 1, disputed: 0 })),
+  );
+  stack.use(
+    answerRpc("memory.list", () =>
+      Effect.succeed([
+        {
+          key: "small-batches",
+          text: "Send changes in small batches.",
+          kind: "feedback",
+          scope: "project",
+          trust: "proposed",
+          source: "Agent",
+          why: "",
+          flaggedBy: "",
+          reason: "",
+          version: "proposal-version",
+          createdAt: DateTime.toEpochMillis(proposed),
+        },
+      ]),
+    ),
+  );
+  await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const first = page.getByText("Card order: question 0", { exact: true });
+  const proposal = page.getByText("Proposed note · unconfirmed", { exact: true });
+  const card = page.getByRole("region", { name: "Exact call approval" });
+  await expect.element(first).toBeVisible();
+  await card.getByRole("button", { name: "Approve once" }).click();
+  await expect.element(card.getByText(/Decision saved/)).toBeVisible();
+  await expect.element(proposal).toBeVisible();
+
+  const run = history.runs[1]!;
+  await emitThreadEvent(thread.id, {
+    type: "run.created",
+    payload: { ...run, requestedAt: followup, startedAt: followup, completedAt: followup },
+  });
+  for (const item of history.items.slice(2)) {
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: { ...item, startedAt: followup, completedAt: followup, updatedAt: followup },
+    });
+  }
+
+  const next = page.getByText("Card order: question 1", { exact: true });
+  const reply = page.getByText("Answer 1 for Card order.", { exact: true });
+  await expect.element(reply).toBeVisible();
+  await vi.waitFor(() => {
+    const after = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(first.element(), proposal.element()), "proposal follows original prompt").toBe(
+      true,
+    );
+    expect(after(first.element(), card.element()), "approval follows original prompt").toBe(true);
+    expect(after(proposal.element(), next.element()), "proposal precedes follow-up").toBe(true);
+    expect(after(card.element(), next.element()), "approval precedes follow-up").toBe(true);
+    expect(after(next.element(), reply.element()), "follow-up precedes reply").toBe(true);
+  });
+});
+
+it.each([
+  { entry: "palette search", target: "No project" },
+  { entry: "palette picker", target: "No project" },
+  { entry: "palette picker", target: "Other project" },
+  { entry: "sidebar button", target: "No project" },
+  { entry: "sidebar button", target: "Other project" },
+  { entry: "project menu", target: "No project" },
+  { entry: "project menu", target: "Other project" },
+  { entry: "chat breadcrumb", target: "No project" },
+])("launches a thread in $target from the $entry", async ({ entry, target }) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  gateProviderCatalog(stack).ready();
+  const scratch = ProjectId.make("scratch-target");
+  const legacy = ProjectId.make("legacy-scratch");
+  const other = ProjectId.make("other-target");
+  const prior = ProjectId.make("ordinary-no-project");
+  const projectId = target === "No project" ? scratch : other;
+  const fromSidebar = entry === "sidebar button" || entry === "project menu";
+  const viewport = [window.innerWidth, window.innerHeight] as const;
+  await using _viewport = {
+    [Symbol.asyncDispose]: async () => {
+      if (fromSidebar) await page.viewport(...viewport);
+    },
+  };
+  if (fromSidebar) {
+    await page.viewport(1440, 900);
+    localStorage.setItem("chat_thread_sidebar_open", "true");
+  }
+  const thread = {
+    ...threadWithHistory("Prior tab", 1),
+    projectId:
+      entry === "chat breadcrumb"
+        ? scratch
+        : entry === "palette search"
+          ? prior
+          : fromSidebar && target === "No project"
+            ? legacy
+            : PROJECT_ID,
+  };
+  const pinnedAt = "2026-03-17T19:12:28.000Z";
+  const extraProjects = [
+    {
+      id: scratch,
+      title: "No project",
+      workspaceRoot: "/Users/test-user/.banneret/scratch",
+      pinnedAt,
+    },
+    {
+      id: legacy,
+      title: "No project",
+      workspaceRoot: "/Users/test-user/.t3/scratch",
+      legacyScratch: true,
+    },
+    { id: prior, title: "No project" },
+    { id: other, title: "Other project", pinnedAt },
+  ];
+  stack.use(
+    installFakeEnvironment(
+      [
+        thread,
+        { ...threadWithHistory("Saved scratch", 1), projectId: scratch },
+        { ...threadWithHistory("Saved other", 1), projectId: other },
+      ],
+      { extraProjects },
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: scratch })),
+  );
+  const launch = vi.fn((_input: OrchestrationV2ThreadLaunchInput) => Effect.never);
+  stack.use(
+    answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
+      Effect.succeed({
+        relativePath,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+    ),
+  );
+  stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch));
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await using _app = await openRoute(path, router, { boringSidebarEnabled: true });
+  await expect.element(page.getByText("Prior tab: question 0", { exact: true })).toBeVisible();
+  if (fromSidebar && !document.querySelector("[data-app-sidebar]")?.checkVisibility()) {
+    await page.getByRole("button", { name: "Toggle main sidebar" }).click();
+  }
+  switch (entry) {
+    case "palette search":
+      await act(() => openCommandPalette({ query: `New thread in ${target}` }));
+      await page
+        .getByRole("option", {
+          name: new RegExp(`^New thread in ${target}(?! [·(])(?:$| )`),
+        })
+        .click();
+      break;
+    case "palette picker":
+      await act(() => openCommandPalette({ open: "new-thread-in" }));
+      await page.getByRole("option", { name: new RegExp(`^${target}(?! [·(])(?:$| )`) }).click();
+      break;
+    case "sidebar button":
+      await expect.element(page.getByTestId("sidebar-project-folder").first()).toBeVisible();
+      await page
+        .getByTestId("sidebar-project-folder")
+        .getByRole("button", { name: `New thread in ${target}`, exact: true })
+        .click();
+      break;
+    case "project menu":
+      await page
+        .getByTestId("sidebar-project-folder")
+        .getByRole("button", { name: target, exact: true })
+        .click({ button: "right" });
+      await page.getByRole("menuitem", { name: "New thread", exact: true }).click();
+      break;
+    case "chat breadcrumb":
+      await page
+        .getByRole("navigation", { name: "Thread breadcrumb" })
+        .getByRole("button", { name: `New thread in ${target}`, exact: true })
+        .click();
+      break;
+  }
+  await vi.waitFor(() => {
+    const draftId = DraftId.make(router.state.location.pathname.split("/")[2] ?? "");
+    expect(router.state.location.pathname).toMatch(/^\/draft\//);
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(projectId);
+  });
+  const composer = page.getByTestId("composer-editor");
+  await composer.click();
+  await userEvent.type(composer, "Start in the chosen project.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId,
+        initialMessage: expect.objectContaining({ text: "Start in the chosen project." }),
+      }),
+    ),
+  );
+});

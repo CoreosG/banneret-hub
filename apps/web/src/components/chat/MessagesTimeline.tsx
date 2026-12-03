@@ -107,6 +107,7 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
+import { placeTimelineCards, type TimelineCard } from "~/banneret/timelineCards";
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -265,6 +266,7 @@ interface MessagesTimelineProps {
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
+  timelineCards?: readonly TimelineCard[];
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -379,6 +381,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStarting = null,
   worktreeSetup = null,
   footer = null,
+  timelineCards,
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
   onRetryWorkspacePreparation,
@@ -1402,8 +1405,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
+  const cardsBefore = placeTimelineCards(timelineCards, timelineEntries, rows);
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
+      {cardsBefore?.get(item.id)}
       <div
         className="messages-timeline-row-frame"
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1430,6 +1435,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       onGrow={onFooterGrow}
     >
       {footer}
+      {cardsBefore?.get(null)}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
@@ -1495,7 +1501,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <LegendList<MessagesTimelineRow>
               ref={setTimelineList}
               data={rows}
-              extraData={listExtraData}
+              extraData={cardsBefore ? { listExtraData, cardsBefore } : listExtraData}
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}
