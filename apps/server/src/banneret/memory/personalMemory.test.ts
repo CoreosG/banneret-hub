@@ -23,6 +23,7 @@ import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { put } from "../Workspaces.ts";
 import { memoryAccess } from "./access.ts";
+import { memorySettingsHandlers } from "./settings.ts";
 
 const environmentId = EnvironmentId.make("personal-memory-test");
 const main = ThreadId.make("personal-main");
@@ -52,6 +53,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* put({ workspaces: [] });
+      expect(yield* Effect.flip(memoryAccess(main, environmentId))).toMatchObject({
+        code: "feature_unavailable",
+      });
+      yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
       expect(yield* memoryAccess(main, environmentId)).toMatchObject({
         orchestrator: false,
         main: false,

@@ -327,6 +327,11 @@ const joinResource = Layer.effectDiscard(
           return yield* new McpSchema.InvalidParams({
             message: "No join resource for this thread.",
           });
+        const skillProposals =
+          skillsOffered &&
+          (yield* hubServes(id, scope.environmentId, "memory").pipe(
+            Effect.provideContext(memoryContext),
+          ));
         const level = yield* levelFor(id, toolkitSource).pipe(
           Effect.provideContext(levelContext),
           Effect.orElseSucceed(() => "none" as const),
@@ -364,9 +369,10 @@ const joinResource = Layer.effectDiscard(
               login: relay.me.login,
               elsewhere,
               offered: callable,
+              skillProposals,
               renamed: renamedServersOf(id),
             }),
-          !relay && skillsOffered && skillRules,
+          !relay && skillsOffered && skillRules(skillProposals),
         ]
           .filter(Boolean)
           .join("\n\n");

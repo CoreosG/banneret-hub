@@ -63,11 +63,15 @@ it("refuses a handle that does not identify the checked in-scope file", async ()
   try {
     const root = NodePath.join(directory, "project");
     await NodeFSP.mkdir(root);
-    await NodeFSP.writeFile(NodePath.join(root, "note.txt"), "expected file");
-    const other = NodePath.join(directory, "other.txt");
+    const file = NodePath.join(root, "note.txt");
+    await NodeFSP.writeFile(file, "expected file");
+    const other = NodePath.join(root, "other.txt");
     await NodeFSP.writeFile(other, "different fixture");
     const fs = await vi.importActual<typeof NodeFSP>("node:fs/promises");
     vi.mocked(NodeFSP.open).mockImplementationOnce(() => fs.open(other, "r"));
+    // Isolate file identity from Linux's separate descriptor-path check.
+    if (platform === "linux")
+      vi.mocked(NodeFSP.readlink).mockResolvedValueOnce(await fs.realpath(file));
     await expect(readPointer(root, "note.txt", scanMemory, platform)).rejects.toThrow(
       "changed while it was being opened",
     );
