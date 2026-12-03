@@ -2,6 +2,7 @@ import { useFeatureChoices } from "./featuresStore";
 import { WorkflowReview } from "./WorkflowReview";
 import { MemoryPreferences } from "./MemoryPreferences";
 import { MemoryRepo } from "./MemoryRepo";
+import { memoryNoteCountLabel } from "./memoryCounts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useRef, useState } from "react";
@@ -158,7 +159,10 @@ async function importFiles({ environmentId, threadId }: ScopedThreadRef, files: 
     issues.add("Import interrupted. Select the files again to retry.");
   }
   if (skipped) issues.add(skipped + " existing keys skipped.");
-  return [count + " notes proposed. Review them in the orchestrator chat.", ...issues].join(" ");
+  return [
+    `${memoryNoteCountLabel(count, "proposed")} for review in the orchestrator chat.`,
+    ...issues,
+  ].join(" ");
 }
 async function exportFiles({ environmentId, threadId }: ScopedThreadRef) {
   try {

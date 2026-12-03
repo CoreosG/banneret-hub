@@ -1,4 +1,5 @@
 import { Button } from "../components/ui/button";
+import { memoryNoteCountLabel } from "./memoryCounts";
 import { Switch } from "../components/ui/switch";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -139,9 +140,11 @@ export function WorkflowResult({
       {report.judgment?.rule && (
         <button onClick={() => act("rule")}>Propose rule: {report.judgment.rule}</button>
       )}
+      <p>{report.retries} agent retries.</p>
       <p>
-        {report.retries} agent retries. {report.proposed} proposed notes. {report.stale} stale
-        notes.
+        Memory notes · {memoryNoteCountLabel(report.proposed, "proposed")} ·{" "}
+        {memoryNoteCountLabel(report.disputed, "disputed")} ·{" "}
+        {memoryNoteCountLabel(report.stale, "stale")}
       </p>
       <p>
         {report.fired} reminders fired, {report.acknowledged} acknowledged, {report.contested}{" "}
@@ -154,8 +157,7 @@ export function WorkflowResult({
       )}
       <p>
         {report.failures} failed tools or commands. {Math.round(report.waiting / 60000)} minutes
-        waiting for agent approvals. {report.disputed} disputed notes. {report.corrections} repeated
-        corrections.
+        waiting for agent approvals. {report.corrections} repeated corrections.
       </p>
       {report.topRule && (
         <p>

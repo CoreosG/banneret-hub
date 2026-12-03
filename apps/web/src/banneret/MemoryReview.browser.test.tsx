@@ -72,7 +72,8 @@ it("filters the expanded trust groups by kind and scope", async () => {
   await using screen = await render(
     <MemoryNotes expanded notes={[pinned, personal]} apply={apply} writable />,
   );
-  await expect.element(screen.getByRole("heading", { name: "Pinned" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "1 pinned" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "1 confirmed note" })).toBeVisible();
   await screen.getByLabelText("Scope").selectOptions("personal");
   expect(screen.getByText("Format").query()).toBeNull();
   await expect.element(screen.getByText("Reviews")).toBeVisible();
@@ -149,6 +150,9 @@ it("previews the exact public draft and only opens it on a click", async () => {
         }}
       />,
     );
+    await expect
+      .element(screen.getByText("Memory notes · 0 proposed · 0 disputed · 0 stale"))
+      .toBeVisible();
     await expect.element(screen.getByText("Explain each retry")).toBeVisible();
     await expect
       .element(screen.getByText("Retries are the main source of friction."))
