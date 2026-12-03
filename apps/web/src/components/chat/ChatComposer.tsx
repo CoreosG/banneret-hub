@@ -1,3 +1,4 @@
+import { syncComposerPromptForSubmit } from "../../banneret/composerSubmitPrompt";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -2042,6 +2043,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const heldSend = loadingSend.useHeldProviderSend(props, sendReadiness.access, composerFormRef, {
     submissionTarget,
+    attachmentDraftTarget,
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
@@ -2326,6 +2328,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean },
   ) => {
+    if (!options?.afterDictation)
+      syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       if (heldSend.blockedByDictation(speechInput.preparing, dictationDisabled)) return false;
@@ -2588,6 +2592,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : null;
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
+    if (key === "Enter" && !event.isComposing && event.keyCode !== 229)
+      syncComposerPromptForSubmit(composerEditorRef.current, promptRef, onPromptChange);
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;
@@ -3513,7 +3519,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .filter((requestId) => !heldRequestIds.has(requestId)),
         prompt: promptRef.current,
         images: composerImagesRef.current,
-        files: composerFilesRef.current,
+        files: getComposerDraft(attachmentDraftTarget)?.files ?? [],
         terminalContexts: composerTerminalContextsRef.current,
         previewAnnotations: composerPreviewAnnotations,
         reviewComments: composerReviewComments,
@@ -3568,7 +3574,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertComposerTextAtEndStable,
       promptRef,
       composerImagesRef,
-      composerFilesRef,
+      attachmentDraftTarget,
+      getComposerDraft,
       composerTerminalContextsRef,
       composerPreviewAnnotations,
       composerReviewComments,
