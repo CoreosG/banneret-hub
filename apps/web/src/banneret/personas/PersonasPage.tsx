@@ -363,8 +363,9 @@ function Overview(props: {
       </dl>
     </Section>
   );
+  // On a narrow window the duty comes first; on a wide one it sits on the right.
   const side = (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="order-first flex min-w-0 flex-col gap-4 lg:order-none">
       {duty}
       {note}
     </div>
@@ -422,20 +423,24 @@ function Queue(props: {
   const rows = result?.kind === "queue" ? result.items : null;
   const [busy, setBusy] = useState(false);
   const shown = props.preview ? rows?.slice(0, 3) : rows;
+  if (shown?.length === 0 && !problem)
+    return (
+      <QuietLine
+        icon={InboxIcon}
+        fact="The queue is empty."
+        hint="Accepted requests and mentions for this persona show here."
+      />
+    );
   return (
     <Section
       title={props.preview ? "Queue" : "Requests"}
       icon={InboxIcon}
-      {...(rows && { count: rows.length })}
+      {...(rows && rows.length > 0 && { count: rows.length })}
     >
       {problem && <p className="px-2.5 py-2 text-destructive-foreground text-sm">{problem}</p>}
       {shown === null || shown === undefined ? (
         <p className="px-2.5 py-2 text-muted-foreground text-xs">Loading…</p>
-      ) : shown.length === 0 ? (
-        <p className="px-2.5 py-2 text-muted-foreground text-xs">
-          Requests and mentions for this persona show here.
-        </p>
-      ) : (
+      ) : shown.length === 0 ? null : (
         <ul aria-label="Persona queue">
           {shown.map((request) => (
             <li key={request.id} className="flex flex-col gap-2 px-2.5 py-2">
@@ -497,16 +502,20 @@ function Reports(props: {
   const { result, problem } = useList(props.target, props.item, "reports");
   const rows = result?.kind === "reports" ? result.items : null;
   const shown = props.preview ? rows?.slice(0, 1) : rows;
+  if (shown?.length === 0 && !problem)
+    return (
+      <QuietLine
+        icon={ScrollTextIcon}
+        fact="No reports yet."
+        hint="What the persona did shows here, with who asked and who ran it."
+      />
+    );
   return (
     <Section title={props.preview ? "Latest report" : "Persona reports"} icon={ScrollTextIcon}>
       {problem && <p className="px-2.5 py-2 text-destructive-foreground text-sm">{problem}</p>}
       {shown === null || shown === undefined ? (
         <p className="px-2.5 py-2 text-muted-foreground text-xs">Loading…</p>
-      ) : shown.length === 0 ? (
-        <p className="px-2.5 py-2 text-muted-foreground text-xs">
-          What the persona did shows here, with who asked and who ran it.
-        </p>
-      ) : (
+      ) : shown.length === 0 ? null : (
         <ul aria-label="Persona reports">
           {shown.map((report) => (
             <li key={report.id} className="flex flex-col px-2.5 py-2">

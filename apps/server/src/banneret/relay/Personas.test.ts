@@ -66,10 +66,9 @@ describe("persona desk against the fake relay", () => {
       Effect.gen(function* () {
         const { people, clock } = yield* company();
         const { ada, kim } = people;
-        const catalog = (yield* Effect.promise(() => ada.run({ kind: "catalog" }))) as {
-          items: Array<{ id: string; ready: boolean; duty: { kind: string } }>;
-        };
-        expect(catalog.items.map(({ id, ready, duty }) => [id, ready, duty.kind])).toEqual([
+        const catalog = yield* Effect.promise(() => ada.run({ kind: "catalog" }));
+        const items = catalog.kind === "catalog" ? catalog.items : [];
+        expect(items.map(({ id, ready, duty }) => [id, ready, duty.kind])).toEqual([
           [release, true, "unheld"],
           ["knowledge-steward", false, "unheld"],
         ]);

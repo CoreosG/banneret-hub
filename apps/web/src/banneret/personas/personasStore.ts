@@ -104,3 +104,6 @@ export function usePersonaCatalog(target: RelayTarget | null, revision: number) 
   );
   return entry ?? { items: null, problem: null };
 }
+
+/** Forgets every cached catalog, for tests that start a new company. */
+export const resetPersonaCatalogs = () => usePersonasStore.setState({ catalogs: {} });

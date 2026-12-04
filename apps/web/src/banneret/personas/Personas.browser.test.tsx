@@ -1,0 +1,405 @@
+// Banneret Hub: company personas in the app shell. The behaviour cases run the Hub's persona desk
+// against the fake relay (scripts/banneret/personas-browser.mjs); the layout cases come last.
+import type {
+  BanneretFeedState,
+  PersonaFeature,
+  PersonaHubAction,
+  PersonaHubResult,
+} from "@t3tools/contracts";
+import { useSearch } from "@tanstack/react-router";
+import { expect, it, vi } from "vite-plus/test";
+import { commands, page } from "vite-plus/test/browser";
+
+import { mountHub } from "../chat/chatsHub.testkit";
+import { NeedsPage } from "../NeedsPage";
+import { feedRpc } from "../relayFeedStore";
+import {
+  expectClickable,
+  expectNoPageScroll,
+  expectUnclipped,
+  forEachViewport,
+} from "../test/viewports";
+import { PersonasPage, type PersonaTab } from "./PersonasPage";
+import { personaRpc, resetPersonaCatalogs } from "./personasStore";
+
+declare module "vite-plus/test/browser" {
+  interface BrowserCommands {
+    personas: (operation: string, arg?: unknown) => Promise<unknown>;
+  }
+}
+
+vi.mock(import("~/environments/primary/target"), async (original) => ({
+  ...(await original()),
+  readPrimaryEnvironmentTarget: () => null,
+}));
+vi.mock("../../state/entities", { spy: true });
+vi.mock("../../state/environments", { spy: true });
+vi.mock("../../state/session", { spy: true });
+
+const ALL: PersonaFeature = {
+  dutyTimeoutSeconds: 3600,
+  permissions: ["use", "assume", "approve", "reports", "manage"],
+};
+const RELEASE = "release-guide";
+
+function PersonasRoute() {
+  const search = useSearch({ strict: false }) as { persona?: string; tab?: PersonaTab };
+  return (
+    <PersonasPage
+      {...(search.persona && { personaId: search.persona })}
+      {...(search.tab && { tab: search.tab })}
+    />
+  );
+}
+
+const main = () => page.getByRole("main");
+const sidebar = () => page.getByRole("button", { name: "Personas", exact: true });
+const duty = () => main().getByTestId("persona-duty").first();
+
+/**
+ * A company on the fake relay, with ada as the Hub's person. `answer` replaces the relay's answer
+ * to one action, for states the fake cannot reach.
+ */
+async function company(
+  resources: AsyncDisposableStack,
+  options: {
+    feature?: PersonaFeature | null;
+    viewOnly?: boolean;
+    empty?: boolean;
+    answer?: (action: PersonaHubAction) => PersonaHubResult | undefined;
+    feed?: Partial<BanneretFeedState>;
+  } = {},
+) {
+  resetPersonaCatalogs();
+  await commands.personas("start", { viewOnly: options.viewOnly, empty: options.empty });
+  resources.defer(async () => {
+    await commands.personas("stop");
+  });
+  resources
+    .use(vi.spyOn(personaRpc, "run"))
+    .mockImplementation(
+      async (_, action) =>
+        options.answer?.(action) ?? (commands.personas("ada", action) as Promise<PersonaHubResult>),
+    );
+  const feature =
+    options.feature === undefined
+      ? options.viewOnly
+        ? { dutyTimeoutSeconds: 3600, permissions: [] }
+        : ALL
+      : options.feature;
+  const hub = await mountHub(resources, {
+    call: async () => {
+      throw new Error("Chat is not part of these tests.");
+    },
+    feed: {
+      sections: ["today", "needs", "team"],
+      ...(feature && { personas: feature }),
+      ...options.feed,
+    },
+    pages: { "/personas": PersonasRoute, "/needs": NeedsPage },
+  });
+  const open = async (href: string) => {
+    await hub.router.navigate({ href });
+  };
+  return { ...hub, open };
+}
+
+const assume = async () => {
+  await main().getByRole("button", { name: "Assume duty" }).click();
+  const dialog = page.getByRole("dialog", { name: "Assume duty" });
+  await expect
+    .element(dialog.getByRole("combobox", { name: "Model" }))
+    .toHaveTextContent("codex · release-model");
+  await dialog.getByRole("button", { name: "Assume duty" }).click();
+  await expect.element(duty()).toHaveTextContent("On duty · You");
+};
+
+it("hides Personas while the relay does not advertise them", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources, { feature: null });
+  await expect.element(page.getByRole("button", { name: "Team", exact: true })).toBeVisible();
+  await expect.element(sidebar()).not.toBeInTheDocument();
+  await hub.open("/personas");
+  await expect
+    .element(main().getByText("Company personas are off in this workspace."))
+    .toBeVisible();
+  expect(vi.mocked(personaRpc.run)).not.toHaveBeenCalled();
+});
+
+it("assumes duty, keeps a hand-off note and hands it to the next holder at release", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  await company(resources);
+  await sidebar().click();
+  const catalog = main().getByRole("region", { name: "Company personas" });
+  await expect.element(catalog.getByText("Release guide")).toBeVisible();
+  await expect.element(catalog.getByText("Waiting for an approved version")).toBeVisible();
+  await catalog.getByText("Release guide").click();
+  await expect.element(main().getByRole("heading", { name: "Release guide" })).toBeVisible();
+  await expect.element(duty()).toHaveTextContent("No one on duty");
+  await expect
+    .element(main().getByRole("region", { name: "Hand-off note" }))
+    .not.toBeInTheDocument();
+
+  await assume();
+  const note = main().getByRole("region", { name: "Hand-off note" });
+  await expect.element(note.getByText("Not written yet").first()).toBeVisible();
+  await expect.element(main().getByRole("button", { name: "Queue" })).toBeVisible();
+  expect(
+    await commands.personas("kim", {
+      kind: "assume",
+      personaId: RELEASE,
+      model: {
+        provider: "codex",
+        id: "release-model",
+      },
+    }),
+  ).toEqual({ kind: "held" });
+
+  await note.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit hand-off note" });
+  await edit.getByLabelText("Goal").fill("Publish the December notes.");
+  await edit.getByRole("button", { name: "Save note" }).click();
+  await expect.element(note.getByText("Publish the December notes.")).toBeVisible();
+
+  await main().getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Release duty" }).click();
+  const release = page.getByRole("dialog", { name: "Release duty" });
+  await expect.element(release.getByLabelText("Goal")).toHaveValue("Publish the December notes.");
+  await release.getByLabelText("Done").fill("Checked every link.");
+  await release.getByRole("button", { name: "Release duty" }).click();
+  await expect.element(duty()).toHaveTextContent("No one on duty");
+  await expect.element(note).not.toBeInTheDocument();
+  await expect.element(main().getByRole("button", { name: "Assume duty" })).toBeVisible();
+
+  const next = await commands.personas("kim", {
+    kind: "assume",
+    personaId: RELEASE,
+    model: { provider: "codex", id: "release-model" },
+  });
+  expect(next).toMatchObject({
+    item: { note: { goal: "Publish the December notes.", done: "Checked every link." } },
+  });
+});
+
+it("shows another holder without the note or the queue, and refuses a second assume", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources);
+  await commands.personas("kim", {
+    kind: "assume",
+    personaId: RELEASE,
+    model: { provider: "codex", id: "release-model" },
+  });
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await expect.element(duty()).toHaveTextContent("On duty · kim");
+  await expect.element(main().getByRole("button", { name: "Assume duty" })).not.toBeInTheDocument();
+  await expect.element(main().getByRole("button", { name: "Queue" })).not.toBeInTheDocument();
+  await expect
+    .element(main().getByRole("region", { name: "Hand-off note" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(main().getByRole("button", { name: "More actions" }))
+    .not.toBeInTheDocument();
+});
+
+it("loads the approved bundle when a new version makes the duty stale", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources);
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await assume();
+  await commands.personas("approve", "Review release notes and their dates.");
+  await hub.open("/personas");
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await expect.element(duty()).toHaveTextContent("Bundle out of date · You");
+  await expect.element(main().getByRole("button", { name: "Queue" })).not.toBeInTheDocument();
+  await main().getByRole("button", { name: "Load approved bundle" }).click();
+  await expect.element(duty()).toHaveTextContent("On duty · You");
+  await expect.element(main().getByRole("button", { name: "Queue" })).toBeVisible();
+});
+
+it("keeps a view-only person to the duty status", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources, { viewOnly: true });
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await expect.element(duty()).toHaveTextContent("No one on duty");
+  await expect.element(main().getByRole("button", { name: "Assume duty" })).not.toBeInTheDocument();
+  await expect
+    .element(main().getByRole("navigation", { name: "Release guide" }))
+    .not.toBeInTheDocument();
+});
+
+it("lists a persona approval once in Needs you, and the first decision wins", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources);
+  const asked = (await commands.personas("request", "Check the release screenshots.")) as {
+    id: string;
+    createdAt: string;
+  };
+  // The relay's own Needs item for the same request.
+  vi.mocked(feedRpc.needs).mockResolvedValue({
+    joined: true,
+    value: {
+      items: [
+        {
+          id: asked.id,
+          kind: "review_question",
+          title: "A request needs your decision",
+          createdAt: asked.createdAt,
+        },
+        {
+          id: "other",
+          kind: "thread_question",
+          title: "Review the install notes",
+          createdAt: asked.createdAt,
+        },
+      ],
+      nextCursor: null,
+    },
+    fetchedAt: asked.createdAt,
+  });
+  await hub.publishFeed({ revision: 2 });
+  await hub.open("/needs");
+  const approvals = main().getByRole("region", { name: "Persona approvals" });
+  await expect.element(approvals.getByText("Check the release screenshots.")).toBeVisible();
+  await expect.element(approvals.getByText("Release guide · Requested by ria")).toBeVisible();
+  await expect.element(main().getByText("Review the install notes")).toBeVisible();
+  await expect.element(main().getByText("A request needs your decision")).not.toBeInTheDocument();
+
+  await approvals.getByText("Check the release screenshots.").click();
+  await approvals.getByRole("button", { name: "Approve" }).click();
+  await expect.element(approvals).not.toBeInTheDocument();
+  expect(
+    await commands.personas("kim", {
+      kind: "decideRequest",
+      personaId: RELEASE,
+      requestId: asked.id,
+      decision: "refuse",
+      reason: "Too late.",
+    }),
+  ).toEqual({ kind: "closed" });
+});
+
+const grant = {
+  id: "grant-1",
+  permission: "board.signOff",
+  requestId: "request-1",
+  operator: { id: "p_kim", login: "kim" },
+  requester: { id: "p_ria", login: "ria" },
+  expiresAt: "2026-12-04T10:30:00.000Z",
+  scope: {
+    kind: "pull_request",
+    repository: "github.com/example-org/example-app",
+    number: 48,
+    head: "b57c3d2918a4c4ae80d3cb5e406c8af756d20275",
+  },
+  conditions: ["checks_passed", "review_clear"],
+} as const;
+/** The grant cases read the time left at a fixed moment, 30 minutes before the grant expires. */
+function grantClock(resources: AsyncDisposableStack) {
+  resources.use(vi.spyOn(Date, "now")).mockReturnValue(Date.parse("2026-12-04T10:00:00.000Z"));
+}
+const withGrant = (action: PersonaHubAction): PersonaHubResult | undefined =>
+  action.kind === "approvals"
+    ? {
+        kind: "approvals",
+        items: [
+          { personaId: RELEASE, personaName: "Release guide", requests: [], grants: [grant] },
+        ],
+      }
+    : undefined;
+
+it("shows a grant's requester, pull request head, conditions and expiry", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  grantClock(resources);
+  const hub = await company(resources, { answer: withGrant });
+  await hub.open("/needs");
+  const approvals = main().getByRole("region", { name: "Persona approvals" });
+  await expect.element(approvals.getByText("Sign off for an agent")).toBeVisible();
+  await expect
+    .element(approvals.getByText("Release guide · Requested by ria · Run by kim"))
+    .toBeVisible();
+  await expect.element(approvals.getByText("Expires in 30 minutes")).toBeVisible();
+  await approvals.getByText("Sign off for an agent").click();
+  await expect
+    .element(approvals.getByText("Pull request #48 in example-org/example-app at b57c3d2."))
+    .toBeVisible();
+  await expect
+    .element(approvals.getByText("Only while checks pass and the review is clear."))
+    .toBeVisible();
+  await expect.element(approvals.getByRole("button", { name: "Approve grant" })).toBeVisible();
+});
+
+forEachViewport("personas catalog", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources);
+  await hub.open("/personas");
+  const catalog = main().getByRole("region", { name: "Company personas" });
+  await expect.element(catalog.getByText("Knowledge steward")).toBeVisible();
+  expectUnclipped(catalog.element(), "catalog");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("persona on duty", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources);
+  const asked = (await commands.personas("request", "Check the release screenshots.")) as {
+    id: string;
+  };
+  await commands.personas("kim", {
+    kind: "decideRequest",
+    personaId: RELEASE,
+    requestId: asked.id,
+    decision: "accept",
+    reason: "Approved.",
+  });
+  await commands.personas("ada", {
+    kind: "assume",
+    personaId: RELEASE,
+    model: { provider: "codex", id: "release-model" },
+  });
+  await commands.personas("ada", {
+    kind: "note",
+    personaId: RELEASE,
+    note: {
+      goal: "Prepare the release notes for the December update.",
+      done: "Checked the changelog and linked the fixes.",
+      next: "Verify the migration note against the release branch.",
+    },
+  });
+  await hub.open(`/personas?persona=${RELEASE}`);
+  const note = main().getByRole("region", { name: "Hand-off note" });
+  await expect.element(note.getByText("Checked the changelog and linked the fixes.")).toBeVisible();
+  await expect
+    .element(
+      main()
+        .getByRole("list", { name: "Persona queue" })
+        .getByText("Check the release screenshots."),
+    )
+    .toBeVisible();
+  const more = main().getByRole("button", { name: "More actions" });
+  expectClickable(more.element(), "More actions");
+  expectUnclipped(note.element(), "hand-off note");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("persona approvals in Needs you", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  grantClock(resources);
+  const hub = await company(resources, { answer: withGrant });
+  await hub.open("/needs");
+  const approvals = main().getByRole("region", { name: "Persona approvals" });
+  await approvals.getByText("Sign off for an agent").click();
+  const approve = approvals.getByRole("button", { name: "Approve grant" });
+  await expect.element(approve).toBeVisible();
+  expectClickable(approve.element(), "Approve grant");
+  expectNoPageScroll();
+  await at.screenshot();
+});

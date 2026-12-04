@@ -35,7 +35,9 @@ A thread can also move to another project or workspace, keeping its id and histo
 would leave its own folder behind. See "Moving a thread".
 
 Company persona discovery and commands are defined in the [signed relay contract](../../banneret/relay-v1/README.md#personas).
-The Hub offers no persona screen or execution loop. [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes those behaviours.
+The Hub shows a company's personas, lets a permitted person hold a persona's duty from their machine with its
+hand-off note, and lists persona approvals in Needs you. See "Company personas". The persona's own work loop and
+personal sessions are not built; [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes them.
 
 ## Parts
 
@@ -493,6 +495,47 @@ not run the web's new-thread screens.
 "Review my workflow" launches no thread. It runs in the main orchestrator thread with that thread's current
 model [apps/server/src/banneret/memory/workflowModel.ts:82-115].
 
+### Company personas
+
+Everything here is shown only while the company relay advertises `personas` version 1 in its signed capabilities.
+Without it there is no **Personas** row in the sidebar, the screen says personas are off, and the Hub makes no
+persona call [apps/server/src/banneret/relay/Personas.ts] [apps/web/src/banneret/personas/personas.logic.ts].
+
+- **Personas** in the company sidebar opens the catalog: each persona with who holds its duty. A persona with no
+  approved version says so and cannot be assumed.
+- A persona's page shows its duty status and, under the header, **Overview**, **Queue** (only while this machine
+  holds the duty) and **Reports** (only with `persona.reports`).
+- The header's one action is **Assume duty** when nobody holds it, or **Load approved bundle** when this machine
+  holds it on an out-of-date version. **Release duty** is in the ⋯ menu while this machine holds it.
+- Assume asks for the model. It offers the persona's allowed models when the person may read its settings, and
+  this machine's providers otherwise; the relay refuses a model outside the list.
+- The hand-off note (Goal, Done, Next) is shown and editable only while this machine holds the duty, and is shown
+  again for review at release. The next holder starts from it.
+- What a person may do comes from their `persona.*` permissions in the capabilities, read in one place. An
+  unknown or missing permission allows nothing. The relay checks every call again.
+- **Needs you** lists the requests and scoped grants waiting for a person with `persona.approve`: who asked, the
+  persona, what it covers (a repository, or a pull request and its head commit), the conditions and when a grant
+  expires. **Approve** sends a fixed reason, because the relay requires one; **Decline** asks for the reason. The
+  first decision wins, and a later one is told so. The relay's own Needs item for the same request is not shown
+  twice.
+
+The Hub server holds the duty session for its machine, per persona:
+
+| State   | Event                                                | Next                          |
+| ------- | ---------------------------------------------------- | ----------------------------- |
+| none    | assume: a duty session starts and assumes            | holding                       |
+| none    | assume refused (held, model, permission)             | none; the unused session ends |
+| holding | heartbeat answered                                   | holding                       |
+| holding | heartbeat refused as out of date                     | holding; shown as stale       |
+| holding | load approved bundle: read it, heartbeat on its hash | holding on the approved hash  |
+| holding | release, or the relay names another holder or none   | none                          |
+| holding | heartbeat refused for any other reason               | none                          |
+| any     | leave, another machine id, or personas withdrawn     | none                          |
+
+Heartbeats go out three times per hold timeout, on a timer only. They report no usage and nothing about what the
+person does. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
+machine shows as "You, on another machine" without controls.
+
 ## Interactions
 
 ### Take and hand-off routing
@@ -581,9 +624,12 @@ Besides "Moving a thread", what ships:
   → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R2.
 - Mobile has no orchestrator, setup card or Move to… item.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
-- Company personas are not built. The relay's old personas package is wired with an empty catalogue, so it serves
-  no persona [relay cmd/hub/phase3.go:189-190], and does not fit the design in
-  [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
+  posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- Not built: personal sessions with a persona (R11), the company settings screen with templates, bundle approval
+  and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- Mobile has no persona screens.
 
 ## Decisions
 
