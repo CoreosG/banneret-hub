@@ -1,5 +1,5 @@
 import { useScratchOwners } from "./scratchOwnership";
-import { isWorkspaceScratch, workspaceIdForThread } from "./workspaces.logic";
+import { workspaceIdForThread } from "./workspaces.logic";
 // Banneret Hub: what the thread menu adds to T3's: Move to…, and the orchestrator roles. The sidebar,
 // the chat header and the command palette all build their menu from here, so each shows the same
 // items. An orchestrator is designated per person in each workspace, Personal included.
