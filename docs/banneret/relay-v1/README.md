@@ -30,7 +30,7 @@ All under `/relay/v1`.
 | `POST /facts` | The heartbeat: machine facts plus activity facts, every 30 seconds. |
 | `GET /today` | Needs you, shipped, working, stuck and optionally health. `?since=...` filters shipped work (see below). |
 | `GET /needs` | Needs-you items, paged, most urgent first. |
-| `GET /memory/notes`; `GET`, `PUT`, `DELETE` on `/memory/notes/{id}` | [Private, owner-scoped encrypted memory copies](memory-copies.md) when advertised in enrolled capabilities. |
+| `GET /memory/notes`; `GET`, `PUT`, `DELETE` on `/memory/notes/{id}` | [Private encrypted memory copies](memory-copies.md), scoped to the authenticated person ID, when advertised in enrolled capabilities. |
 | `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. |
 | `GET /repositories` | The company's repository list, paged: `projectKey`, `name`, optional `url`. |
 | `GET /events` | Server-sent events: `needs.changed`, `mention`, `chat.changed`, `chat.delivery`, `chat.pause.changed`, `bundle.changed`, `staff.removed`, `capabilities.changed`, `roles.changed`, `reset`. |

@@ -4870,8 +4870,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (memoryCapability?.relayCopy !== true)
         throw new RelayError("not_found", "Relay memory copies are disabled.");
       const token = (value: string) => spec.check("MemoryCopyToken", value) === null;
-      const ownerId = caller.person.id;
-      const notes = memoryNotes.get(ownerId);
+      const personId = caller.person.id;
+      const notes = memoryNotes.get(personId);
       const checkedQuery = (...keys: string[]) => {
         for (const key of query.keys()) {
           if (!keys.includes(key) || query.getAll(key).length !== 1)
@@ -4927,13 +4927,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         throw new RelayError("revision_mismatch", "The memory note revision does not match.");
       if (envelope === undefined) {
         notes!.delete(id);
-        if (notes!.size === 0) memoryNotes.delete(ownerId);
+        if (notes!.size === 0) memoryNotes.delete(personId);
         response.writeHead(204).end();
       } else {
         const record = { id, revision: NodeCrypto.randomBytes(16).toString("base64url"), envelope };
         const target = notes ?? new Map<string, MemoryCopyNote>();
         target.set(id, record);
-        memoryNotes.set(ownerId, target);
+        memoryNotes.set(personId, target);
         sendJson(response, creating ? 201 : 200, "MemoryCopyNote", record);
       }
       return;

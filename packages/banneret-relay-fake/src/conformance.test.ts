@@ -1042,8 +1042,8 @@ it.skipIf(external)(
   "keeps encrypted memory copies private and applies revision checks atomically",
   () =>
     onOwnFake({ memory: { personalRepo: false, relayCopy: true } }, async () => {
-      const owner = await enrol();
-      const second = await enrol({ login: owner.login });
+      const person = await enrol();
+      const second = await enrol({ login: person.login });
       const other = await enrol();
       const collection = "/relay/v1/memory/notes";
       const id = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -1054,37 +1054,41 @@ it.skipIf(external)(
         nonce: "AAAAAAAAAAAAAAAA",
         ciphertext: "AAAAAAAAAAAAAAAAAAAAAA",
       };
-      const anonymous = await client.send(owner.key, "GET", "/relay/v1/capabilities", {
+      const anonymous = await client.send(person.key, "GET", "/relay/v1/capabilities", {
         unsigned: true,
       });
       expect(anonymous.body).not.toHaveProperty("memory");
-      const capabilities = await call(owner, "GET", "/relay/v1/capabilities");
+      const capabilities = await call(person, "GET", "/relay/v1/capabilities");
       expectSchema("Capabilities", capabilities.body);
       expect(capabilities.body).toHaveProperty("memory", {
         personalRepo: false,
         relayCopy: true,
         envelopeVersions: [1],
       });
-      expectError(await client.send(owner.key, "GET", path), 401, "unauthenticated");
-      expectError(await call(owner, "PUT", path, envelope), 428, "revision_required");
+      expectError(await client.send(person.key, "GET", path), 401, "unauthenticated");
+      expectError(await call(person, "PUT", path, envelope), 428, "revision_required");
       for (const invalid of [
         { ...envelope, text: "private" },
         { ...envelope, version: 2 },
       ]) {
-        expectError(await call(owner, "PUT", path + "?revision=absent", invalid), 400, "malformed");
+        expectError(
+          await call(person, "PUT", path + "?revision=absent", invalid),
+          400,
+          "malformed",
+        );
       }
 
       expectError(
-        await client.send(owner.key, "PUT", path + "?revision=absent", {
-          token: owner.token,
-          device: owner.machineId,
+        await client.send(person.key, "PUT", path + "?revision=absent", {
+          token: person.token,
+          device: person.machineId,
           body: envelope,
           signOverride: { target: path + "?revision=" + id },
         }),
         401,
         "signature_invalid",
       );
-      const created = await call(owner, "PUT", path + "?revision=absent", envelope);
+      const created = await call(person, "PUT", path + "?revision=absent", envelope);
       expect(created.status).toBe(201);
       expectSchema("MemoryCopyNote", created.body);
       const { revision } = created.body as { revision: string };
@@ -1096,7 +1100,7 @@ it.skipIf(external)(
       });
       const nextId = "BAAAAAAAAAAAAAAAAAAAAA";
       const another = await call(
-        owner,
+        person,
         "PUT",
         collection + "/" + nextId + "?revision=absent",
         envelope,
@@ -1119,24 +1123,32 @@ it.skipIf(external)(
       expect((await call(other, "PUT", path + "?revision=absent", envelope)).status).toBe(201);
 
       const nextPath = path + "?revision=" + revision;
-      const competing = await Promise.all([
-        call(owner, "PUT", nextPath, envelope),
-        call(second, "PUT", nextPath, envelope),
-      ]);
-      const updated = competing.find((reply) => reply.status === 200)!;
-      expectError(
-        competing.find((reply) => reply !== updated)!,
-        412,
-        "revision_mismatch",
+      const writes = [
+        { device: person, envelope: { ...envelope, ciphertext: "BBBBBBBBBBBBBBBBBBBBBA" } },
+        { device: second, envelope: { ...envelope, ciphertext: "CCCCCCCCCCCCCCCCCCCCCA" } },
+      ];
+      const competing = await Promise.all(
+        writes.map((write) => call(write.device, "PUT", nextPath, write.envelope)),
       );
+      const winner = competing.findIndex((reply) => reply.status === 200);
+      expect(winner).toBeGreaterThanOrEqual(0);
+      expectError(competing[1 - winner]!, 412, "revision_mismatch");
+      const updated = competing[winner]!;
       const currentRevision = (updated.body as { revision: string }).revision;
       expect(currentRevision).not.toBe(revision);
-      expectError(await call(owner, "DELETE", nextPath), 412, "revision_mismatch");
+      expect(updated.body).toEqual({
+        id,
+        revision: currentRevision,
+        envelope: writes[winner]!.envelope,
+      });
+      expect((await call(other, "GET", path)).body).toMatchObject({ envelope });
+      expect((await call(person, "GET", path)).body).toEqual(updated.body);
+      expectError(await call(person, "DELETE", nextPath), 412, "revision_mismatch");
       expect((await call(second, "DELETE", path + "?revision=" + currentRevision)).status).toBe(
         204,
       );
-      expectError(await call(owner, "GET", path), 404, "not_found");
-      const recreated = await call(owner, "PUT", path + "?revision=absent", envelope);
+      expectError(await call(person, "GET", path), 404, "not_found");
+      const recreated = await call(person, "PUT", path + "?revision=absent", envelope);
       expect(recreated.status).toBe(201);
       expectError(
         await call(second, "DELETE", path + "?revision=" + currentRevision),
@@ -1149,11 +1161,11 @@ it.skipIf(external)(
 
 // quarantine: #205 the memory-copy routes are staged in the fake first.
 it.skipIf(external)("leaves memory copies disabled by default", async () => {
-  const owner = await enrol();
-  expect((await call(owner, "GET", "/relay/v1/capabilities")).body).not.toHaveProperty("memory");
-  expectError(await call(owner, "GET", "/relay/v1/memory/notes"), 404, "not_found");
+  const person = await enrol();
+  expect((await call(person, "GET", "/relay/v1/capabilities")).body).not.toHaveProperty("memory");
+  expectError(await call(person, "GET", "/relay/v1/memory/notes"), 404, "not_found");
   expectError(
-    await call(owner, "GET", "/relay/v1/memory/notes/AAAAAAAAAAAAAAAAAAAAAA"),
+    await call(person, "GET", "/relay/v1/memory/notes/AAAAAAAAAAAAAAAAAAAAAA"),
     404,
     "not_found",
   );

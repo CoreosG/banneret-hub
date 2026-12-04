@@ -6695,7 +6695,7 @@ components:
       type: object
       properties:
         personalRepo: { type: boolean, description: Whether company policy allows a personal Git copy. Absent allows. }
-        relayCopy: { type: boolean, description: Whether the relay offers an owner-scoped encrypted copy. Absent is off. }
+        relayCopy: { type: boolean, description: Whether the relay offers an encrypted copy scoped to the authenticated person ID. Absent is off. }
         envelopeVersions:
           type: array
           minItems: 1

@@ -69,7 +69,7 @@ A remote note with a bad name, key or scope stops the sync with an error [apps/s
 ### Relay copy contract
 
 The [relay copy contract](../../banneret/relay-v1/memory-copies.md) defines signed capabilities,
-an owner-scoped list and note resource, and a versioned ciphertext envelope. The fake relay implements
+a list and note resource scoped to the authenticated person ID, and a versioned ciphertext envelope. The fake relay implements
 the contract for conformance. The Hub's signed relay client can address the resource.
 
 ### Knowledge search (local)

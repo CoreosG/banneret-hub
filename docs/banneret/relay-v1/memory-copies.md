@@ -11,9 +11,9 @@ capabilities read. An explicit false refuses it. Anonymous responses omit `memor
 
 Every operation uses enrolled device signing. The relay looks up notes under the authenticated
 person ID from the token's machine. Different devices of the same person share that namespace.
-Staff, agents acting as another identity, and pool hosts receive no cross-owner access.
+Staff, agents acting as another identity, and pool hosts receive no access to another person's notes.
 
-The stored record is the owner ID, a randomly assigned opaque 128-bit note ID, an opaque 128-bit
+The stored record is the authenticated person ID, a randomly assigned opaque 128-bit note ID, an opaque 128-bit
 revision, and the envelope. IDs and revisions use canonical, unpadded base64url. The Hub assigns the
 note ID once and keeps it across edits and across copies of that note. Note titles, kinds, tags, scopes,
 paths, and timestamps belong inside the ciphertext. The relay returns successful reads with
@@ -23,7 +23,7 @@ paths, and timestamps belong inside the ciphertext. The relay returns successful
 | --------------------------- | ------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET `/memory/notes`         | Any           | Optional `cursor` and `limit` (1–100, default 50) | 200. Lists `{id, revision}` in ascending ASCII ID order, strictly after the cursor. The next cursor is the final returned ID if more rows exist, otherwise null. |
 | GET `/memory/notes/{id}`    | Present       | —                                                 | 200 with `{id, revision, envelope}`.                                                                                                                             |
-| GET `/memory/notes/{id}`    | Absent        | —                                                 | 404 `not_found`, including IDs present only under another owner.                                                                                                 |
+| GET `/memory/notes/{id}`    | Absent        | —                                                 | 404 `not_found`, including IDs present only in another person's notes.                                                                                           |
 | PUT `/memory/notes/{id}`    | Absent        | `revision=absent`                                 | 201 with the new record.                                                                                                                                         |
 | PUT `/memory/notes/{id}`    | Present       | `revision` exactly matches                        | 200 with the new record.                                                                                                                                         |
 | DELETE `/memory/notes/{id}` | Present       | `revision` exactly matches                        | 204. Removes the record.                                                                                                                                         |
@@ -38,7 +38,9 @@ The relay compares and mutates in one atomic operation. Every accepted PUT gets 
 from a cryptographic random source, including a recreation after DELETE. A delete leaves no
 tombstone. After an ambiguous response, the Hub reads the current state before reconciling its
 per-note baseline. A listing is not a snapshot. The Hub confirms any proposed delete or overwrite
-against the current note state.
+against the current note state. The Hub decodes every note and list reply against the closed `MemoryCopyNote` or
+`MemoryCopyPage` schema. It refuses a note whose ID differs from the requested ID or whose envelope
+version the relay did not advertise.
 
 ## Envelope version 1
 
@@ -65,6 +67,24 @@ data. It holds no key, recovery phrase, or plaintext.
   Changing algorithms requires a new version. Changing a recovery phrase or rotating a key uses
   a fresh salt and conditional PUT for each relay note. On interruption, each envelope still
   identifies the key derivation inputs it needs.
+
+## What a reader trusts
+
+The envelope authenticates two things: its version and the note ID in the AAD. Moving an envelope
+to another note ID fails authentication. The envelope does not authenticate the revision, the person
+it belongs to, or whether it is the latest copy. The relay assigns the revision after the Hub seals
+the note, so v1 cannot put the revision in the AAD.
+
+The reader takes the revision and the person binding from the authenticated relay protocol: the
+signed device request, the namespace of the authenticated person ID, and the revision in the relay's
+reply over HTTPS to the enrolled relay origin. Relay v1 signs requests, not replies. Freshness rests
+on that reply. Recovery treats the note and revision the relay
+returns to a signed request as the current copy. Revisions are random, not ordered, so
+they show whether a note changed, not which copy is newer. A relay, a backup, or anyone holding an
+older copy can serve an earlier envelope for the same note ID, and it still authenticates.
+Recovery with only the recovery phrase cannot detect such a stale but authentic envelope. A Hub
+that still has its per-note baseline compares the returned revision with it and confirms any change
+before it overwrites local text.
 
 The [v1 example](examples/memory-copy-note.json) uses the sample phrase `example recovery phrase`
 and the UTF-8 note bytes `Private note for the contract test`. Its deterministic inputs are for
