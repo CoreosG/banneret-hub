@@ -8052,7 +8052,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // one it is still unloading after thread/unsubscribe until it emits thread/closed.
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
-          params: Memory.CodexResumeParams,
+          params: Record<string, unknown>,
         ) {
           const resume = memory.resume(threadId, params, appThreadByNativeThread);
           return yield* resume.pipe(

@@ -7,8 +7,7 @@ import * as Layer from "effect/Layer";
 
 import { definition } from "../shared/definition.ts";
 
-import * as BanneretCommentEdits from "./banneretCommentEdits.ts";
-import { banneretLocalHosts } from "./banneretLocalHosts.ts";
+import { banneretCapabilities } from "./banneretCapabilities.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import * as GitLabIssueTracker from "./GitLabIssueTracker.ts";
@@ -22,8 +21,7 @@ const makeInstance = Effect.all({
   discovery: Effect.succeed(GitLabSourceControlProvider.discovery),
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
-  banneretTracker: Effect.map(BanneretCommentEdits.make, (commentEdits) => ({ commentEdits })),
-  banneretLocalHosts: Effect.succeed(banneretLocalHosts),
+  ...banneretCapabilities,
 });
 
 export const driver = defineSourceControlDriver({
