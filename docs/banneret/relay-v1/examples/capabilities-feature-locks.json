@@ -17,7 +17,8 @@
   "workflow": {
     "featureLocks": {
       "orchestrators": { "enabled": true },
-      "teamChat": { "enabled": false }
+      "teamChat": { "enabled": false },
+      "workspaceRelayAllow": { "enabled": false }
     }
   }
 }

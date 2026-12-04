@@ -418,7 +418,9 @@ The recipient can decline or go through **Take**. A named-person auto-accept rul
 
 Open the thread's tool settings to choose **None**, **Read** or **Read + write** for each source. The Hub checks the current level on each call. Between turns, calls are parked. Shell and file permissions follow the thread's own permission mode.
 
-When a Hub write needs your approval, inspect the tool, destination and arguments on the card. **Approve once** runs that stored call after another permission check. Refuse with a reason to tell the agent why. When offered, **Always allow** applies to that tool for the agent. Sensitive calls and agent answer turns require individual decisions. Pending calls expire when the turn ends or after 24 hours. If a restart interrupts a write, its outcome is unknown. Check the destination before trying again.
+When a Hub write needs your approval, inspect the tool, destination and arguments on the card. A thread move or copy shows where the thread goes instead. **Approve once** runs that stored call after another permission check. **Deny** refuses it; add a reason to tell the agent why. When offered, **Always allow** applies to that tool for the agent. Sensitive calls and agent answer turns require individual decisions.
+
+The composer's **Workspace & relay** chip sets each thread to **Ask first** (the default) or **Allow**. Allow runs workspace moves and other Hub writes that are not sensitive without a card, in turns you started or that your own agent threads started. Sensitive tools, review threads and turns that other people or their agents started still ask. Settings → Banneret holds the default for new threads; delegated and linked threads start on Ask first. A company can lock Allow off for its workspace. Pending calls expire when the turn ends or after 24 hours. If a restart interrupts a write, its outcome is unknown. Check the destination before trying again.
 
 ### Reviewing a pull request
 

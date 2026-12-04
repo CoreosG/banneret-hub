@@ -26,14 +26,14 @@ Open **Tool access** in a thread to set the Banneret toolkit and each available 
 
 ## Decide a write
 
-A write through a plugin endpoint or the built-in Banneret toolkit appears in the thread and in **Needs you** on the machine running it. Check the tool and arguments. **Approve once** runs that stored call. **Always allow** also saves a rule for that tool, thread and source. Destructive tools and turns started by another agent require a decision each time. **Refuse** sends your reason to the agent. The first decision records the client that made it.
+A write through a plugin endpoint or the built-in Banneret toolkit appears in the thread and in **Needs you** on the machine running it. Check the tool and arguments. **Approve once** runs that stored call. **Always allow** also saves a rule for that tool, thread and source. Destructive tools and turns started by another agent require a decision each time. **Deny** refuses the call and sends your reason, if you give one, to the agent. A built-in Banneret write that is not sensitive runs without a card while the thread's **Workspace & relay** is set to **Allow**; plugin tools always ask. The first decision records the client that made it.
 
 | State on disk | Event                                 | Result                                                                      |
 | ------------- | ------------------------------------- | --------------------------------------------------------------------------- |
 | New call      | Write access and no applicable rule   | Pending. The Hub saves the arguments and their hash.                        |
 | New call      | Matching refusal or always-allow rule | Return the earlier refusal reason, or run the permitted call.               |
 | Pending       | Approve once or always                | Running. The Hub checks the turn, source and current grant before dispatch. |
-| Pending       | Refuse                                | Refused. Identical retries in the thread receive the saved reason.          |
+| Pending       | Deny                                  | Refused. Identical retries in the thread receive the saved reason.          |
 | Pending       | Turn ends or the call is 24 hours old | Expired.                                                                    |
 | Pending       | Hub restarts                          | Keep the call and its deadline.                                             |
 | Running       | Dispatch returns                      | Ran or failed.                                                              |

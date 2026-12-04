@@ -1338,6 +1338,10 @@ The object maps stable workspace feature IDs to `{ "enabled": true }` or `{ "ena
 validates that each lock has a boolean value, and sends them only to an authenticated enrolled machine.
 Requests made by clients cannot set these values.
 
+`workspaceRelayAllow` is a lock-only ID with no member switch. Locked off, every thread of the workspace stays
+on the composer's Workspace & relay **Ask first**: each Hub write waits for an exact-call approval. Locked on, or
+absent, the member may choose **Allow**. A relay accepts it like any other feature ID.
+
 Clients ignore unknown feature IDs. A relay that has never advertised support supplies no locks.
 An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
 a missing or false flag after support is known, or a malformed policy leaves the last valid policy
