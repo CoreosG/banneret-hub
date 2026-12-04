@@ -35,10 +35,12 @@ export function stripFolderNames(
   },
 ): string {
   const message = input.message.toLowerCase();
-  const project = input.projectTitle?.toLowerCase();
+  const slug = (text: string) => text.toLowerCase().replace(/[\s_-]+/g, "-");
+  // A folder named for the project, such as "frontend" in "Acme Frontend", is the project's name.
+  const project = slug(input.projectTitle ?? "");
   const names = input.folderNames
     .map((name) => name.toLowerCase())
-    .filter((name) => name.length > 0 && name !== project);
+    .filter((name) => name.length > 0 && !project.includes(slug(name)));
   const parts = names.flatMap((name) => {
     if (!scratchFolderName.test(name)) return [];
     const [, date, words] = /^(\d{4}-\d{2}-\d{2})-(.*)$/.exec(name) ?? [];

@@ -148,6 +148,16 @@ it.layer(testLayer)("Generated titles", (it) => {
 describe("stripFolderNames", () => {
   const folderNames = [NEUTRAL_TITLE_FOLDER, "dRiOAZ", FOLDER];
 
+  it("keeps the project's name when its folder is named after it", () => {
+    expect(
+      stripFolderNames("Frontend login fix", {
+        message: "the login button does nothing",
+        projectTitle: "Acme Frontend",
+        folderNames: ["frontend"],
+      }),
+    ).toBe("Frontend login fix");
+  });
+
   it("keeps a word the person wrote even when the folder carries it", () => {
     expect(stripFolderNames("Uitest reply check", { message: FIRST_MESSAGE, folderNames })).toBe(
       "Uitest reply check",

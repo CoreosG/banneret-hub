@@ -1,5 +1,10 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProviderInstanceId,
+  ServerConfig,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
@@ -37,9 +42,7 @@ const config = Schema.decodeSync(ServerConfig)({
     otlpTracesEnabled: false,
     otlpMetricsEnabled: false,
   },
-  settings: {
-    textGenerationModelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
-  },
+  settings: {},
 });
 const environments: EnvironmentPresentation[] = [
   {
@@ -86,7 +89,7 @@ vi.mock(import("../state/entities"), async (original) => ({
   useProjects: () => [],
   useServerConfigs: () => new Map([[environmentId, config]]),
 }));
-// The server has not answered yet, so its pushed settings still hold the chosen model.
+// The server has not answered yet, so its pushed settings still hold the previous model.
 vi.mock(import("../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => () => new Promise(() => {})) as never,
@@ -114,12 +117,26 @@ function TextGenerationRow() {
           }
         />
       }
-      control={<span>picker</span>}
+      control={
+        <button
+          type="button"
+          onClick={() =>
+            updateSettings({
+              textGenerationModelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: "claude-haiku-5-5",
+              },
+            })
+          }
+        >
+          Claude Haiku
+        </button>
+      }
     />
   );
 }
 
-it("reads Built-in default as soon as the text generation model is reset", async () => {
+it("names the text generation model's source as soon as it is chosen or reset", async () => {
   await using _screen = await render(
     <AppAtomRegistryProvider>
       <SettingsScopeProvider search={{}} onChange={() => {}}>
@@ -130,12 +147,15 @@ it("reads Built-in default as soon as the text generation model is reset", async
   const source = (summary: string) =>
     page.getByRole("button", { name: `${summary}. Show where this value comes from` });
 
+  await expect.element(source("Built-in default")).toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "Claude Haiku" }));
   await expect.element(source("Set on the environment")).toBeInTheDocument();
   await userEvent.click(
     page.getByRole("button", { name: "Reset text generation model to default" }),
   );
 
   await expect.element(source("Built-in default")).toBeInTheDocument();
+  await expect.element(source("Set on the environment")).not.toBeInTheDocument();
   await userEvent.click(source("Built-in default"));
   const environmentLayer = page.getByRole("listitem").filter({ hasText: "Environment" });
   await expect.element(environmentLayer.getByText("Inherits", { exact: true })).toBeInTheDocument();
