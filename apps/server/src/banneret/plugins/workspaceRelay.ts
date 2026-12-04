@@ -141,7 +141,8 @@ const MAX_SENDER_HOPS = 3;
 /**
  * Whether the person started this thread's active turn: their own message, or a message from one of
  * their local agent threads whose own latest turn they started. Answer turns, review threads, relay
- * deliveries from other people and messages from linked environments are someone else's.
+ * deliveries from other people, messages from linked environments and guest-shared threads are
+ * someone else's.
  */
 export const personStartedTurn = Effect.fn("WorkspaceRelay.personStartedTurn")(function* (
   threads: Threads,
@@ -156,6 +157,8 @@ export const personStartedTurn = Effect.fn("WorkspaceRelay.personStartedTurn")(f
     const runId = hops === 0 ? shell.activeRunId : (shell.activeRunId ?? shell.latestRunId);
     if (!runId) return false;
     const records = yield* threads.getThreadRecords(current, ["runs"], { runIds: [runId] });
+    // A guest's message reaches the thread as the host's own, so a shared thread never counts.
+    if (records.thread?.guestShare) return false;
     const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
     if (!messageId || answeringAsk(messageId)) return false;
     const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
@@ -189,8 +192,11 @@ export const allowsWithoutCard = Effect.fn("WorkspaceRelay.allowsWithoutCard")(
     if (typeof input?.projectId === "string")
       owners.push(yield* projectOwner(ProjectId.make(input.projectId), env));
     if (typeof input?.threadId === "string" && input.threadId !== threadId) {
-      const moved = yield* threads.getThreadShell(ThreadId.make(input.threadId));
-      owners.push(moved ? yield* threadOwner(moved.id, moved.projectId) : null);
+      // Moving another thread also needs that thread on Allow.
+      const moved = ThreadId.make(input.threadId);
+      if ((yield* stateFor(threads, { threadId: moved })).value !== "allow") return false;
+      const shell = yield* threads.getThreadShell(moved);
+      owners.push(shell ? yield* threadOwner(shell.id, shell.projectId) : null);
     }
     return (yield* lockedOff(owners)) === undefined;
   },

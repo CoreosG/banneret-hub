@@ -172,6 +172,11 @@ means Ask first. [plugins/workspaceRelay.ts; plugins/approvals.ts; web banneret/
 - Agent-made and workflow-step threads join delegated and linked ones in starting on Ask first.
 - The model picker's Permissions footer does not repeat the control: the chip is always visible.
 - Mobile has no chip yet. Its threads follow the value saved on the machine, which starts on Ask first.
+- Guest-shared threads always ask: a guest's message reaches the thread as the host's own.
+- Moving another thread also needs that thread on Allow.
+
+**Known limitation.** For a message from another of the person's threads, the Hub checks that thread's
+latest turn, not the turn that sent the message, because a message does not record its sending turn.
 
 **Who decides.** Any client of the machine's server that can call `plugins.decide`. The actor recorded is the
 deciding client's session label, or `Local owner` [apps/server/src/banneret/lease/LeaseService.ts:1059-1066].

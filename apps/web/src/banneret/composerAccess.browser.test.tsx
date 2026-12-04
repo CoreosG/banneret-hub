@@ -2,7 +2,7 @@
 // code Permissions chip (labels, then icons, then the ⋯ menu).
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { WorkspaceRelayState } from "@t3tools/contracts";
+import type { CallApproval, WorkspaceRelayState } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,6 +27,7 @@ import {
   resolveComposerControlsOwnership,
   workspaceRelayFeed,
 } from "./composerAccess";
+import { callApprovalsFeed } from "./CallApprovals";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectNoOverlap, expectUnclipped, forEachViewport } from "./test/viewports";
 
@@ -87,6 +88,9 @@ async function start(resources: DisposableStack, initial: WorkspaceRelayState = 
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const saved = serve(resources, initial);
+  appAtomRegistry.refresh(
+    callApprovalsFeed({ environmentId: ENVIRONMENT_ID, input: { threadId: thread.id } }),
+  );
   // A feed another test left mounted would answer from its own fake server.
   appAtomRegistry.refresh(
     workspaceRelayFeed({
@@ -253,5 +257,39 @@ forEachViewport("Workspace & relay chip and menu", async (at) => {
   const menu = page.getByRole("menuitemradio", { name: "Allow" });
   await expect.element(menu).toBeVisible();
   expectUnclipped(menu.element().closest('[role="menu"]')!, "Workspace & relay menu");
+  await at.screenshot();
+});
+
+const heldMove: CallApproval = {
+  id: "held-move",
+  threadId: thread.id,
+  threadTitle: thread.title,
+  turn: "run",
+  sensitive: false,
+  source: "banneret",
+  name: "banneret_thread_move",
+  args: '{"action":"move","projectId":null}',
+  allowAlways: true,
+  state: "pending",
+  actor: "",
+  reason: "",
+};
+
+forEachViewport("held workspace move card", async (at) => {
+  using resources = new DisposableStack();
+  resources.use(
+    answerRpc("plugins.approvals", () =>
+      Stream.concat(Stream.succeed<readonly CallApproval[]>([heldMove]), Stream.never),
+    ),
+  );
+  const { app } = await start(resources);
+  await using _app = app;
+  await userEvent.click(page.getByRole("button", { name: "Review decisions" }));
+  const title = page.getByText("Move this thread to another workspace?");
+  await expect.element(title).toBeVisible();
+  const card = title.element().closest("[data-banneret-call-approval]")!;
+  expectUnclipped(page.getByRole("button", { name: "Approve once" }).element(), "Approve once");
+  expectUnclipped(page.getByRole("button", { name: "Deny" }).element(), "Deny");
+  expect(card.querySelector("pre"), "no raw arguments").toBeNull();
   await at.screenshot();
 });

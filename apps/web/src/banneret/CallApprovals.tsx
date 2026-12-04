@@ -18,7 +18,7 @@ import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { useWorkspaces } from "./workspacesStore";
 import { workspaceRelayFeed } from "./composerAccess";
 
-const feed = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+export const callApprovalsFeed = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "Local call approvals",
   tag: "plugins.approvals",
 });
@@ -201,14 +201,16 @@ export function CallApprovalCard({
                 : "Only a turn started by its owner can save an always-allow rule."}
             </p>
           )}
-          <label className="text-xs text-muted-foreground">
-            Reason for the agent (optional)
-            <input
-              className="ml-2 rounded border px-2 text-foreground"
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
+          {!move && (
+            <label className="text-xs text-muted-foreground">
+              Reason for the agent (optional)
+              <input
+                className="ml-2 rounded border px-2 text-foreground"
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={busy} onClick={() => void choose("once")}>
               Approve once
@@ -258,7 +260,9 @@ export function useCallApprovalCards(
   enabled = true,
 ) {
   const result = useAtomValue(
-    enabled ? feed({ environmentId, input: threadId ? { threadId } : {} }) : noApprovals,
+    enabled
+      ? callApprovalsFeed({ environmentId, input: threadId ? { threadId } : {} })
+      : noApprovals,
   );
   const cards = (result?._tag === "Success" ? result.value : []).map((call) => ({
     call,

@@ -61,12 +61,18 @@ const projects = new Map([
 function world(
   threads: Record<
     string,
-    { projectId?: ProjectId; turn?: Turn } & Partial<OrchestrationV2ThreadShell>
+    {
+      projectId?: ProjectId;
+      turn?: Turn;
+      guestShared?: boolean;
+    } & Partial<OrchestrationV2ThreadShell>
   >,
 ) {
   const shells = new Map<string, OrchestrationV2ThreadShell>();
+  const shared = new Set<string>();
   const turns = new Map<string, Turn>();
-  for (const [name, { turn, projectId, ...patch }] of Object.entries(threads)) {
+  for (const [name, { turn, projectId, guestShared, ...patch }] of Object.entries(threads)) {
+    if (guestShared) shared.add(name);
     const runId = RunId.make("run-" + name);
     shells.set(name, {
       ...liveThreadShell(ThreadId.make(name)),
@@ -82,6 +88,7 @@ function world(
     getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
     getThreadRecords: ((id: ThreadId) =>
       Effect.succeed({
+        ...(shared.has(id) && { thread: { guestShare: { id: "share" } } }),
         runs: turns.has(id)
           ? [{ id: RunId.make("run-" + id), userMessageId: MessageId.make(messageIdOf(id)) }]
           : [],
@@ -231,7 +238,15 @@ it.effect("Allow applies to a turn another of the person's agent threads started
 it.effect("Allow still asks in turns someone else started", () =>
   run(
     Effect.gen(function* () {
-      for (const thread of ["answer", "delivery", "linked", "relayed", "review-abc", "system"])
+      for (const thread of [
+        "answer",
+        "delivery",
+        "linked",
+        "relayed",
+        "review-abc",
+        "system",
+        "guest",
+      ])
         yield* set(thread, "allow");
       // An answer to another person's agent.
       expect(yield* allows("answer")).toBe(false);
@@ -244,6 +259,8 @@ it.effect("Allow still asks in turns someone else started", () =>
       // A review thread.
       expect(yield* allows("review-abc")).toBe(false);
       expect(yield* allows("system")).toBe(false);
+      // A guest's message, sent on by the host.
+      expect(yield* allows("guest")).toBe(false);
     }),
     {
       answer: {
@@ -255,6 +272,7 @@ it.effect("Allow still asks in turns someone else started", () =>
       answering: { turn: { createdBy: "agent", messageId: "agent-ask:a2:d2" } },
       "review-abc": { turn: {} },
       system: { turn: { createdBy: "system" } },
+      guest: { turn: {}, guestShared: true },
     },
   ),
 );
@@ -338,6 +356,19 @@ it.effect("a move into a locked workspace still asks", () =>
     }),
     { mine: { turn: {} } },
     { workspaceRelayAllow: { enabled: false } },
+  ),
+);
+
+it.effect("moving another thread also needs that thread on Allow", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set("mine", "allow");
+      const moveOther = { action: "move", projectId: personal, threadId: "other" };
+      expect(yield* allows("mine", "banneret_thread_move", moveOther)).toBe(false);
+      yield* set("other", "allow");
+      expect(yield* allows("mine", "banneret_thread_move", moveOther)).toBe(true);
+    }),
+    { mine: { turn: {} }, other: {} },
   ),
 );
 

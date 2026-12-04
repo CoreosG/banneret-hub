@@ -97,10 +97,14 @@ function useThreadState(thread: ScopedThreadRef) {
 /** Two radio rows with their descriptions, then the note. Lives inside a Menu. */
 function WorkspaceRelayRows(props: {
   state: WorkspaceRelayState;
+  environmentId: EnvironmentId;
   onChange: (value: WorkspaceRelayAccess) => void;
 }) {
   const descriptionId = useId();
-  const locked = props.state.lockedReason;
+  const writable = useAtomValue(saveValue.permissionAtom(props.environmentId));
+  const locked =
+    props.state.lockedReason ??
+    (writable ? undefined : "This client cannot change Workspace & relay.");
   return (
     <div data-workspace-relay className="grid w-72 gap-1.5 px-2 py-1.5">
       <div className="font-medium text-muted-foreground text-xs">Workspace & relay</div>
@@ -121,7 +125,7 @@ function WorkspaceRelayRows(props: {
               value={value}
               label={option.label}
               aria-label={option.label}
-              disabled={value === "allow" && locked !== undefined}
+              disabled={!writable || (value === "allow" && locked !== undefined)}
               aria-describedby={`${descriptionId}-${value}`}
               closeOnClick
               className="-mx-2 grid cursor-pointer grid-cols-[1rem_1fr_1rem] items-start gap-x-2 rounded-sm px-2 py-1.5 outline-none data-disabled:cursor-not-allowed data-disabled:opacity-64 data-highlighted:bg-accent"
@@ -204,6 +208,7 @@ const WorkspaceRelayChip = memo(function WorkspaceRelayChip(props: {
       <MenuPopup align="start" {...menuProps}>
         <WorkspaceRelayRows
           state={state}
+          environmentId={props.thread.environmentId}
           onChange={(value) => void saveWorkspaceRelay(props.thread.environmentId, target, value)}
         />
       </MenuPopup>
@@ -220,6 +225,7 @@ function WorkspaceRelaySection(props: { thread: ScopedThreadRef }) {
       <div className="mx-2 my-1 h-px bg-border" />
       <WorkspaceRelayRows
         state={state}
+        environmentId={props.thread.environmentId}
         onChange={(value) => void saveWorkspaceRelay(props.thread.environmentId, target, value)}
       />
     </>
@@ -233,6 +239,7 @@ export function WorkspaceRelayDefault(props: { environmentId: EnvironmentId }) {
   const result = useAtomValue(
     workspaceRelayFeed({ environmentId: props.environmentId, input: { target: null } }),
   );
+  const writable = useAtomValue(saveValue.permissionAtom(props.environmentId));
   if (result._tag !== "Success") return null;
   return (
     <SettingsSection title="New threads">
@@ -243,6 +250,7 @@ export function WorkspaceRelayDefault(props: { environmentId: EnvironmentId }) {
         control={
           <select
             aria-label="Workspace & relay for new threads"
+            disabled={!writable}
             className="rounded-md border bg-background px-2 py-1 text-sm"
             value={result.value.defaultValue}
             onChange={(event) =>
