@@ -7,6 +7,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  MessageId,
   ProjectId,
   ThreadId,
   type OrchestrationV2ThreadLaunchInput,
@@ -19,7 +20,10 @@ import { expect } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  ThreadManagementService,
+  type ThreadManagementSendResult,
+} from "../orchestration-v2/ThreadManagementService.ts";
 import { makeAgentWorkspaceThreads } from "./agentWorkspaceThreads.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
@@ -158,6 +162,82 @@ it.effect(
         expect(called).toEqual([personalThread]);
       }).pipe(Effect.provideService(McpInvocationContext, agent));
     }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("lets a full-access peer read, send to and wait on existing No project threads", () =>
+  Effect.gen(function* () {
+    yield* put({ workspaces: [company] });
+    yield* recordScratchOwner(companyThread, company.id);
+    const shells = [personalThread, companyThread].map((id) => ({
+      ...liveThreadShell(id),
+      projectId: scratch,
+    }));
+    const unresolved = liveThreadShell(ThreadId.make("unresolved"));
+    const delivered: ThreadId[] = [];
+    const mocks = yield* Layer.build(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.succeed(
+              id === unresolved.id ? unresolved : (shells.find((shell) => shell.id === id) ?? null),
+            ),
+          listProjectThreads: () => Effect.succeed(shells),
+          sendToThread: ({ threadId }) =>
+            Effect.sync(() => {
+              delivered.push(threadId);
+              return { delivery: "queued" } as ThreadManagementSendResult;
+            }),
+          waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
+        }),
+        Layer.mock(OrchestratorV2)({}),
+      ),
+    );
+    const [threads] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      Context.get(mocks, OrchestratorV2),
+      { listShells: () => Effect.succeed([]) },
+    );
+    for (const access of ["approval-required", "full-access"] as const) {
+      yield* Effect.gen(function* () {
+        expect(yield* threads.listProjectThreads({ includeSubagents: false })).toEqual([]);
+        expect(yield* threads.getThreadShell(unresolved.id)).toBeNull();
+        for (const shell of shells) {
+          const target = { threadId: shell.id, projectId: scratch };
+          const send = threads.sendToThread({
+            ...target,
+            commandId: CommandId.make("send"),
+            messageId: MessageId.make("hello"),
+            text: "Hello",
+            attachments: [],
+            mode: "auto",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          if (access === "full-access") {
+            expect((yield* send).delivery).toBe("queued");
+            expect(yield* threads.getThreadShell(shell.id)).toEqual(shell);
+            expect((yield* threads.waitForThread({ ...target, timeoutMs: 1 })).threadId).toBe(
+              shell.id,
+            );
+          } else {
+            expect((yield* Effect.flip(send))._tag).toBe("ThreadManagementThreadNotFoundError");
+            expect(yield* threads.getThreadShell(shell.id)).toBeNull();
+          }
+        }
+      }).pipe(
+        Effect.provideService(McpInvocationContext, {
+          environmentId,
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 0,
+          requestNamespace: "client:peer",
+          thread: undefined,
+          client: { sessionId: "peer", label: "Peer", linked: true, access },
+        }),
+      );
+    }
+    expect(delivered).toEqual([personalThread, companyThread]);
+    expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
 const event = (id: ThreadId, parentThreadId: ThreadId | null) => {

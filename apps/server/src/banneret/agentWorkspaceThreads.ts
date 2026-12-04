@@ -56,14 +56,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   ) {
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null || target.deletedAt !== null) return null;
-    // A linked client can follow Personal work that its own authenticated link made here.
-    if (
-      caller.thread === undefined &&
-      caller.client?.linked &&
-      target.linkOrigin?.sessionId !== caller.client.sessionId
-    )
-      return null;
-    const parent = yield* callerShell(caller);
+    const link = caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
+    const fullAccessLink = link?.access === "full-access";
+    if (link && !fullAccessLink && target.linkOrigin?.sessionId !== link.sessionId) return null;
+    // A full-access peer has no local caller thread. Resolve the known target in its own workspace.
+    const parent = fullAccessLink ? target : yield* callerShell(caller);
     if (parent?.deletedAt) return null;
     const [visible] = yield* filter(projects, caller.environmentId, parent, [target]).pipe(
       Effect.orElseSucceed(() => []),
