@@ -1,0 +1,339 @@
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Command } from "effect/cli";
+import * as TestClock from "effect/testing/TestClock";
+import * as TestConsole from "effect/testing/TestConsole";
+import { expect } from "vite-plus/test";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import {
+  ThreadManagementService,
+  type ThreadManagementSendResult,
+} from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { makeAgentWorkspaceThreads, scopedThreads } from "./agentWorkspaceThreads.ts";
+import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { crossWorkspaceCommand, keepLocalCliSessionAlive } from "./crossWorkspaceCli.ts";
+import { recordScratchOwner } from "./ScratchOwnership.ts";
+import { put } from "./Workspaces.ts";
+
+const company = {
+  id: "company",
+  name: "Company",
+  kind: "solo" as const,
+  projectKeys: [],
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+const scratch = ProjectId.make("scratch");
+const environmentId = EnvironmentId.make("local");
+const personalThread = ThreadId.make("personal");
+const companyThread = ThreadId.make("company");
+const orchestrator = ThreadId.make("orchestrator");
+
+const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "cross-workspace-" }).pipe(
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provideMerge(
+    Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: (id) => Effect.succeed(id === scratch),
+    }),
+  ),
+);
+
+const caller = (over: Partial<McpInvocationScope>): McpInvocationScope => ({
+  environmentId,
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  requestNamespace: "test",
+  thread: undefined,
+  client: undefined,
+  ...over,
+});
+const cli = caller({
+  client: { sessionId: "cli", label: "t3 thread cli", access: "full-access", localCli: true },
+});
+const outsideAgent = caller({
+  client: { sessionId: "oauth", label: "t3 thread cli", access: "full-access" },
+});
+const orchestratorCaller = caller({
+  thread: {
+    threadId: orchestrator,
+    providerSessionId: "provider-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+});
+
+const shells = [personalThread, companyThread, orchestrator].map((id) => ({
+  ...liveThreadShell(id),
+  projectId: scratch,
+}));
+const threadMocks = Layer.mergeAll(
+  Layer.mock(ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+    listProjectThreads: () => Effect.succeed(shells),
+    sendToThread: () => Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
+    waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
+  }),
+  Layer.mock(OrchestratorV2)({}),
+);
+const ownWorkspaces = Effect.gen(function* () {
+  yield* put({ workspaces: [company] });
+  yield* recordScratchOwner(companyThread, company.id);
+});
+
+/** What a caller reaches of the company thread: listing, reading, sending and waiting. */
+const setup = Effect.gen(function* () {
+  yield* ownWorkspaces;
+  const mocks = yield* Layer.build(threadMocks);
+  const [threads] = yield* makeAgentWorkspaceThreads(
+    Context.get(mocks, ThreadManagementService),
+    Context.get(mocks, OrchestratorV2),
+    { listShells: () => Effect.succeed([]) },
+  );
+  const target = { threadId: companyThread, projectId: scratch };
+  return (scope: McpInvocationScope) =>
+    Effect.gen(function* () {
+      const listed = (yield* threads.listProjectThreads({ includeSubagents: false })).map(
+        (thread) => thread.id,
+      );
+      const read = (yield* threads.getThreadShell(companyThread)) !== null;
+      const send = yield* threads
+        .sendToThread({
+          ...target,
+          commandId: CommandId.make("send"),
+          messageId: MessageId.make("hello"),
+          text: "Hello",
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(Effect.isSuccess);
+      const wait = yield* threads.waitForThread({ ...target, timeoutMs: 1 }).pipe(Effect.isSuccess);
+      return { company: listed.includes(companyThread), read, send, wait };
+    }).pipe(Effect.provideService(McpInvocationContext, scope));
+});
+
+const none = { company: false, read: false, send: false, wait: false };
+const all = { company: true, read: true, send: true, wait: true };
+
+it.effect("lets only a session signed as the local CLI reach every workspace", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    // The old marker path grants nothing any more, whoever creates it.
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const markers = path.join(stateDir, "banneret", "local-cli-sessions");
+    yield* fs.makeDirectory(path.join(markers, "oauth"), { recursive: true });
+    expect(yield* reach(outsideAgent)).toEqual(none);
+    expect(yield* reach(cli)).toEqual(all);
+    // A peer link, or a client below Full access, never counts as the local CLI.
+    expect((yield* reach({ ...cli, client: { ...cli.client!, linked: true } })).company).toBe(
+      false,
+    );
+    expect(
+      yield* reach({ ...cli, client: { ...cli.client!, access: "approval-required" } }),
+    ).toEqual(none);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("reaches other workspaces from an orchestrator thread only while it is granted", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    const grants = yield* crossWorkspaceGrants;
+    expect(yield* reach(orchestratorCaller)).toEqual(none);
+    yield* grants.grant(orchestrator);
+    expect(yield* reach(orchestratorCaller)).toEqual(all);
+    // The grant belongs to the thread, not to agents it starts or other callers.
+    const child = { ...orchestratorCaller.thread!, threadId: personalThread };
+    expect(yield* reach({ ...orchestratorCaller, thread: child })).toEqual(none);
+    expect(yield* reach(outsideAgent)).toEqual(none);
+    yield* grants.revoke(orchestrator);
+    expect(yield* reach(orchestratorCaller)).toEqual(none);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("grants nothing when the grants cannot be read", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE banneret_cross_workspace_grants`;
+    yield* sql`CREATE TABLE banneret_cross_workspace_grants (other TEXT)`;
+    expect(yield* reach(orchestratorCaller)).toEqual(none);
+    // The caller keeps its own workspace.
+    const own = yield* reach({
+      ...orchestratorCaller,
+      thread: { ...orchestratorCaller.thread!, threadId: companyThread },
+    });
+    expect(own).toEqual(all);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("keeps linked clients below Full access to their own link's work", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    yield* (yield* crossWorkspaceGrants).grant(orchestrator);
+    const linked = caller({
+      client: { sessionId: "peer", label: "Peer", linked: true, access: "approval-required" },
+    });
+    expect(yield* reach(linked)).toEqual(none);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("searches only threads the caller can reach", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const hit = (threadId: ThreadId, source: "title" | "user") => ({
+      threadId,
+      projectId: scratch,
+      title: threadId,
+      source,
+    });
+    const context = yield* Layer.build(
+      scopedThreads.pipe(
+        Layer.provide(threadMocks),
+        Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+        Layer.provide(
+          Layer.mock(ThreadSearch)({
+            searchThreads: () =>
+              Effect.succeed({
+                matches: [
+                  hit(companyThread, "title"),
+                  hit(personalThread, "title"),
+                  hit(companyThread, "user"),
+                ],
+              }),
+          }),
+        ),
+      ),
+    );
+    const search = Context.get(context, ThreadSearch);
+    // Another project is named outright, so the caller's own project cannot hide a leak.
+    const found = (scope: McpInvocationScope) =>
+      search.searchThreads({ query: "company", projectId: scratch, limit: 10 }).pipe(
+        Effect.map(({ matches }) => matches.map((match) => match.threadId)),
+        Effect.provideService(McpInvocationContext, scope),
+      );
+    expect(yield* found(orchestratorCaller)).toEqual([personalThread]);
+    yield* (yield* crossWorkspaceGrants).grant(orchestrator);
+    expect(yield* found(orchestratorCaller)).toEqual([
+      companyThread,
+      personalThread,
+      companyThread,
+    ]);
+    expect(yield* found(outsideAgent)).not.toContain(companyThread);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("grants, lists and revokes through the CLI, and never loses a revoke", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "cross-workspace-cli-" });
+    const run = (...args: string[]) =>
+      Command.runWith(crossWorkspaceCommand, { version: "0.0.0" })([
+        ...args,
+        "--base-dir",
+        home,
+      ]).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+    yield* run("grant", orchestrator);
+    yield* run("grant", orchestrator);
+    yield* run("list");
+    expect(yield* TestConsole.logLines).toContain(orchestrator);
+    // A revoke racing grants of other threads stays revoked once every command returns.
+    const others = ["b1", "b2", "b3", "b4", "b5"];
+    yield* Effect.all([run("revoke", orchestrator), ...others.map((id) => run("grant", id))], {
+      concurrency: "unbounded",
+    });
+    const before = (yield* TestConsole.logLines).length;
+    yield* run("list");
+    expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
+    expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
+  }).pipe(
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
+    Effect.scoped,
+  ),
+);
+
+const authLayer = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cross-workspace-auth-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+);
+
+it.effect("signs local CLI sessions, which end five minutes after their last renewal", () =>
+  Effect.gen(function* () {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const issue = (localCli: boolean) =>
+      auth.issueMcpClientSession({
+        label: "t3 thread cli",
+        access: "full-access",
+        peerLink: false,
+        ...(localCli ? { localCli: true as const } : {}),
+        client: { deviceType: "bot" },
+      });
+    const use = (token: string) =>
+      auth
+        .authenticateMcpClient({
+          cookies: {},
+          headers: { authorization: `Bearer ${token}` },
+        } as unknown as Parameters<typeof auth.authenticateMcpClient>[0])
+        .pipe(
+          Effect.map((client) => client.localCli === true),
+          Effect.catchTags({
+            ServerAuthInvalidCredentialError: () => Effect.succeed("refused" as const),
+          }),
+        );
+    const outside = yield* issue(false);
+    const idle = yield* issue(true);
+    const kept = yield* issue(true);
+    const revoked = yield* issue(true);
+    expect(yield* use(outside.token)).toBe(false);
+    expect(yield* use(idle.token)).toBe(true);
+    yield* auth.revokeSession(revoked.sessionId);
+    expect(yield* use(revoked.token)).toBe("refused");
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* keepLocalCliSessionAlive(kept.sessionId);
+        for (let minute = 0; minute < 12; minute++) yield* TestClock.adjust("1 minute");
+        expect(yield* use(kept.token)).toBe(true);
+      }),
+    );
+    expect(yield* use(idle.token)).toBe("refused");
+    expect(yield* use(outside.token)).toBe(false);
+    yield* TestClock.adjust("6 minutes");
+    expect(yield* use(kept.token)).toBe("refused");
+  }).pipe(Effect.provide(authLayer)),
+);

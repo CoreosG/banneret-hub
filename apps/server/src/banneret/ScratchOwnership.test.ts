@@ -17,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { expect } from "vite-plus/test";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
@@ -46,6 +47,7 @@ const environmentId = EnvironmentId.make("local");
 
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "scratch-ownership-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.provideMerge(
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",

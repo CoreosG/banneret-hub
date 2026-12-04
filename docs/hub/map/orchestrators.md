@@ -368,6 +368,33 @@ establishing a common user identity across machines. Links paired below Full acc
 their own link session, subject to the same workspace filter. Linked sessions without a local thread get no workspace
 thread listing [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
 
+Two callers reach threads in **every workspace on this machine**, and the same workspace check decides both
+[apps/server/src/banneret/crossWorkspace.ts]:
+
+- **The machine's own `thread` CLI.** `thread list`, `show` and `send`, and the `workflow` and `feedback` commands
+  built on the same session, run as the machine's account, so they list, read, message and wait on threads in any
+  workspace. The CLI signs in with a session whose signed token says it was issued to the local CLI; the server reads
+  that from the authenticated session, never from a file. The session lasts five minutes, the CLI renews it each
+  minute while the command runs, and revokes it when the command ends, so a crashed command leaves at most five
+  minutes behind. Another full-access client on the same machine is not the CLI and keeps the usual workspace limit.
+- **A thread a person granted.** `thread cross-workspace grant <thread>` lets that one thread list, read, message
+  and wait on threads in every workspace here, and take every other thread action the workspace check guards, such
+  as interrupt, fork and merge back. `thread cross-workspace revoke <thread>` takes it back and
+  `thread cross-workspace list` shows the granted threads. The command is not shown in `thread --help`. It is off for
+  every thread until a person grants it on this machine. Grants are rows in the server's database, and each grant or
+  revoke is one statement, so a revoke that reports success is never undone by a grant running at the same time. No
+  MCP tool grants or revokes, so an agent cannot widen its own reach through MCP. Threads the granted thread starts
+  or delegates to are not granted. If the grants cannot be read, nothing is granted and each thread keeps its own
+  workspace.
+
+Thread search through MCP uses the same check: a caller finds only the threads it could read, by title or by
+message.
+
+Peer links never pass either test: a linked client is never the local CLI, and a grant names a local thread, never
+a linked environment's thread. **Agent decision.** An agent with shell access on this machine runs as the machine's
+account and can run the CLI itself; the boundary is that agents get no MCP tool for it. The grant has no setting in
+the app yet; a toggle needs an approved mockup first.
+
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 
 ### Header controls

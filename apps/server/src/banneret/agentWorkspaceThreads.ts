@@ -1,5 +1,6 @@
 import {
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadShell as ThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -15,7 +16,9 @@ import {
   ThreadManagementService,
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
 const missing = (threadId: ThreadId) =>
@@ -44,28 +47,58 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   projects: Pick<ProjectService["Service"], "listShells">,
 ) {
   const filter = yield* makeWorkspaceThreadListFilter;
+  const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
   const callerShell = (caller: McpInvocationScope) =>
     caller.thread === undefined
       ? Effect.undefined
       : threads.getThreadShell(caller.thread.threadId).pipe(Effect.orElseSucceed(() => null));
 
-  const visibleThread = Effect.fn("Banneret.agentThreadMembership")(function* (
+  const linkOf = (caller: McpInvocationScope) =>
+    caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
+
+  /** Which of `targets` the caller may reach. Every read, write and search goes through here. */
+  const visibleAmong = Effect.fn("Banneret.agentThreadMembership")(function* <
+    T extends ThreadShell,
+  >(caller: McpInvocationScope, targets: ReadonlyArray<T>) {
+    const live = targets.filter((target) => target.deletedAt === null);
+    if (live.length === 0 || (yield* reachesEveryWorkspace(caller))) return live;
+    const link = linkOf(caller);
+    const within = (parent: ThreadShell | null | undefined, shown: ReadonlyArray<T>) =>
+      filter(projects, caller.environmentId, parent, shown).pipe(Effect.orElseSucceed(() => []));
+    // A full-access peer has no local caller thread. Resolve each target in its own workspace.
+    if (link?.access === "full-access") {
+      return (yield* Effect.forEach(live, (target) => within(target, [target]))).flat();
+    }
+    const parent = yield* callerShell(caller);
+    if (parent?.deletedAt) return [];
+    return yield* within(
+      parent,
+      link ? live.filter((target) => target.linkOrigin?.sessionId === link.sessionId) : live,
+    );
+  });
+
+  const visibleThread = Effect.fn("Banneret.agentThreadVisible")(function* (
     caller: McpInvocationScope,
     threadId: ThreadId,
   ) {
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-    if (target === null || target.deletedAt !== null) return null;
-    const link = caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
-    const fullAccessLink = link?.access === "full-access";
-    if (link && !fullAccessLink && target.linkOrigin?.sessionId !== link.sessionId) return null;
-    // A full-access peer has no local caller thread. Resolve the known target in its own workspace.
-    const parent = fullAccessLink ? target : yield* callerShell(caller);
-    if (parent?.deletedAt) return null;
-    const [visible] = yield* filter(projects, caller.environmentId, parent, [target]).pipe(
-      Effect.orElseSucceed(() => []),
-    );
+    if (target === null) return null;
+    const [visible] = yield* visibleAmong(caller, [target]);
     return visible ?? null;
+  });
+
+  /** The ids among `threadIds` the current caller may reach; all of them outside MCP. */
+  const visibleIds = Effect.fn("Banneret.visibleThreadIds")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) {
+    const caller = yield* scope;
+    if (caller === undefined) return new Set(threadIds);
+    const shells = yield* Effect.forEach(new Set(threadIds), (id) =>
+      threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
+    );
+    const known = shells.filter((shell): shell is ThreadShell => shell !== null);
+    return new Set((yield* visibleAmong(caller, known)).map((shell) => shell.id));
   });
 
   const requireThread = (threadId: ThreadId) =>
@@ -179,23 +212,62 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
       const caller = yield* scope;
       const listed = yield* threads.listProjectThreads(input);
-      if (caller === undefined) return listed;
+      if (caller === undefined || (yield* reachesEveryWorkspace(caller))) return listed;
       if (caller.thread === undefined && caller.client?.linked) return [];
       return yield* filter(projects, caller.environmentId, yield* callerShell(caller), listed).pipe(
         Effect.orElseSucceed(() => []),
       );
     }),
   };
-  return [ThreadManagementService.of(management), OrchestratorV2.of(orchestrator)] as const;
+  return [
+    ThreadManagementService.of(management),
+    OrchestratorV2.of(orchestrator),
+    visibleIds,
+  ] as const;
 });
+
+/**
+ * Search finds only threads the caller could read: hits outside its reach are dropped before the
+ * limit cuts, and the title and message slots are shared out as `searchThreads` shares them.
+ */
+const scopedThreadSearch = (
+  search: ThreadSearch["Service"],
+  visibleIds: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlySet<ThreadId>>,
+) =>
+  ThreadSearch.of({
+    search: Effect.fn("Banneret.scopedSearch")(function* (input) {
+      const result = yield* search.search(input);
+      const ids = yield* visibleIds(result.matches.map((match) => match.threadId));
+      return { ...result, matches: result.matches.filter((match) => ids.has(match.threadId)) };
+    }),
+    searchThreads: Effect.fn("Banneret.scopedSearchThreads")(function* (input) {
+      const limit = input.limit ?? 50;
+      const { matches } = yield* search.searchThreads({ ...input, limit: Number.MAX_SAFE_INTEGER });
+      const ids = yield* visibleIds(matches.map((match) => match.threadId));
+      const visible = matches.filter((match) => ids.has(match.threadId));
+      const titles = visible.filter((match) => match.source === "title");
+      const messages = visible.filter((match) => match.source !== "title");
+      const messageSlots = Math.min(messages.length, Math.floor(limit / 5));
+      return { matches: [...titles.slice(0, limit - messageSlots), ...messages].slice(0, limit) };
+    }),
+    searchOlderSettled: Effect.fn("Banneret.scopedSearchOlderSettled")(function* (input) {
+      const threadIds = yield* search.searchOlderSettled(input);
+      const ids = yield* visibleIds(threadIds);
+      return threadIds.filter((id) => ids.has(id));
+    }),
+  });
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
-    const [threads, engine] = yield* makeAgentWorkspaceThreads(
+    const [threads, engine, visibleIds] = yield* makeAgentWorkspaceThreads(
       yield* ThreadManagementService,
       yield* OrchestratorV2,
       yield* ProjectService,
     );
-    return Context.make(ThreadManagementService, threads).pipe(Context.add(OrchestratorV2, engine));
+    const search = scopedThreadSearch(yield* ThreadSearch, visibleIds);
+    return Context.make(ThreadManagementService, threads).pipe(
+      Context.add(OrchestratorV2, engine),
+      Context.add(ThreadSearch, search),
+    );
   }),
 );
