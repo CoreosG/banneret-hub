@@ -396,13 +396,12 @@ export function useMemoryProposalReview(scope: string, send: ProposalAction) {
       if (receipt.expiresAt > Date.now())
         setUndo((items) => [...items, { ...receipt, scope, count: notes.length }]);
     },
-    async restore(id: string) {
-      try {
-        await send({ confirmationId: id });
-        setResolved((current) => new Map([...current].filter(([, receipt]) => receipt !== id)));
-      } finally {
-        setUndo((items) => items.filter((item) => item.id !== id));
-      }
+    restore(id: string) {
+      return send({ confirmationId: id })
+        .then(() =>
+          setResolved((current) => new Map([...current].filter(([, receipt]) => receipt !== id))),
+        )
+        .finally(() => setUndo((items) => items.filter((item) => item.id !== id)));
     },
   };
 }
