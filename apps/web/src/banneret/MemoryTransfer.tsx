@@ -2,6 +2,7 @@ import { useFeatureChoices } from "./featuresStore";
 import { WorkflowReview } from "./WorkflowReview";
 import { MemoryPreferences } from "./MemoryPreferences";
 import { MemoryRepo } from "./MemoryRepo";
+import { MemoryCopies } from "./MemoryCopies";
 import { memoryNoteCountLabel } from "./memoryCounts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef, EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -256,12 +257,16 @@ export function MemoryTransfer({
   }
   return (
     <fieldset disabled={busy} className="grid min-w-0 gap-3 text-xs">
-      <MemoryRepo
-        environmentId={environmentId}
-        threadId={threadId}
-        refresh={refresh}
-        revision={revision}
-      />
+      {refresh ? (
+        <MemoryRepo
+          environmentId={environmentId}
+          threadId={threadId}
+          refresh={refresh}
+          revision={revision}
+        />
+      ) : (
+        <MemoryCopies environmentId={environmentId} threadId={threadId} />
+      )}
       <div className="flex flex-wrap gap-2">
         <ImportButton directory onFiles={(files) => void transfer(files)} />
         <ImportButton onFiles={(files) => void transfer(files)} />

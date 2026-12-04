@@ -1342,6 +1342,32 @@ export const rpcHandlers = {
     yield* access.open((s) => s.repo.setting());
     return yield* Effect.promise(access.repo.sync);
   }, Effect.mapError(memoryRpcError)),
+  "memory.relayCopy": Effect.fn("BanneretMemory.relayCopy")(function* (
+    input: import("@t3tools/contracts").MemoryRelayCopyInput,
+  ) {
+    const access = yield* reviewAccess(input.threadId);
+    yield* access.open((s) => s.copy.setting());
+    const copy = access.relayCopy;
+    return yield* Effect.promise(() => {
+      switch (input.action) {
+        case "read":
+          return copy.view();
+        case "sync":
+          return copy.sync().then(() => copy.view());
+        case "setup":
+        case "pause":
+        case "resume":
+        case "remove":
+          return copy[input.action]();
+        case "confirm":
+        case "cancel":
+        case "restore":
+          return copy[input.action](input.pendingId);
+        case "unlock":
+          return copy.unlock(input.phrase);
+      }
+    });
+  }, Effect.mapError(memoryRpcError)),
   "memory.preferences": Effect.fn("BanneretMemory.preferences")(function* ({
     threadId,
   }: {

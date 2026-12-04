@@ -450,6 +450,8 @@ export {
   type MemoryConfirmProposalsInput,
   type MemoryPreferencesInput,
   type MemoryProviderImport,
+  type MemoryRelayCopyInput,
+  type MemoryRelayCopyView,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";
 export * from "./banneretMemoryCopy.ts";

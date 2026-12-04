@@ -550,6 +550,15 @@ your company allows Git copies. Review conflicting edits in the card before sync
 your choice. Clear the saved URL to stop future copies. Existing Git history stays in
 the repository.
 
+If your company relay offers it, **Memory copies** in the same place also lists **Company
+relay**. Choose **Set up relay copy** and save the recovery phrase it shows: Hub encrypts
+your personal notes on this machine before they reach the relay, and never keeps the phrase.
+Without the phrase and an unlocked machine, the copy cannot be restored. On another
+machine, choose **Restore copy**, enter the phrase and check the preview before restoring.
+Notes already on that machine are never replaced; differing ones wait for your review.
+**Turn off** pauses copying. **Remove relay copy** deletes the notes from the relay; relay
+backups may keep encrypted copies until they expire.
+
 To enable rule reminders, open **Memory preferences** for an orchestrator, select
 a configured text generator, enter its model ID and enable **Rule reminders**.
 The watcher defaults to off. When a note key, scope or path matches, the selected

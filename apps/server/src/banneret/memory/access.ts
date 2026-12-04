@@ -26,6 +26,8 @@ import { repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
 import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
 import { withNotes } from "./store.ts";
+import { relayCopyCommands } from "./relayCopyService.ts";
+import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 
@@ -199,6 +201,22 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
         );
       },
     });
+    const relayCopy = relayCopyCommands({
+      file,
+      project: thread.projectId,
+      now: () => clock.currentTimeMillisUnsafe(),
+      scan: () => run(secretScan),
+      origin: login ? origin : undefined,
+      run,
+      relay: enrolment.relay,
+      secrets: yield* Effect.serviceOption(ServerSecretStore),
+      delay: (signal) => run(Effect.sleep("1200 millis"), { signal }),
+      enabled: () => run(available),
+    });
+    const scheduleCopies = () => {
+      repo.schedule();
+      relayCopy.schedule();
+    };
     const open = Effect.fn("BanneretMemory.open")(
       function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher") {
         if (!(yield* available)) return yield* featureOff();
@@ -212,7 +230,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
               thread.projectId,
               now,
               run,
-              mode === "watcher" || capability !== "memory" ? undefined : repo.schedule,
+              mode === "watcher" || capability !== "memory" ? undefined : scheduleCopies,
               mode !== "watcher",
               scan,
             ),
@@ -240,6 +258,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       orchestrator,
       main: workspace.main,
       repo,
+      relayCopy,
       enterprise: owner?.kind === "enterprise",
     };
   },

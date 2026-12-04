@@ -8,6 +8,7 @@ import { ThreadId, type MemoryReviewAction, type MemoryReviewNote } from "@t3too
 import { removeApprovalTimes, workflowStore, workflowTables } from "./WorkflowReview.ts";
 import { reminderStore, reminderTables } from "./reminders.ts";
 import { syncTables, syncState } from "./syncState.ts";
+import { relayCopyState, relayCopyTables } from "./relayCopyState.ts";
 import {
   formatNote,
   isMemoryFileError,
@@ -71,6 +72,7 @@ export function withNotes<T>(
       projectId text, source text not null, createdAt integer not null, confirmedAt integer, lastUsedAt integer,
       useCount integer not null default 0, disputedAt integer, disputeReason text, pinned integer not null default 0);
       ${syncTables}
+      ${relayCopyTables}
       ${reminderTables}
       ${workflowTables}
       create table if not exists knowledgeFolders(position integer primary key, folder text not null);
@@ -176,6 +178,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
     workflow: (thread: string) => workflowStore(db, thread, now),
     reminders: (thread: string) => reminderStore(db, thread, now, project),
     repo: syncState(db),
+    copy: relayCopyState(db),
     folders() {
       return db
         .prepare("select folder from knowledgeFolders order by position")
@@ -405,7 +408,7 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
     },
     list(pendingOnly: boolean, main = false, timelineThread?: string) {
       return db
-        .prepare(`select notes.key,proposal_origins.threadId,proposal_origins.title,proposal_origins.turn,alternative,imports.batch,captured_proposals.batch as captureBatch,text,kind,
+        .prepare(`select notes.key,proposal_origins.threadId,proposal_origins.title,proposal_origins.turn,alternative,case when repo_conflicts.key in (select key from relay_copy_conflicts) then 'relay' end as alternativeSource,imports.batch,captured_proposals.batch as captureBatch,text,kind,
         case when notes.kind='skill' and notes.confirmedAt is null then
           (select old.text from notes old where old.kind='skill' and old.source=notes.source
            and old.projectId is notes.projectId and old.confirmedAt is not null limit 1)
@@ -437,6 +440,9 @@ function notes(db: NodeSqlite.DatabaseSync, project: string, now: number, scan: 
               : {}),
             previousSkill: row.previousSkill ? masked(String(row.previousSkill)) : undefined,
             alternative: row.alternative ? masked(String(row.alternative)) : undefined,
+            ...(row.alternative && row.alternativeSource === "relay"
+              ? { alternativeSource: "relay" as const }
+              : {}),
             batch: row.batch ? String(row.batch) : undefined,
             captureBatch: row.captureBatch ? String(row.captureBatch) : undefined,
             text: masked(String(row.text)),

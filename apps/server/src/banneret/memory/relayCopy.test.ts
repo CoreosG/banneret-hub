@@ -1,0 +1,165 @@
+// @effect-diagnostics nodeBuiltinImport:off - temporary SQLite fixtures.
+import * as NodeFS from "node:fs";
+import { afterEach, expect, it } from "vite-plus/test";
+import { newCopySalt } from "./copyCrypto.ts";
+import { removeRelayCopy, syncRelayCopy } from "./relayCopy.ts";
+import { machine, memoryRelay, tempDir } from "./relayCopy.testkit.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+const copyKey = { salt: newCopySalt(), key: new Uint8Array(32).fill(3) };
+
+function setup() {
+  const dir = tempDir(dirs);
+  const relay = memoryRelay();
+  return { relay, a: machine(dir, "a", relay.call), b: machine(dir, "b", relay.call) };
+}
+
+it("uploads confirmed personal notes only, encrypted, and stays quiet when nothing changed", async () => {
+  const { relay, a } = setup();
+  a.add("style", "Prefer short answers.");
+  a.add("tools", "Use the targeted checks.");
+  a.add("tabs", "Indent with two spaces.");
+  a.open((s) =>
+    s.propose({ scope: "personal", key: "draft", text: "Unconfirmed", kind: "user", source: "x" }),
+  );
+  a.open((s) =>
+    s.propose({
+      scope: "project",
+      key: "work",
+      text: "Project rule",
+      kind: "project",
+      source: "x",
+    }),
+  );
+  expect((await syncRelayCopy(a.ctx, copyKey)).issues).toEqual([]);
+  expect(relay.notes.size).toBe(3);
+  for (const { envelope } of relay.notes.values())
+    expect(Buffer.from(envelope.ciphertext, "base64url").toString("latin1")).not.toContain(
+      "Prefer",
+    );
+  relay.requests.length = 0;
+  await syncRelayCopy(a.ctx, copyKey);
+  expect(relay.requests.every((call) => call.method === "GET" && !("id" in call))).toBe(true);
+});
+
+it("previews and restores on another machine, sending differing notes to memory review", async () => {
+  const { relay, a, b } = setup();
+  a.add("style", "Prefer short answers.");
+  a.add("tools", "Use the targeted checks.");
+  a.add("shared", "Same on both.");
+  await syncRelayCopy(a.ctx, copyKey);
+  b.add("tools", "Run the targeted checks before opening the pull request.");
+  b.add("shared", "Same on both.");
+  b.add("local", "Only here.");
+  const before = b.notes();
+  const dry = await syncRelayCopy(b.ctx, copyKey, { dryRun: true });
+  expect(dry.preview).toEqual({ restore: 1, same: 1, review: 1, upload: 1, unreadable: 0 });
+  expect(b.notes()).toEqual(before);
+
+  await syncRelayCopy(b.ctx, copyKey);
+  const notes = b.notes();
+  expect(notes.find((n) => n.key === "style")).toMatchObject({
+    text: "Prefer short answers.",
+    trust: "confirmed",
+  });
+  expect(notes.find((n) => n.key === "tools")).toEqual({
+    key: "tools",
+    text: "Run the targeted checks before opening the pull request.",
+    trust: "proposed",
+    alternative: "Use the targeted checks.",
+    alternativeSource: "relay",
+  });
+  expect(relay.notes.size).toBe(4);
+});
+
+it("applies remote edits and deletes to unchanged notes and uploads the resolved conflict", async () => {
+  const { relay, a, b } = setup();
+  a.add("style", "One.");
+  a.add("gone", "Delete me.");
+  await syncRelayCopy(a.ctx, copyKey);
+  await syncRelayCopy(b.ctx, copyKey);
+  b.edit("style", "Two.");
+  b.remove("gone");
+  await syncRelayCopy(b.ctx, copyKey);
+  expect(relay.notes.size).toBe(1);
+  await syncRelayCopy(a.ctx, copyKey);
+  expect(a.notes()).toEqual([{ key: "style", text: "Two.", trust: "confirmed" }]);
+
+  a.edit("style", "Three on A.");
+  b.edit("style", "Three on B.");
+  await syncRelayCopy(a.ctx, copyKey);
+  const { issues } = await syncRelayCopy(b.ctx, copyKey);
+  expect(issues).toEqual(["Review the proposal for style."]);
+  expect(b.notes()).toEqual([
+    {
+      key: "style",
+      text: "Three on B.",
+      trust: "proposed",
+      alternative: "Three on A.",
+      alternativeSource: "relay",
+    },
+  ]);
+  b.edit("style", "Three on A.");
+  await syncRelayCopy(b.ctx, copyKey);
+  await syncRelayCopy(a.ctx, copyKey);
+  expect(a.notes()).toMatchObject([{ key: "style", text: "Three on A.", trust: "confirmed" }]);
+});
+
+it("reviews an edit on one machine against a delete on the other", async () => {
+  const { a, b } = setup();
+  a.add("style", "One.");
+  await syncRelayCopy(a.ctx, copyKey);
+  await syncRelayCopy(b.ctx, copyKey);
+  a.remove("style");
+  await syncRelayCopy(a.ctx, copyKey);
+  b.edit("style", "Edited.");
+  await syncRelayCopy(b.ctx, copyKey);
+  expect(b.notes()).toEqual([{ key: "style", text: "Edited.", trust: "proposed" }]);
+  expect(b.open((s) => s.list(false)[0]!.why)).toMatch(/another deleted it/);
+});
+
+it("reconciles a write whose answer was lost without forking the note", async () => {
+  const { relay, a } = setup();
+  a.add("style", "One.");
+  relay.loseNextAnswer();
+  expect((await syncRelayCopy(a.ctx, copyKey)).issues).toEqual([
+    "Some notes were not copied. Sync again to retry.",
+  ]);
+  expect(relay.notes.size).toBe(1);
+  relay.requests.length = 0;
+  expect((await syncRelayCopy(a.ctx, copyKey)).issues).toEqual([]);
+  expect(relay.notes.size).toBe(1);
+  expect(relay.requests.some((call) => call.method === "PUT")).toBe(false);
+});
+
+it("never imports, deletes or overwrites what a wrong key cannot read", async () => {
+  const { relay, a, b } = setup();
+  a.add("style", "One.");
+  await syncRelayCopy(a.ctx, copyKey);
+  const [id, original] = [...relay.notes][0]!;
+  b.add("style", "Mine.");
+  const wrong = { ...copyKey, key: new Uint8Array(32).fill(9) };
+  const result = await syncRelayCopy(b.ctx, wrong, { dryRun: true });
+  expect(result.preview).toMatchObject({ restore: 0, same: 0, review: 0, unreadable: 1 });
+  await syncRelayCopy(b.ctx, wrong);
+  expect(b.notes()).toEqual([{ key: "style", text: "Mine.", trust: "confirmed" }]);
+  expect(relay.notes.get(id)).toEqual(original);
+});
+
+it("removes every note with a conditional delete", async () => {
+  const { relay, a } = setup();
+  a.add("one", "One.");
+  a.add("two", "Two.");
+  a.add("three", "Three.");
+  await syncRelayCopy(a.ctx, copyKey);
+  expect(await removeRelayCopy(relay.call)).toBe(0);
+  expect(relay.notes.size).toBe(0);
+  expect(
+    relay.requests
+      .filter((call) => call.method === "DELETE")
+      .every((call) => "revision" in call && call.revision.length === 22),
+  ).toBe(true);
+});
