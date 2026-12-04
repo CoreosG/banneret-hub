@@ -4,6 +4,7 @@ import "../index.css";
 
 import type { BanneretWorkspace } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -26,6 +27,8 @@ import { useWorkspacesStore } from "./workspacesStore";
 
 const PC = EnvironmentId.make("pc");
 const MAC = EnvironmentId.make("mac");
+const SERVER = EnvironmentId.make("server");
+const BUILDER = EnvironmentId.make("builder");
 const ROOTS: Record<string, string> = {
   [PC]: "C:\\Users\\user-a\\.banneret\\scratch",
   [MAC]: "/Users/user-a/.banneret/scratch",
@@ -35,7 +38,24 @@ const state = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   startScratchThread: vi.fn(async (_environmentId: string) => undefined),
   silent: new Set<string>(),
+  /** This machine's links: the machines it names, and how each answered when listed. */
+  links: [] as ReadonlyArray<{
+    readonly environmentId: string;
+    readonly label: string;
+    readonly status: "reachable" | "unreachable";
+  }>,
 }));
+vi.mock("../state/peerLinks", async (original) => {
+  const actual = await original<typeof import("../state/peerLinks")>();
+  return {
+    ...actual,
+    useLinkedEnvironments: () => new Map(state.links.map((l) => [l.environmentId, l.label])),
+    peerLinkEnvironment: {
+      ...actual.peerLinkEnvironment,
+      list: () => Atom.make(AsyncResult.success({ links: state.links })),
+    },
+  };
+});
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => state.projects,
@@ -104,12 +124,17 @@ const GROUP_KEY = "banneret:new-thread-picker:group-by-machine";
 
 async function openPicker(
   activeId: string | null,
-  options: { readonly linked?: boolean; readonly silent?: boolean } = {},
+  options: {
+    readonly linked?: boolean;
+    readonly silent?: boolean;
+    readonly links?: typeof state.links;
+  } = {},
 ) {
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
   localStorage.removeItem(GROUP_KEY);
   useGroupByMachineStore.setState({ on: false });
   state.silent = new Set(options.silent ? [MAC] : []);
+  state.links = options.links ?? [];
   vi.mocked(useConnectedEnvironmentIds).mockReturnValue(options.silent ? [PC] : [PC, MAC]);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   useWorkspacesStore.setState({ byEnvironment: { [PC]: [company] }, local: [], activeId });
@@ -237,6 +262,48 @@ describe("New thread picker, grouped by machine", () => {
     await expect.element(row("Client portal")).toBeVisible();
     await expect.element(page.getByText("Workstation", { exact: true })).not.toBeInTheDocument();
     await expect.element(row("No project · Laptop")).not.toBeInTheDocument();
+  });
+
+  it("shows the switch for machines known only through this machine's links", async () => {
+    await using _picker = await openPicker(null, {
+      linked: false,
+      links: [
+        { environmentId: SERVER, label: "Build server", status: "reachable" },
+        { environmentId: BUILDER, label: "Spare builder", status: "unreachable" },
+      ],
+    });
+    await expect.element(row("Personal app")).toBeVisible();
+    await expect.element(groupSwitch()).toBeVisible();
+    await page.getByPlaceholder("Search...").click();
+    await userEvent.keyboard("{Alt>}g{/Alt}");
+    await expect.element(groupSwitch()).toBeChecked();
+    // This machine's rows, then one quiet line for the machine that does not answer.
+    await expect.element(page.getByText("Workstation", { exact: true })).toBeVisible();
+    await expect.element(page.getByText(/Not heard from for/)).toBeVisible();
+    expect(headings()[0]).toMatch(/^No project · Workstation/);
+    const list = page.getByRole("listbox").element().textContent ?? "";
+    expect(list.match(/Not heard from for/g)).toHaveLength(1);
+    expect(list.indexOf("Spare builder")).toBeGreaterThan(list.indexOf("Personal app"));
+    expect(list.indexOf("Not heard from")).toBeGreaterThan(list.indexOf("Spare builder"));
+    // The machine that answers has no projects here and no No project home this client can reach.
+    await expect.element(page.getByText("Spare builder", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Build server", { exact: true })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Alt>}g{/Alt}");
+    await expect.element(groupSwitch()).not.toBeChecked();
+    await expect.element(page.getByText(/Not heard from for/)).not.toBeInTheDocument();
+  });
+
+  it("keeps an added machine's No project row beside a link-only machine not heard from", async () => {
+    await using _picker = await openPicker(null, {
+      links: [{ environmentId: BUILDER, label: "Spare builder", status: "unreachable" }],
+    });
+    await groupSwitch().click();
+    // Laptop has no Personal projects, but offers its No project home.
+    await expect.element(row("No project · Laptop")).toBeVisible();
+    await expect.element(page.getByText("Spare builder", { exact: true })).toBeVisible();
+    const list = page.getByRole("listbox").element().textContent ?? "";
+    expect(list.match(/Not heard from for/g)).toHaveLength(1);
+    expect(list.indexOf("Not heard from")).toBeGreaterThan(list.indexOf("No project · Laptop"));
   });
 
   it("gives a machine not heard from one line at the end, and hides it in a search", async () => {
