@@ -39,7 +39,11 @@ export function relayCopyState(db: NodeSqlite.DatabaseSync) {
           }
         : undefined;
     },
+    /** A different destination or salt is a fresh copy: old baselines must not read as deletions. */
     enable(origin: string, salt: string) {
+      const old = db.prepare("select origin,salt from relay_copy_settings where singleton=1").get();
+      if (!old || old.origin !== origin || old.salt !== salt)
+        db.exec("delete from relay_copy_notes");
       db.prepare("insert or replace into relay_copy_settings values(1,?,?,'active','')").run(
         origin,
         salt,

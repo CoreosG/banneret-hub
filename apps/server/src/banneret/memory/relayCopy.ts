@@ -121,7 +121,11 @@ export async function syncRelayCopy(
   const byId = open((s) => new Map([...s.copy.rows().values()].map((row) => [row.id, row])));
   const fetched = new Map<string, Copy>();
   const unreadable = new Set<string>();
-  for (const [id, { revision }] of remote) {
+  // A listing is not a snapshot: a note known here but missing from it counts as gone only when
+  // its own read answers 404.
+  const known = new Map(remote);
+  for (const [id, row] of byId) if (row.revision && !known.has(id)) known.set(id, { revision: "" });
+  for (const [id, { revision }] of known) {
     if (byId.get(id)?.revision === revision) continue;
     const note = await readRelayNote(ctx.call, id);
     if (!note) {
@@ -221,7 +225,7 @@ export async function syncRelayCopy(
         else s.copy.forget(key);
         continue;
       }
-      if (l === base.digest) {
+      if (l === base.digest && (there || !here)) {
         if (there) preview.restore++;
         if (options.dryRun) continue;
         if (here) s.review(key, here.version, { kind: "remove" });
@@ -241,7 +245,9 @@ export async function syncRelayCopy(
         why:
           here && there
             ? "This note changed on two machines. Choose the text to keep."
-            : "One machine edited this note and another deleted it. Confirm to keep the edited text or dismiss to delete it.",
+            : here && l === base.digest
+              ? "This note is gone from your relay copy. Confirm to keep it here or dismiss to delete it."
+              : "One machine edited this note and another deleted it. Confirm to keep the edited text or dismiss to delete it.",
       });
       s.repo.conflict(key, here && there ? there.note.text : null);
       s.copy.conflict(key);

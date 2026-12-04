@@ -97,7 +97,7 @@ the relay's signed capabilities have `memory.relayCopy` true and envelope versio
   **Restore notes** imports. A local note is never replaced: a differing one becomes a review proposal with the
   relay text as the alternative. A wrong phrase opens nothing and changes nothing.
 - **Turn off** pauses sync and keeps the copy and key. **Remove relay copy** is separate: a conditional delete of
-  every relay note, then the Hub forgets the key and baseline. Local notes stay; relay backups may still hold
+  every relay note, then the Hub forgets the key and baseline. Local notes stay on every machine: a note missing from the relay (read back as 404) becomes a memory review proposal, never a delete; relay backups may still hold
   encrypted copies.
 
 | Per-note sync state                      | Condition                                       | Action                                                                                        |

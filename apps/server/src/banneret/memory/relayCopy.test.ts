@@ -86,7 +86,10 @@ it("applies remote edits and deletes to unchanged notes and uploads the resolved
   await syncRelayCopy(b.ctx, copyKey);
   expect(relay.notes.size).toBe(1);
   await syncRelayCopy(a.ctx, copyKey);
-  expect(a.notes()).toEqual([{ key: "style", text: "Two.", trust: "confirmed" }]);
+  expect(a.notes()).toEqual([
+    { key: "gone", text: "Delete me.", trust: "proposed" },
+    { key: "style", text: "Two.", trust: "confirmed" },
+  ]);
 
   a.edit("style", "Three on A.");
   b.edit("style", "Three on B.");
@@ -105,7 +108,10 @@ it("applies remote edits and deletes to unchanged notes and uploads the resolved
   b.edit("style", "Three on A.");
   await syncRelayCopy(b.ctx, copyKey);
   await syncRelayCopy(a.ctx, copyKey);
-  expect(a.notes()).toMatchObject([{ key: "style", text: "Three on A.", trust: "confirmed" }]);
+  expect(a.notes()).toMatchObject([
+    { key: "gone", trust: "proposed" },
+    { key: "style", text: "Three on A.", trust: "confirmed" },
+  ]);
 });
 
 it("reviews an edit on one machine against a delete on the other", async () => {
@@ -162,4 +168,65 @@ it("removes every note with a conditional delete", async () => {
       .filter((call) => call.method === "DELETE")
       .every((call) => "revision" in call && call.revision.length === 22),
   ).toBe(true);
+});
+
+it("keeps every local note when another machine removes the relay copy", async () => {
+  const { relay, a, b } = setup();
+  a.add("one", "One.");
+  a.add("two", "Two.");
+  await syncRelayCopy(a.ctx, copyKey);
+  await syncRelayCopy(b.ctx, copyKey);
+  await removeRelayCopy(relay.call);
+  b.open((s) => s.copy.clear());
+  await syncRelayCopy(a.ctx, copyKey);
+  const notes = a.notes();
+  expect(notes.map((n) => n.key)).toEqual(["one", "two"]);
+  expect(notes.every((n) => n.text.length > 0)).toBe(true);
+  expect(b.notes().map((n) => n.key)).toEqual(["one", "two"]);
+});
+
+it("turns a note that is gone from the relay into a review proposal, never a delete", async () => {
+  const { relay, a } = setup();
+  a.add("one", "One.");
+  await syncRelayCopy(a.ctx, copyKey);
+  relay.notes.clear();
+  const { issues } = await syncRelayCopy(a.ctx, copyKey);
+  expect(issues).toEqual(["Review the proposal for one."]);
+  expect(a.notes()).toEqual([{ key: "one", text: "One.", trust: "proposed" }]);
+  a.open((s) => {
+    const n = s.list(false)[0]!;
+    s.review("one", n.version, { kind: "confirm" });
+  });
+  await syncRelayCopy(a.ctx, copyKey);
+  expect(a.notes()).toEqual([{ key: "one", text: "One.", trust: "confirmed" }]);
+  expect(relay.notes.size).toBe(1);
+});
+
+it("does not propose a deletion when the listing omits a note the relay still holds", async () => {
+  const { relay, a } = setup();
+  a.add("one", "One.");
+  await syncRelayCopy(a.ctx, copyKey);
+  const lying = async (request: Parameters<typeof relay.call>[0]) => {
+    const answer = await relay.call(request);
+    if (request.method === "GET" && !("id" in request))
+      return { ...answer, body: { items: [], nextCursor: null } };
+    return answer;
+  };
+  const { issues } = await syncRelayCopy({ ...a.ctx, call: lying }, copyKey);
+  expect(issues).toEqual([]);
+  expect(a.notes()).toEqual([{ key: "one", text: "One.", trust: "confirmed" }]);
+});
+
+it("treats a different salt or destination as a fresh copy", async () => {
+  const { relay, a } = setup();
+  a.add("one", "One.");
+  a.open((s) => s.copy.enable("https://relay", "salt-1"));
+  await syncRelayCopy(a.ctx, copyKey);
+  a.open((s) => s.copy.remember("one", "x", "rev", "digest"));
+  a.open((s) => s.copy.enable("https://relay", "salt-2"));
+  expect(a.open((s) => s.copy.rows().size)).toBe(0);
+  relay.notes.clear();
+  await syncRelayCopy(a.ctx, copyKey);
+  expect(a.notes()).toEqual([{ key: "one", text: "One.", trust: "confirmed" }]);
+  expect(relay.notes.size).toBe(1);
 });
