@@ -34,7 +34,7 @@ class SandboxTest(unittest.TestCase):
         self.offer = dict(id="sandbox", offerId="first", machineId="m1", personId="p1", deadline="2030-01-01T00:00:00Z",
                           counter="1", sentAt="time", bodyBase64=b64(body), signature=b64(key.sign(header+body)),
                           publicKey=b64(key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)))
-        self.seats = [dict(person="p1", name="alice", uid=1234)]
+        self.seats = [dict(person="p1", name="user-a", uid=1234)]
 
     def accept(self):
         self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
@@ -157,12 +157,12 @@ class SandboxTest(unittest.TestCase):
         self.jobs.facts(facts, {"gpu": 1})
         self.assertEqual(facts["contention"]["freeSlots"], {"gpu": 0})
 
-    def test_read_only_sign_ins_from_only_the_booking_owner_home(self):
+    def test_read_only_sign_ins_from_only_the_booking_person_home(self):
         podman = Podman()
-        owner = self.jobs.path.parent / "alice"
+        owner = self.jobs.path.parent / "user-a"
         owner.mkdir()
         (owner / ".claude").mkdir()
-        other = self.jobs.path.parent / "bob"
+        other = self.jobs.path.parent / "user-b"
         other.mkdir()
         (owner / ".cursor").symlink_to(other, target_is_directory=True)
         account = SimpleNamespace(pw_dir=str(owner), pw_uid=os.getuid())
@@ -217,7 +217,7 @@ class SandboxTest(unittest.TestCase):
 
     def test_recovered_container_cannot_use_an_unrelated_readonly_source(self):
         podman = Podman()
-        owner = self.jobs.path.parent / "alice"
+        owner = self.jobs.path.parent / "user-a"
         owner.mkdir()
         (owner / ".claude").mkdir()
         container = "a" * 64
@@ -242,10 +242,10 @@ class SandboxTest(unittest.TestCase):
     def test_mapped_sign_in_account_cannot_be_shared_with_a_seat(self):
         self.jobs.sign_ins = {"codex": ".codex"}
         self.jobs.config["runner"]["accounts"] = {"p1": "alias"}
-        self.seats = [dict(person="p2", name="alice", uid=1234)]
+        self.seats = [dict(person="p2", name="user-a", uid=1234)]
         accounts = {
             "alias": SimpleNamespace(pw_name="alias", pw_uid=1234),
-            "alice": SimpleNamespace(pw_name="alice", pw_uid=1234),
+            "user-a": SimpleNamespace(pw_name="user-a", pw_uid=1234),
         }
         with patch("sandbox.pwd.getpwnam", side_effect=accounts.__getitem__):
             self.jobs.step(self.accept(), [], ["missing_sign_ins"])

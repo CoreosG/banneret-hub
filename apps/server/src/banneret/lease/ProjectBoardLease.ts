@@ -124,6 +124,7 @@ const address = (context: ProjectItem, repository: string) => ({
 const issueRef = (context: ProjectItem): TaskLeaseRef => {
   const ref = context.card.task.ref;
   return {
+    taskId: context.card.task.id,
     tracker: context.tracker,
     host: ref.host,
     scope: ref.scope,
@@ -131,6 +132,17 @@ const issueRef = (context: ProjectItem): TaskLeaseRef => {
     relayOrigin: context.relayOrigin,
   };
 };
+
+/** The card's own signed task, refused when the caller named another task. Reads only. */
+export const boundTask = (context: ProjectItem, input: TaskLeaseRef) =>
+  input.taskId === undefined || input.taskId === context.card.task.id
+    ? Effect.succeed(issueRef(context))
+    : Effect.fail(
+        new TaskLeaseError({
+          reason: "refused",
+          detail: "This board card belongs to a different task.",
+        }),
+      );
 
 const existingIssue = Effect.fn("ProjectBoardLease.existingIssue")(function* (
   context: ProjectItem,

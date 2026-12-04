@@ -608,8 +608,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     viewer: string,
     claimAgent: string | undefined,
     sandboxId?: string,
+    admitted: TaskLeaseRef = ref,
   ) {
-    yield* admit(ref, sandboxId, claimAgent);
+    yield* admit(admitted, sandboxId, claimAgent);
     const assigned = yield* attempt(assignHolder(ref, viewer));
     if (assigned !== null) {
       return yield* result(ref, "incomplete", `Assigning you failed: ${assigned}`);
@@ -705,6 +706,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     input: TaskLeaseTakeInput,
     person = false,
     sandboxId?: string,
+    admitted: TaskLeaseRef = input,
   ): ReturnType<LeaseServiceShape["take"]> => {
     const ref = input;
     return exclusive(
@@ -753,10 +755,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 detail: "Release your earlier claim before moving to this sandbox.",
               });
             if (lease.state !== "incomplete") {
-              yield* admit(ref, sandboxId, before.fold.sandboxAgent);
+              yield* admit(admitted, sandboxId, before.fold.sandboxAgent);
               return yield* result(ref, "lost", alreadyTaken(before.fold.claim?.agent));
             }
-            return yield* settleTake(ref, viewer, before.fold.sandboxAgent, sandboxId);
+            return yield* settleTake(ref, viewer, before.fold.sandboxAgent, sandboxId, admitted);
           }
           return yield* new TaskLeaseError({
             reason: "refused",
@@ -823,7 +825,13 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           const claim = after.fold.claim;
           if (!claim || !matches(after))
             return yield* result(ref, "lost", alreadyTaken(claim?.agent));
-          const taken = yield* settleTake(ref, viewer, after.fold.sandboxAgent, sandboxId);
+          const taken = yield* settleTake(
+            ref,
+            viewer,
+            after.fold.sandboxAgent,
+            sandboxId,
+            admitted,
+          );
           if (!input.handoffTaskId || taken.outcome !== "taken") return taken;
           return {
             ...taken,
@@ -1062,7 +1070,6 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     person = false,
     sandboxId?: string,
   ): Effect.fn.Return<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError> {
-    const admission = input.retryProjectStatus ? undefined : yield* admit(input, sandboxId);
     const selection = yield* projectSelection(input);
     const store = projectStatuses;
     if (input.retryProjectStatus && (!selection || !store))
@@ -1071,6 +1078,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       selection && store
         ? yield* ProjectBoardLease.readProjectItem(input.relayOrigin, selection)
         : undefined;
+    // Admit the selected card's signed task before any tracker write, draft conversion included.
+    const admitted = context ? yield* ProjectBoardLease.boundTask(context, input) : input;
+    const admission = input.retryProjectStatus ? undefined : yield* admit(admitted, sandboxId);
     const ref = context
       ? yield* ProjectBoardLease.resolveIssue(
           context,
@@ -1085,7 +1095,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         Effect.gen(function* () {
           if (change.action === "take") {
             const status = yield* check(ref);
-            yield* admit(ref, sandboxId, status.sandboxAgent);
+            yield* admit(admitted, sandboxId, status.sandboxAgent);
           }
           return yield* ProjectBoardLease.retryStatus(
             { relayOrigin: input.relayOrigin, projectBoard: selection, change },
@@ -1103,7 +1113,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       Effect.gen(function* () {
         const agent =
           admission?.agent ?? (input.agent?.startsWith("sandbox-") ? "hub" : input.agent);
-        const result = yield* take({ ...input, ...ref, agent }, person, sandboxId).pipe(
+        const result = yield* take({ ...input, ...ref, agent }, person, sandboxId, admitted).pipe(
           Effect.mapError((error) =>
             context?.card.kind === "draft"
               ? new TaskLeaseError({

@@ -27,6 +27,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -37,7 +38,13 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { checkTask, LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
-import { leases, newTracker, enrolledAs } from "../lease/leaseTracker.testkit.ts";
+import {
+  addCommentAt,
+  enrolledAs,
+  leases,
+  newTracker,
+  SHIPPED_WORKFLOW,
+} from "../lease/leaseTracker.testkit.ts";
 import { Trackers, type TrackerProjects } from "../trackers.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as Enrolment from "./Enrolment.ts";
@@ -437,6 +444,150 @@ describe("BanneretRelayFeed board from the snapshot", () => {
             projects,
           })),
         );
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        onFreshHub({ threads: [], reads: 0 }),
+      ),
+    ),
+  );
+
+  const SANDBOX_REQUIRED = {
+    ...SHIPPED_WORKFLOW,
+    pool: { sandboxes: { required: "on" as const } },
+  };
+  const recordingTrackers = (conversions: unknown[], statuses: unknown[]) =>
+    Effect.provideService(Trackers, () => ({
+      tracker: "github",
+      name: "GitHub",
+      issues: undefined,
+      pullRequests: null,
+      commentEdits: undefined,
+      headRef: undefined,
+      projects: {
+        convert: (input) => Effect.sync(() => (conversions.push(input), "7")),
+        status: (input) => Effect.sync(() => void statuses.push(input)),
+      } satisfies TrackerProjects,
+    }));
+
+  it.live("refuses a sandbox take for another task before converting or writing", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const login = (yield* join(fake, relay)).me!.login;
+        yield* control(fake, "/board/seed", {
+          boards: [
+            { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+          ],
+          tasks: [{ id: "draft", projectItem: projectBoard.cards[0]!.projectItem }],
+        });
+        const command = {
+          relayOrigin: relay.origin,
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "example-org/example-app",
+          key: "1",
+          projectBoard: {
+            boardId: "delivery",
+            itemId: "item_shortcut",
+            draftRepository: "example-org/example-app",
+          },
+        };
+        // The booking and the incoming ref are task A's; the selected card is the draft task.
+        const booking = {
+          id: "b_task_a",
+          taskId: "task-a",
+          ref: {
+            tracker: "github",
+            host: "github.com",
+            scope: "example-org/example-app",
+            key: "1",
+          },
+        };
+        for (const named of [{ taskId: "task-a" }, {}]) {
+          const tracker = newTracker({ viewer: login });
+          const service = yield* leases(tracker, enrolledAs(login), 0, SANDBOX_REQUIRED, booking);
+          const conversions: unknown[] = [];
+          const statuses: unknown[] = [];
+          const failure = yield* Effect.flip(
+            service.take({ ...command, ...named }, true, booking.id),
+          ).pipe(recordingTrackers(conversions, statuses));
+          expect(failure.reason).toBe("refused");
+          expect(conversions).toEqual([]);
+          expect(statuses).toEqual([]);
+          expect(tracker.writes).toEqual([]);
+          expect(tracker.comments).toEqual([]);
+        }
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        onFreshHub({ threads: [], reads: 0 }),
+      ),
+    ),
+  );
+
+  it.live("finishes a sandbox claim on a project issue only with its own booking", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const login = (yield* join(fake, relay)).me!.login;
+        yield* control(fake, "/board/seed", {
+          boards: [
+            { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+          ],
+          tasks: [
+            {
+              id: "issue",
+              repository: "example-org/example-app",
+              projectItem: { id: "item_issue", status: "ready" },
+            },
+          ],
+        });
+        const command = {
+          relayOrigin: relay.origin,
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "example-org/example-app",
+          key: "1",
+          projectBoard: { boardId: "delivery", itemId: "item_issue" },
+        };
+        const ref = {
+          tracker: "github",
+          host: "github.com",
+          scope: "example-org/example-app",
+          key: "1",
+        };
+        const finishWith = (taskId: string) =>
+          Effect.gen(function* () {
+            const tracker = newTracker({ viewer: login });
+            addCommentAt(
+              tracker,
+              login,
+              `claim: ${login}/sandbox-${Enrolment.relayHash("b_1")}`,
+              (yield* Clock.currentTimeMillis) - 30_000,
+            );
+            const service = yield* leases(tracker, enrolledAs(login), 0, SANDBOX_REQUIRED, {
+              id: "b_1",
+              taskId,
+              ref,
+            });
+            const statuses: unknown[] = [];
+            const answer = yield* Effect.result(
+              service.finish(command).pipe(recordingTrackers([], statuses)),
+            );
+            return { answer, tracker, statuses };
+          });
+
+        const other = yield* finishWith("other-task");
+        expect(other.answer).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            reason: "refused",
+            detail: expect.stringContaining("pool.sandboxes.required"),
+          },
+        });
+        expect(other.tracker.writes).toEqual([]);
+        expect(other.statuses).toEqual([]);
+
+        const own = yield* finishWith("issue");
+        expect(own.answer).toMatchObject({ _tag: "Success", success: { outcome: "taken" } });
+        expect(own.tracker.writes.length).toBeGreaterThan(0);
       }).pipe(
         Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
         onFreshHub({ threads: [], reads: 0 }),

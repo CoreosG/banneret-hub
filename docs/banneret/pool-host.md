@@ -96,17 +96,17 @@ manager to run the container and publishes the Hub on a loopback port. Each
 booking has its own writable container layer.
 
 Set `runner.sign_ins` to the [example provider directory map](template-pack/pool-runner-sign-ins.json)
-for Claude, Codex and Cursor. Each value is a path relative to the booking owner's home.
+for Claude, Codex and Cursor. Each value is a path relative to the booking person's home directory.
 Replace the map to use different directories or set it to `{}` to skip mounts. The host checks
-that each source is an owner-owned directory inside that account's home and skips symlinked or
+that each source is a directory owned by that account inside its home and skips symlinked or
 missing sources. It pins the opened directories behind root-owned bind mounts under
 `/run/banneret-pool-mounts`. Only the booking account can traverse its mount directory.
 The host checks the container ID, image and read-only mounts against the recorded source device
 and inode before launch and on recovery. A mismatch ends the booking and removes the container
 and its staging mounts. It points each provider at the mounted directory through its usual
 environment variable. The sandbox cannot refresh a sign-in
-by writing to the mount. When the relay enables `missing_sign_ins`, the owner sees which sign-ins
-were unavailable on the Booking card. Sign in from the owner account on the host before booking
+by writing to the mount. When the relay enables `missing_sign_ins`, the booking person sees which sign-ins
+were unavailable on the Booking card. Sign in from that person's account on the host before booking
 again.
 
 The idle timer uses only the presence of an active sandbox turn. It sends no

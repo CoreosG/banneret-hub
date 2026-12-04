@@ -1850,7 +1850,7 @@ describe("agent toolkit listing", () => {
             "target machine",
           ])
             expect(procedure).toContain(instruction);
-          expect(procedure).toContain("even when the owner already holds it");
+          expect(procedure).toContain("even when the person already holds it");
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               sandboxPolicyKnown = true;

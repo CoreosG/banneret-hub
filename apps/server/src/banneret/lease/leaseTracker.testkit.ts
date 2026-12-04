@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off globalDateInEffect:off - the fake tracker writes ISO comment times.
 import {
+  type BanneretEnrolmentView,
   type IssueComment,
   type LeaseTakeoverAttestation,
   type LeaseClockPolicy,
@@ -310,21 +311,76 @@ export const commentEdits = (tracker: FakeTracker) =>
       }),
   });
 
-export const sandboxPolicyFixture = (pool?: WorkflowDocument["pool"]) =>
-  ({
-    capabilitiesVersion: Effect.undefined,
-    signedGet: () =>
-      Effect.succeed({
-        status: 200,
-        etag: undefined,
-        body: { sections: [], ...(pool && { pool }) },
-        bytes: new Uint8Array(),
-      }),
-    sandbox: () => Effect.die("No sandbox booking was configured in this fixture."),
-  }) satisfies Pick<
-    BanneretEnrolment.RelayEnrolment,
-    "capabilitiesVersion" | "signedGet" | "sandbox"
-  >;
+/** A running booking the relay reports on this machine, and the ref of the task it signs for. */
+export interface BookingFixture {
+  readonly id: string;
+  readonly taskId: string;
+  readonly ref: {
+    readonly tracker: string;
+    readonly host: string;
+    readonly scope: string;
+    readonly key: string;
+  };
+}
+
+const signedTask = (id: string, ref: BookingFixture["ref"]) => ({
+  task: {
+    id,
+    title: "Booked task",
+    ref: { ...ref, url: "https://example.invalid/task" },
+    openedAt: "2026-12-01T10:00:00Z",
+    closedAt: null,
+  },
+  kind: "issue",
+  column: "ready",
+  status: "planned",
+  statusWhy: "Ready.",
+});
+
+export const sandboxPolicyFixture = (
+  pool?: WorkflowDocument["pool"],
+  booking?: BookingFixture,
+): Pick<BanneretEnrolment.RelayEnrolment, "capabilitiesVersion" | "signedGet" | "sandbox"> &
+  Partial<Pick<BanneretEnrolment.RelayEnrolment, "status">> => ({
+  capabilitiesVersion: Effect.undefined,
+  ...(booking && {
+    status: Effect.succeed({
+      state: "configured",
+      me: { id: "p_me" },
+      machineId: "m_sandbox",
+    } as unknown as BanneretEnrolmentView),
+  }),
+  signedGet: (path) =>
+    Effect.succeed({
+      status: 200,
+      etag: undefined,
+      body:
+        booking && path === "/relay/v1/pool"
+          ? {
+              sandboxes: null,
+              bookings: [{ id: booking.id, hostId: "h_1" }],
+              hosts: [],
+              me: { workspaces: [] },
+            }
+          : booking && path.startsWith("/relay/v1/tasks/")
+            ? signedTask(decodeURIComponent(path.slice("/relay/v1/tasks/".length)), booking.ref)
+            : { sections: [], ...(pool && { pool }) },
+      bytes: new Uint8Array(),
+    }),
+  sandbox: () =>
+    booking
+      ? Effect.succeed({
+          id: booking.id,
+          taskId: booking.taskId,
+          state: "running",
+          place: null,
+          waitSeconds: null,
+          machineId: "m_sandbox",
+          endsAt: null,
+          reason: null,
+        })
+      : Effect.die("No sandbox booking was configured in this fixture."),
+});
 
 export const enrolledAs = (
   login: string,
@@ -388,6 +444,7 @@ export const leases = (
   enrolment: Layer.Layer<never> = enrolledAs(ME),
   readBackDelay: Duration.Input = 0,
   workflow: WorkflowDocument | null = SHIPPED_WORKFLOW,
+  booking?: BookingFixture,
 ) =>
   Effect.service(LeaseService.LeaseService).pipe(
     Effect.provide(
@@ -405,7 +462,7 @@ export const leases = (
                     workflow
                       ? ({
                           ...relay,
-                          ...sandboxPolicyFixture(workflow.pool),
+                          ...sandboxPolicyFixture(workflow.pool, booking),
                         } as BanneretEnrolment.RelayEnrolment)
                       : relay,
                   ),
