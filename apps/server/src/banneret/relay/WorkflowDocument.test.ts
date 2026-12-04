@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
+import { readSandboxPolicy, requireSandboxAdmission } from "../lease/SandboxAdmission.ts";
+import { ref, sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
 
 import { NO_WORKFLOW, readWorkflow } from "./WorkflowDocument.ts";
 
@@ -28,6 +29,31 @@ describe("readWorkflow", () => {
       };
       const rejected = yield* Effect.flip(readSandboxPolicy(relay));
       expect(rejected.detail).toContain("Couldn't confirm the company's sandbox rule");
+    }),
+  );
+
+  it.effect.each([
+    { arrived: "c-2", admitted: true },
+    { arrived: "c-3", admitted: false },
+  ])("admission when the first heartbeat names $arrived: $admitted", ({ arrived, admitted }) =>
+    Effect.gen(function* () {
+      const fixture = sandboxPolicyFixture(
+        { sandboxes: { required: "on" } },
+        { id: "sb_1", taskId: "t_1", ref },
+      );
+      // No heartbeat yet when admission reads the rule; one arrives before it finishes.
+      let reads = 0;
+      const relay = {
+        ...fixture,
+        status: fixture.status!,
+        capabilitiesVersion: Effect.sync(() => (reads++ === 0 ? undefined : arrived)),
+        signedGet: (path: string) =>
+          Effect.map(fixture.signedGet(path), (reply) => ({ ...reply, etag: '"c-2"' })),
+      };
+      const result = yield* Effect.result(
+        requireSandboxAdmission({ taskId: "t_1", ...ref }, relay, { bookingId: "sb_1" }),
+      );
+      expect(result._tag === "Success").toBe(admitted);
     }),
   );
 

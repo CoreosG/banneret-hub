@@ -41,7 +41,7 @@ export const readSandboxPolicy = Effect.fn("SandboxAdmission.policy")(function* 
     (required !== undefined && required !== "off" && required !== "on")
   )
     return yield* unknownPolicy();
-  return { workflow: readWorkflow(body), version: current };
+  return { workflow: readWorkflow(body), version: current, etag: reply.etag };
 });
 
 export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(function* (
@@ -49,7 +49,7 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
   relay: ClaimRelay | undefined,
   proof: Proof = {},
 ) {
-  const { workflow, version } = yield* readSandboxPolicy(relay);
+  const { workflow, version, etag } = yield* readSandboxPolicy(relay);
   if (!workflow.pool && proof.bookingId === undefined) return { workflow, agent: undefined };
   if (!relay || !task?.taskId) return yield* missingBooking();
 
@@ -92,6 +92,9 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
     (proof.claimAgent !== undefined && proof.claimAgent !== bookingAgent(id))
   )
     return yield* missingBooking();
-  if ((yield* relay.capabilitiesVersion) !== version) return yield* unknownPolicy();
+  // A first heartbeat during admission may name the rule read; any other version change refuses.
+  const latest = yield* relay.capabilitiesVersion;
+  if (latest === undefined ? version !== undefined : `"${latest}"` !== etag)
+    return yield* unknownPolicy();
   return { workflow, agent: bookingAgent(id) };
 });
