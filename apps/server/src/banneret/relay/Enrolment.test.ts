@@ -1262,6 +1262,32 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live("an expired code keeps the machine name and type, and a new start gets a new code", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const requested = yield* start(relay.origin, "Renewed laptop");
+        fake.expirePairing(yield* pairingId);
+        const expired = yield* waitForState("none");
+        expect(expired).toEqual({
+          ...noneOf({ reason: "code_expired" }),
+          displayName: requested.displayName,
+          label: "Renewed laptop",
+          kind: "laptop",
+        });
+        const renewed = yield* enrolment.start({
+          origin: expired.relayOrigin,
+          label: expired.label!,
+          kind: expired.kind!,
+        });
+        expect(renewed.state).toBe("requested");
+        expect(renewed.label).toBe("Renewed laptop");
+        expect(renewed.confirmCode).not.toBe(requested.confirmCode);
+        expect(renewed.pairingId).not.toBe(requested.pairingId);
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live("cancels a request and refuses a second start while one is open", () =>
     withFake((_fake, relay) =>
       Effect.gen(function* () {

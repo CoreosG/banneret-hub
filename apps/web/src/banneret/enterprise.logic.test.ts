@@ -70,6 +70,9 @@ describe("wizardStep", () => {
   it.each([
     [null, "address"],
     [{ state: "none" }, "address"],
+    [{ state: "none", reason: "code_expired" }, "address"],
+    [{ state: "none", reason: "code_expired", label: "Laptop", kind: "laptop" }, "expired"],
+    [{ state: "none", reason: "too_many_attempts", label: "Laptop", kind: "laptop" }, "address"],
     [{ state: "requested" }, "code"],
     [{ state: "awaiting_approval" }, "awaiting"],
     [{ state: "approved" }, "finishing"],

@@ -154,6 +154,8 @@ export const BanneretEnrolmentView = Schema.Struct({
   machineId: Schema.optional(Schema.String),
   sharing: Schema.optional(OfficeSharing),
   label: Schema.optional(Schema.String),
+  /** Set on a `none` view after `code_expired`, with `label`, so a new code can be requested. */
+  kind: Schema.optional(BanneretMachineKind),
   confirmCode: Schema.optional(Schema.String),
   browserUrl: Schema.optional(Schema.String),
   expiresAt: Schema.optional(Schema.String),

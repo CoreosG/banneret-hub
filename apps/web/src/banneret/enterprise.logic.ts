@@ -24,9 +24,27 @@ export interface EnrolmentLine {
 }
 
 /** The wizard screen for a view. A machine the relay refused (401) may join again. */
-export type WizardStep = "address" | "code" | "awaiting" | "finishing" | "connected" | "revoked";
+export type WizardStep =
+  | "address"
+  | "code"
+  | "expired"
+  | "awaiting"
+  | "finishing"
+  | "connected"
+  | "revoked";
+
+/** The machine name and type to request a new code with, when the last code expired. */
+export function renewalOf(view: BanneretEnrolmentView | null) {
+  return view?.state === "none" &&
+    view.reason === "code_expired" &&
+    view.label !== undefined &&
+    view.kind !== undefined
+    ? { origin: view.relayOrigin, label: view.label, kind: view.kind }
+    : null;
+}
 
 export function wizardStep(view: BanneretEnrolmentView | null): WizardStep {
+  if (renewalOf(view) !== null) return "expired";
   switch (view?.state) {
     case "requested":
       return "code";

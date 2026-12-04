@@ -64,7 +64,9 @@ and inode bars show only your own workspace. Administrators can follow the [host
    that it is the company you expect.
 3. Join. Banneret Hub shows a short code and opens the relay's sign-in page in your browser. Sign in there and
    type the code. The relay page also shows the machine that is asking, so confirm only a code your own Banneret
-   Hub is showing you right now.
+   Hub is showing you right now. If the sign-in page shows 404, you are signed in with an account that does not
+   belong to this company: switch accounts and try again. The code lasts about ten minutes; when it lapses,
+   **Get a new code** asks for another with the same machine name and type.
 4. A person new to the company then waits for a founder to approve.
 
 The whole machine (this Banneret Hub server) joins, whichever workspace is active. A machine that has not
