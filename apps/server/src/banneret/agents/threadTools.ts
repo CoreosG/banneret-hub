@@ -68,6 +68,17 @@ export const isOrchestratorRead = (name: string, args: unknown) =>
   "action" in args &&
   args.action === "get";
 
+// The actions that only read, for Banneret tools that also write. banneret_pause has none.
+const readActions: Record<string, readonly unknown[]> = {
+  [ThreadMoveTool.name]: ["plan"],
+  [OrchestratorTool.name]: ["get"],
+};
+export const isReadAction = (name: string, args: unknown) =>
+  typeof args === "object" &&
+  args !== null &&
+  "action" in args &&
+  !!readActions[name]?.includes(args.action);
+
 export const orchestratorReadTimeout = "3 seconds";
 export const orchestratorReadTimeoutMessage = "Could not read the orchestrator in time.";
 

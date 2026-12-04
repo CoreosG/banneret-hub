@@ -36,6 +36,7 @@ import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
 import {
   isOrchestratorRead,
+  isReadAction,
   orchestratorReadAccess,
   orchestratorReadTimeout,
   orchestratorReadTimeoutMessage,
@@ -122,6 +123,7 @@ export function holdWrite(options: Registration): Registration["handle"] {
           orElse: () => Effect.succeed(resultError(orchestratorReadTimeoutMessage)),
         }),
       );
+    if (isReadAction(tool.name, args)) return options.handle(args);
     return Effect.gen(function* () {
       if ((yield* replay) === tool.name)
         return yield* options.handle(args).pipe(Effect.provideService(replay, undefined));

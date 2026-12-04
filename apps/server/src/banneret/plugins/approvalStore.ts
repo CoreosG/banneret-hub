@@ -117,7 +117,11 @@ export function approvalStore(
       expireOld();
       return (
         thread
-          ? db.prepare("SELECT * FROM calls WHERE threadId=? ORDER BY created").all(thread)
+          ? db
+              .prepare(
+                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) ORDER BY created",
+              )
+              .all(thread)
           : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
       ).map(unpack);
     },
@@ -135,17 +139,15 @@ export function approvalStore(
         )
         .get(threadId, source, name, hash, call.destination);
       if (refused) return unpack(refused);
+      // A call an always rule runs has no actor: nobody decided it, so it gets no approval card.
       const rule =
         allowAlways &&
         db
-          .prepare(
-            "SELECT actor FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?",
-          )
+          .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);
       const id = NodeCrypto.randomUUID();
-      const { actor } = maskRow({ actor: rule ? rule.actor! : "" });
       db.prepare(
-        "INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,actor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?)",
+        "INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?)",
       ).run(
         id,
         threadId,
@@ -160,7 +162,6 @@ export function approvalStore(
         hash,
         Number(allowAlways),
         rule ? "running" : "pending",
-        actor,
       );
       return get(id);
     },
@@ -175,7 +176,10 @@ export function approvalStore(
           if (choice === "always" && !call.allowAlways)
             throw new Error("This call needs approval each time.");
           if (choice === "refuse" && !reason.trim()) throw new Error("Give the agent a reason.");
-          const decision = maskRow({ actor, reason: choice === "refuse" ? reason : "" });
+          const decision = maskRow({
+            actor: actor.trim() || "Unknown client",
+            reason: choice === "refuse" ? reason : "",
+          });
           db.prepare("UPDATE calls SET state=?, actor=?, reason=? WHERE id=?").run(
             choice === "refuse" ? "refused" : "running",
             decision.actor,
