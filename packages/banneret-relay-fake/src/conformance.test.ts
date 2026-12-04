@@ -1037,6 +1037,128 @@ describe("capabilities", () => {
   });
 });
 
+// quarantine: #205 the memory-copy routes are staged in the fake first.
+it.skipIf(external)(
+  "keeps encrypted memory copies private and applies revision checks atomically",
+  () =>
+    onOwnFake({ memory: { personalRepo: false, relayCopy: true } }, async () => {
+      const owner = await enrol();
+      const second = await enrol({ login: owner.login });
+      const other = await enrol();
+      const collection = "/relay/v1/memory/notes";
+      const id = "AAAAAAAAAAAAAAAAAAAAAA";
+      const path = `${collection}/${id}`;
+      const envelope = {
+        version: 1,
+        salt: "AAAAAAAAAAAAAAAAAAAAAA",
+        nonce: "AAAAAAAAAAAAAAAA",
+        ciphertext: "AAAAAAAAAAAAAAAAAAAAAA",
+      };
+      const anonymous = await client.send(owner.key, "GET", "/relay/v1/capabilities", {
+        unsigned: true,
+      });
+      expect(anonymous.body).not.toHaveProperty("memory");
+      const capabilities = await call(owner, "GET", "/relay/v1/capabilities");
+      expectSchema("Capabilities", capabilities.body);
+      expect(capabilities.body).toHaveProperty("memory", {
+        personalRepo: false,
+        relayCopy: true,
+        envelopeVersions: [1],
+      });
+      expectError(await client.send(owner.key, "GET", path), 401, "unauthenticated");
+      expectError(await call(owner, "PUT", path, envelope), 428, "revision_required");
+      for (const invalid of [
+        { ...envelope, text: "private" },
+        { ...envelope, version: 2 },
+      ]) {
+        expectError(await call(owner, "PUT", path + "?revision=absent", invalid), 400, "malformed");
+      }
+
+      expectError(
+        await client.send(owner.key, "PUT", path + "?revision=absent", {
+          token: owner.token,
+          device: owner.machineId,
+          body: envelope,
+          signOverride: { target: path + "?revision=" + id },
+        }),
+        401,
+        "signature_invalid",
+      );
+      const created = await call(owner, "PUT", path + "?revision=absent", envelope);
+      expect(created.status).toBe(201);
+      expectSchema("MemoryCopyNote", created.body);
+      const { revision } = created.body as { revision: string };
+      expect(created.body).toEqual({ id, revision, envelope });
+      expect((await call(second, "GET", path)).body).toEqual(created.body);
+      expect((await call(second, "GET", collection)).body).toEqual({
+        items: [{ id, revision }],
+        nextCursor: null,
+      });
+      const nextId = "BAAAAAAAAAAAAAAAAAAAAA";
+      const another = await call(
+        owner,
+        "PUT",
+        collection + "/" + nextId + "?revision=absent",
+        envelope,
+      );
+      expect(another.status).toBe(201);
+      const firstPage = await call(second, "GET", collection + "?limit=1");
+      expectSchema("MemoryCopyPage", firstPage.body);
+      expect(firstPage.body).toEqual({ items: [{ id, revision }], nextCursor: id });
+      expect((await call(second, "GET", collection + "?cursor=" + id)).body).toMatchObject({
+        items: [{ id: nextId }],
+        nextCursor: null,
+      });
+      expectError(await call(other, "GET", path), 404, "not_found");
+      expectError(
+        await call(other, "DELETE", path + "?revision=" + revision),
+        412,
+        "revision_mismatch",
+      );
+      expect((await call(other, "GET", collection)).body).toEqual({ items: [], nextCursor: null });
+      expect((await call(other, "PUT", path + "?revision=absent", envelope)).status).toBe(201);
+
+      const nextPath = path + "?revision=" + revision;
+      const competing = await Promise.all([
+        call(owner, "PUT", nextPath, envelope),
+        call(second, "PUT", nextPath, envelope),
+      ]);
+      const updated = competing.find((reply) => reply.status === 200)!;
+      expectError(
+        competing.find((reply) => reply !== updated)!,
+        412,
+        "revision_mismatch",
+      );
+      const currentRevision = (updated.body as { revision: string }).revision;
+      expect(currentRevision).not.toBe(revision);
+      expectError(await call(owner, "DELETE", nextPath), 412, "revision_mismatch");
+      expect((await call(second, "DELETE", path + "?revision=" + currentRevision)).status).toBe(
+        204,
+      );
+      expectError(await call(owner, "GET", path), 404, "not_found");
+      const recreated = await call(owner, "PUT", path + "?revision=absent", envelope);
+      expect(recreated.status).toBe(201);
+      expectError(
+        await call(second, "DELETE", path + "?revision=" + currentRevision),
+        412,
+        "revision_mismatch",
+      );
+      expect((await call(other, "GET", path)).status).toBe(200);
+    }),
+);
+
+// quarantine: #205 the memory-copy routes are staged in the fake first.
+it.skipIf(external)("leaves memory copies disabled by default", async () => {
+  const owner = await enrol();
+  expect((await call(owner, "GET", "/relay/v1/capabilities")).body).not.toHaveProperty("memory");
+  expectError(await call(owner, "GET", "/relay/v1/memory/notes"), 404, "not_found");
+  expectError(
+    await call(owner, "GET", "/relay/v1/memory/notes/AAAAAAAAAAAAAAAAAAAAAA"),
+    404,
+    "not_found",
+  );
+});
+
 describe("capabilities with a failing token", () => {
   it("refuses a token sent without a signature instead of falling back", async () => {
     const machine = await enrol();
