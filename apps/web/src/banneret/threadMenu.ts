@@ -200,7 +200,8 @@ export function banneretThreadMenu(
       const projectId = projectTarget?.id ?? null;
       const name = projectTarget?.title ?? "No project";
       const label = projectTarget && name === "No project" ? "No project (project)" : name;
-      const here = sameMachine && (projectId === null ? sourceIsScratch : projectId === project.id);
+      // The thread's own root, so a thread in an earlier root can move to the home.
+      const here = sameMachine && (target ? target.id === project.id : sourceIsScratch);
       const reason = !sameMachine
         ? "Different machine"
         : target?.archivedAt && projectId !== null

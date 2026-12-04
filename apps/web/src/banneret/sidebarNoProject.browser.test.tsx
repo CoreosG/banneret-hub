@@ -49,7 +49,7 @@ function noProject(
   environmentId: EnvironmentId,
   id: string,
   workspaceRoot: string,
-  kind: "home" | "legacy" | "unflagged",
+  kind: "home" | "legacy",
 ): Project {
   return {
     id: ProjectId.make(id),
@@ -165,21 +165,17 @@ async function folderNames(
 
 const windowsHome = noProject(PC, "pc-home", "C:\\Users\\user-a\\.banneret\\scratch", "home");
 const windowsLegacy = noProject(PC, "pc-legacy", "C:\\Users\\user-a\\.t3\\scratch", "legacy");
-const windowsUnflagged = noProject(
-  PC,
-  "pc-old",
-  "C:\\Users\\user-a\\.banneret\\scratch",
-  "unflagged",
-);
+// An earlier install's home, which the server flags like T3 Code's old one.
+const windowsEarlier = noProject(PC, "pc-old", "D:\\Users\\user-a\\.banneret\\scratch", "legacy");
 const macHome = noProject(MAC, "mac-home", "/Users/user-a/.banneret/scratch", "home");
-const macUnflagged = noProject(MAC, "mac-old", "/Users/user-a/.t3/scratch", "unflagged");
+const macLegacy = noProject(MAC, "mac-old", "/Users/user-a/.t3/scratch", "legacy");
 const wslHome = noProject(WSL, "wsl-home", "/home/user-a/.banneret/scratch", "home");
 
 // The tested report: a Windows machine with two scratch roots, a Mac, and a machine with no threads.
 forEachViewport(
   "No project folders name their machines and stay inside the sidebar",
   async (at) => {
-    await folderNames(PC, [windowsLegacy, windowsUnflagged, macHome], () => at.screenshot(), [
+    await folderNames(PC, [windowsLegacy, windowsEarlier, macHome], () => at.screenshot(), [
       wslHome,
     ]);
   },
@@ -188,7 +184,7 @@ forEachViewport(
 describe("No project folders across machines", () => {
   it("merges every scratch root on a machine into one folder named after it", async () => {
     expect(
-      await folderNames(PC, [windowsLegacy, windowsUnflagged], async () => {
+      await folderNames(PC, [windowsLegacy, windowsEarlier], async () => {
         await expect.element(page.getByText("Work in pc-legacy", { exact: true })).toBeVisible();
         await expect.element(page.getByText("Work in pc-old", { exact: true })).toBeVisible();
       }),
@@ -196,7 +192,7 @@ describe("No project folders across machines", () => {
   });
 
   it("names the machine when it is the only one, on macOS too", async () => {
-    expect(await folderNames(MAC, [macHome, macUnflagged])).toEqual(["No project · Mac"]);
+    expect(await folderNames(MAC, [macHome, macLegacy])).toEqual(["No project · Mac"]);
   });
 
   it("puts this machine first and the others by name", async () => {
@@ -208,9 +204,14 @@ describe("No project folders across machines", () => {
   });
 
   it("never shows a folder path", async () => {
-    const names = await folderNames(MAC, [windowsHome, windowsLegacy, macUnflagged]);
+    const names = await folderNames(MAC, [windowsHome, windowsLegacy, macLegacy]);
     expect(names).toEqual(["No project · Mac", "No project · PC"]);
     for (const name of names) expect(name).not.toMatch(/[\\/]/);
+  });
+
+  it("hides an empty No project folder even when it is pinned", async () => {
+    const pinned = { ...windowsHome, pinnedAt: "2026-01-02T00:00:00.000Z" };
+    expect(await folderNames(PC, [macHome], undefined, [pinned])).toEqual(["No project · Mac"]);
   });
 
   it("hides a machine whose No project has no threads", async () => {

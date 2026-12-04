@@ -118,6 +118,18 @@ describe("filterThreadsForWorkspace", () => {
     ).toEqual([personal, company]);
   });
 
+  it("keeps a company repo at a scratch-like path in its workspace; the server flag alone decides", () => {
+    const repo = { ...project("repo"), workspaceRoot: "/work/company/.t3/scratch" };
+    const company = workspace({ projectKeys: [workspaceProjectKey(repo)] });
+    const work = thread("work", "repo");
+    const ids = (activeId: string | null) =>
+      filterThreadsForWorkspace([work], [repo], [company], activeId, { local: {} }).map(
+        (entry) => entry.id,
+      );
+    expect(ids("w1")).toEqual(["work"]);
+    expect(ids(null)).toEqual([]);
+  });
+
   it("leaves the list untouched without workspaces", () => {
     expect(filterThreadsForWorkspace(threads, [alpha, beta], [], null)).toBe(threads);
   });

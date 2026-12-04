@@ -328,14 +328,14 @@ it("lists and searches linked machines without an open client connection", async
   }
 });
 
-it("checks the canonical No project for a thread with the server’s legacy scratch flag", async () => {
+it("offers the No project home to a thread in a root the server flags as legacy scratch", async () => {
   using _storage = keepBrowserStorage();
   using _menu = showMenu({ many: true, legacy: true });
   await moveTo().click();
   const local = page.getByRole("group", { name: "Workshop · this machine" });
   await expect
-    .element(local.getByRole("menuitemradio", { name: "No project, Workshop", checked: true }))
-    .toBeDisabled();
+    .element(local.getByRole("menuitem", { name: "No project, Workshop" }))
+    .not.toBeDisabled();
   await expect
     .element(local.getByRole("menuitem", { name: "No project (project), Workshop" }))
     .toHaveAttribute("title", "/work/notes");

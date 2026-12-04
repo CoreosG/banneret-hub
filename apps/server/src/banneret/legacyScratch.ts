@@ -1,5 +1,5 @@
-import type { OrchestrationProjectShell } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -32,8 +32,6 @@ export const makeLegacyScratchPaths = Effect.fn("Banneret.legacyScratchPaths")(f
     path.isAbsolute(candidate) && isWithin(candidate, scratchRoots);
 
   return {
-    isScratchRoot: (candidate: string) =>
-      path.isAbsolute(candidate) && scratchRoots.has(path.resolve(candidate)),
     containsScratch,
     containsData: (candidate: string) => isWithin(candidate, dataRoots),
     realPathOf: (directory: string) =>
@@ -43,15 +41,12 @@ export const makeLegacyScratchPaths = Effect.fn("Banneret.legacyScratchPaths")(f
   };
 });
 
-export const makeLegacyScratchClassifier = makeLegacyScratchPaths().pipe(
-  Effect.map(
-    ({ isScratchRoot }) =>
-      (project: OrchestrationProjectShell) =>
-        isScratchRoot(project.workspaceRoot)
-          ? { ...project, legacyScratch: true as const }
-          : project,
-  ),
-);
+/** A folder as this platform compares folders: no trailing separator, no case on Windows or macOS. */
+export const scratchRootKey = (candidate: string, platform: NodeJS.Platform) => {
+  const key = normalizeProjectPathForComparison(candidate);
+  if (!key.startsWith("/") && !isWindowsAbsolutePath(key)) return null;
+  return platform === "win32" || platform === "darwin" ? key.toLowerCase() : key;
+};
 
 export const isLegacyDataDirectory = Effect.fn("Banneret.isLegacyDataDirectory")(function* (
   baseDir: string,

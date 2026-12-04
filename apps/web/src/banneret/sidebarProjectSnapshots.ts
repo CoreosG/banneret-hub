@@ -16,7 +16,7 @@ const HOME_TITLE = "No project";
 
 export function newThreadProjectLabel(
   label: string,
-  project: Pick<Project, "isScratch" | "legacyScratch" | "workspaceRoot">,
+  project: Pick<Project, "isScratch" | "legacyScratch">,
 ) {
   return label !== HOME_TITLE || isWorkspaceScratch(project) ? label : "No project (project)";
 }

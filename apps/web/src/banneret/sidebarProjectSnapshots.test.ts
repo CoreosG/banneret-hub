@@ -52,27 +52,27 @@ const windowsHome = project(PC, "pc-home", "C:\\Users\\user-a\\.banneret\\scratc
 const windowsLegacy = project(PC, "pc-legacy", "C:\\Users\\user-a\\.t3\\scratch", {
   legacyScratch: true,
 });
-const windowsUnflagged = project(PC, "pc-old", "D:\\Users\\user-a\\.banneret\\scratch");
+// The server flags an earlier install's home the same way as T3 Code's old one.
+const windowsEarlier = project(PC, "pc-old", "D:\\Users\\user-a\\.banneret\\scratch", {
+  legacyScratch: true,
+});
 const macHome = project(MAC, "mac-home", "/Users/user-a/.banneret/scratch", { isScratch: true });
-const macUnflagged = project(MAC, "mac-old", "/Users/user-a/.t3/scratch/");
+const macLegacy = project(MAC, "mac-old", "/Users/user-a/.t3/scratch/", { legacyScratch: true });
 const wslHome = project(WSL, "wsl-home", "/home/user-a/.banneret/scratch", { isScratch: true });
 const code = project(PC, "code", "C:\\work\\code", {}, "code");
 
 describe("isWorkspaceScratch", () => {
-  it("recognises the flagged roots and every scratch root by its path, Windows and macOS", () => {
-    for (const scratch of [windowsHome, windowsLegacy, windowsUnflagged, macHome, macUnflagged]) {
+  it("follows the server's flags", () => {
+    for (const scratch of [windowsHome, windowsLegacy, windowsEarlier, macHome, macLegacy]) {
       expect(isWorkspaceScratch(scratch)).toBe(true);
     }
-    expect(isWorkspaceScratch(project(PC, "a", "C:\\Users\\user-a\\.BANNERET\\Scratch"))).toBe(
-      true,
-    );
   });
 
-  it("leaves other folders alone, even one titled No project", () => {
+  it("never reads the path: an unflagged folder named like a scratch root is a project", () => {
     for (const root of [
-      "/Users/user-a/scratch",
-      "/Users/user-a/.banneret/scratch/notes",
-      "C:\\Users\\user-a\\my.banneret\\scratch",
+      "/work/company/.t3/scratch",
+      "/Users/user-a/.banneret/scratch",
+      "C:\\Users\\user-a\\.BANNERET\\Scratch",
       "C:\\work\\code",
     ]) {
       expect(isWorkspaceScratch(project(PC, "a", root))).toBe(false);
@@ -82,7 +82,7 @@ describe("isWorkspaceScratch", () => {
 
 describe("buildSidebarProjectSnapshots", () => {
   it("gives each machine one No project group named after it, never a path", () => {
-    const result = groups([windowsLegacy, code, macUnflagged, windowsUnflagged, macHome]);
+    const result = groups([windowsLegacy, code, macLegacy, windowsEarlier, macHome]);
     expect(result.map((group) => group.displayName)).toEqual([
       "No project · PC",
       "No project · Mac",
@@ -92,7 +92,7 @@ describe("buildSidebarProjectSnapshots", () => {
   });
 
   it("merges every scratch root on a machine and leads with its home", () => {
-    const [pc] = groups([windowsLegacy, windowsUnflagged, windowsHome]);
+    const [pc] = groups([windowsLegacy, windowsEarlier, windowsHome]);
     expect(pc!.memberProjects.map((member) => member.id)).toEqual([
       "pc-home",
       "pc-legacy",
