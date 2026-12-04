@@ -10,7 +10,10 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  type ScheduledTask,
   ThreadId,
+  type WorkflowQuestion,
+  type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -19,6 +22,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -32,6 +36,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import type { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
@@ -44,10 +49,18 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
-import { makeAgentWorkspaceThreads, scopedThreads } from "./agentWorkspaceThreads.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import {
+  makeAgentWorkspaceThreads,
+  scopedThreads,
+  ThreadDiscovery,
+} from "./agentWorkspaceThreads.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand, keepLocalCliSessionAlive } from "./crossWorkspaceCli.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
+import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
+import { scopedScheduledTasks, scopedWorkflows } from "./scopedTasksAndWorkflows.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { put } from "./Workspaces.ts";
 
@@ -423,6 +436,224 @@ it.effect("shows outside clients milestones only for threads they may discover",
     expect(yield* shown(outsideStream)).toEqual([personal, peerWork, workflow]);
     expect(yield* polled(cli)).toEqual([company, personal, peerWork, peerChild, workflow]);
     expect(yield* polled()).toEqual([]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+const remoteThread = ThreadId.make("remote");
+/** The discovery check alone, over the same thread mocks. */
+const discoveryLayer = scopedThreads.pipe(
+  Layer.provide(threadMocks),
+  Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+  Layer.provide(Layer.mock(ThreadSearch)({})),
+);
+const grantOrchestrator = Effect.flatMap(crossWorkspaceGrants, (grants) =>
+  grants.grant(orchestrator),
+);
+const asCaller =
+  (scope?: McpInvocationScope) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    scope ? effect.pipe(Effect.provideService(McpInvocationContext, scope)) : effect;
+
+it.effect("lists scheduled tasks only when the caller may discover their thread", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const task = (id: string, threadId: ThreadId | null) =>
+      ({ id, title: id, prompt: id, projectId: scratch, threadId }) as unknown as ScheduledTask;
+    const tasks = [
+      task("company", companyThread),
+      task("personal", personalThread),
+      task("peer", peerThread),
+      task("remote", remoteThread),
+      task("unbound", null),
+    ];
+    const service = Context.get(
+      yield* Layer.build(
+        scopedScheduledTasks.pipe(
+          Layer.provide(discoveryLayer),
+          Layer.provide(
+            Layer.mock(ScheduledTaskService)({ list: () => Effect.succeed({ tasks }) }),
+          ),
+        ),
+      ),
+      ScheduledTaskService,
+    );
+    const listed = (scope?: McpInvocationScope) =>
+      service.list().pipe(
+        asCaller(scope),
+        Effect.map((result) => result.tasks.map((shown) => shown.id)),
+      );
+    const every = tasks.map((shown) => shown.id);
+    expect(yield* listed(peer("full-access"))).toEqual(["peer"]);
+    expect(yield* listed(peer("approval-required"))).toEqual(["peer"]);
+    expect(yield* listed(orchestratorCaller)).toEqual(["personal", "peer", "unbound"]);
+    expect(yield* listed()).toEqual([]);
+    expect(yield* listed(cli)).toEqual(every);
+    yield* grantOrchestrator;
+    expect(yield* listed(orchestratorCaller)).toEqual(every);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect(
+  "shows workflow runs and questions only when every thread they name is discoverable",
+  () =>
+    Effect.gen(function* () {
+      yield* ownWorkspaces;
+      const step = (threadId: ThreadId, environmentId: string | null = null) => ({
+        name: "agent",
+        kind: "agent" as const,
+        status: "completed" as const,
+        attempts: 1,
+        detail: null,
+        threadId,
+        environmentId,
+        result: `reply from ${threadId}`,
+        said: null,
+        startedAt: "2026-12-01T00:00:00.000Z",
+        endedAt: null,
+      });
+      const run = (
+        runId: string,
+        steps: ReadonlyArray<ReturnType<typeof step>>,
+        about?: ThreadId,
+      ) =>
+        ({
+          run: {
+            runId,
+            ...(about === undefined
+              ? {}
+              : {
+                  subject: {
+                    kind: "thread",
+                    key: about,
+                    address: { threadId: about },
+                    title: about,
+                    url: null,
+                  },
+                }),
+          },
+          steps,
+          references: [],
+        }) as unknown as WorkflowRunDetail;
+      const runs = [
+        run("company", [step(companyThread)]),
+        run("peer", [step(peerThread)]),
+        run("plain", []),
+        run("remote", [step(remoteThread, "elsewhere")]),
+        run("about-company", [], companyThread),
+      ];
+      const questions = runs.map(
+        ({ run }) => ({ runId: run.runId }) as unknown as WorkflowQuestion,
+      );
+      const cancelled: Array<string> = [];
+      const workflows = Context.get(
+        yield* Layer.build(
+          scopedWorkflows.pipe(
+            Layer.provide(discoveryLayer),
+            Layer.provide(
+              Layer.mock(Workflows.Workflows)({
+                get: (runId) => {
+                  const found = runs.find((detail) => detail.run.runId === runId);
+                  return found
+                    ? Effect.succeed(found)
+                    : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
+                },
+                list: () => Effect.succeed(runs.map((detail) => detail.run)),
+                about: () => Effect.succeed({ runs: runs.map((detail) => detail.run), questions }),
+                questions: Effect.succeed(questions),
+                cancel: (runId) => Effect.sync(() => void cancelled.push(runId)),
+              }),
+            ),
+          ),
+        ),
+        Workflows.Workflows,
+      );
+      const shown = (scope?: McpInvocationScope) =>
+        Effect.gen(function* () {
+          const listed = (yield* workflows.list()).map(({ runId }) => runId);
+          const asked = (yield* workflows.questions).map(({ runId }) => runId);
+          const about = yield* workflows.about({ subject: companyThread });
+          const read = yield* Effect.forEach(runs, ({ run }) =>
+            workflows.get(run.runId).pipe(Effect.isSuccess),
+          );
+          expect(asked).toEqual(listed);
+          expect(about.runs.map(({ runId }) => runId)).toEqual(listed);
+          expect(about.questions.map(({ runId }) => runId)).toEqual(listed);
+          expect(runs.filter((_, index) => read[index]).map(({ run }) => run.runId)).toEqual(
+            listed,
+          );
+          return listed;
+        }).pipe(asCaller(scope));
+      const every = runs.map(({ run }) => run.runId);
+      expect(yield* shown(peer("full-access"))).toEqual(["peer"]);
+      expect(yield* shown(orchestratorCaller)).toEqual(["peer", "plain"]);
+      // A run the caller cannot see is not changed either.
+      const cancel = (runId: string) =>
+        workflows.cancel(runId).pipe(asCaller(orchestratorCaller), Effect.isSuccess);
+      expect([yield* cancel("company"), yield* cancel("peer")]).toEqual([false, true]);
+      expect(cancelled).toEqual(["peer"]);
+      expect(yield* shown()).toEqual([]);
+      expect(yield* shown(cli)).toEqual(every);
+      yield* grantOrchestrator;
+      expect(yield* shown(orchestratorCaller)).toEqual(every);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("leaves out related thread ids the caller may not discover", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const discovery = Context.get(yield* Layer.build(discoveryLayer), ThreadDiscovery);
+    const related = (threadId: ThreadId, parentThreadId: ThreadId) => ({
+      threadId,
+      parentThreadId,
+      pendingBackgroundTasks: [
+        { taskId: "hidden", kind: "subagent" as const, childThreadId: companyThread },
+        { taskId: "own", kind: "subagent" as const, childThreadId: peerThread },
+      ],
+    });
+    const upstream = {
+      listThreads: () =>
+        Effect.succeed({
+          threads: [related(peerThread, companyThread), related(personalThread, remoteThread)],
+        }),
+      readThread: () =>
+        Effect.succeed({
+          thread: related(peerThread, companyThread),
+          items: [{ senderThreadId: companyThread }, { senderThreadId: peerThread }],
+        }),
+    } as unknown as OrchestratorMcpService["Service"];
+    expect(scopeRelatedThreads(upstream, Option.none())).toBe(upstream);
+    const service = scopeRelatedThreads(upstream, Option.some(discovery));
+    const shown = (scope: McpInvocationScope) =>
+      Effect.gen(function* () {
+        const { threads } = yield* service.listThreads(scope, {} as never);
+        const read = yield* service.readThread(scope, {} as never);
+        return {
+          parents: threads.map((thread) => thread.parentThreadId),
+          children: threads[0]?.pendingBackgroundTasks?.map((task) => task.childThreadId),
+          readParent: read.thread.parentThreadId,
+          readChildren: read.thread.pendingBackgroundTasks?.map((task) => task.childThreadId),
+          senders: read.items.map((item) => item.senderThreadId),
+        };
+      });
+    const redacted = {
+      parents: [null, null],
+      children: [undefined, peerThread],
+      readParent: null,
+      readChildren: [undefined, peerThread],
+      senders: [undefined, peerThread],
+    };
+    const unchanged = {
+      parents: [companyThread, remoteThread],
+      children: [companyThread, peerThread],
+      readParent: companyThread,
+      readChildren: [companyThread, peerThread],
+      senders: [companyThread, peerThread],
+    };
+    expect(yield* shown(peer("full-access"))).toEqual(redacted);
+    expect(yield* shown(orchestratorCaller)).toEqual(redacted);
+    expect(yield* shown(cli)).toEqual(unchanged);
+    yield* grantOrchestrator;
+    expect(yield* shown(orchestratorCaller)).toEqual(unchanged);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

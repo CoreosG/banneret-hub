@@ -119,6 +119,22 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     return new Set((yield* discoverableAmong(caller, known)).map((shell) => shell.id));
   });
 
+  /**
+   * Whether `caller` may discover each item, given the threads it names. An item naming no thread
+   * belongs to no workspace a peer link can see. A caller reaching every workspace sees all of
+   * them, deleted and remote threads included.
+   */
+  const discoverableItems = Effect.fn("Banneret.discoverableItems")(function* (
+    caller: McpInvocationScope,
+    items: ReadonlyArray<ReadonlyArray<ThreadId>>,
+  ) {
+    if (yield* reachesEveryWorkspace(caller)) return items.map(() => true);
+    const ids = yield* discoverableIds(caller, items.flat());
+    return items.map((threads) =>
+      threads.length === 0 ? linkOf(caller) === undefined : threads.every((id) => ids.has(id)),
+    );
+  });
+
   /** The ids among `threadIds` the current caller may discover; all of them outside MCP. */
   const visibleIds = (threadIds: ReadonlyArray<ThreadId>) =>
     Effect.flatMap(scope, (caller) =>
@@ -255,7 +271,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     ThreadManagementService.of(management),
     OrchestratorV2.of(orchestrator),
     visibleIds,
-    discoverableIds,
+    discoverableItems,
   ] as const;
 });
 
@@ -263,10 +279,10 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 export class ThreadDiscovery extends Context.Service<
   ThreadDiscovery,
   {
-    readonly discoverableIds: (
+    readonly discoverableItems: (
       caller: McpInvocationScope,
-      threadIds: ReadonlyArray<ThreadId>,
-    ) => Effect.Effect<ReadonlySet<ThreadId>>;
+      items: ReadonlyArray<ReadonlyArray<ThreadId>>,
+    ) => Effect.Effect<ReadonlyArray<boolean>>;
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
 
@@ -304,7 +320,7 @@ const scopedThreadSearch = (
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
-    const [threads, engine, visibleIds, discoverableIds] = yield* makeAgentWorkspaceThreads(
+    const [threads, engine, visibleIds, discoverableItems] = yield* makeAgentWorkspaceThreads(
       yield* ThreadManagementService,
       yield* OrchestratorV2,
       yield* ProjectService,
@@ -313,7 +329,7 @@ export const scopedThreads = Layer.effectContext(
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
-      Context.add(ThreadDiscovery, ThreadDiscovery.of({ discoverableIds })),
+      Context.add(ThreadDiscovery, ThreadDiscovery.of({ discoverableItems })),
     );
   }),
 );
