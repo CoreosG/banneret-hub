@@ -149,9 +149,15 @@ reconciliation loop per relay when the switch is on.
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
   this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].
-- **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine has a separate
-  No project heading when several machines have scratch homes [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
-  [apps/web/src/banneret/sidebarProjectSnapshots.ts].
+- **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine with No project
+  threads has one **No project · <machine>** heading, named with the machine's label and never a folder path. This
+  machine's heading comes first, the others follow by name, and a machine with no such threads has none. All of a
+  machine's scratch roots share its heading [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
+  [apps/web/src/banneret/sidebarProjectSnapshots.ts] [apps/web/src/banneret/sidebarSort.ts].
+- **Agent decision: what counts as No project.** A project is No project when the server flags it as the scratch
+  home or T3 Code's old scratch folder, or when its path ends in `.banneret/scratch` or `.t3/scratch` (either
+  separator, any case). Basis: an earlier install's home is still the Hub's scratch, but the server flags only
+  the home it uses now. One check decides this on the client [apps/web/src/banneret/workspaces.logic.ts].
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is
   not drawn and the page lays out as in T3 (below 48 rem the switcher moves into the page header; see Workspace

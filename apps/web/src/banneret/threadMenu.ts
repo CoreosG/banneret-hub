@@ -295,7 +295,7 @@ export function banneretThreadMenu(
     }
   }
 
-  const home = project.isScratch
+  const home = isWorkspaceScratch(project)
     ? null
     : scopes.find((scope) => scope.workspaceId === workspaceOf(project));
   if (home) {
@@ -400,7 +400,7 @@ async function designate(input: {
   const outside =
     projectId === undefined &&
     home !== null &&
-    !home.isScratch &&
+    !isWorkspaceScratch(home) &&
     workspaceIdForProject(home, input.workspaces) !== scope.workspaceId;
   const send = async (replace?: "settle" | "keep") => {
     await selectOrchestrator(scope.target, {
