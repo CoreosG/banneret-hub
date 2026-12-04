@@ -832,6 +832,38 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.live("plans a thread move without an approval card and still holds the move", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveAgents({});
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const plan = yield* personal
+          .call("banneret_thread_move", { action: "plan", projectId: null })
+          .pipe(Effect.timeout("2 seconds"));
+        expect(plan.result).toBeDefined();
+        expect(yield* approvals.list("scratch-solo")).toEqual([]);
+
+        const move = yield* personal
+          .call("banneret_thread_move", { action: "move", projectId: null })
+          .pipe(Effect.forkScoped);
+        const rows = yield* approvals.updates.pipe(
+          Stream.mapEffect(() => approvals.list()),
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.timeout("2 seconds"),
+        );
+        const row = Option.getOrThrow(rows)[0]!;
+        expect(JSON.parse(row.args)).toEqual({ action: "move", projectId: null });
+        yield* approvals.decide(row.id, "refuse", "Desk", "Not approved.");
+        expect((yield* Fiber.join(move)).result).toMatchObject({
+          isError: true,
+          content: [{ type: "text", text: "Not approved." }],
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.live.each(["local", "linked", "shared"] as const)(
     "reads the orchestrator for a %s thread without writing a pending transcript",
     (origin) => {

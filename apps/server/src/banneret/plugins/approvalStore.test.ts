@@ -113,3 +113,25 @@ test("masks decision and completion text on write and when reading existing rows
     note: "[redacted]",
   });
 });
+
+test("a call an always rule ran has no actor and no card; decided and waiting calls keep theirs", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const first = store.hold(call);
+  store.decide(first.id, "always", "Desk", "");
+  store.finish(first.id, "failed");
+  const ruled = store.hold({ ...call, args: '{"text":"later"}' });
+  expect(ruled).toMatchObject({ state: "running", actor: "" });
+  store.finish(ruled.id, "failed", "Refused by the server.");
+  const waiting = store.hold({ ...call, name: "other" });
+  const blank = store.hold({ ...call, name: "blank" });
+  expect(store.decide(blank.id, "once", " ", "").call.actor).toBe("Unknown client");
+  expect(store.list(call.threadId).map((row) => [row.id, row.state, row.actor])).toEqual(
+    expect.arrayContaining([
+      [first.id, "failed", "Desk"],
+      [waiting.id, "pending", ""],
+      [blank.id, "running", "Unknown client"],
+    ]),
+  );
+  expect(store.list(call.threadId)).toHaveLength(3);
+});

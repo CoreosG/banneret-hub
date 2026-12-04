@@ -34,3 +34,30 @@ it("shows the stored arguments, omits always for a restricted call, and returns 
     .element(page.getByRole("status"))
     .toHaveTextContent("Refused by Ana. Already released.");
 });
+
+it("says a decision was saved only when someone made one", async () => {
+  const call = {
+    id: "ran",
+    threadTitle: "Builder",
+    turn: "run",
+    sensitive: false,
+    threadId: "thread",
+    source: "banneret",
+    name: "banneret_thread_move",
+    args: '{"action":"move","projectId":null}',
+    allowAlways: true,
+    state: "failed" as const,
+    actor: "",
+    reason: "",
+  };
+  const decide = vi.fn();
+  {
+    await using _view = await render(<CallApprovalCard call={call} decide={decide} />);
+    await expect.element(page.getByRole("status")).toBeInTheDocument();
+    expect(page.getByRole("status").element().textContent).toBe("");
+  }
+  await using _view = await render(
+    <CallApprovalCard call={{ ...call, actor: "Desk" }} decide={decide} />,
+  );
+  await expect.element(page.getByRole("status")).toHaveTextContent("Decision saved by Desk");
+});

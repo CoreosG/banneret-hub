@@ -126,7 +126,7 @@ export function CallApprovalCard({
               ? "The approval expired."
               : shown.state === "refused"
                 ? "Refused"
-                : "Decision saved"}
+                : shown.actor && "Decision saved"}
           {shown.actor && " by " + shown.actor}
           {shown.reason && ". " + shown.reason}
         </p>
