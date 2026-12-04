@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
@@ -187,6 +188,8 @@ it.layer(NodeServices.layer)("sweep of orphaned No project folders at start", (i
       yield* w.fs.writeFileString(w.path.join(withFile, "notes.md"), "keep me");
       const hubFileOnly = yield* w.make("2026-11-01-old-orphan03");
       yield* w.fs.writeFileString(w.path.join(hubFileOnly, ".t3-setup-AbC12345.nu"), "rm it");
+      // Writing a file bumps the folder's time; they stay because they hold files, not for age.
+      for (const old of [withFile, hubFileOnly]) yield* w.fs.utimes(old, OLD, OLD);
       const young = yield* w.make("2026-12-01-new-orphan04", RECENT);
       const live = yield* w.make("2026-11-01-old-livethr5");
       w.thread("livethr5", live);
@@ -195,10 +198,27 @@ it.layer(NodeServices.layer)("sweep of orphaned No project folders at start", (i
       yield* w.fs.makeDirectory(target);
       const link = w.folder("2026-11-01-old-orphan06");
       yield* w.fs.symlink(target, link);
-      yield* w.sweep;
+      const logs: Array<ReadonlyArray<unknown>> = [];
+      const logger = Logger.make<unknown, void>(({ message }) => {
+        logs.push(message as ReadonlyArray<unknown>);
+      });
+      yield* w.sweep.pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
       expect(yield* w.exists(orphan)).toBe(false);
       for (const kept of [withFile, hubFileOnly, young, live, unnamed, link, target])
         expect(yield* w.exists(kept)).toBe(true);
+      // An audit can tell from the log alone that nothing with content was removed.
+      expect(logs).toEqual([
+        ["Removed the No project folder", { folder: orphan, files: 0 }],
+        [
+          "Swept No project folders",
+          {
+            root: w.root,
+            removed: 1,
+            kept: 6,
+            keptBy: { "not-empty": 2, "too-young": 1, "in-use": 1, "not-a-scratch-folder": 2 },
+          },
+        ],
+      ]);
     }).pipe(Effect.scoped),
   );
 });
