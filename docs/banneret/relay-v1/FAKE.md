@@ -50,7 +50,8 @@ days.
 
 Set `workflow.featureLocks` when starting the fake to advertise locks to enrolled callers. While it runs,
 call `setFeatureLocks(locks)` or send `POST /conformance/v1/capabilities/feature-locks` with
-`{ "featureLocks": { "today": { "enabled": false } } }`. An empty object clears all locks and keeps the
+`{ "featureLocks": { "today": { "enabled": false } } }`; `workspaceRelayAllow` locks the composer's Workspace &
+relay Allow off. An empty object clears all locks and keeps the
 advertisement. Omitting `featureLocks` removes the advertisement. Bad values are rejected before the version
 changes. A valid update changes the capabilities version and ETag, and sends `capabilities.changed`.
 The lock conformance cases use their own fake and skip external relays.

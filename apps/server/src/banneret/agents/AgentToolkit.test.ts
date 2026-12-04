@@ -143,6 +143,7 @@ import { defaults } from "../skills/catalog.ts";
 import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
+import * as WorkspaceRelay from "../plugins/workspaceRelay.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
@@ -234,6 +235,29 @@ const threadsLayer = (beforeThreadShell: Effect.Effect<void>) => {
           return {} as ThreadManagementService.ThreadManagementSendResult;
         }),
     }),
+  );
+};
+
+/** Threads whose active turn was started by a message with this origin. */
+const turnStartedBy = (createdBy: "user" | "agent", creationSource: "web" | "server") => {
+  const shell = (id: ThreadId) => ({
+    ...liveThreadShell(id),
+    activeRunId: RunId.make("active"),
+    projectId: ProjectId.make(THREAD_PROJECTS.get(id) ?? "scratch"),
+  });
+  const reads = {
+    getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
+    getThreadRecords: (id: ThreadId) =>
+      Effect.succeed({
+        ...idleThreadProjection(shell(id)),
+        runs: [{ id: RunId.make("active"), userMessageId: MessageId.make("turn-message") }],
+      }),
+    getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
+      Effect.succeed(new Map(ids.map((id) => [id, { createdBy, creationSource }]))),
+  } as never;
+  return Layer.merge(
+    Layer.mock(Orchestrator.OrchestratorV2)(reads),
+    Layer.mock(ThreadManagementService.ThreadManagementService)(reads),
   );
 };
 
@@ -699,6 +723,11 @@ describe("agent toolkit listing", () => {
             fs.readFileString(file.replace(/workspaces\.json$/, "orchestrators.json")),
           ),
         ).pipe(Effect.provide(local)),
+        setWorkspaceRelay: (thread: string, value: "ask" | "allow") =>
+          WorkspaceRelay.rpcHandlers["server.banneretWorkspaceRelaySet"]({
+            target: { threadId: ThreadId.make(thread) },
+            value,
+          }).pipe(Effect.provide(local)),
         setPersonalDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("personal", state).pipe(Effect.provide(local)),
         setStaleDesignations: (main: ThreadId) =>
@@ -876,6 +905,68 @@ describe("agent toolkit listing", () => {
           isError: true,
           content: [{ type: "text", text: "Not approved." }],
         });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("Workspace & relay: Ask first holds a move, Allow runs one without a card", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { setWorkspaceRelay } = yield* serveAgents({
+          threadServices: turnStartedBy("user", "web"),
+        });
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const held = yield* personal
+          .call("banneret_thread_move", { action: "move", projectId: null })
+          .pipe(Effect.forkScoped);
+        const rows = yield* approvals.updates.pipe(
+          Stream.mapEffect(() => approvals.list()),
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.timeout("2 seconds"),
+        );
+        yield* approvals.decide(Option.getOrThrow(rows)[0]!.id, "refuse", "Desk", "");
+        expect((yield* Fiber.join(held)).result).toMatchObject({
+          isError: true,
+          content: [{ type: "text", text: "The person denied this call." }],
+        });
+
+        yield* setWorkspaceRelay("scratch-solo", "allow");
+        const moved = yield* personal
+          .call("banneret_thread_move", { action: "copy", projectId: null })
+          .pipe(Effect.timeout("5 seconds"));
+        expect(moved.result).toBeDefined();
+        expect(yield* approvals.list()).toEqual([]);
+        expect(
+          (yield* approvals.list("scratch-solo")).map(({ state, actor }) => ({ state, actor })),
+        ).toEqual([{ state: "refused", actor: "Desk" }]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("Workspace & relay: Allow still holds a write in a turn another person started", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { setWorkspaceRelay } = yield* serveAgents({
+          threadServices: turnStartedBy("agent", "server"),
+        });
+        yield* setWorkspaceRelay("scratch-solo", "allow");
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const held = yield* personal
+          .call("banneret_thread_move", { action: "move", projectId: null })
+          .pipe(Effect.forkScoped);
+        const rows = yield* approvals.updates.pipe(
+          Stream.mapEffect(() => approvals.list()),
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.timeout("2 seconds"),
+        );
+        const row = Option.getOrThrow(rows)[0]!;
+        expect(row.state).toBe("pending");
+        yield* approvals.decide(row.id, "refuse", "Desk", "Not now.");
+        yield* Fiber.join(held);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

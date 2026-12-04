@@ -30,6 +30,7 @@ import { workspacesFilePath } from "../Workspaces.ts";
 import { approvalStore, type Approval, type Choice } from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
+import { allowsWithoutCard, coveredCall } from "./workspaceRelay.ts";
 import { pluginsForThread } from "./session.ts";
 import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
@@ -384,6 +385,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               original.context,
             );
             if ("refusal" in safe) return resultError(safe.refusal);
+            // Workspace & relay: Allow runs a non-sensitive built-in write without a card.
+            const allowed =
+              coveredCall(source, sensitive, !!safe.masked) &&
+              (yield* allowsWithoutCard(threads, thread, name, args));
             const row = store.hold(
               {
                 threadId: thread,
@@ -402,6 +407,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                   !safe.masked && !sensitive && own && !(messageId && answeringAsk(messageId)),
               },
               original.args,
+              allowed,
             );
             if (row.state === "refused") return resultError(row.reason);
 

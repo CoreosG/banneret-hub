@@ -39,6 +39,8 @@ export const BanneretFeature = Schema.Literals([
   "asks",
   "providerIntegrations",
   "more",
+  // Permits the composer's Workspace & relay Allow; a company locks it off to keep Ask first.
+  "workspaceRelayAllow",
   ...secondaryFeatures,
 ]);
 export type BanneretFeature = typeof BanneretFeature.Type;
