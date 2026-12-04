@@ -276,3 +276,71 @@ test("a call kept for its turn's end waits, survives restart, runs once, and can
   expect(recovered.waitingForTurnEnd()).toEqual([]);
   expect(recovered.claimAtTurnEnd(third.id)).toBe(false);
 });
+
+test("records what let a call run, and in which order", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const allowed = store.hold({ ...call, args: '{"text":"allowed"}' }, undefined, true);
+  expect(allowed).toMatchObject({ state: "running", authorized: "allow", actor: "" });
+  const held = store.hold(call);
+  expect(held).toMatchObject({ state: "pending", authorized: "", decided: 0 });
+  store.decide(held.id, "always", "Ana", "");
+  expect(store.get(held.id)).toMatchObject({ authorized: "person", actor: "Ana" });
+  expect(store.get(held.id).decided).toBeGreaterThan(allowed.decided);
+  const ruled = store.hold({ ...call, args: '{"text":"ruled"}' }, undefined, true);
+  expect(ruled).toMatchObject({ state: "running", authorized: "rule" });
+  expect(ruled.decided).toBeGreaterThan(store.get(held.id).decided);
+});
+
+test("the move decided last waits for the turn's end, whichever asks first", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const move = { ...call, name: "banneret_thread_move" };
+  const first = store.hold({ ...move, args: '{"projectId":"a"}' });
+  const second = store.hold({ ...move, args: '{"projectId":"b"}' });
+  store.decide(first.id, "once", "Ana", "");
+  store.decide(second.id, "once", "Ana", "");
+  // The second decision's planning finished first.
+  expect(store.runAtTurnEnd(second.id, "Will move when this turn ends.")).toBe(true);
+  expect(store.runAtTurnEnd(first.id, "Will move when this turn ends.")).toBe(false);
+  expect(store.get(first.id)).toMatchObject({
+    state: "failed",
+    reason: "A later call replaced this one.",
+  });
+  // The failure is final: finishing the returned call does not change it.
+  store.finish(first.id, "failed");
+  expect(store.get(first.id).reason).toBe("A later call replaced this one.");
+  expect(store.waitingForTurnEnd()).toEqual([
+    { threadId: call.threadId, id: second.id, turn: call.turn },
+  ]);
+  expect(store.get(second.id).state).toBe("scheduled");
+});
+
+test("a kept call nobody clicked keeps its card once it ran or failed", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const move = { ...call, name: "banneret_thread_move" };
+  const quiet = store.hold({ ...move, args: '{"projectId":"quiet"}' }, undefined, true);
+  store.finish(quiet.id, "ran");
+  const kept = store.hold(move, undefined, true);
+  store.runAtTurnEnd(kept.id, "Will move when this turn ends.");
+  expect(store.claimAtTurnEnd(kept.id)).toBe(true);
+  store.finish(kept.id, "failed", "Workspace & relay changed to Ask first.");
+  expect(store.list(call.threadId)).toMatchObject([
+    { id: kept.id, state: "failed", actor: "", reason: "Workspace & relay changed to Ask first." },
+  ]);
+});
+
+test("opens a store written before calls recorded what let them run", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE calls (
+    id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turn TEXT NOT NULL, source TEXT NOT NULL,
+    threadTitle TEXT NOT NULL,destination TEXT NOT NULL,sensitive INTEGER NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, context TEXT NOT NULL, hash TEXT NOT NULL,
+    allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '');
+    INSERT INTO calls (id,threadId,turn,source,threadTitle,destination,sensitive,name,args,context,hash,allowAlways,created,state)
+    VALUES ('old','thread','turn','banneret','Builder','tracker',0,'post','{}','{}','h',1,unixepoch('subsec')*1000,'pending')`);
+  const store = approvalStore(db);
+  expect(store.get("old")).toMatchObject({ state: "pending", authorized: "", decided: 0 });
+  expect(store.decide("old", "once", "Ana", "").call).toMatchObject({ authorized: "person" });
+});

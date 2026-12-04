@@ -268,8 +268,9 @@ turn to end** with a **Cancel** button. When that run ends, however it ends, the
 question: the approval stands, but the source must still be writable, and the move checks the thread's lease, its
 workspace and every row above again. A failure then shows on the card as **Failed** with its reason, for example
 `Finish or stop the current turn first.` when a queued message already started the next run. A thread keeps one
-such move: a later approved one replaces it, and the earlier card says `A later call replaced this one.` A
-restart keeps the move, and a turn that ended while the Hub was down runs it at start. Any other unfinished work
+such move: the one approved later replaces the other, even when it was kept first, and the other card says `A
+later call replaced this one.` A move that Workspace & relay on Allow let run without a card runs only if Allow
+still covers it when the turn ends (see [Safety](safety.md)). A restart keeps the move, and a turn that ended while the Hub was down runs it at start. Any other unfinished work
 refuses at once, as does every move of another thread that is working
 [apps/server/src/banneret/agents/threadHandlers.ts] [apps/server/src/banneret/agents/turnEndCalls.ts]
 [apps/server/src/banneret/plugins/approvals.ts]. **Agent decision, pending approval:** the later approved move

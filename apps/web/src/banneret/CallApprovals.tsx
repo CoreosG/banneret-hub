@@ -322,7 +322,10 @@ export function CallApprovalCard({
                 ? "Denied"
                 : shown.actor && "Decision saved"}
             {shown.actor && " by " + shown.actor}
-            {shown.reason && ". " + shown.reason}
+            {/* A call Workspace & relay let run has no actor: its reason stands alone. */}
+            {shown.reason &&
+              (shown.actor || !["ran", "failed", "scheduled"].includes(shown.state) ? ". " : "") +
+                shown.reason}
           </p>
           {shown.state === "scheduled" && (
             <div>

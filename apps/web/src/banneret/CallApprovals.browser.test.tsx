@@ -196,3 +196,30 @@ it("shows a move kept for the turn's end, lets the person cancel it, and shows w
     .toHaveTextContent("Decision saved by Desk. Finish or stop the current turn first.");
   await expect.element(page.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 });
+
+it("shows why a move Workspace & relay let run did not run, with nobody named", async () => {
+  const reason =
+    "Workspace & relay changed to Ask first, so this move did not run. Ask for it again to approve it.";
+  await using _view = await render(
+    <CallApprovalCard
+      call={{
+        id: "allowed-move",
+        threadTitle: "Builder",
+        turn: "run",
+        sensitive: false,
+        threadId: "thread",
+        source: "banneret",
+        name: "banneret_thread_move",
+        args: '{"action":"move","projectId":null}',
+        allowAlways: false,
+        state: "failed",
+        actor: "",
+        reason,
+      }}
+      decide={vi.fn()}
+    />,
+  );
+  await expect.element(page.getByText("Failed", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("status")).toHaveTextContent(reason);
+  expect(page.getByRole("status").element().textContent).toBe(reason);
+});

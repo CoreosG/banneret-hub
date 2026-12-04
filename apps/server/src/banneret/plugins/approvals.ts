@@ -15,11 +15,13 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import { McpSchema, type McpServer } from "effect/ai";
 import { forward, type StoredTransport } from "./transport.ts";
 import { rpcResponse } from "./catalog.ts";
@@ -31,7 +33,7 @@ import { workspacesFilePath } from "../Workspaces.ts";
 import { approvalStore, expiredByAgeMessage, type Approval, type Choice } from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
-import { allowsWithoutCard, coveredCall } from "./workspaceRelay.ts";
+import { allowWithdrawn, allowsWithoutCard, coveredCall } from "./workspaceRelay.ts";
 import { pluginsForThread } from "./session.ts";
 import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
@@ -241,7 +243,18 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                               code: "orchestration_error",
                               message: "Could not keep this move for the turn's end.",
                             }),
-                        }),
+                        }).pipe(
+                          Effect.flatMap((kept) =>
+                            kept
+                              ? Effect.void
+                              : Effect.fail(
+                                  new OrchestratorMcpFailure({
+                                    code: "orchestration_error",
+                                    message: "A move approved later replaced this one.",
+                                  }),
+                                ),
+                          ),
+                        ),
                     },
               ),
             );
@@ -353,6 +366,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         );
       // A call kept for its turn's end runs once that turn is over, with the approval it had: the
       // source must still be writable and bound where it was, and the tool checks its own rules again.
+      // Nobody clicked a call Workspace & relay let run, so Allow must still cover it now.
       const executeAtTurnEnd = Effect.fn(function* (row: Approval) {
         if (Option.isNone(turnEndCalls)) return yield* error("The stored call failed.");
         const thread = ThreadId.make(row.threadId);
@@ -362,6 +376,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           return yield* error("The tool source changed.");
         if ((yield* levelFor(thread, row.source)) !== "read_write")
           return yield* error("This source no longer has write access.");
+        if (
+          row.authorized !== "person" &&
+          row.authorized !== "rule" &&
+          !(yield* allowsWithoutCard(threads, thread, row.name, args, RunId.make(row.turn)))
+        )
+          return yield* error(allowWithdrawn);
         const run = yield* turnEndCalls.value.runner(row.name);
         yield* run(thread, args).pipe(Effect.mapError((e) => error(e.message)));
       }, Effect.provideContext(services));
@@ -383,22 +403,46 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         yield* changed;
       });
       const ended = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
+      /** Whether the kept call's turn has ended. Fails when its run cannot be read. */
+      const turnEnded = (call: { threadId: string; turn: string }) =>
+        threads
+          .getThreadRecords(ThreadId.make(call.threadId), ["runs"], {
+            runIds: [RunId.make(call.turn)],
+          })
+          .pipe(
+            Effect.flatMap((records) => {
+              const run = records.runs.find((candidate) => candidate.id === call.turn);
+              return run ? Effect.succeed(ended.has(run.status)) : Effect.fail("missing run");
+            }),
+          );
+      // One lookup loop per kept call. A lookup that fails never runs or fails the call: it stays
+      // kept until a turn-end event, a later lookup, or the next start says its turn ended.
+      const checking = new Set<string>();
+      const checkTurn = Effect.fn(function* (call: { id: string; threadId: string; turn: string }) {
+        if (checking.has(call.id)) return;
+        checking.add(call.id);
+        const done = yield* turnEnded(call).pipe(
+          Effect.retry({
+            times: 12,
+            schedule: Schedule.exponential("1 second").pipe(
+              Schedule.modifyDelay(({ duration }) =>
+                Effect.succeed(Duration.min(duration, Duration.minutes(5))),
+              ),
+            ),
+          }),
+          Effect.ensuring(Effect.sync(() => checking.delete(call.id))),
+          Effect.orElseSucceed(() => false),
+        );
+        if (done) yield* runAtTurnEnd(call.id);
+      });
       /** `endedRun`: an event just reported this run ended, so its record need not be read. */
       const runEndedTurns = Effect.fn(function* (threadId?: string, endedRun?: string) {
         for (const call of store.waitingForTurnEnd()) {
           if (threadId !== undefined && call.threadId !== threadId) continue;
-          if (call.turn !== endedRun) {
-            const records = yield* threads
-              .getThreadRecords(ThreadId.make(call.threadId), ["runs"], {
-                runIds: [RunId.make(call.turn)],
-              })
-              .pipe(Effect.orElseSucceed(() => undefined));
-            const run = records?.runs.find((candidate) => candidate.id === call.turn);
-            if (records && run && !ended.has(run.status)) continue;
-          }
-          // The move takes locks and writes events, so it must not hold up this event stream.
+          // The move takes locks and writes events, and a lookup may retry, so neither holds up
+          // this event stream.
           yield* Effect.forkIn(
-            runAtTurnEnd(call.id).pipe(
+            (call.turn === endedRun ? runAtTurnEnd(call.id) : checkTurn(call)).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("A call kept for a turn's end could not run", cause),
               ),
