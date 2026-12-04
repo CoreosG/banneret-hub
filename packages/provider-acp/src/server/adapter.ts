@@ -1,3 +1,4 @@
+import { chatToolHistoryEvent } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off
 
 import {
@@ -3148,7 +3149,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          Queue.offer(events, event).pipe(Effect.asVoid);
+          Queue.offer(events, chatToolHistoryEvent(event)).pipe(Effect.asVoid);
         const withModelContextWindow = Effect.fnUntraced(function* (
           sessionId: string,
           usage: ThreadTokenUsageSnapshot,
