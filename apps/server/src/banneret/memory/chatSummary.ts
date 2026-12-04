@@ -16,7 +16,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
-import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import {
+  isTerminalRunStatus,
+  ThreadManagementService,
+} from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { forgetThreadMemorySetting } from "../plugins/threadSettings.ts";
@@ -165,11 +168,25 @@ export const setupChatMemory = Effect.gen(function* () {
     );
   });
 
+  /** Runs whose start is recorded, so a stream of updates checks the file once per run. */
+  const started = new Set<string>();
   const afterTurn = Effect.fn("BanneretChatMemory.afterTurn")(
     function* (event: OrchestrationV2DomainEvent) {
-      if (event.type !== "run.updated" || event.payload.status !== "completed") return;
+      if (event.type !== "run.updated" && event.type !== "run.created") return;
       const run = event.payload;
+      if (!isTerminalRunStatus(run.status)) {
+        const key = `${event.threadId}\u0000${run.id}`;
+        if (started.has(key)) return;
+        if (!chats.hasStart(event.threadId, run.id))
+          chats.recordStart(event.threadId, run.id, !!(yield* eligible(event.threadId)));
+        started.add(key);
+        if (started.size > 2048) started.delete(started.values().next().value!);
+        return;
+      }
+      if (event.type !== "run.updated" || run.status !== "completed") return;
+      started.delete(`${event.threadId}\u0000${run.id}`);
       if (!(yield* eligible(event.threadId))) return;
+      // Eligible only if it was eligible both when it started and when it finished.
       chats.markEligible(event.threadId, run.id);
       const { turnItems } = yield* threads.getThreadRecords(event.threadId, ["turnItems"], {
         turnItemRunId: run.id,

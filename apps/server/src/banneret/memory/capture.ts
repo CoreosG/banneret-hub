@@ -26,6 +26,17 @@ const proposals = Schema.Struct({
 });
 const encodeTranscript = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+/**
+ * Where a captured note waits for review. Preferences, and corrections from any chat but a project
+ * orchestrator, are personal, so the main orchestrator's review on "+ global" can name them; project
+ * facts, and a project orchestrator's own corrections, stay with the project.
+ */
+export const capturedScope = (
+  kind: "user" | "feedback" | "project" | "reference",
+  projectOrchestrator: boolean,
+): "personal" | "project" =>
+  kind === "user" || (kind === "feedback" && !projectOrchestrator) ? "personal" : "project";
+
 export const setupCapture = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const registry = yield* ProviderInstanceRegistry;
@@ -120,7 +131,7 @@ export const setupCapture = Effect.gen(function* () {
                 kind,
                 text: text.trim(),
                 source,
-                scope: kind === "user" ? "personal" : "project",
+                scope: capturedScope(kind, current.orchestrator && !current.main),
               })),
             origin,
           ),

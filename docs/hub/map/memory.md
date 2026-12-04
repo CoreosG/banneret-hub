@@ -263,8 +263,8 @@ about 2 KB.
 - **When it is written.** At the end of a turn, after every third material turn. A material turn ran a tool,
   command or subagent, changed a file, or replied with more than one line; a one-line reply does not count.
   The chat's own provider writes it with its default text-generation model, so no chat text goes to another
-  provider. It reads only that provider's own turns that finished while the chat could have memory (not Off,
-  not guest-shared or linked), and builds only on a summary that provider wrote or was delivered; otherwise it
+  provider. It reads only that provider's own turns that could have memory both when they started and when they
+  finished (not Off, not guest-shared or linked), and builds only on a summary that provider wrote or was delivered; otherwise it
   starts fresh. A refresh that finishes after a delivery to another provider is discarded. The summary is
   secret-scanned before it is stored; a match stores nothing.
 - **How it is delivered.** Once after a provider switch or a compaction, through the turn hook, under
@@ -317,7 +317,9 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
 With the machine switch on, the shipped defaults check at task end and after every ten authored user messages.
 The turn provider supplies its default text-generation model when it has one. A machine can override triggers
 and model selection with `banneret/memory-capture.json` in its state directory. Only proposed sentences and
-source message IDs are retained as capture output. Captured proposals wait in the main orchestrator's review
+source message IDs are retained as capture output. Preferences, and corrections from any chat but a project
+orchestrator, are proposed as personal notes; project facts and references, and a project orchestrator's own
+corrections, as project notes. Captured proposals wait in the main orchestrator's review
 (the Memory panel's pending list there), not in the chat they came from. The review shows file pointers and their path and provider
 restrictions before confirmation. Secret matches in review fields stay redacted.
 
@@ -573,6 +575,11 @@ Agent decisions for the Memory scope (not approved wording; they fill gaps the a
 - Unreadable local settings refuse every change, tool-source switches included, until the file reads again.
 - The person's own skills screen (`memory.skills`) still lists every stored skill.
 - `banneret_memory_use` on a standing rule under "+ project" is refused rather than ignored.
-- A run's chat-memory eligibility is judged when it finishes.
+- A run's chat-memory eligibility is judged when it starts and when it finishes; a run whose start the Hub
+  did not see is left out.
+- A correction captured outside a project orchestrator goes to personal memory, not to a project, so the main
+  orchestrator's "+ global" review can name it. The existing code has no routing to a project orchestrator's
+  review, so none was added. A captured project fact still pauses a "+ global" review when it is the newest
+  proposal.
 - Workflow review pauses rather than dropping an out-of-scope note key, so the counts are never sent without
   the note they point at.

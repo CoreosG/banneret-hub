@@ -39,6 +39,7 @@ const withChats = <T>(file: string, run: (db: NodeSqlite.DatabaseSync) => T) => 
       pendingTurns integer not null default 0, lastRun integer not null default 0,
       deliveredEpoch integer, deliveredText text, deliveredInstance text);
       create table if not exists chat_memory_runs(thread text not null, run text not null,
+      startEligible integer not null, eligible integer not null default 0,
       primary key(thread, run)) without rowid;`);
     return run(db);
   } finally {
@@ -137,10 +138,26 @@ export function chatMemory(dir: string) {
         ).run(epoch, row.text, instance, thread);
         return row.text;
       }),
-    /** A run that finished while the chat could have memory: not Off, not guest-shared or linked. */
+    /** Whether a run's start was recorded; the first record wins. */
+    hasStart: (thread: string, run: string) =>
+      NodeFS.existsSync(file) &&
+      open(
+        (db) =>
+          !!db.prepare("select 1 from chat_memory_runs where thread=? and run=?").get(thread, run),
+      ),
+    /** Whether the chat could have memory when a run started: not Off, not guest-shared or linked. */
+    recordStart: (thread: string, run: string, eligible: boolean) =>
+      open((db) => {
+        db.prepare(
+          "insert or ignore into chat_memory_runs(thread,run,startEligible) values(?,?,?)",
+        ).run(thread, run, Number(eligible));
+      }),
+    /** A run that finished eligible counts only if it also started eligible. */
     markEligible: (thread: string, run: string) =>
       open((db) => {
-        db.prepare("insert or ignore into chat_memory_runs values(?,?)").run(thread, run);
+        db.prepare(
+          "update chat_memory_runs set eligible=1 where thread=? and run=? and startEligible=1",
+        ).run(thread, run);
       }),
     /** The runs a summary may read; a run never marked (shared, Off, missed) is left out. */
     eligibleRuns: (thread: string) =>
@@ -148,7 +165,7 @@ export function chatMemory(dir: string) {
         ? new Set(
             open((db) =>
               db
-                .prepare("select run from chat_memory_runs where thread=?")
+                .prepare("select run from chat_memory_runs where thread=? and eligible=1")
                 .all(thread)
                 .map((row) => String(row.run)),
             ),

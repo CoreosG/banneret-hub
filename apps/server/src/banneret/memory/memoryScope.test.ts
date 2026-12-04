@@ -38,6 +38,9 @@ import { setupIndexHook } from "./indexDelivery.ts";
 import { memorySettingsHandlers } from "./settings.ts";
 import { standingRulesLabel } from "./store.ts";
 import { skillCatalog } from "../skills/catalog.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { capturedScope } from "./capture.ts";
+import { workflowHandlers } from "./workflowHandlers.ts";
 
 const environmentId = EnvironmentId.make("scope-test");
 const threadId = ThreadId.make("scope-chat");
@@ -74,6 +77,18 @@ const turn = (
     payload: { id, ordinal: n, status: "completed", providerInstanceId: provider },
   } as unknown as OrchestrationV2DomainEvent;
 };
+
+/** A run's start, then its completion: chat memory records eligibility at both. */
+const play = <R>(
+  chat: { afterTurn: (event: OrchestrationV2DomainEvent) => Effect.Effect<void, never, R> },
+  done: OrchestrationV2DomainEvent,
+) => Effect.andThen(chat.afterTurn(started(done)), chat.afterTurn(done));
+const started = (done: OrchestrationV2DomainEvent) =>
+  ({
+    ...done,
+    type: "run.created",
+    payload: { ...(done as { payload: object }).payload, status: "running" },
+  }) as unknown as OrchestrationV2DomainEvent;
 
 const layers = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
@@ -135,6 +150,7 @@ const layers = Layer.mergeAll(
       } as never),
   }),
   Layer.mock(ProviderInstallationGate)({ execute: (_, effect) => effect as never }),
+  Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   Layer.succeed(BanneretEnrolment, BanneretEnrolment.defaultValue()),
   Layer.mock(BanneretRelayFeed)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "memory-scope-" }),
@@ -275,11 +291,11 @@ it.effect("writes chat memory every third material turn and delivers it once aft
     yield* world("ordinary");
     const chat = yield* setupChatMemory;
     const chats = chatMemory(yield* chatMemoryDir);
-    yield* chat.afterTurn(turn(1, [{ type: "file_change" }]));
-    yield* chat.afterTurn(turn(2, [{ type: "assistant_message", text: "Done." }]));
-    yield* chat.afterTurn(turn(3, [{ type: "command_execution" }]));
+    yield* play(chat, turn(1, [{ type: "file_change" }]));
+    yield* play(chat, turn(2, [{ type: "assistant_message", text: "Done." }]));
+    yield* play(chat, turn(3, [{ type: "command_execution" }]));
     expect(summaries).toEqual([]);
-    yield* chat.afterTurn(turn(4, [{ type: "assistant_message", text: "Plan:\n- step" }]));
+    yield* play(chat, turn(4, [{ type: "assistant_message", text: "Plan:\n- step" }]));
     expect(summaries).toEqual(["summary 1"]);
     expect(chats.read(threadId)).toMatchObject({ pendingTurns: 0, turnOrdinal: 4 });
     expect(chats.read(threadId)!.text).toContain("Goal: summary 1");
@@ -287,7 +303,7 @@ it.effect("writes chat memory every third material turn and delivers it once aft
     // Before any switch or compaction the provider already has the whole chat.
     expect(yield* chat.deliver(threadId, RunId.make("run-5"), 0)).toEqual([]);
     // One more material turn makes the row stale, so the switch refreshes it first.
-    yield* chat.afterTurn(turn(5, [{ type: "file_change" }]));
+    yield* play(chat, turn(5, [{ type: "file_change" }]));
     runs.push({
       id: RunId.make("run-6"),
       ordinal: 6,
@@ -309,7 +325,7 @@ it.effect("writes chat memory every third material turn and delivers it once aft
 
     // Off writes and delivers nothing.
     yield* saveThreadMemory(threadId, "off");
-    yield* chat.afterTurn(turn(7, [{ type: "file_change" }]));
+    yield* play(chat, turn(7, [{ type: "file_change" }]));
     expect(yield* chat.deliver(threadId, RunId.make("run-8"), 80)).toEqual([]);
     expect(chats.read(threadId)!.pendingTurns).toBe(0);
   }).pipe(Effect.provide(layers)),
@@ -321,10 +337,10 @@ it.effect("gives a guest-shared thread no chat memory, and removes it with the t
     const chat = yield* setupChatMemory;
     const chats = chatMemory(yield* chatMemoryDir);
     guestShare = true;
-    for (const n of [1, 2, 3]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(chats.read(threadId)).toBeNull();
     guestShare = false;
-    for (const n of [4, 5, 6]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    for (const n of [4, 5, 6]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(chats.read(threadId)?.text).toContain("summary 1");
     // The summary reads only the turns that finished while the chat could have memory.
     expect(prompts.at(-1)).toContain("Ask 4 on codex");
@@ -382,11 +398,10 @@ it.effect("builds on a summary only from the same provider, or one delivered to 
   Effect.gen(function* () {
     yield* world("ordinary");
     const chat = yield* setupChatMemory;
-    for (const n of [1, 2, 3]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(summaries).toEqual(["summary 1"]);
     // Another provider that was never handed the codex summary starts fresh from its own turns.
-    for (const n of [4, 5, 6])
-      yield* chat.afterTurn(turn(n, [{ type: "file_change" }], "claudeAgent"));
+    for (const n of [4, 5, 6]) yield* play(chat, turn(n, [{ type: "file_change" }], "claudeAgent"));
     expect(summaries).toHaveLength(2);
     expect(prompts.at(-1)).toContain("Ask 4 on claudeAgent");
     expect(prompts.at(-1)).not.toContain("summary 1");
@@ -402,7 +417,7 @@ it.effect("builds on a summary only from the same provider, or one delivered to 
       { text: expect.stringContaining("summary 2") },
     ]);
     runs.pop();
-    for (const n of [7, 8, 9]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    for (const n of [7, 8, 9]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(prompts.at(-1)).toContain("summary 2");
   }).pipe(Effect.provide(layers)),
 );
@@ -412,20 +427,60 @@ it.effect("discards a summary that finishes after a hand-off to another provider
     yield* world("ordinary");
     const chat = yield* setupChatMemory;
     const chats = chatMemory(yield* chatMemoryDir);
-    for (const n of [1, 2, 3]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(chats.read(threadId)!.text).toContain("summary 1");
-    yield* chat.afterTurn(turn(4, [{ type: "file_change" }]));
-    yield* chat.afterTurn(turn(5, [{ type: "file_change" }]));
+    yield* play(chat, turn(4, [{ type: "file_change" }]));
+    yield* play(chat, turn(5, [{ type: "file_change" }]));
     // While codex summarises turn 6, the chat hands off to Claude, which gets summary 1.
     duringSummary = () => {
       duringSummary = undefined;
       chats.deliver(threadId, 7, "claudeAgent");
     };
-    yield* chat.afterTurn(turn(6, [{ type: "file_change" }]));
+    yield* play(chat, turn(6, [{ type: "file_change" }]));
     expect(summaries).toEqual(["summary 1", "summary 2"]);
     expect(chats.read(threadId)).toMatchObject({
       deliveredInstance: "claudeAgent",
       text: expect.stringContaining("summary 1"),
     });
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect(
+  "excludes a run that started guest-shared, even if the share ended before it finished",
+  () =>
+    Effect.gen(function* () {
+      yield* world("ordinary");
+      const chat = yield* setupChatMemory;
+      guestShare = true;
+      const first = turn(1, [{ type: "file_change" }]);
+      yield* chat.afterTurn(started(first));
+      guestShare = false;
+      yield* chat.afterTurn(first);
+      for (const n of [2, 3, 4]) yield* play(chat, turn(n, [{ type: "file_change" }]));
+      expect(prompts.at(-1)).toContain("Ask 2 on codex");
+      expect(prompts.at(-1)).not.toContain("Ask 1 on");
+    }).pipe(Effect.provide(layers)),
+);
+
+it.effect("queues an ordinary chat's captured correction where a + global review can name it", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    const ordinary = ThreadId.make("ordinary-chat");
+    const access = yield* memoryAccess(ordinary, environmentId);
+    expect(access.orchestrator).toBe(false);
+    yield* access.open((store) =>
+      store.capture(ordinary, [
+        {
+          kind: "feedback",
+          text: "Always run the linter before pushing.",
+          source: "m1",
+          scope: capturedScope("feedback", access.orchestrator && !access.main),
+        },
+      ]),
+    );
+    expect(yield* agentMemoryScope(threadId, environmentId)).toMatchObject({ value: "global" });
+    const { report } = yield* workflowHandlers["memory.workflow"]({ threadId, action: "run" });
+    expect(report?.proposalKey).toMatch(/^captured-/);
+    expect(report).not.toHaveProperty("paused");
   }).pipe(Effect.provide(layers)),
 );
