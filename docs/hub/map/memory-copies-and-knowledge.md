@@ -6,8 +6,11 @@
 
 ## What it is
 
-Two things that sit next to the [memory](memory.md) store.
+Three things that sit next to the [memory](memory.md) store.
 
+- **Relay copy:** a person may keep an encrypted copy of their personal notes on their company relay, when the
+  relay offers it. It is opt-in per store and encrypted on the Hub with a key derived from a recovery phrase that
+  the Hub never keeps.
 - **Git copy:** a person may copy their notes to a private Git repository they own, and back. It is opt-in per
   store, unencrypted, and uses that machine's own Git login.
 - **Knowledge search:** an orchestrator can point its store at Markdown folders on the machine. Agents then
@@ -16,14 +19,17 @@ Two things that sit next to the [memory](memory.md) store.
 
 ## Parts
 
-| Part                            | Where          | Source                                                                                                                                                   |
-| ------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git copy sync                   | app server     | [apps/server/src/banneret/memory/gitCopy.ts:126-299], [apps/server/src/banneret/memory/repoSync.ts:1-57], [apps/server/src/banneret/memory/syncState.ts] |
-| Git copy settings               | web            | [apps/web/src/banneret/MemoryRepo.tsx]                                                                                                                   |
-| Local knowledge index           | app server     | [apps/server/src/banneret/memory/KbIndex.ts:1-103]                                                                                                       |
-| `banneret_kb_search` tool       | app server MCP | [apps/server/src/banneret/agents/tools.ts:484-491], [apps/server/src/banneret/agents/handlers.ts:385-404]                                                |
-| Relay knowledge cache and pages | relay          | [relay internal/hub/knowledge/cache.go:9-65], [relay internal/hub/knowledge/index.go:17-35], [relay internal/hub/web/web.go:151-153]                     |
-| Relay knowledge refresh         | relay          | [relay cmd/hub/knowledge_publish.go:17-31], [relay cmd/hub/main.go:267-272]                                                                              |
+| Part                            | Where          | Source                                                                                                                                                     |
+| ------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Relay copy encryption           | app server     | [apps/server/src/banneret/memory/copyCrypto.ts]                                                                                                            |
+| Relay copy sync and restore     | app server     | [apps/server/src/banneret/memory/relayCopy.ts], [apps/server/src/banneret/memory/relayCopyService.ts], [apps/server/src/banneret/memory/relayCopyState.ts] |
+| Memory copy settings            | web            | [apps/web/src/banneret/MemoryCopies.tsx]                                                                                                                   |
+| Git copy sync                   | app server     | [apps/server/src/banneret/memory/gitCopy.ts:126-299], [apps/server/src/banneret/memory/repoSync.ts:1-57], [apps/server/src/banneret/memory/syncState.ts]   |
+| Git copy settings               | web            | [apps/web/src/banneret/MemoryRepo.tsx]                                                                                                                     |
+| Local knowledge index           | app server     | [apps/server/src/banneret/memory/KbIndex.ts:1-103]                                                                                                         |
+| `banneret_kb_search` tool       | app server MCP | [apps/server/src/banneret/agents/tools.ts:484-491], [apps/server/src/banneret/agents/handlers.ts:385-404]                                                  |
+| Relay knowledge cache and pages | relay          | [relay internal/hub/knowledge/cache.go:9-65], [relay internal/hub/knowledge/index.go:17-35], [relay internal/hub/web/web.go:151-153]                       |
+| Relay knowledge refresh         | relay          | [relay cmd/hub/knowledge_publish.go:17-31], [relay cmd/hub/main.go:267-272]                                                                                |
 
 ## Behaviour
 
@@ -66,11 +72,47 @@ When it runs: 1,200 ms after a note change in that store, on **Sync now**, and o
 Syncs of one store are serialised. The last status message is stored and shown [apps/server/src/banneret/memory/repoSync.ts:17-28].
 A remote note with a bad name, key or scope stops the sync with an error [apps/server/src/banneret/memory/gitCopy.ts:176-177, 219-220].
 
-### Relay copy contract
+### Relay copy
 
 The [relay copy contract](../../banneret/relay-v1/memory-copies.md) defines signed capabilities,
 a list and note resource scoped to the authenticated person ID, and a versioned ciphertext envelope. The fake relay implements
-the contract for conformance. The Hub's signed relay client can address the resource.
+the contract for conformance.
+
+Settings → Memory → an orchestrator → **Memory copies** lists the copy destinations: **Company relay** (only when
+the relay's signed capabilities have `memory.relayCopy` true and envelope version 1), **Private Git repository**
+(labelled _Unencrypted_), and **Recovery** while the relay copy is off.
+
+- **Setup.** If the relay already holds notes for this person, setup refuses and points to **Restore copy**.
+  Otherwise the Hub generates a recovery phrase (30 symbols from a 32-symbol alphabet, 150 bits, in six groups),
+  a fresh salt, and the Argon2id key. It returns the phrase once and holds only the key in memory for 15 minutes.
+  After the person ticks "I saved the phrase somewhere private", the key goes to the Hub's secret store and the
+  first sync runs.
+- **The phrase.** Never stored (file, database, log or secret store) and never sent to the relay. It crosses only
+  the Hub's own RPC, typed as a redacted value. The secret store holds the 32-byte derived key, named by a hash of
+  the store, relay and salt.
+- **What is copied.** Confirmed personal notes, each sealed with envelope v1 under a note ID assigned once. The
+  plaintext is the same Markdown-with-frontmatter as the Git copy. Proposals and project notes stay local.
+- **Restore.** The person types the phrase; the Hub reads the salt from a relay note, derives the key and
+  previews: notes to restore, already here, differing (to memory review), only here (to upload), unreadable.
+  **Restore notes** imports. A local note is never replaced: a differing one becomes a review proposal with the
+  relay text as the alternative. A wrong phrase opens nothing and changes nothing.
+- **Turn off** pauses sync and keeps the copy and key. **Remove relay copy** is separate: a conditional delete of
+  every relay note, then the Hub forgets the key and baseline. Local notes stay on every machine: a note missing from the relay (read back as 404) becomes a memory review proposal, never a delete; relay backups may still hold
+  encrypted copies.
+
+| Per-note sync state                      | Condition                                       | Action                                                                                        |
+| ---------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Same                                     | Relay revision and local content match baseline | Nothing                                                                                       |
+| Local ahead                              | Relay revision unchanged; local content changed | Conditional PUT (or DELETE)                                                                   |
+| Relay ahead                              | Relay revision changed; local unchanged         | Local note replaced with the relay's, stored fields restored ("Copied from your relay copy.") |
+| Both changed                             | Relay and local both changed                    | Proposal "This note changed on two machines." with the relay text as the alternative          |
+| Edited on one side, deleted on the other | none                                            | Proposal "One machine edited this note and another deleted it. …"                             |
+| Unreadable                               | Relay note fails authentication                 | Skipped and counted; never imported, deleted or overwritten                                   |
+| Answer lost or 412                       | A write's answer is lost or the revision moved  | Baseline kept; the next sync reads the note and reconciles                                    |
+
+Content equality ignores use counts and timestamps. Relay conflicts share the Git copy's conflict hold, so a key
+under review syncs to neither. Sync runs 1,200 ms after a note change, on **Sync now**, and after setup, restore
+or turning on. Syncs of one store are serialised.
 
 ### Knowledge search (local)
 
@@ -106,6 +148,8 @@ the contract for conformance. The Hub's signed relay client can address the reso
 
 ## Interactions
 
+- `memory.relayCopy` RPC: read, setup, confirm, cancel, unlock, restore, sync, pause, resume, remove.
+- Relay `/relay/v1/memory/notes` through the signed device client (`signedMemoryCopy`).
 - `memory.repoSetting`, `memory.setRepo`, `memory.sync` RPCs [apps/server/src/banneret/lease/LeaseService.ts:767-804].
 - `memory.preferences` / `memory.configure` carry the folder list [apps/server/src/banneret/lease/LeaseService.ts:805-852].
 - Relay `GET /relay/v1/capabilities` may carry `memory.personalRepo` [apps/server/src/banneret/memory/gitCopy.ts:52-62].
@@ -114,6 +158,8 @@ the contract for conformance. The Hub's signed relay client can address the reso
 
 | Setting or rule                                    | Kind           | Shipped value                                                 | Where it is set              | Source                                                                                    |
 | -------------------------------------------------- | -------------- | ------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
+| Relay copy                                         | mechanism      | off; offered only when the relay advertises it                | Memory copies settings       | [apps/server/src/banneret/memory/relayCopyService.ts]                                     |
+| Relay copy is encrypted; phrase never kept         | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/copyCrypto.ts]                                           |
 | Git copy                                           | mechanism      | off (no URL)                                                  | orchestrator memory settings | [apps/server/src/banneret/memory/gitCopy.ts:129]                                          |
 | Repository must be private and owned by the person | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/gitCopy.ts:107-114]                                      |
 | Company copy permission `memory.personalRepo`      | mechanism      | allowed when absent; refused when the capabilities read fails | relay capabilities           | [apps/server/src/banneret/memory/gitCopy.ts:52-62]                                        |
@@ -126,8 +172,11 @@ the contract for conformance. The Hub's signed relay client can address the reso
 
 - The Git copy accepts only GitHub. Other remotes need a privacy check. See
   [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
-- Relay copy setup and sync are pending. See [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md) and
+- The Git copy is not encrypted yet, and plaintext Git history is not migrated. Key rotation and changing the
+  recovery phrase are not built. See
   [Encrypt memory copies with a recovery phrase](../prd/PRD-MEM-encrypted-memory-copies.md).
+- The derived key sits in the Hub's own secret store (a private folder), not an operating system keychain.
+- The relay copy holds personal notes only. Agent decision: project notes belong to the project's own copies.
 - The relay knowledge browser downloads a fixed repository name from the configured organisation
   [relay internal/hub/github/kb_archive.go:34], and its link parser and head read use a fixed organisation and
   repository [relay internal/hub/knowledge/index.go:252],
