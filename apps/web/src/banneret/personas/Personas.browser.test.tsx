@@ -394,7 +394,14 @@ forEachViewport("persona approvals in Needs you", async (at) => {
   await using resources = new AsyncDisposableStack();
   grantClock(resources);
   const hub = await company(resources, { answer: withGrant });
+  vi.mocked(feedRpc.needs).mockResolvedValue({
+    joined: true,
+    value: { items: [], nextCursor: null },
+    fetchedAt: "2026-12-04T10:00:00.000Z",
+  });
+  await hub.publishFeed({ revision: 2 });
   await hub.open("/needs");
+  await expect.element(main().getByText("Loading…")).not.toBeInTheDocument();
   const approvals = main().getByRole("region", { name: "Persona approvals" });
   await approvals.getByText("Sign off for an agent").click();
   const approve = approvals.getByRole("button", { name: "Approve grant" });
