@@ -4,7 +4,11 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Project } from "../types";
-import { buildSidebarProjectSnapshots, orderNoProjectGroups } from "./sidebarProjectSnapshots";
+import {
+  buildSidebarProjectSnapshots,
+  noProjectName,
+  orderNoProjectGroups,
+} from "./sidebarProjectSnapshots";
 import { isWorkspaceScratch } from "./workspaces.logic";
 
 const PC = EnvironmentId.make("pc");
@@ -127,6 +131,32 @@ describe("buildSidebarProjectSnapshots", () => {
       "No project · PC",
       "No project (project)",
     ]);
+  });
+});
+
+describe("noProjectName", () => {
+  // The sidebar folders and the New thread picker rows share this name.
+  const machines = {
+    primaryEnvironmentId: PC,
+    resolveEnvironmentLabel: (environmentId: EnvironmentId) => LABELS[environmentId] ?? null,
+  };
+
+  it("names Windows and macOS scratch roots after their machine, never a path", () => {
+    for (const root of [windowsHome, windowsLegacy, macHome, macLegacy]) {
+      const name = noProjectName(root.environmentId, machines);
+      expect(name).toBe(`No project · ${LABELS[root.environmentId]}`);
+      expect(name).not.toContain("scratch");
+    }
+    expect(groups([windowsHome, macHome]).map((group) => group.displayName)).toEqual([
+      noProjectName(PC, machines),
+      noProjectName(MAC, machines),
+    ]);
+  });
+
+  it("falls back to a plain machine name", () => {
+    const unlabelled = { ...machines, resolveEnvironmentLabel: () => " " };
+    expect(noProjectName(PC, unlabelled)).toBe("No project · This machine");
+    expect(noProjectName(MAC, unlabelled)).toBe("No project · Unnamed machine");
   });
 });
 

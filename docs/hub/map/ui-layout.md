@@ -154,6 +154,10 @@ reconciliation loop per relay when the switch is on.
   machine's heading comes first, the others follow by name, and a machine with no such threads has none. All of a
   machine's scratch roots share its heading [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
   [apps/web/src/banneret/sidebarProjectSnapshots.ts] [apps/web/src/banneret/sidebarSort.ts].
+- **New thread picker** (Ctrl+Shift+O, the palette's New thread in…): lists the same workspace's projects as the
+  sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
+  home, with the same names as the sidebar headings. The row the shortcut starts comes first, and the other machines
+  follow by name [apps/web/src/banneret/paletteProjects.ts] [apps/web/src/banneret/newThreadPickerRows.ts].
 - **Agent decision: what counts as No project.** The server decides; clients read only its flags. No project is
   the machine's current scratch home, or a folder that is exactly one of the account's earlier scratch roots:
   `scratch` in T3 Code's data folder or in the Hub's default data folder (`~/.t3/scratch`, `~/.banneret/scratch`),

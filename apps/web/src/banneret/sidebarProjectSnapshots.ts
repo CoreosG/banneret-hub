@@ -21,6 +21,21 @@ export function newThreadProjectLabel(
   return label !== HOME_TITLE || isWorkspaceScratch(project) ? label : "No project (project)";
 }
 
+/** A machine's No project name, as the sidebar and the New thread picker show it. */
+export function noProjectName(
+  environmentId: EnvironmentId,
+  machines: {
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
+  },
+  title = HOME_TITLE,
+) {
+  const machine =
+    machines.resolveEnvironmentLabel(environmentId)?.trim() ||
+    (environmentId === machines.primaryEnvironmentId ? "This machine" : "Unnamed machine");
+  return `${title} · ${machine}`;
+}
+
 type Ordered = Pick<SidebarProjectSnapshot, "displayName" | "environmentPresence" | "isScratch">;
 
 /** The No project groups as one block where the first of them sorts: this machine, then by name. */
@@ -55,18 +70,15 @@ export const buildSidebarProjectSnapshots = (
     );
     return false;
   });
-  const machineGroups = [...machines].flatMap(([environmentId, projects]) => {
-    const machine =
-      input.resolveEnvironmentLabel(environmentId)?.trim() ||
-      (environmentId === input.primaryEnvironmentId ? "This machine" : "Unnamed machine");
-    return buildUpstreamSnapshots({ ...input, projects, groupScratchProjects: true }, resolve).map(
+  const machineGroups = [...machines].flatMap(([environmentId, projects]) =>
+    buildUpstreamSnapshots({ ...input, projects, groupScratchProjects: true }, resolve).map(
       (group) => ({
         ...group,
         projectKey: `${group.projectKey}:${environmentId}`,
-        displayName: `${group.displayName} · ${machine}`,
+        displayName: noProjectName(environmentId, input, group.displayName),
       }),
-    );
-  });
+    ),
+  );
   return orderNoProjectGroups([
     ...machineGroups,
     ...buildUpstreamSnapshots({ ...input, projects: ordinary }, resolve).map(withNewThreadLabel),

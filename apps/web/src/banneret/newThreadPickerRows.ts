@@ -1,0 +1,50 @@
+// Banneret Hub: the New thread picker's No project rows. Every machine that offers a No project
+// home gets one, named like its sidebar folder ("No project · <machine>", never a folder path).
+// The row the shortcut starts comes first, the other machines after it by name.
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import type { CommandPaletteActionItem } from "../components/CommandPalette.logic";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
+import { noProjectName } from "./sidebarProjectSnapshots";
+
+export function useNoProjectRows(
+  items: ReadonlyArray<CommandPaletteActionItem>,
+): CommandPaletteActionItem[] {
+  const environments = useEnvironmentIdentities();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { activeThread, activeDraftThread } = useHandleNewThread();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const at = items.findIndex((item) => item.shortcutCommand === "chat.newWithoutProject");
+  const home = items[at];
+  // The palette aims its No project row with the same call.
+  const target = scratchEnvironmentId(
+    activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
+  );
+  if (home === undefined || target === null) return [...items];
+  const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label] as const));
+  const machines = {
+    primaryEnvironmentId,
+    resolveEnvironmentLabel: (environmentId: EnvironmentId) => labels.get(environmentId) ?? null,
+  };
+  const { shortcutCommand: _shortcut, ...plain } = home;
+  const row = (environmentId: EnvironmentId, base: Omit<CommandPaletteActionItem, "title">) => {
+    const title = noProjectName(environmentId, machines);
+    return { ...base, title, searchTerms: [...home.searchTerms, title] };
+  };
+  const others = environments
+    .filter(
+      ({ environmentId }) =>
+        environmentId !== target && scratchWorkspaceRootFor(environmentId) !== null,
+    )
+    .map(({ environmentId }) =>
+      row(environmentId, {
+        ...plain,
+        value: `${home.value}:${environmentId}`,
+        run: () => startScratchThread(environmentId),
+      }),
+    )
+    .toSorted((a, b) => String(a.title).localeCompare(String(b.title)));
+  return [...items.slice(0, at), row(target, home), ...others, ...items.slice(at + 1)];
+}

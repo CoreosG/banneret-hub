@@ -268,7 +268,7 @@ import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
-import { useBanneretPaletteItems } from "../banneret/workspacePaletteItems";
+import { useBanneretPaletteItems, useNoProjectRows } from "../banneret/workspacePaletteItems";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -990,8 +990,8 @@ function OpenCommandPaletteDialog(props: {
       openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
     ).map((item) => [item.value, item] as const),
   );
-  const projectThreadItems = openingOrderThreadItems.map(
-    (item) => projectJumpItems.get(item.value) ?? item,
+  const projectThreadItems = useNoProjectRows(
+    openingOrderThreadItems.map((item) => projectJumpItems.get(item.value) ?? item),
   );
 
   const {
@@ -1983,7 +1983,7 @@ function OpenCommandPaletteDialog(props: {
         group.items.filter(
           (item): item is CommandPaletteActionItem =>
             item.kind === "action" &&
-            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
+            !item.value.startsWith(NEW_THREAD_NO_PROJECT_VALUE) &&
             item.value !== addProjectAction.value,
         ),
       ).map((item) => [item.value, item] as const),
