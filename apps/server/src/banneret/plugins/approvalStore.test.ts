@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
-import { approvalStore } from "./approvalStore.ts";
+import { approvalStore, deniedWithoutReason } from "./approvalStore.ts";
 
 const call = {
   threadId: "thread",
@@ -134,4 +134,23 @@ test("a call an always rule ran has no actor and no card; decided and waiting ca
     ]),
   );
   expect(store.list(call.threadId)).toHaveLength(3);
+});
+
+test("Workspace & relay Allow runs a call without a card, and a denial needs no reason", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const allowed = store.hold(call, call.args, true);
+  expect(allowed).toMatchObject({ state: "running", actor: "" });
+  store.finish(allowed.id, "ran");
+  expect(store.list("thread")).toEqual([]);
+  const held = store.hold({ ...call, args: '{"text":"held"}' });
+  expect(held.state).toBe("pending");
+  expect(store.decide(held.id, "refuse", "Ana", "  ").call).toMatchObject({
+    state: "refused",
+    reason: deniedWithoutReason,
+  });
+  // A call denied before is refused again at once, even under Allow.
+  expect(store.hold({ ...call, args: '{"text":"held"}' }, '{"text":"held"}', true).state).toBe(
+    "refused",
+  );
 });

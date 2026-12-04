@@ -7,6 +7,7 @@ export * from "./banneretWorkspaces.ts";
 export * from "./banneretRelay.ts";
 export * from "./banneretThreadMove.ts";
 export * from "./banneretFeatures.ts";
+export * from "./banneretWorkspaceRelay.ts";
 export * from "./banneretProviderIntegration.ts";
 export * from "./banneretSetupSync.ts";
 export * from "./banneretChatPolicy.ts";

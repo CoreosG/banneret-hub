@@ -7,6 +7,7 @@ import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
 import * as BanneretFeatures from "./Features.ts";
+import * as WorkspaceRelay from "./plugins/workspaceRelay.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
@@ -36,6 +37,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretWorkspaces.rpcHandlers,
     ...scratchOwnershipRpcHandlers,
     ...BanneretFeatures.rpcHandlers,
+    ...WorkspaceRelay.rpcHandlers,
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,
