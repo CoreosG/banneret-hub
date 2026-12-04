@@ -54,6 +54,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { BanneretEnrolment, relayHash } from "./relay/Enrolment.ts";
+import { cleanUpDeletedThreadFolder, sweepOrphanedScratchFolders } from "./scratchFolderCleanup.ts";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
@@ -86,6 +87,13 @@ export const lifecycle = Layer.effectDiscard(
     yield* orchestrator.streamDomainEvents.pipe(
       Stream.mapEffect(afterTool, { concurrency: 4 }),
       Stream.runDrain,
+      Effect.forkScoped,
+    );
+    yield* sweepOrphanedScratchFolders.pipe(Effect.forkScoped);
+    yield* orchestrator.streamDomainEvents.pipe(
+      Stream.runForEach((event) =>
+        event.type === "thread.deleted" ? cleanUpDeletedThreadFolder(event.payload) : Effect.void,
+      ),
       Effect.forkScoped,
     );
     yield* orchestrator.streamDomainEvents.pipe(

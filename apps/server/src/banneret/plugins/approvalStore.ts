@@ -20,6 +20,9 @@ export interface HeldCall {
   args: string;
   context: string;
   allowAlways: boolean;
+  /** A thread move's places when it was held; empty for every other call. */
+  fromPlace?: string;
+  toPlace?: string;
 }
 /** `dismiss` hides an expired call from its thread and Needs you; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
@@ -124,6 +127,9 @@ export function approvalStore(
     db.exec("ALTER TABLE calls ADD COLUMN decided INTEGER NOT NULL DEFAULT 0");
   // A call kept for its turn's end keeps its card after it runs, even when nobody clicked it.
   if (!columns.has("kept")) db.exec("ALTER TABLE calls ADD COLUMN kept INTEGER NOT NULL DEFAULT 0");
+  for (const column of ["fromPlace", "toPlace"])
+    if (!columns.has(column))
+      db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
   const nextDecision = "(SELECT COALESCE(MAX(decided),0)+1 FROM calls)";
   const maskedCallKey = NodeCrypto.randomBytes(32);
   // Only an age expiry gets this reason, which keeps it apart from a turn that ended.
@@ -208,7 +214,7 @@ export function approvalStore(
       const id = NodeCrypto.randomUUID();
       const authorized: Authorized = rule ? "rule" : allowed ? "allow" : "";
       db.prepare(
-        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"})`,
+        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided,fromPlace,toPlace) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"},?,?)`,
       ).run(
         id,
         threadId,
@@ -224,6 +230,8 @@ export function approvalStore(
         Number(allowAlways),
         authorized ? "running" : "pending",
         authorized,
+        call.fromPlace ?? "",
+        call.toPlace ?? "",
       );
       return get(id);
     },

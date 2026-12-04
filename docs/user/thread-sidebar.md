@@ -12,7 +12,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
-- Deleting a scratch thread leaves its folder on disk.
+- Deleting a scratch thread removes its own folder when the folder is empty or holds only files T3 left there; a folder with any other files is kept.
 - Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
 

@@ -1,5 +1,6 @@
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
+import { threadFolderMark } from "./scratchFolderCleanup.ts";
 import { clearScratchOwner, moveScratchOwner, readScratchWorkspaceId } from "./ScratchOwnership.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
@@ -182,12 +183,8 @@ const progressOf = Effect.fn("BanneretThreadMove.progressOf")(function* (
   const root = Option.getOrUndefined(yield* folders.scratchRoot);
   if (root === undefined) return "start";
   const path = yield* Path.Path;
-  const mark = thread.id
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-    .slice(-8);
   return path.dirname(path.resolve(folder)) === path.resolve(root) &&
-    path.basename(folder).includes(mark)
+    path.basename(folder).includes(threadFolderMark(thread.id))
     ? "folder"
     : "start";
 });

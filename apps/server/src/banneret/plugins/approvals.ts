@@ -32,6 +32,7 @@ import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { approvalStore, expiredByAgeMessage, type Approval, type Choice } from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
+import { heldMovePlaces } from "../heldMovePlaces.ts";
 import { threadWorkspace } from "./workspace.ts";
 import { allowWithdrawn, allowsWithoutCard, coveredCall } from "./workspaceRelay.ts";
 import { pluginsForThread } from "./session.ts";
@@ -520,8 +521,21 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             const allowed =
               coveredCall(source, sensitive, !!safe.masked) &&
               (yield* allowsWithoutCard(threads, thread, name, args));
+            const places =
+              source === "banneret" && name === "banneret_thread_move"
+                ? yield* heldMovePlaces(threads, thread, args, env).pipe(
+                    Effect.catchCause((cause) =>
+                      Cause.hasInterrupts(cause)
+                        ? Effect.interrupt
+                        : Effect.logWarning("Could not name a held move's places", cause).pipe(
+                            Effect.as(undefined),
+                          ),
+                    ),
+                  )
+                : undefined;
             const row = store.hold(
               {
+                ...places,
                 threadId: thread,
                 threadTitle:
                   messageId && answeringAsk(messageId)

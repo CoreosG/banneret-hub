@@ -48,6 +48,9 @@ export const CallApproval = Schema.Struct({
   ]),
   actor: Schema.String,
   reason: Schema.String,
+  /** A held thread move's From and To as they were when it was held; the move changes the live place. */
+  fromPlace: Schema.optionalKey(Schema.String),
+  toPlace: Schema.optionalKey(Schema.String),
 });
 export type CallApproval = typeof CallApproval.Type;
 /**

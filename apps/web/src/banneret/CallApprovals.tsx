@@ -82,6 +82,9 @@ function MoveDetails(props: {
   const to = usePlace(props.environmentId, props.move.projectId);
   const join = (place: { workspace: string | null; project: string }) =>
     place.workspace ? `${place.workspace} · ${place.project}` : place.project;
+  // A machine on an older Hub sends no hold-time places, so its card falls back to the live ones.
+  const fromPlace = props.call.fromPlace ?? (shell ? join(from) : undefined);
+  const toPlace = props.call.toPlace ?? join(to);
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
       <dt className="text-muted-foreground">Asked by</dt>
@@ -96,14 +99,14 @@ function MoveDetails(props: {
           ? (shell?.title ?? "another thread")
           : "this thread"}
       </dd>
-      {shell && (
+      {fromPlace && (
         <>
           <dt className="text-muted-foreground">From</dt>
-          <dd>{join(from)}</dd>
+          <dd>{fromPlace}</dd>
         </>
       )}
       <dt className="text-muted-foreground">To</dt>
-      <dd>{join(to)}</dd>
+      <dd>{toPlace}</dd>
       <dt className="text-muted-foreground">Machine</dt>
       <dd>This machine (it stays here)</dd>
     </dl>
