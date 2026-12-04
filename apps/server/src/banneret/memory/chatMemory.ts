@@ -18,12 +18,16 @@ export interface ChatMemoryRow {
   readonly thread: string;
   readonly text: string;
   readonly provider: string | null;
+  /** The provider instance that wrote `text`. */
+  readonly writer: string | null;
   readonly updatedAt: number | null;
   readonly turnOrdinal: number;
   /** Material turns since the last summary. */
   readonly pendingTurns: number;
   readonly deliveredEpoch: number | null;
   readonly deliveredText: string | null;
+  /** The provider instance `deliveredText` went to. */
+  readonly deliveredInstance: string | null;
 }
 
 const withChats = <T>(file: string, run: (db: NodeSqlite.DatabaseSync) => T) => {
@@ -31,9 +35,11 @@ const withChats = <T>(file: string, run: (db: NodeSqlite.DatabaseSync) => T) => 
   try {
     db.exec(`pragma busy_timeout=3000;
       create table if not exists chat_memory(thread text primary key, text text not null default '',
-      provider text, updatedAt integer, turnOrdinal integer not null default 0,
+      provider text, writer text, updatedAt integer, turnOrdinal integer not null default 0,
       pendingTurns integer not null default 0, lastRun integer not null default 0,
-      deliveredEpoch integer, deliveredText text);`);
+      deliveredEpoch integer, deliveredText text, deliveredInstance text);
+      create table if not exists chat_memory_runs(thread text not null, run text not null,
+      primary key(thread, run)) without rowid;`);
     return run(db);
   } finally {
     db.close();
@@ -46,11 +52,13 @@ const rowOf = (row: Record<string, NodeSqlite.SQLOutputValue> | undefined): Chat
         thread: String(row.thread),
         text: String(row.text),
         provider: row.provider == null ? null : String(row.provider),
+        writer: row.writer == null ? null : String(row.writer),
         updatedAt: row.updatedAt == null ? null : Number(row.updatedAt),
         turnOrdinal: Number(row.turnOrdinal),
         pendingTurns: Number(row.pendingTurns),
         deliveredEpoch: row.deliveredEpoch == null ? null : Number(row.deliveredEpoch),
         deliveredText: row.deliveredText == null ? null : String(row.deliveredText),
+        deliveredInstance: row.deliveredInstance == null ? null : String(row.deliveredInstance),
       }
     : null;
 
@@ -79,35 +87,82 @@ export function chatMemory(dir: string) {
         ).run(thread, Number(material), runOrdinal);
         return get(db, thread)!;
       }),
-    write: (thread: string, text: string, provider: string, now: number, turnOrdinal: number) =>
-      open((db) => {
-        db.prepare(
-          `insert into chat_memory(thread,text,provider,updatedAt,turnOrdinal,pendingTurns) values(?,?,?,?,?,0)
-           on conflict(thread) do update set text=excluded.text,provider=excluded.provider,
-           updatedAt=excluded.updatedAt,turnOrdinal=excluded.turnOrdinal,pendingTurns=0`,
-        ).run(thread, text.slice(0, chatMemoryLimit), provider, now, turnOrdinal);
-      }),
+    /**
+     * Writes a summary. With `since`, only while no other provider instance got a delivery after the
+     * writer started (`since` is the `deliveredEpoch` it saw): a refresh that finishes after a hand-off
+     * is discarded. Returns whether it wrote.
+     */
+    write: (
+      thread: string,
+      text: string,
+      provider: string,
+      now: number,
+      turnOrdinal: number,
+      writer: string | null = null,
+      since?: { readonly deliveredEpoch: number | null },
+    ) =>
+      open(
+        (db) =>
+          Number(
+            db
+              .prepare(
+                `insert into chat_memory(thread,text,provider,writer,updatedAt,turnOrdinal,pendingTurns) values($thread,$text,$provider,$writer,$now,$turnOrdinal,0)
+                 on conflict(thread) do update set text=excluded.text,provider=excluded.provider,writer=excluded.writer,
+                 updatedAt=excluded.updatedAt,turnOrdinal=excluded.turnOrdinal,pendingTurns=0
+                 where $any=1 or chat_memory.deliveredEpoch is $epoch or chat_memory.deliveredInstance is $writer`,
+              )
+              .run({
+                thread,
+                text: text.slice(0, chatMemoryLimit),
+                provider,
+                writer,
+                now,
+                turnOrdinal,
+                any: Number(since === undefined),
+                epoch: since?.deliveredEpoch ?? null,
+              }).changes,
+          ) > 0,
+      ),
     /**
      * The text this epoch delivers. The first call after a switch or compaction freezes it, so the
      * provider gets it once under one key and a later summary does not send it again.
      */
-    deliver: (thread: string, epoch: number) =>
+    deliver: (thread: string, epoch: number, instance: string | null = null) =>
       open((db) => {
         const row = get(db, thread);
         if (!row?.text) return null;
         if (row.deliveredEpoch === epoch) return row.deliveredText;
-        db.prepare("update chat_memory set deliveredEpoch=?,deliveredText=? where thread=?").run(
-          epoch,
-          row.text,
-          thread,
-        );
+        db.prepare(
+          "update chat_memory set deliveredEpoch=?,deliveredText=?,deliveredInstance=? where thread=?",
+        ).run(epoch, row.text, instance, thread);
         return row.text;
       }),
+    /** A run that finished while the chat could have memory: not Off, not guest-shared or linked. */
+    markEligible: (thread: string, run: string) =>
+      open((db) => {
+        db.prepare("insert or ignore into chat_memory_runs values(?,?)").run(thread, run);
+      }),
+    /** The runs a summary may read; a run never marked (shared, Off, missed) is left out. */
+    eligibleRuns: (thread: string) =>
+      NodeFS.existsSync(file)
+        ? new Set(
+            open((db) =>
+              db
+                .prepare("select run from chat_memory_runs where thread=?")
+                .all(thread)
+                .map((row) => String(row.run)),
+            ),
+          )
+        : new Set<string>(),
     forget: (thread: string) =>
       NodeFS.existsSync(file)
         ? open(
             (db) =>
-              Number(db.prepare("delete from chat_memory where thread=?").run(thread).changes) > 0,
+              Number(
+                db.prepare("delete from chat_memory_runs where thread=?").run(thread).changes,
+              ) +
+                Number(db.prepare("delete from chat_memory where thread=?").run(thread).changes) >
+              0,
           )
         : false,
   };
@@ -191,4 +246,15 @@ export function renderChatSummary(summary: ChatSummary) {
   return bytes.byteLength <= chatMemoryLimit
     ? text
     : bytes.subarray(0, chatMemoryLimit).toString().replace(/�$/u, "");
+}
+
+/**
+ * The summary a provider instance may build on: one it wrote, or the one delivered to it. Anything
+ * else was written by another provider from turns this one never saw, so it starts fresh.
+ */
+export function previousSummaryFor(row: ChatMemoryRow | null, instance: string) {
+  if (!row) return "";
+  if (row.writer === instance) return row.text;
+  if (row.deliveredInstance === instance) return row.deliveredText ?? "";
+  return "";
 }

@@ -164,7 +164,7 @@ export function memoryChoices(layers: Pick<MemoryLayers, "company" | "hasProject
 /**
  * The Memory row's one resolution order: thread, then the personal default, then the company default,
  * then the built-in for the role, all capped by the company ceiling (This chat only when the policy is
- * unreadable). `project` in a chat with no project falls back to This chat only, never to global.
+ * unreadable). After the cap, `project` in a chat with no project falls back to This chat only.
  */
 export function resolveMemoryScope(layers: MemoryLayers): {
   value: MemoryScope;
@@ -178,11 +178,14 @@ export function resolveMemoryScope(layers: MemoryLayers): {
         : layers.takesDefaults && layers.company?.default !== undefined
           ? { value: layers.company.default, source: "company" }
           : { value: builtinMemoryScope[layers.role], source: "builtin" };
-  const value = pick.value === "project" && !layers.hasProject ? "chat" : pick.value;
+  // Ceiling first, then availability: a ceiling of `project` must not hand a chat with no project
+  // the project value it cannot have.
   const ceiling = memoryCeiling(layers.company);
-  if (scopeRank(value) > scopeRank(ceiling))
-    return { value: ceiling, source: layers.company === null ? "unavailable" : "lock" };
-  return { value, source: pick.source };
+  const capped: { value: MemoryScope; source: MemorySource } =
+    scopeRank(pick.value) > scopeRank(ceiling)
+      ? { value: ceiling, source: layers.company === null ? "unavailable" : "lock" }
+      : pick;
+  return capped.value === "project" && !layers.hasProject ? { ...capped, value: "chat" } : capped;
 }
 
 /** A thread's Memory row, or one role's default in Settings → Banneret. */
@@ -231,6 +234,8 @@ export const BanneretSettingsState = Schema.Struct({
   company: Schema.optionalKey(Schema.String),
   /** A thread's Memory row, or one per role for the personal defaults. */
   memory: Schema.optionalKey(Schema.Array(MemorySetting)),
+  /** Set while the local settings cannot be read: every row fails closed and nothing can be saved. */
+  warning: Schema.optionalKey(Schema.String),
 });
 export type BanneretSettingsState = typeof BanneretSettingsState.Type;
 

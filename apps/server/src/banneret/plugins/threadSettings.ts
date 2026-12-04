@@ -6,6 +6,7 @@ import {
   BanneretSettingsError,
   type BanneretSettingsState,
   type CompanyMemoryPolicy,
+  type CompanyMemoryRule,
   type EnvironmentId,
   type CompanyToolPolicy,
   MemoryRole,
@@ -141,21 +142,46 @@ const location = Effect.gen(function* () {
   const path = yield* Path.Path;
   return path.join(path.dirname(yield* workspacesFilePath), "banneret-settings.json");
 });
-// A missing or unreadable file means no thread or personal settings.
-const read = Effect.gen(function* () {
+/** What the settings screens say while the file cannot be read. */
+const unreadableSettingsWarning =
+  "Your Banneret settings could not be read, so Memory stays at This chat only and tools ask first. Nothing can be changed until the file is readable again.";
+
+/**
+ * A missing file means no thread or personal settings. An unreadable one fails closed: the caller
+ * gets no stored values and `unreadable`, so nothing it held (an Off, an Ask) is widened to a default.
+ */
+let warnedUnreadable = false;
+const readState = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const file = yield* location;
-  if (!(yield* fs.exists(file))) return empty;
-  return yield* decodeFile(yield* fs.readFileString(file));
-}).pipe(Effect.orElseSucceed(() => empty));
+  if (!(yield* fs.exists(file))) return { stored: empty, unreadable: false };
+  const stored = yield* decodeFile(yield* fs.readFileString(file));
+  warnedUnreadable = false;
+  return { stored, unreadable: false };
+}).pipe(
+  Effect.catch((error) =>
+    Effect.gen(function* () {
+      // Every turn reads these settings, so warn once per unreadable spell.
+      if (!warnedUnreadable)
+        yield* Effect.logWarning("Banneret settings are unreadable; failing closed.", error);
+      warnedUnreadable = true;
+      return { stored: empty, unreadable: true };
+    }),
+  ),
+);
+const read = Effect.map(readState, (state) => state.stored);
 
+/** Refuses to write over an unreadable file, which would silently drop every value it held. */
 const save = (edit: (stored: Stored) => Stored) =>
   lock.withPermits(1)(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const file = yield* location;
+      const current = yield* readState;
+      if (current.unreadable)
+        return yield* new BanneretSettingsError({ message: unreadableSettingsWarning });
       yield* fs.makeDirectory((yield* Path.Path).dirname(file), { recursive: true });
-      yield* fs.writeFileString(file + ".new", yield* encodeFile(edit(yield* read)));
+      yield* fs.writeFileString(file + ".new", yield* encodeFile(edit(current.stored)));
       yield* fs.rename(file + ".new", file);
       notify();
     }),
@@ -228,6 +254,8 @@ type Threads = Pick<
 type Target = { readonly threadId: ThreadId; readonly projectId?: ProjectId } | null;
 interface Context {
   readonly stored: Stored;
+  /** The settings file exists but cannot be read: thread and personal layers are unknown. */
+  readonly unreadable: boolean;
   readonly thread: Readonly<Record<string, ToolSettingValue>> | undefined;
   readonly policy: CompanyToolPolicy | null | undefined;
   readonly company?: string | undefined;
@@ -246,9 +274,15 @@ const contextFor = Effect.fn("ThreadSettings.context")(function* (
   target: Target,
   knownEnvironment?: EnvironmentId,
 ) {
-  const stored = yield* read;
+  const { stored, unreadable } = yield* readState;
   if (target === null)
-    return { stored, thread: undefined, policy: undefined, takesDefaults: true } as Context;
+    return {
+      stored,
+      unreadable,
+      thread: undefined,
+      policy: undefined,
+      takesDefaults: true,
+    } as Context;
   const shell = yield* threads
     .getThreadShell(target.threadId)
     .pipe(Effect.orElseSucceed(() => undefined));
@@ -259,6 +293,7 @@ const contextFor = Effect.fn("ThreadSettings.context")(function* (
   );
   return {
     stored,
+    unreadable,
     thread: stored.threads[target.threadId] ?? {},
     policy: company.policy,
     company: company.name,
@@ -272,9 +307,27 @@ const contextFor = Effect.fn("ThreadSettings.context")(function* (
   } as Context;
 });
 
+/** Unreadable settings: This chat only, or lower when the company ceiling is lower. */
+const unreadableMemory = (company: CompanyMemoryRule | null | undefined) => ({
+  value: resolveMemoryScope({
+    role: "ordinary",
+    company,
+    thread: "chat",
+    takesDefaults: false,
+    hasProject: false,
+  }).value,
+  source: "unavailable" as const,
+});
+
 /** The thread's Memory row (docs/hub/map/memory.md#memory-scope), or one row per role for defaults. */
 const memoryFor = (context: Context): MemorySetting[] => {
   const memory = context.memory;
+  if (memory === undefined && context.unreadable)
+    return MemoryRole.literals.map((role) => ({
+      role,
+      ...unreadableMemory(undefined),
+      choices: [],
+    }));
   if (memory === undefined)
     return MemoryRole.literals.map((role) => {
       const personal = context.stored.memoryPersonal?.[role];
@@ -290,6 +343,17 @@ const memoryFor = (context: Context): MemorySetting[] => {
       };
     });
   const company = memory.policy === null ? null : memory.policy?.[memory.role];
+  if (context.unreadable) {
+    const ceiling = memoryCeiling(company);
+    return [
+      {
+        role: memory.role,
+        ...unreadableMemory(company),
+        choices: [],
+        ...(ceiling !== "global" && { ceiling }),
+      },
+    ];
+  }
   const layers = {
     role: memory.role,
     company,
@@ -371,6 +435,18 @@ const rowFor = (
     takesDefaults: context.takesDefaults,
     relay,
   };
+  // Unreadable settings: a company lock still holds, everything else asks first.
+  if (context.unreadable) {
+    const locked = resolveSetting({
+      ...layers,
+      thread: undefined,
+      personal: undefined,
+      takesDefaults: false,
+    });
+    return locked.source === "lock" || locked.source === "sensitive"
+      ? locked
+      : { value: "ask" as ToolSettingValue, source: "unavailable" as SettingSource };
+  }
   const resolved = resolveSetting(layers);
   return {
     ...resolved,
@@ -443,6 +519,7 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
     groups,
     ...(context.company !== undefined && { company: context.company }),
     memory: memoryFor(context),
+    ...(context.unreadable && { warning: unreadableSettingsWarning }),
   } satisfies BanneretSettingsState;
 });
 
@@ -593,6 +670,8 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
         return yield* new BanneretSettingsError({
           message: "Only a person can change Banneret settings, from the Hub on their device.",
         });
+      if ((yield* readState).unreadable)
+        return yield* new BanneretSettingsError({ message: unreadableSettingsWarning });
       if (id === memorySettingId || id.startsWith(memorySettingId + ":"))
         return yield* setMemory(target, id, value);
       if (id.startsWith(groupPrefix)) {

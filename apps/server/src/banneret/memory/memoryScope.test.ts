@@ -37,6 +37,7 @@ import { chatMemoryDir, forgetDeletedThread, setupChatMemory } from "./chatSumma
 import { setupIndexHook } from "./indexDelivery.ts";
 import { memorySettingsHandlers } from "./settings.ts";
 import { standingRulesLabel } from "./store.ts";
+import { skillCatalog } from "../skills/catalog.ts";
 
 const environmentId = EnvironmentId.make("scope-test");
 const threadId = ThreadId.make("scope-chat");
@@ -49,10 +50,16 @@ let turnItems: Item[] = [];
 let guestShare = false;
 const summaries: string[] = [];
 const prompts: string[] = [];
+/** Runs inside the summary model call, to stand in for something that happens meanwhile. */
+let duringSummary: (() => void) | undefined;
 
-const turn = (n: number, items: ReadonlyArray<Omit<Item, "runId" | "ordinal" | "status">>) => {
+const turn = (
+  n: number,
+  items: ReadonlyArray<Omit<Item, "runId" | "ordinal" | "status">>,
+  provider = "codex",
+) => {
   const id = RunId.make(`run-${n}`);
-  runs.push({ id, ordinal: n, providerInstanceId: "codex", status: "completed" });
+  runs.push({ id, ordinal: n, providerInstanceId: provider, status: "completed" });
   turnItems = items.map((item, i) => ({
     ...item,
     runId: id,
@@ -64,7 +71,7 @@ const turn = (n: number, items: ReadonlyArray<Omit<Item, "runId" | "ordinal" | "
     id: EventId.make(`run-${n}-done`),
     threadId,
     occurredAt: updatedAt,
-    payload: { id, ordinal: n, status: "completed", providerInstanceId: "codex" },
+    payload: { id, ordinal: n, status: "completed", providerInstanceId: provider },
   } as unknown as OrchestrationV2DomainEvent;
 };
 
@@ -113,6 +120,7 @@ const layers = Layer.mergeAll(
         textGeneration: {
           runStructured: (request: { prompt: string }) =>
             Effect.sync(() => {
+              duringSummary?.();
               prompts.push(request.prompt);
               summaries.push(`summary ${summaries.length + 1}`);
               return {
@@ -138,6 +146,7 @@ const world = (role: MemoryRole) =>
     runs = [];
     turnItems = [];
     guestShare = false;
+    duringSummary = undefined;
     summaries.length = 0;
     prompts.length = 0;
     yield* put({
@@ -317,6 +326,9 @@ it.effect("gives a guest-shared thread no chat memory, and removes it with the t
     guestShare = false;
     for (const n of [4, 5, 6]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
     expect(chats.read(threadId)?.text).toContain("summary 1");
+    // The summary reads only the turns that finished while the chat could have memory.
+    expect(prompts.at(-1)).toContain("Ask 4 on codex");
+    for (const n of [1, 2, 3]) expect(prompts.at(-1)).not.toContain(`Ask ${n} on`);
     yield* saveThreadMemory(threadId, "global");
     yield* forgetDeletedThread({
       type: "thread.deleted",
@@ -327,5 +339,93 @@ it.effect("gives a guest-shared thread no chat memory, and removes it with the t
     } as unknown as OrchestrationV2DomainEvent);
     expect(chats.read(threadId)).toBeNull();
     expect(yield* agentMemoryScope(threadId, environmentId)).toMatchObject({ value: "chat" });
+  }).pipe(Effect.provide(layers)),
+);
+
+const skill = (name: string) => `---\nname: ${name}\ndescription: The ${name} steps.\n---\nDo it.`;
+
+it.effect.each([
+  { value: "off", stored: [] },
+  { value: "chat", stored: [] },
+  { value: "project", stored: ["team-release"] },
+  { value: "global", stored: ["home-routine"] },
+] as const)("lists stored skills only as $value allows: $stored", ({ value, stored }) =>
+  Effect.gen(function* () {
+    yield* world("ordinary");
+    yield* (yield* memoryAccess(threadId, environmentId)).open((store) => {
+      for (const [name, scope] of [
+        ["team-release", "project"],
+        ["home-routine", "personal"],
+      ] as const) {
+        const { key } = store.proposeSkill(skill(name), scope, "test");
+        store.review(String(key), store.list(true).find((n) => n.key === key)!.version, {
+          kind: "confirm",
+        });
+      }
+    });
+    yield* saveThreadMemory(threadId, value);
+    const catalog = yield* skillCatalog(threadId, environmentId);
+    const notes = [...catalog.skills.values()].filter((s) => s.key !== undefined);
+    expect(notes.map((s) => s.name)).toEqual(stored);
+    // The person's own screen still sees every stored skill.
+    const person = yield* skillCatalog(threadId, environmentId, { person: true });
+    expect(
+      [...person.skills.values()]
+        .filter((s) => s.key)
+        .map((s) => s.name)
+        .toSorted(),
+    ).toEqual(["home-routine", "team-release"]);
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("builds on a summary only from the same provider, or one delivered to it", () =>
+  Effect.gen(function* () {
+    yield* world("ordinary");
+    const chat = yield* setupChatMemory;
+    for (const n of [1, 2, 3]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    expect(summaries).toEqual(["summary 1"]);
+    // Another provider that was never handed the codex summary starts fresh from its own turns.
+    for (const n of [4, 5, 6])
+      yield* chat.afterTurn(turn(n, [{ type: "file_change" }], "claudeAgent"));
+    expect(summaries).toHaveLength(2);
+    expect(prompts.at(-1)).toContain("Ask 4 on claudeAgent");
+    expect(prompts.at(-1)).not.toContain("summary 1");
+    expect(prompts.at(-1)).not.toContain("on codex");
+    // Once a summary is delivered to a provider, that provider may build on it.
+    runs.push({
+      id: RunId.make("run-7"),
+      ordinal: 7,
+      providerInstanceId: "codex",
+      status: "running",
+    });
+    expect(yield* chat.deliver(threadId, RunId.make("run-7"), 71)).toMatchObject([
+      { text: expect.stringContaining("summary 2") },
+    ]);
+    runs.pop();
+    for (const n of [7, 8, 9]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    expect(prompts.at(-1)).toContain("summary 2");
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("discards a summary that finishes after a hand-off to another provider", () =>
+  Effect.gen(function* () {
+    yield* world("ordinary");
+    const chat = yield* setupChatMemory;
+    const chats = chatMemory(yield* chatMemoryDir);
+    for (const n of [1, 2, 3]) yield* chat.afterTurn(turn(n, [{ type: "file_change" }]));
+    expect(chats.read(threadId)!.text).toContain("summary 1");
+    yield* chat.afterTurn(turn(4, [{ type: "file_change" }]));
+    yield* chat.afterTurn(turn(5, [{ type: "file_change" }]));
+    // While codex summarises turn 6, the chat hands off to Claude, which gets summary 1.
+    duringSummary = () => {
+      duringSummary = undefined;
+      chats.deliver(threadId, 7, "claudeAgent");
+    };
+    yield* chat.afterTurn(turn(6, [{ type: "file_change" }]));
+    expect(summaries).toEqual(["summary 1", "summary 2"]);
+    expect(chats.read(threadId)).toMatchObject({
+      deliveredInstance: "claudeAgent",
+      text: expect.stringContaining("summary 1"),
+    });
   }).pipe(Effect.provide(layers)),
 );

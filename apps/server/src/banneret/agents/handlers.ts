@@ -417,7 +417,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_skills_get: McpToolAccess.readsAsCaller(({ name }) =>
       Effect.gen(function* () {
-        const { skills, access, thread } = yield* catalog;
+        const { skills, open, thread } = yield* catalog;
         const skill = skills.get(name);
         if (!skill)
           return yield* new OrchestratorMcpFailure({
@@ -425,7 +425,7 @@ const make = Effect.gen(function* () {
             message: "Unknown skill.",
           });
         const key = skill.key;
-        if (key) yield* access.open((s) => s.use(key, thread));
+        if (key) yield* open((s) => s.use(key, thread));
         return { ...describeSkill(skill), text: skill.text };
       }),
     ),

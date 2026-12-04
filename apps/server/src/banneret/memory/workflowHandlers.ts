@@ -7,7 +7,12 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { hubServes, memoryAccess, unavailable } from "./access.ts";
-import { dispatchWorkflowReview, readWorkflowJudgment } from "./workflowModel.ts";
+import { agentMemoryScope } from "./agentAccess.ts";
+import {
+  dispatchWorkflowReview,
+  readWorkflowJudgment,
+  reviewKeysInScope,
+} from "./workflowModel.ts";
 import { memoryEnabled } from "./settings.ts";
 
 const mainThreads = readDesignations.pipe(
@@ -81,9 +86,16 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
   }, "watcher");
   const report = state.report;
   if (!report) return state;
+  // The review names notes to the main chat's provider, so its Memory value must cover them.
+  const { value: scope } = yield* agentMemoryScope(
+    threadId,
+    yield* (yield* ServerEnvironment).getEnvironmentId,
+  );
+  const inScope = yield* access.open((s) => reviewKeysInScope(s, scope, report), "watcher");
+  const paused = inScope ? {} : { paused: "memoryScope" as const };
   if (action === "run" || action === "scheduled") {
-    yield* dispatchWorkflowReview(threadId, access.storeId, report);
-    return state;
+    if (inScope) yield* dispatchWorkflowReview(threadId, access.storeId, report, scope);
+    return { ...state, report: { ...report, ...paused } };
   }
   const model = yield* readWorkflowJudgment(threadId, access.storeId, report);
   if (action === "propose" || action === "setup" || action === "rule") {
@@ -112,7 +124,7 @@ const workflow = Effect.fn(function* (threadId: ThreadId, action: Action, create
         });
     }, "watcher");
   }
-  return { ...state, report: { ...report, ...model } };
+  return { ...state, report: { ...report, ...model, ...paused } };
 });
 const failed = (error: unknown) =>
   new TaskLeaseError({

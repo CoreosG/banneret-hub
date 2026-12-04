@@ -255,6 +255,18 @@ describe("resolveMemoryScope", () => {
     expect(memoryChoices({ company, hasProject: true })).toEqual(["off", "chat"]);
   });
 
+  it("applies the ceiling before project availability: no project never resolves to project", () => {
+    const noProject = { ...ordinary, hasProject: false, company: { ceiling: "project" as const } };
+    expect(resolveMemoryScope({ ...noProject, thread: "global" })).toEqual({
+      value: "chat",
+      source: "lock",
+    });
+    expect(resolveMemoryScope({ ...noProject, role: "globalOrchestrator" })).toEqual({
+      value: "chat",
+      source: "lock",
+    });
+  });
+
   it("fails closed to This chat only when the company policy is unreadable", () => {
     expect(resolveMemoryScope({ ...ordinary, company: null, personal: "global" })).toEqual({
       value: "chat",

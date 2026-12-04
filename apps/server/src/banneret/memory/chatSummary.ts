@@ -30,6 +30,7 @@ import {
   chatMemoryHeader,
   forgetThreadInStores,
   isMaterialTurn,
+  previousSummaryFor,
   renderChatSummary,
 } from "./chatMemory.ts";
 import { safeMemoryPayload } from "./files.ts";
@@ -94,14 +95,19 @@ export const setupChatMemory = Effect.gen(function* () {
     const runner = instance?.textGeneration.runStructured;
     if (!runner || !provider || !model || !mayCaptureWithProvider(provider)) return;
     const scan = yield* access.secretScan;
+    const start = chats.read(thread);
+    const eligibleRuns = chats.eligibleRuns(thread);
     const { messages, turnItems, runs } = yield* threads.getThreadRecords(
       thread,
       ["messages", "turnItems", "runs"],
       { turnItemTypes: ["file_change"] },
     );
-    // Only what this provider already saw: after a switch, older turns ran elsewhere.
+    // Only what this provider already saw (after a switch, older turns ran elsewhere), and only runs
+    // that could have memory when they finished: never a guest-shared, linked or Off one.
     const seen = new Set(
-      runs.filter((run) => run.providerInstanceId === instanceId).map((run) => run.id),
+      runs
+        .filter((run) => run.providerInstanceId === instanceId && eligibleRuns.has(run.id))
+        .map((run) => run.id),
     );
     const transcript = messages
       .filter((message) => !message.streaming && !message.notification)
@@ -124,7 +130,7 @@ export const setupChatMemory = Effect.gen(function* () {
           .filter((file): file is string => !!file && safeMemoryPayload(file, scan)),
       ),
     ].slice(-12);
-    const previous = chats.read(thread)?.text ?? "";
+    const previous = previousSummaryFor(start, instanceId);
     const data = yield* encodeTranscript({
       previous: safeMemoryPayload(previous, scan) ? previous : "",
       files,
@@ -146,7 +152,17 @@ export const setupChatMemory = Effect.gen(function* () {
     const current = yield* eligible(thread);
     if (!current || current.storeId !== access.storeId) return;
     if (!safeMemoryPayload(text, yield* current.secretScan)) return;
-    chats.write(thread, text, provider.driver, yield* Clock.currentTimeMillis, turnOrdinal);
+    chats.write(
+      thread,
+      text,
+      provider.driver,
+      yield* Clock.currentTimeMillis,
+      turnOrdinal,
+      instanceId,
+      {
+        deliveredEpoch: start?.deliveredEpoch ?? null,
+      },
+    );
   });
 
   const afterTurn = Effect.fn("BanneretChatMemory.afterTurn")(
@@ -154,6 +170,7 @@ export const setupChatMemory = Effect.gen(function* () {
       if (event.type !== "run.updated" || event.payload.status !== "completed") return;
       const run = event.payload;
       if (!(yield* eligible(event.threadId))) return;
+      chats.markEligible(event.threadId, run.id);
       const { turnItems } = yield* threads.getThreadRecords(event.threadId, ["turnItems"], {
         turnItemRunId: run.id,
       });
@@ -182,9 +199,13 @@ export const setupChatMemory = Effect.gen(function* () {
     function* (thread: ThreadId, run: RunId, epoch: number) {
       if (epoch === 0 || !(yield* eligible(thread))) return [];
       const row = chats.read(thread);
+      // A frozen epoch returns its text as is; only a new one needs the runs (refresh, recipient).
+      const { runs } =
+        row?.deliveredEpoch === epoch
+          ? { runs: [] }
+          : yield* threads.getThreadRecords(thread, ["runs"]);
+      const current = runs.find(({ id }) => id === run);
       if (row?.deliveredEpoch !== epoch && (!row || row.pendingTurns > 0)) {
-        const { runs } = yield* threads.getThreadRecords(thread, ["runs"]);
-        const current = runs.find(({ id }) => id === run);
         const before = runs.findLast(
           (candidate) =>
             candidate.status === "completed" &&
@@ -195,7 +216,7 @@ export const setupChatMemory = Effect.gen(function* () {
             .withPermits(1)(summarize(thread, before.providerInstanceId, before.ordinal))
             .pipe(Effect.timeout(SWITCH_REFRESH_TIMEOUT), Effect.ignoreCause);
       }
-      const text = chats.deliver(thread, epoch);
+      const text = chats.deliver(thread, epoch, current?.providerInstanceId ?? null);
       if (!text) return [];
       const access = yield* eligible(thread);
       if (!access || !safeMemoryPayload(text, yield* access.secretScan)) return [];

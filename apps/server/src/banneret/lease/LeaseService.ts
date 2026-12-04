@@ -1608,6 +1608,7 @@ export const rpcHandlers = {
     const { skills, access } = yield* skillCatalog(
       threadId,
       yield* (yield* ServerEnvironment).getEnvironmentId,
+      { person: true },
     );
     if (!access.orchestrator) return yield* unavailable();
     return Array.from(skills.values(), describeSkill);

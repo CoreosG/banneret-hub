@@ -169,7 +169,11 @@ function MemorySourceLine(props: PaneProps & { row: MemorySetting; id: string })
         </Tooltip>
       );
     case "unavailable":
-      return <span>Company settings unavailable · This chat only at most</span>;
+      return props.state.warning ? (
+        <span>Your settings could not be read · This chat only at most</span>
+      ) : (
+        <span>Company settings unavailable · This chat only at most</span>
+      );
     case "thread":
       return (
         <span className="inline-flex items-center gap-1 text-foreground">
@@ -198,8 +202,9 @@ function MemorySourceLine(props: PaneProps & { row: MemorySetting; id: string })
 }
 
 /** Why a Memory value cannot be picked here. */
-function memoryBlocked(row: MemorySetting, value: MemoryScope) {
+function memoryBlocked(row: MemorySetting, value: MemoryScope, unreadable: boolean) {
   if (row.choices.includes(value)) return undefined;
+  if (unreadable) return "Your settings could not be read.";
   if (value === "project" && memoryOrder.indexOf(row.ceiling ?? "global") >= 2)
     return "This chat has no project.";
   return row.source === "unavailable"
@@ -215,7 +220,7 @@ function MemorySection(props: PaneProps) {
       <div role="radiogroup" aria-label="Memory" className="grid">
         {memoryOrder.map((value) => {
           const option = memoryOptions[value];
-          const blocked = memoryBlocked(row, value);
+          const blocked = memoryBlocked(row, value, !!props.state.warning);
           return (
             <button
               key={value}
@@ -664,6 +669,7 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
             </label>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 ps-2 pe-3">
+            <SettingsWarning state={props.state} />
             {searching ? (
               <ToolsSection {...props} query={query.trim()} />
             ) : (
@@ -704,11 +710,8 @@ function useThreadSettings(thread: ScopedThreadRef) {
     banneretSettingsFeed({ environmentId: thread.environmentId, input: { target } }),
   );
   const writable = useAtomValue(saveCommand.permissionAtom(thread.environmentId));
-  return {
-    target,
-    writable,
-    state: result._tag === "Success" ? result.value : undefined,
-  };
+  const state = result._tag === "Success" ? result.value : undefined;
+  return { target, writable: writable && !state?.warning, state };
 }
 
 /** The composer chip: the Banneret mark, and what this thread changed. */
@@ -757,6 +760,20 @@ export const BanneretChip = memo(function BanneretChip(props: {
   );
 });
 
+/** Unreadable local settings: every row has failed closed and nothing can be changed. */
+function SettingsWarning(props: { state: BanneretSettingsState }) {
+  if (!props.state.warning) return null;
+  return (
+    <p
+      role="alert"
+      data-banneret-settings-warning
+      className="mx-1.5 mb-1.5 rounded-sm bg-warning/15 p-1.5 text-warning-foreground text-xs leading-4"
+    >
+      {props.state.warning}
+    </p>
+  );
+}
+
 /** Settings → Banneret: the same sections, as the person's own defaults. */
 export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }) {
   const result = useAtomValue(
@@ -768,7 +785,7 @@ export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }
     state: result.value,
     environmentId: props.environmentId,
     target: null,
-    writable,
+    writable: writable && !result.value.warning,
   };
   const wrap = (children: ReactNode) => (
     <div className="grid gap-1 px-2 py-2 sm:px-3">{children}</div>
@@ -778,6 +795,7 @@ export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }
       <SettingsSection title="Relay">
         {wrap(
           <>
+            <SettingsWarning state={result.value} />
             <p className="px-1.5 text-muted-foreground text-xs">
               What your own threads start with.
             </p>

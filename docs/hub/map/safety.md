@@ -190,6 +190,8 @@ that applies wins:
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
   (`Company settings unavailable`). The workspace is found from the project's repository identity, read
   directly as a workspace transfer reads it. In Personal there is no company layer.
+- An unreadable local settings file (not a missing one) drops the thread and personal layers: rows Ask unless
+  the company locks them, the screens show a warning, and no change is saved over the file.
 - **Company rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities: a map from tool id,
   or `relay`, to `{value, locked}`. The relay ships no rules; a company sets them. A locked row shows a lock,
   a disabled control and the tooltip `Ask a workspace admin to change it.`

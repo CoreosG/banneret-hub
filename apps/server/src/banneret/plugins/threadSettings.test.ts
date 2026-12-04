@@ -691,3 +691,45 @@ it.effect("an unreadable company policy keeps Memory at This chat only", () =>
     null,
   ),
 );
+
+it.effect("unreadable local settings fail closed to This chat only and Ask, and refuse saves", () =>
+  run(
+    Effect.gen(function* () {
+      yield* saveDesignations("solo-personal", { main: ThreadId.make("main"), projects: {} });
+      yield* set("main", "relay", "auto");
+      yield* setMemory("main", "memory", "off");
+      const fs = yield* FileSystem.FileSystem;
+      const file = (yield* Workspaces.workspacesFilePath).replace(
+        /[^/]+$/,
+        "banneret-settings.json",
+      );
+      yield* fs.writeFileString(file, "{not json");
+      // The main orchestrator's built-in is + global; an unreadable file must not widen to it.
+      expect(yield* threadMemoryScope(ThreadId.make("main"))).toEqual({
+        value: "chat",
+        role: "globalOrchestrator",
+      });
+      expect(yield* memoryRow("main")).toMatchObject({
+        value: "chat",
+        source: "unavailable",
+        choices: [],
+      });
+      expect(yield* row("main", "banneret_chat_post")).toEqual({
+        value: "ask",
+        source: "unavailable",
+      });
+      expect(yield* decided("main")).toBe("ask");
+      expect((yield* state("main")).warning).toContain("could not be read");
+      expect((yield* state(null)).warning).toContain("could not be read");
+      // A save would overwrite every value the file held, so it is refused and the file kept.
+      expect(yield* setMemory("main", "memory", "global").pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("could not be read"),
+      });
+      expect(yield* set("main", "relay", "ask").pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("could not be read"),
+      });
+      expect(yield* fs.readFileString(file)).toBe("{not json");
+    }),
+    { main: { turn: {} } },
+  ),
+);

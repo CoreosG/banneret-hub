@@ -137,6 +137,8 @@ export const WorkflowJudgment = Schema.Struct({
 });
 const workflowReport = Schema.Struct({
   reviewing: Schema.optional(Schema.Boolean),
+  /** The main chat's Memory value does not cover a note the review would name, so it is not sent. */
+  paused: Schema.optional(Schema.Literal("memoryScope")),
   judgment: Schema.optional(WorkflowJudgment),
   topRule: Schema.NullOr(Schema.String),
   topCount: Schema.Int,

@@ -31,8 +31,12 @@ const day = 86400000;
 const correctionProposal =
   "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals))";
 const allVisible = "(projectId is null or projectId = $project)";
-/** Notes of kind user or feedback with no project: the person's standing rules. */
-const standingRule = "(projectId is null and kind in ('user','feedback'))";
+/**
+ * Confirmed, undisputed notes of kind user or feedback with no project: the person's standing rules.
+ * A pending proposal is not a rule yet, so it never reaches a "+ project" agent.
+ */
+const standingRule =
+  "(projectId is null and kind in ('user','feedback') and confirmedAt is not null and disputeReason is null)";
 /**
  * What an agent may see under its thread's Memory value (docs/hub/map/memory.md#memory-scope).
  * `project`: the thread's project notes, plus standing rules read-only. `global`: personal notes.
@@ -693,6 +697,9 @@ function notes(
       ).run(key, NodeCrypto.randomUUID());
     },
     use(key: string, thread: string) {
+      // Standing rules are read-only under "+ project": using one must not move its trust.
+      if (scope === "project" && read(key).scope === "personal")
+        throw new Error("Standing rules are read-only in this chat.");
       this.reminders(thread).respond(
         key,
         String(db.prepare("select version from review where key=?").get(key)?.version ?? ""),

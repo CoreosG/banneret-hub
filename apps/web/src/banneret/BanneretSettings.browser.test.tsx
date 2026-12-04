@@ -76,6 +76,8 @@ interface World {
   personal: Record<string, ToolSettingValue | MemoryScope>;
   /** The thread's role; an ordinary chat unless a test says otherwise. */
   role?: MemoryRole;
+  /** The server could not read the local settings file. */
+  warning?: string;
 }
 
 const roles: ReadonlyArray<MemoryRole> = ["ordinary", "projectOrchestrator", "globalOrchestrator"];
@@ -154,6 +156,7 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
       : [],
     ...(company && { company: company.name }),
     memory: memoryOf(world, forThread),
+    ...(world.warning && { warning: world.warning }),
   };
 }
 
@@ -463,6 +466,19 @@ it("shows a company Memory ceiling as a lock row, with the values above it block
     await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeDisabled();
   expect(memorySection()?.textContent).toContain("Your company does not allow this here.");
   await expect.element(page.getByRole("radio", { name: /^Off/ })).toBeEnabled();
+  expect(saved).toEqual([]);
+});
+
+it("warns when the settings cannot be read, and blocks every change", async () => {
+  using resources = new DisposableStack();
+  const warning = "Your Banneret settings could not be read.";
+  const { saved, app } = await start(resources, { thread: {}, personal: {}, warning });
+  await using _app = app;
+  await userEvent.click(chip());
+  await expect.element(popover().getByRole("alert")).toHaveTextContent(warning);
+  await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
+  for (const label of ["Off", "This chat only", "This chat \\+ project", "This chat \\+ global"])
+    await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeDisabled();
   expect(saved).toEqual([]);
 });
 

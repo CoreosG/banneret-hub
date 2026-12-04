@@ -222,9 +222,12 @@ goes through it; the person's own screens (Memory panel, review, import, export)
 | This chat + project | chat memory, the thread's project notes, standing rules (read-only) | project, forced    | all five |
 | This chat + global  | chat memory, the workspace's personal notes (`projectId` null)      | personal, forced   | all five |
 
-- **Standing rules** are personal notes of kind `user` or `feedback`. Under "+ project" they come last in the
-  index under "Your standing rules (read-only here…)", and flagging one is refused. They reach only "+ project"
-  and "+ global".
+- **Standing rules** are confirmed, undisputed personal notes of kind `user` or `feedback`; a pending proposal
+  is not one. Under "+ project" they come last in the index under "Your standing rules (read-only here…)", and
+  flagging or recording a use of one is refused. They reach only "+ project" and "+ global".
+- **Stored skills** are notes, so the agent's skill list and `banneret_skills_get` follow the same value:
+  built-in, company and repository skills only under Off and This chat only, the project's skill notes under
+  "+ project", the personal ones under "+ global". The person's own skills screen sees them all.
 - **Path rules** and the reminder watcher follow the same value; reminders and workflow review keep their
   orchestrator checks.
 - **Resolution:** company ceiling → this thread → personal default → company default → built-in. Defaults and
@@ -234,7 +237,11 @@ goes through it; the person's own screens (Memory panel, review, import, export)
 - **The company sets a ceiling**, not a value: `workflow.memoryPolicy` gives each role an optional `default` and
   `ceiling` ([relay contract](../../banneret/relay-v1/README.md#memory-policy)). Anything above the ceiling is
   lowered to it and shows `Capped by <company>`; the person can choose anything at or below it. An unreadable
-  policy, or a workspace the Hub cannot identify, keeps the thread at This chat only.
+  policy, or a workspace the Hub cannot identify, keeps the thread at This chat only. The ceiling applies
+  before availability, so a chat with no project never resolves to "+ project".
+- **Unreadable local settings** (`banneret-settings.json` exists but cannot be read) fail closed: Memory is
+  This chat only (or lower under a ceiling), tool rows ask unless a company locks them, the settings screens
+  show a warning, and every change is refused so the file is never overwritten.
 - A value the person set on a thread survives the thread being designated or undesignated.
 - **Off never changes provider launch mode** ([Workspace memory mode](#workspace-memory-mode)): Banneret-only
   still turns off provider auto memory, so an ordinary chat on This chat only is fully isolated.
@@ -256,7 +263,10 @@ about 2 KB.
 - **When it is written.** At the end of a turn, after every third material turn. A material turn ran a tool,
   command or subagent, changed a file, or replied with more than one line; a one-line reply does not count.
   The chat's own provider writes it with its default text-generation model, so no chat text goes to another
-  provider. The summary is secret-scanned before it is stored; a match stores nothing.
+  provider. It reads only that provider's own turns that finished while the chat could have memory (not Off,
+  not guest-shared or linked), and builds only on a summary that provider wrote or was delivered; otherwise it
+  starts fresh. A refresh that finishes after a delivery to another provider is discarded. The summary is
+  secret-scanned before it is stored; a match stores nothing.
 - **How it is delivered.** Once after a provider switch or a compaction, through the turn hook, under
   `banneret_memory_chat_<epoch>`; the text is frozen for that epoch, so the provider gets it once and Codex
   replay keeps it. If turns since the last summary changed something, the summary is refreshed first with the
@@ -400,7 +410,10 @@ repeated corrections, reminders fired, acknowledged and contested, and the most 
 Reports store the approval request count. A legacy report starts with zero counted requests until reviewed again.
 
 The counts go to the chat's own model as a queued turn with an output schema
-[apps/server/src/banneret/memory/workflowModel.ts:82-117]. The answer `WorkflowJudgment` holds `summary`
+[apps/server/src/banneret/memory/workflowModel.ts:82-117]. The prompt names at most two note keys; it is
+sent only when the main chat's Memory value covers them (a personal note needs "+ global", a project note
+"+ project" in that project). Otherwise the review shows "Review paused: memory scope" and nothing is sent.
+The answer `WorkflowJudgment` holds `summary`
 (≤ 1,200), `setup` and `rule` (≤ 512 or null), and `draft` (title ≤ 120, body ≤ 1,200, or null)
 [packages/contracts/src/banneretMemory.ts:87-92]. If the provider is unavailable, the counts show with a
 fallback rule about retries [apps/server/src/banneret/memory/workflowHandlers.ts:95-111].
@@ -557,3 +570,9 @@ Agent decisions for the Memory scope (not approved wording; they fill gaps the a
 - A repository identity the Hub cannot read keeps the Memory row at This chat only, as it keeps tool rows on Ask.
 - Delegated, linked and agent-made threads skip the personal and company defaults and start at their role's
   built-in; they still get chat memory unless guest-shared or linked.
+- Unreadable local settings refuse every change, tool-source switches included, until the file reads again.
+- The person's own skills screen (`memory.skills`) still lists every stored skill.
+- `banneret_memory_use` on a standing rule under "+ project" is refused rather than ignored.
+- A run's chat-memory eligibility is judged when it finishes.
+- Workflow review pauses rather than dropping an out-of-scope note key, so the counts are never sent without
+  the note they point at.

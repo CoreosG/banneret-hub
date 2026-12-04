@@ -500,6 +500,38 @@ it("keeps standing rules read-only under + project", () => {
   );
 });
 
+it("treats only confirmed personal rules as standing rules under + project", () => {
+  const file = scopedFixture();
+  withNotes(file, "app", 1, (store) => {
+    store.propose({
+      key: "pending-rule",
+      text: "Never use tabs anywhere.",
+      kind: "feedback",
+      scope: "personal",
+      source: "chat",
+    });
+  });
+  scoped(file, "project", (store) => {
+    expect(store.index().parts.join("\n")).not.toContain("pending-rule");
+    expect(store.search("tabs")).toEqual([]);
+    expect(() => store.read("pending-rule")).toThrow("Unknown note.");
+    expect(store.modelNote("plain", {})).toBeDefined();
+  });
+});
+
+it("refuses to record a use of a read-only standing rule", () => {
+  const file = scopedFixture();
+  const before = scoped(file, undefined, (store) => store.read("plain"));
+  scoped(file, "project", (store) => {
+    expect(() => store.use("plain", "chat")).toThrow("read-only");
+    expect(store.use("deploy", "chat").useCount).toBe(1);
+  });
+  scoped(file, undefined, (store) => {
+    const after = store.read("plain");
+    expect([after.useCount, after.lastUsedAt]).toEqual([before.useCount, before.lastUsedAt]);
+  });
+});
+
 it("writes a repeated correction where the thread's Memory value says", () => {
   const file = fixture();
   scoped(file, "global", (store) => {
