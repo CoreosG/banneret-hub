@@ -15,13 +15,15 @@ folder. If the folder already belongs to a different workspace, move the project
 When you choose a project with a different folder, **Copy into project** is offered if the thread has a worktree
 or files in its own folder. The copy starts from the conversation and the original stays where it is.
 
-## Delete a No project thread
+## Delete a No project thread, or move it out
 
-T3 leaves a deleted No project thread's folder on disk. Banneret Hub removes it when the folder is empty or holds
+T3 leaves a deleted No project thread's folder on disk, and a thread moved from No project into a project leaves
+its old folder behind too. Banneret Hub removes it when the folder is empty or holds
 only files the Hub wrote there itself (a setup script's leftover `.t3-setup-*.nu` file). A folder with any other
 file stays, and so does a folder another thread still works in, a folder that is a link, or one a project now owns.
 Only the thread's own folder directly in the machine's scratch folder is ever removed. If cleanup fails, the thread
-is still deleted and the folder stays.
+is still deleted or moved and the folder stays. Installed packages (`node_modules`) let a thread move, but the folder
+that holds them stays.
 
 When the Hub starts, it also removes empty No project folders, older than an hour, that no thread works in. These
 are left over from deletes before this cleanup existed.

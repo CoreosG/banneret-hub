@@ -1847,7 +1847,6 @@ export const layerQueryRunner: Layer.Layer<
             );
             if (unit === undefined && child.pid !== undefined) {
               const tracker = trackDescendants(child.pid);
-              child.once("exit", () => runFork(tracker.stop));
               descendants = tracker;
             }
             return child;
@@ -1869,13 +1868,14 @@ export const layerQueryRunner: Layer.Layer<
         spawnedProcess = child;
         // A spawn that fails emits only "error".
         const releaseAgent = portDiscovery.trackAgent();
-        child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
         processExited = child.exitCode !== null || child.signalCode != null;
         processExit = new Promise<void>((resolve) => {
           if (processExited) resolve();
           else
             child.once("exit", () => {
+              releaseAgent(); // One listener per child: Node warns above ten, and the SDK adds most.
+              if (descendants !== undefined) runFork(descendants.stop);
               processExited = true;
               resolve();
             });
