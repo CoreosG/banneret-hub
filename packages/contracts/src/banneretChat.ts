@@ -998,6 +998,7 @@ export const NamedRolePermissions = Schema.Struct({
   "persona.approve": RoleFlag,
   "persona.reports": RoleFlag,
   "persona.manage": RoleFlag,
+  "staff.tools": RoleFlag,
 });
 export type NamedRolePermission = keyof typeof NamedRolePermissions.Type;
 

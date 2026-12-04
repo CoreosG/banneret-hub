@@ -4162,6 +4162,7 @@ components:
         persona.approve: { const: true }
         persona.reports: { const: true }
         persona.manage: { const: true }
+        staff.tools: { const: true }
         board.signOff:
           const: true
         dm.start:
@@ -4274,6 +4275,7 @@ components:
               - required: [persona.approve]
               - required: [persona.reports]
               - required: [persona.manage]
+              - required: [staff.tools]
     PermissionChoice:
       type: object
       additionalProperties: false

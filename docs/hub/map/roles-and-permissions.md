@@ -98,7 +98,7 @@ styles the badge of the `founder` and `contractor` roles differently. See Known 
 
 ### Named permissions
 
-The relay contract and fake relay define nine optional flags. A role grants a flag by storing `true` and
+The relay contract and fake relay define ten optional flags. A role grants a flag by storing `true` and
 clears it by omitting the key on save. Role writes and reads exclude these flags on roles marked for
 outside collaborators. A relay that exposes the flags lists the supported keys in authenticated `me.namedPermissions` and
 the caller's grants in `me.permissions`.
@@ -118,6 +118,7 @@ the caller's grants in `me.permissions`.
 | `usage.seeShared`      | Hub pages       | See usage colleagues choose to share                           | Founder, Staff   |
 | `chat.deleteOthers`    | Channels        | Delete messages by others in a channel the holder can read     | Founder          |
 | `board.signOff`        | Work and people | Mark a task checked                                            | Founder          |
+| `staff.tools`          | Work and people | Read company tooling, legacy requests and persona records      | Founder, Staff   |
 
 Contractor and Outside collaborator hold none of these flags. Banneret Hub uses the advertised
 `leases.releaseOthers` for tracker lease folding. To show pool management, the app needs both

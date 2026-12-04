@@ -390,6 +390,7 @@ describe("relay v1 contract", () => {
     "persona.approve",
     "persona.reports",
     "persona.manage",
+    "staff.tools",
   ])("accepts %s only as a true flag on a member role", (key) => {
     const check = (permissions: Record<string, unknown>, forOutside: boolean, valid: boolean) => {
       const write = { name: "Delegated", forOutside, permissions };

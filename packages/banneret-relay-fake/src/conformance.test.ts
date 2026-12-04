@@ -4928,6 +4928,7 @@ describe("chat access and role administration", () => {
         "usage.seeShared",
         "chat.deleteOthers",
         "board.signOff",
+        "staff.tools",
       ] satisfies NamedRolePermission[];
       const admin = await enrol();
       const worker = await enrol({ role: "staff" });
@@ -4941,7 +4942,11 @@ describe("chat access and role administration", () => {
       for (const item of items) {
         if (["founder", "staff", "contractor", "outside"].includes(item.id))
           expect(flags.filter((key) => item.permissions[key] === true)).toEqual(
-            item.id === "founder" ? flags : item.id === "staff" ? ["usage.seeShared"] : [],
+            item.id === "founder"
+              ? flags
+              : item.id === "staff"
+                ? ["usage.seeShared", "staff.tools"]
+                : [],
           );
       }
       const id = "delegate_" + randomText(6);
