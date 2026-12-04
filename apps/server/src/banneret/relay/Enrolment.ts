@@ -184,6 +184,7 @@ const Persisted = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("none"),
     ...Repair,
+    ...Held,
     relayOrigin: Schema.String,
     refusedLogin: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
@@ -353,6 +354,19 @@ const proofOf = (from: Enrolled): CapabilitiesProof => {
       };
 };
 const isPinned = (from: Persisted) => from.state === "configured" && from.pin !== undefined;
+
+/** The last verified locks and pool rule a join in repair keeps; undefined when there are none. */
+const heldOf = (state: Persisted) => {
+  if (state.state === "revoked") return undefined;
+  if (state.state !== "configured") return state.held;
+  const held = {
+    ...(state.featurePolicy !== undefined && {
+      featurePolicy: "id" in state.me ? state.featurePolicy : null,
+    }),
+    ...(state.sandboxesRequired && { sandboxesRequired: true as const }),
+  };
+  return Object.keys(held).length > 0 ? held : undefined;
+};
 
 /** `ent-` + the first 16 hex of sha256(origin): one Enterprise workspace per relay, on every environment. */
 const enterpriseWorkspaceId = (origin: string) => `ent-${relayHash(origin)}`;
@@ -824,10 +838,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     refusedLogin?: string,
     repairPending = recovering() || current.state === "configured",
   ) {
+    const held = repairPending ? heldOf(current) : undefined;
     yield* persist(
       {
         state: "none",
         relayOrigin: origin,
+        ...(held && { held }),
         ...(refusedLogin ? { refusedLogin } : {}),
         reason,
         ...(message === undefined ? {} : { message }),
@@ -1641,6 +1657,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       case "none":
         return {
           ...noneView(origin),
+          ...(state.held?.featurePolicy !== undefined && {
+            featurePolicy: state.held.featurePolicy,
+          }),
           ...(state.refusedLogin ? { refusedLogin: state.refusedLogin } : {}),
           ...(state.reason === undefined ? {} : { reason: state.reason }),
           ...(state.message === undefined ? {} : { message: state.message }),
@@ -1739,7 +1758,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           before.state === "none" &&
           (before.reason !== undefined || before.message !== undefined)
         ) {
-          yield* persist({ state: "none", relayOrigin: origin });
+          yield* persist({
+            state: "none",
+            relayOrigin: origin,
+            ...(before.held && { held: before.held }),
+          });
         }
         const relay = yield* probeRelay(input.origin);
         if (relay.origin !== origin) return yield* fail("That is another relay's address.");
@@ -1768,17 +1791,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         }
         const replacing = isEnrolled(before);
         // The last verified locks and pool rule stay in force until the replacement is set up.
-        const held =
-          before.state === "configured"
-            ? {
-                ...(before.featurePolicy !== undefined && {
-                  featurePolicy: "id" in before.me ? before.featurePolicy : null,
-                }),
-                ...(before.sandboxesRequired && { sandboxesRequired: true as const }),
-              }
-            : before.state === "approved"
-              ? before.held
-              : undefined;
+        const held = heldOf(before);
         // A relay that answered for the first time gets its state file before any secret exists,
         // so start-up always finds a state to match the secrets against.
         if (!onDisk) {
@@ -1801,7 +1814,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             label,
             kind: input.kind,
             startedAt: yield* nowIso,
-            ...(held && Object.keys(held).length > 0 && { held }),
+            ...(held && { held }),
           },
           before.state === "configured" || recovering(),
         );
@@ -2260,12 +2273,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
-    sandboxesRequired: Effect.sync(() =>
-      current.state === "configured"
-        ? current.sandboxesRequired === true
-        : (isPending(current) || current.state === "approved") &&
-          current.held?.sandboxesRequired === true,
-    ),
+    sandboxesRequired: Effect.sync(() => heldOf(current)?.sandboxesRequired === true),
     installFeatureChoices: (enabled) =>
       Effect.sync(() => {
         allows = enabled;

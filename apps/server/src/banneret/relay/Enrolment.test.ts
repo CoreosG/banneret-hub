@@ -2850,6 +2850,17 @@ describe("signed capabilities rollout", () => {
           code: "invalid_capabilities",
         });
         relay.intercept = undefined;
+        const first = yield* start(relay.origin);
+        expect(first).toMatchObject({ state: "requested", featurePolicy: locks });
+        // A cancelled replacement keeps the hold and the last verified locks.
+        const service = yield* Enrolment.BanneretEnrolment;
+        expect(yield* service.cancel(relay.origin)).toMatchObject({
+          state: "none",
+          featurePolicy: locks,
+        });
+        expect(yield* service.unreadableWorkspaces).toEqual([
+          `ent-${Enrolment.relayHash(relay.origin)}`,
+        ]);
         const requested = yield* start(relay.origin);
         expect(requested).toMatchObject({ state: "requested", featurePolicy: locks });
         fake.approve(requested.confirmCode!, ADA);
@@ -2857,6 +2868,7 @@ describe("signed capabilities rollout", () => {
         expect(replaced.machineId).not.toBe(joined.machineId);
         expect(replaced.featurePolicy).toEqual(locks);
         expect(JSON.parse(yield* stateFileText)).not.toHaveProperty("held");
+        expect(yield* service.unreadableWorkspaces).toEqual([]);
       }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
     ),
   );

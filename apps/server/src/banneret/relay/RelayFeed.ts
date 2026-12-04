@@ -76,7 +76,6 @@ import * as Stream from "effect/Stream";
 
 import { makeHandoffs } from "../chat/Handoffs.ts";
 import {
-  NO_WORKFLOW,
   NO_WORKFLOW_DOCUMENTS,
   readWorkflow,
   WorkflowDocuments,
@@ -763,10 +762,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
   let elsewhere: ElsewhereOwners | null = null;
   let ownership: SavedOwnership | null = null;
-  // Read with the capabilities and shared with the lease code. Only the pool rule is saved (with the
-  // enrolment); until capabilities are read again the shipped reasons apply and a release adds no
-  // pause label.
+  // Read with the capabilities and shared with the lease code; never saved, so until capabilities are
+  // read again the shipped reasons apply and a release adds no pause label. The pool rule alone is
+  // saved with the enrolment and shown from `savedPool` until then.
   let workflow: WorkflowDocument | null = null;
+  let savedPool: WorkflowDocument["pool"];
   const setWorkflow = (next: WorkflowDocument | null) => {
     workflow = next;
     workflowDocuments.set(enrolment.origin, next);
@@ -846,7 +846,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     sections,
     ...(elsewhere && { elsewhere }),
     ...(workflow?.releaseReasons && { releaseReasons: workflow.releaseReasons }),
-    ...optional("pool", workflow?.pool),
+    ...optional("pool", workflow === null ? savedPool : workflow.pool),
     needsCount,
     ...(sections.includes("chat")
       ? {
@@ -1920,12 +1920,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         mcpTools = [];
         elsewhere = null;
         ownership = null;
+        setWorkflow(null);
         // The pool rule saved with the last accepted capabilities holds until they are read again.
-        setWorkflow(
-          (yield* enrolment.sandboxesRequired ?? Effect.succeed(false))
-            ? { ...NO_WORKFLOW, pool: { sandboxes: { required: "on" } } }
-            : null,
-        );
+        // Only this feed shows it: the shared document stays null ("not read"), which lease code holds on.
+        savedPool = (yield* enrolment.sandboxesRequired ?? Effect.succeed(false))
+          ? { sandboxes: { required: "on" } }
+          : undefined;
         needsCount = null;
         today = null;
         needsFirst = null;

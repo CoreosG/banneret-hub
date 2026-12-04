@@ -1253,8 +1253,9 @@ replaces an earlier one. The loopback fake uses HTTP for testing.
    setup and offers Join again and Forget.
 3. **Key rotation or loss is a replacement approval.** Provision the new key, then have each affected
    machine Join again (the Hub offers it when answers stop verifying). The kept policy stays in force
-   while the replacement is approved and set up. That covers feature locks, the pool rule and the
-   automatic-work hold of a join in repair. The new pin replaces it only when its first answer verifies.
+   while the replacement is approved and set up, and after a cancelled or refused replacement until the
+   person forgets the join. That covers feature locks, the pool rule and the automatic-work hold of a
+   join in repair. The new pin replaces it only when its first answer verifies.
 
 **Unsigned refusals on a pinned enrolment.** HTTP errors are not signed. So a 401 `token_revoked` sent to
 a pinned enrolment never deletes the machine key or token. The Hub shows the machine as refused, keeps
@@ -1541,7 +1542,7 @@ the matched content out of storage, logs and events. Send edited content as a fr
 
 When signed chat capabilities advertise `secret_scan`, `chat.secretPatternVersion` identifies the effective
 list and `chat.secretPatternDigest` binds it: `sha256:` plus the lowercase hex SHA-256 of the exact body bytes
-that `GET /relay/v1/chat/secret-patterns` returns for that version. The relay serves byte-identical output
+that `GET /relay/v1/chat/secret-patterns` returns for that version, after content decoding. The relay serves byte-identical output
 for a version. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{version, patterns}` with the same
 version. A pinned Hub refuses a published list without a digest. It installs a fetched document only when its
 bytes match. On a mismatch it keeps the list it had installed, and with none installed it refuses chat writes. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
