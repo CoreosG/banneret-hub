@@ -471,7 +471,6 @@ const title = () => page.getByRole("button", { name: "Thread actions for Release
 const menu = () => page.getByRole("menu");
 const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
 const memoryChip = () => page.getByRole("button", { name: "Memory open. Close Memory" });
-const toolChip = () => page.getByRole("button", { name: "Tool access limited. Open Tool access" });
 const pauseChip = () => page.getByRole("button", { name: "Your agents are paused" });
 const memoryPanel = () => page.getByRole("region", { name: "Memory" });
 const dialog = (name: string) => page.getByRole("dialog", { name });
@@ -713,33 +712,6 @@ it("keeps toast actions clickable and passes clicks through empty toast space", 
   expect(clickThrough).toHaveBeenCalledOnce();
 });
 
-it("loads and saves tool levels and restores focus to either opener", async () => {
-  using _storage = keepBrowserStorage();
-  await using _screen = await open();
-  await expect.element(toolChip()).not.toBeInTheDocument();
-  await choose("Tool access…");
-  const levels = dialog("Tool access").getByRole("combobox", { name: "Workspace tools" });
-  await expect.element(levels).toHaveValue("read_write");
-  await levels.selectOptions("read");
-  await expect.element(levels).toHaveValue("read");
-  expect(fixture.rpc).toHaveBeenCalledWith("plugins.setLevel", {
-    environmentId,
-    input: { threadId: thread.threadId, source: "banneret", level: "read" },
-  });
-  await userEvent.keyboard("{Escape}");
-  await expect.element(title()).toHaveFocus();
-  await toolChip().click();
-  await expect.element(levels).toHaveValue("read");
-  const done = page.getByRole("button", { name: "Done" });
-  await done.click();
-  await expect.element(toolChip()).toHaveFocus();
-  await toolChip().click();
-  await levels.selectOptions("read_write");
-  await done.click();
-  await expect.element(toolChip()).not.toBeInTheDocument();
-  await expect.element(title()).toHaveFocus();
-});
-
 it("saves per-agent Wake settings and restores menu focus", async () => {
   using _storage = keepBrowserStorage();
   using rpc = vi.spyOn(chatRpc, "run").mockResolvedValue(wakeAnswer);
@@ -914,28 +886,6 @@ it("resumes Personal after cancelling a company selection in Stop all", async ()
   ]);
 });
 
-it("opens and saves Tool access for the embedded thread", async () => {
-  using _storage = keepBrowserStorage();
-  await using _screen = await open({ withEmbedded: true });
-  const embeddedTitle = page.getByRole("button", { name: "Thread actions for Embedded thread" });
-  await embeddedTitle.click();
-  fixture.rpc.mockClear();
-  await item("Tool access…").click();
-  const levels = dialog("Tool access").getByRole("combobox");
-  await expect.element(levels).toHaveValue("read_write");
-  await levels.selectOptions("read");
-  expect(fixture.rpc).toHaveBeenCalledWith("plugins.levels", {
-    environmentId,
-    input: { threadId: embedded.threadId },
-  });
-  expect(fixture.rpc).toHaveBeenCalledWith("plugins.setLevel", {
-    environmentId,
-    input: { threadId: embedded.threadId, source: "banneret", level: "read" },
-  });
-  await userEvent.keyboard("{Escape}");
-  await expect.element(embeddedTitle).toHaveFocus();
-});
-
 it("keeps the banner Resume on another machine and restores it when the chip is gone", async () => {
   using _storage = keepBrowserStorage();
   await using _screen = await open({
@@ -957,7 +907,7 @@ it("keeps ordinary thread actions and omits Memory and unsupported Wake settings
   using _storage = keepBrowserStorage();
   await using _screen = await open({ memory: "none", flags: [] });
   await title().click();
-  for (const label of ["Find in thread", "Tool access…", "Pause all my agents", "Stop all…"])
+  for (const label of ["Find in thread", "Pause all my agents", "Stop all…"])
     await expect.element(item(label)).toBeVisible();
   await expect.element(item("Wake settings…")).not.toBeInTheDocument();
   await expect.element(item("Memory…")).not.toBeInTheDocument();
@@ -965,17 +915,13 @@ it("keeps ordinary thread actions and omits Memory and unsupported Wake settings
   await expect.element(title()).toHaveFocus();
 });
 
-it("keeps read-only chips and controls from changing the machine or tool levels", async () => {
+it("keeps read-only chips and controls from changing the machine", async () => {
   using _storage = keepBrowserStorage();
   await using _screen = await open({
-    level: "read",
     status: { ...idle, paused: true, localPaused: true },
-    denied: ["banneretPause.change", "plugins.setLevel"],
+    denied: ["banneretPause.change"],
   });
   await expect.element(pauseChip()).toBeDisabled();
-  await toolChip().click();
-  await expect.element(dialog("Tool access").getByRole("combobox")).toBeDisabled();
-  await userEvent.keyboard("{Escape}");
   await title().click();
   await expect.element(item("Stop all…")).toHaveAttribute("aria-disabled", "true");
   await userEvent.keyboard("{Escape}");
@@ -994,7 +940,7 @@ it("uses the machine banner's Stop all when it covers the same scope", async () 
   });
   await expect.element(pauseChip()).toBeVisible();
   await title().click();
-  await expect.element(item("Tool access…")).toBeVisible();
+  await expect.element(item("Find in thread")).toBeVisible();
   await expect.element(item("Stop all…")).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
 });
@@ -1029,8 +975,9 @@ forEachViewport("Personal ordinary thread has one compact header", async (at) =>
   );
   expectNoPageScroll();
   await title().click();
-  for (const label of ["Tool access…", "Pause all my agents", "Stop all…"])
+  for (const label of ["Pause all my agents", "Stop all…"])
     await expect.element(item(label)).toBeVisible();
+  await expect.element(item("Tool access…")).not.toBeInTheDocument();
   await expect.element(item("Memory…")).not.toBeInTheDocument();
   await expect.element(item("Wake settings…")).not.toBeInTheDocument();
   expectInside(menu().element(), windowRect(), "Personal thread menu");
@@ -1042,17 +989,14 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
   using _storage = keepBrowserStorage();
   using _rpc = vi.spyOn(chatRpc, "run").mockResolvedValue(wakeAnswer);
   await using _screen = await open({
-    level: "read",
     status: { ...idle, paused: true, localPaused: true },
   });
   await choose("Memory…");
-  await expect.element(toolChip()).toBeVisible();
   const header = title().element().closest("header")!.getBoundingClientRect();
   const controls = {
     title: title().element(),
     paused: pauseChip().element(),
     memory: memoryChip().element(),
-    tools: toolChip().element(),
   };
   for (const [label, element] of Object.entries(controls)) {
     expectInside(element, header, label);
@@ -1076,7 +1020,6 @@ forEachViewport("thread title menu and status chips fit", async (at) => {
   expectNoDragControls(menu().element());
   await at.screenshot();
   for (const [action, popup] of [
-    ["Tool access…", dialog("Tool access")],
     ["Wake settings…", dialog("Wake settings")],
     ["Stop all…", stopDialog()],
   ] as const) {

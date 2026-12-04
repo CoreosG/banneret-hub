@@ -14,6 +14,7 @@ import { approvalMachine } from "./approvals.ts";
 import { forward, storedTransport } from "./transport.ts";
 import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { catalog, rpcResponse } from "./catalog.ts";
+import { rememberPluginTools } from "./threadSettings.ts";
 import {
   classify,
   levelFor,
@@ -210,6 +211,16 @@ const proxy = Effect.gen(function* () {
       const readOnly = answering && !(yield* usesOwnerAnswerPolicy(thread, answering));
       const availableTools = yield* Effect.filter(page.tools, (tool) =>
         pluginToolAvailable(tool.name, plugin, workspace.owner),
+      );
+      // The settings popover lists the write tools of each plugin it has seen.
+      rememberPluginTools(
+        key,
+        availableTools.flatMap((tool) => {
+          const kind = classify(tool, plugin.manifest.toolPrefix);
+          return shows(tool.name) && kind !== "read"
+            ? [{ name: tool.name, sensitive: kind === "sensitive" }]
+            : [];
+        }),
       );
       return reply({
         result: {

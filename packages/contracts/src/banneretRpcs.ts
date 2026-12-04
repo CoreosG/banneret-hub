@@ -16,7 +16,7 @@ import { pauseRpcs } from "./banneretPause.ts";
 import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
 import { banneretThreadMoveRpcs } from "./banneretThreadMove.ts";
 import { banneretFeatureRpcs } from "./banneretFeatures.ts";
-import { workspaceRelayRpcs } from "./banneretWorkspaceRelay.ts";
+import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 
@@ -34,7 +34,7 @@ export const banneretRpcs = [
   ...BANNERET_RELAY_RPCS,
   ...pauseRpcs,
   ...banneretFeatureRpcs,
-  ...workspaceRelayRpcs,
+  ...banneretSettingsRpcs,
   ...banneretWorktreeRpcs,
   ...banneretThreadMoveRpcs,
 ] as const;

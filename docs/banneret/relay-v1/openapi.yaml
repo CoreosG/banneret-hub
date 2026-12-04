@@ -8638,13 +8638,37 @@ components:
         label: { description: "Plain words a client shows for the reason.", type: string, minLength: 1, maxLength: 80 }
         freeToContinueDefault: { description: "Whether a release with this reason offers `free to continue` switched on.", type: boolean }
     FeatureLocks:
-      description: Locks keyed by stable workspace feature IDs. Clients ignore keys they do not recognise.
+      description: |
+        Locks keyed by stable workspace feature IDs. Clients ignore keys they do not recognise.
+        `workspaceRelayAllow` is deprecated in favour of `ToolPolicy.relay`; while it is sent with `enabled`
+        false, the Hub locks the Relay row to Ask first.
       type: object
+      properties:
+        workspaceRelayAllow:
+          deprecated: true
+          type: object
+          required: [enabled]
+          properties:
+            enabled: {type: boolean}
       additionalProperties:
         type: object
         required: [enabled]
         properties:
           enabled: {type: boolean}
+    ToolPolicy:
+      description: |
+        The company's rules for the Hub's per-thread Banneret settings, keyed by tool id as an agent calls it, or
+        `relay` for the Relay row. `locked` true fixes the row; false makes it a default the person may change.
+        Sent only with `featureSwitchLocks: true`. A malformed map makes the whole policy unreadable, and the Hub
+        then asks for every call.
+      type: object
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        required: [value, locked]
+        properties:
+          value: {type: string, enum: [auto, ask, off]}
+          locked: {type: boolean}
     Workflow:
       description: |
         The company's workflow document: the policy values the product needs, served inline with the capabilities
@@ -8654,6 +8678,7 @@ components:
       type: object
       properties:
         featureLocks: {$ref: '#/components/schemas/FeatureLocks'}
+        toolPolicy: {$ref: '#/components/schemas/ToolPolicy'}
         pool:
           type: object
           additionalProperties: false

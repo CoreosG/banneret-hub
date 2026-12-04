@@ -51,7 +51,7 @@ import {
   forEachViewport,
   windowRect,
 } from "./test/viewports";
-import { toolLevelCommands } from "./ThreadToolLevels";
+import { toolLevelCommands } from "./toolLevelCommands";
 import type { Scope } from "./threadMenu";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });

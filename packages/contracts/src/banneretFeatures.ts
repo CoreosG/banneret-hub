@@ -4,6 +4,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import type { ElsewhereOwner } from "./banneretCapabilityOwners.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { CompanyToolPolicy } from "./banneretThreadSettings.ts";
 
 const secondaryFeatures = [
   "boards",
@@ -39,8 +40,6 @@ export const BanneretFeature = Schema.Literals([
   "asks",
   "providerIntegrations",
   "more",
-  // Permits the composer's Workspace & relay Allow; a company locks it off to keep Ask first.
-  "workspaceRelayAllow",
   ...secondaryFeatures,
 ]);
 export type BanneretFeature = typeof BanneretFeature.Type;
@@ -52,14 +51,23 @@ export const BanneretFeatureLocks = Schema.Struct(
   ) as Record<BanneretFeature, Schema.optionalKey<typeof FeatureLock>>,
 );
 export type BanneretFeatureLocks = typeof BanneretFeatureLocks.Type;
-export const BanneretFeaturePolicy = Schema.NullOr(BanneretFeatureLocks);
+/** The locks plus the company's per-tool rules (`workflow.toolPolicy`), kept together as one policy. */
+export const BanneretFeaturePolicy = Schema.NullOr(
+  BanneretFeatureLocks.mapFields((fields) => ({
+    ...fields,
+    tools: Schema.optionalKey(CompanyToolPolicy),
+  })),
+);
 export type BanneretFeaturePolicy = typeof BanneretFeaturePolicy.Type;
 
 const LockAdvertisement = Schema.Struct({
   expiresAt: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/)),
   ),
-  workflow: Schema.Struct({ featureLocks: BanneretFeatureLocks }),
+  workflow: Schema.Struct({
+    featureLocks: BanneretFeatureLocks,
+    toolPolicy: Schema.optionalKey(CompanyToolPolicy),
+  }),
 });
 const lockSupport = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -67,6 +75,21 @@ const lockSupport = Schema.decodeUnknownOption(
   }),
 );
 const decodeLocks = Schema.decodeUnknownOption(LockAdvertisement);
+/**
+ * Deprecated: `featureLocks.workspaceRelayAllow`, the lock older relays used for the Relay row. Off
+ * still means Ask first, locked, so a relay that has not moved to `toolPolicy` loosens nothing.
+ */
+const decodeLegacyRelayAllow = Schema.decodeUnknownOption(
+  Schema.Struct({
+    workflow: Schema.Struct({
+      featureLocks: Schema.Struct({ workspaceRelayAllow: FeatureLock }),
+    }),
+  }),
+);
+const legacyRelayLocked = (body: unknown) => {
+  const legacy = decodeLegacyRelayAllow(body);
+  return legacy._tag === "Some" && !legacy.value.workflow.featureLocks.workspaceRelayAllow.enabled;
+};
 
 /** Undefined means unsupported. Null means advertised policy with no readable snapshot. */
 export function readBanneretFeaturePolicy(
@@ -87,7 +110,10 @@ export function readBanneretFeaturePolicy(
     )
       return null;
   }
-  return workflow.featureLocks;
+  const tools: CompanyToolPolicy | undefined = legacyRelayLocked(body)
+    ? { ...workflow.toolPolicy, relay: { value: "ask", locked: true } }
+    : workflow.toolPolicy;
+  return { ...workflow.featureLocks, ...(tools !== undefined && { tools }) };
 }
 
 export function banneretFeatureValue(

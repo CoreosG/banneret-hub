@@ -1,0 +1,443 @@
+// Banneret Hub: the per-thread Banneret settings (docs/hub/map/safety.md#banneret-settings). The Relay
+// row and one row per tool that writes, resolved by `resolveSetting` for the approval hold and for every
+// screen alike.
+import {
+  BANNERET_SETTINGS_WS_METHODS,
+  BanneretSettingsError,
+  type BanneretSettingsState,
+  type CompanyToolPolicy,
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  type RunId,
+  type SettingGroup,
+  type SettingKind,
+  type SettingRow,
+  type SettingSource,
+  ThreadId,
+  ToolSettingValue,
+  isDelegatedAppThread,
+  relaySettingId,
+  resolveSetting,
+  settingChoices,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import {
+  ThreadManagementService,
+  type ThreadManagementServiceShape,
+} from "../../orchestration-v2/ThreadManagementService.ts";
+import { answeringAsk } from "../chat/AnswerTurn.ts";
+import { dispatchingTurn } from "../dispatchingTurns.ts";
+import { Features } from "../Features.ts";
+import { workspacesFilePath } from "../Workspaces.ts";
+import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
+import { pluginsForThread } from "./session.ts";
+import { strictRepositoryIdentity } from "./strictIdentity.ts";
+import { threadWorkspace } from "./workspace.ts";
+
+const Values = Schema.Record(Schema.String, ToolSettingValue);
+const Stored = Schema.Struct({
+  personal: Values,
+  threads: Schema.Record(Schema.String, Values),
+});
+type Stored = typeof Stored.Type;
+const File = Schema.fromJsonString(Stored);
+const decodeFile = Schema.decodeEffect(File);
+const encodeFile = Schema.encodeEffect(File);
+const isSettingsError = Schema.is(BanneretSettingsError);
+const empty: Stored = { personal: {}, threads: {} };
+const lock = Semaphore.makeUnsafe(1);
+const listeners = new Set<Queue.Queue<void>>();
+const notify = () => {
+  for (const queue of listeners) Queue.offerUnsafe(queue, undefined);
+};
+
+/** Built-in tools the approval hold covers, as `holdWrite` registers them: name → sensitive. */
+const builtinTools = new Map<string, boolean>();
+export const registerBuiltinTool = (name: string, sensitive: boolean) => {
+  builtinTools.set(name, sensitive);
+};
+/** Plugin write tools seen in a tools/list, per source key: name → sensitive. */
+const pluginTools = new Map<string, Map<string, boolean>>();
+export const rememberPluginTools = (
+  source: string,
+  tools: ReadonlyArray<{ readonly name: string; readonly sensitive: boolean }>,
+) => {
+  const next = new Map(tools.map((tool) => [tool.name, tool.sensitive] as const));
+  const known = pluginTools.get(source);
+  if (known && JSON.stringify([...known]) === JSON.stringify([...next])) return;
+  pluginTools.set(source, next);
+  notify();
+};
+
+const plainNames: Record<string, string> = {
+  banneret_board: "Change a board",
+  banneret_chat_ask: "Ask a person in chat",
+  banneret_chat_post: "Post to a channel",
+  banneret_chat_progress: "Post a progress update",
+  banneret_chat_reply: "Reply in a channel thread",
+  banneret_handoff_offer: "Offer a hand-off",
+  banneret_lease_release: "Release a task lease",
+  banneret_lease_take: "Take a task lease",
+  banneret_lease_withdraw: "Withdraw a lease request",
+  banneret_memory_flag: "Flag a memory",
+  banneret_memory_propose: "Propose a memory",
+  banneret_memory_use: "Record a memory as used",
+  banneret_needs: "Change Needs you",
+  banneret_orchestrator: "Change orchestrators",
+  banneret_pause: "Pause or resume work",
+  banneret_sandbox_cancel: "Cancel a sandbox",
+  banneret_sandbox_request: "Request a sandbox",
+  banneret_skills_propose: "Propose a skill",
+  banneret_task: "Change a task",
+};
+const plainToolName = (name: string, prefix = "banneret_") =>
+  plainNames[name] ??
+  (name.startsWith(prefix) ? name.slice(prefix.length) : name)
+    .replace(/[_-]+/g, " ")
+    .replace(/^./, (first) => first.toUpperCase());
+
+const location = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return path.join(path.dirname(yield* workspacesFilePath), "banneret-settings.json");
+});
+// A missing or unreadable file means no thread or personal settings.
+const read = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* location;
+  if (!(yield* fs.exists(file))) return empty;
+  return yield* decodeFile(yield* fs.readFileString(file));
+}).pipe(Effect.orElseSucceed(() => empty));
+
+const save = (edit: (stored: Stored) => Stored) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const file = yield* location;
+      yield* fs.makeDirectory((yield* Path.Path).dirname(file), { recursive: true });
+      yield* fs.writeFileString(file + ".new", yield* encodeFile(edit(yield* read)));
+      yield* fs.rename(file + ".new", file);
+      notify();
+    }),
+  );
+
+/** Delegated, linked, agent-made and agent-step threads skip the personal and company defaults. */
+const takesDefaults = (shell: OrchestrationV2ThreadShell | null | undefined) =>
+  !shell ||
+  (!shell.linkOrigin &&
+    shell.creationSource !== "mcp" &&
+    shell.delegatedFrom == null &&
+    shell.lineage.relationshipToParent !== "subagent" &&
+    !shell.lineage.workflowStep &&
+    !shell.workflowRun);
+
+const environment = Effect.serviceOption(ServerEnvironmentIdentity).pipe(
+  Effect.flatMap(
+    Option.match({ onNone: () => Effect.succeed(null), onSome: (s) => s.getEnvironmentId }),
+  ),
+);
+
+/**
+ * The company layer of a thread. `policy` null fails closed: an unknown workspace, an unreadable
+ * repository identity or an unreadable policy makes every row Ask. Personal has no company layer.
+ */
+const companyOf = Effect.fn("ThreadSettings.company")(function* (
+  threadId: ThreadId,
+  projectId: ProjectId | undefined,
+) {
+  const env = yield* environment;
+  if (env === null || projectId === undefined) return { policy: null };
+  const found = yield* threadWorkspace(threadId, projectId, env, strictRepositoryIdentity).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  if (found === null) return { policy: null };
+  const owner = found.owner;
+  if (owner === undefined || owner.kind !== "enterprise") return { policy: undefined };
+  const policy: CompanyToolPolicy | null | undefined = yield* (yield* Features).toolPolicy(
+    owner.relay?.origin,
+    owner.id,
+  );
+  return { policy, name: owner.name };
+});
+
+type Threads = Pick<
+  ThreadManagementServiceShape,
+  "getThreadShell" | "getThreadRecords" | "getMessagesById"
+>;
+type Target = { readonly threadId: ThreadId; readonly projectId?: ProjectId } | null;
+interface Context {
+  readonly stored: Stored;
+  readonly thread: Readonly<Record<string, ToolSettingValue>> | undefined;
+  readonly policy: CompanyToolPolicy | null | undefined;
+  readonly company?: string | undefined;
+  readonly takesDefaults: boolean;
+}
+
+const contextFor = Effect.fn("ThreadSettings.context")(function* (
+  threads: Threads,
+  target: Target,
+) {
+  const stored = yield* read;
+  if (target === null)
+    return { stored, thread: undefined, policy: undefined, takesDefaults: true } as Context;
+  const shell = yield* threads
+    .getThreadShell(target.threadId)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const company = yield* companyOf(target.threadId, shell?.projectId ?? target.projectId);
+  return {
+    stored,
+    thread: stored.threads[target.threadId] ?? {},
+    policy: company.policy,
+    company: company.name,
+    takesDefaults: takesDefaults(shell),
+  } as Context;
+});
+
+const rowFor = (
+  context: Context,
+  id: string,
+  kind: SettingKind,
+  sensitive: boolean,
+  relay?: ToolSettingValue,
+) => {
+  const layers = {
+    kind,
+    sensitive,
+    company: context.policy === null ? null : context.policy?.[id],
+    thread: context.thread?.[id],
+    personal: context.stored.personal[id],
+    takesDefaults: context.takesDefaults,
+    relay,
+  };
+  const resolved = resolveSetting(layers);
+  return {
+    ...resolved,
+    ...(resolved.source === "thread" && {
+      resetTo: resolveSetting({ ...layers, thread: undefined }).value,
+    }),
+  };
+};
+
+const rowsFor = (context: Context, pluginGroups: ReadonlyArray<string>): SettingRow[] => {
+  const relay = rowFor(context, relaySettingId, "relay", false);
+  const rows: SettingRow[] = [
+    {
+      id: relaySettingId,
+      name: "Relay",
+      group: relaySettingId,
+      choices: settingChoices("relay"),
+      ...relay,
+    },
+  ];
+  for (const [name, sensitive] of [...builtinTools].toSorted(([a], [b]) => a.localeCompare(b)))
+    rows.push({
+      id: name,
+      name: plainToolName(name),
+      group: toolkitSource,
+      choices: settingChoices("tool", sensitive),
+      ...rowFor(context, name, "tool", sensitive, relay.value),
+    });
+  for (const source of pluginGroups)
+    for (const [name, sensitive] of pluginTools.get(source) ?? [])
+      rows.push({
+        id: name,
+        name: plainToolName(name, ""),
+        group: source,
+        choices: settingChoices("plugin", sensitive),
+        ...rowFor(context, name, "plugin", sensitive),
+      });
+  return rows;
+};
+
+const groupsFor = Effect.fn("ThreadSettings.groups")(function* (threadId: ThreadId) {
+  const env = yield* environment;
+  const records = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
+  const plugins = env === null ? [] : yield* pluginsForThread(records.thread, env);
+  const sources = [
+    { id: toolkitSource, name: "Banneret tools" },
+    ...plugins.map((p) => ({ id: pluginSource(p.manifest.source), name: p.manifest.description })),
+  ];
+  return yield* Effect.forEach(sources, (source) =>
+    Effect.map(levelFor(threadId, source.id), (level): SettingGroup => ({
+      ...source,
+      on: level !== "none",
+    })),
+  );
+});
+
+const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
+  const threads = yield* ThreadManagementService;
+  const context = yield* contextFor(threads, target);
+  const groups =
+    target === null
+      ? []
+      : yield* groupsFor(target.threadId).pipe(Effect.orElseSucceed((): SettingGroup[] => []));
+  const pluginGroups =
+    target === null
+      ? [...pluginTools.keys()]
+      : groups.filter((group) => group.id !== toolkitSource).map((group) => group.id);
+  return {
+    rows: rowsFor(context, pluginGroups),
+    groups,
+    ...(context.company !== undefined && { company: context.company }),
+  } satisfies BanneretSettingsState;
+});
+
+const unknownTool: { readonly value: ToolSettingValue; readonly source: SettingSource } = {
+  value: "ask",
+  source: "unavailable",
+};
+
+/**
+ * One call's resolved row, for the approval hold. A tool the settings do not list has no row a person
+ * could see, so it asks (or stays off under a company lock) rather than follow the Relay row.
+ */
+export const callSetting = Effect.fn("ThreadSettings.callSetting")(
+  function* (
+    threads: Threads,
+    threadId: ThreadId,
+    source: string,
+    name: string,
+    sensitive: boolean,
+  ) {
+    const context = yield* contextFor(threads, { threadId });
+    const builtin = source === toolkitSource;
+    const known = builtin ? builtinTools.has(name) : pluginTools.get(source)?.has(name) === true;
+    const row = builtin
+      ? rowFor(
+          context,
+          name,
+          "tool",
+          sensitive,
+          rowFor(context, relaySettingId, "relay", false).value,
+        )
+      : rowFor(context, name, "plugin", sensitive);
+    return known || row.value === "off"
+      ? { value: row.value, source: row.source as SettingSource }
+      : unknownTool;
+  },
+  Effect.orElseSucceed(() => unknownTool),
+);
+
+const MAX_SENDER_HOPS = 3;
+
+/**
+ * Whether the person started this thread's active turn: their own message, or one their local agent
+ * thread sent during a turn they started (the recorded sending turn, never a later one). Answer,
+ * review, delegated, subagent, linked and guest-shared turns are someone else's.
+ */
+export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(function* (
+  threads: Threads,
+  threadId: ThreadId,
+  /** The thread's turn to check, when it is not the active one. */
+  turn?: RunId,
+) {
+  let current = threadId;
+  let runId: RunId | null | undefined = turn;
+  for (let hops = 0; hops <= MAX_SENDER_HOPS; hops++) {
+    if (current.startsWith("review-")) return false;
+    const shell = yield* threads.getThreadShell(current);
+    if (!shell || shell.linkOrigin || isDelegatedAppThread(shell)) return false;
+    if (hops === 0) runId ??= shell.activeRunId;
+    if (!runId) return false;
+    const records = yield* threads.getThreadRecords(current, ["runs"], { runIds: [runId] });
+    // A guest's message reaches the thread as the host's own, so a shared thread never counts.
+    if (records.thread?.guestShare) return false;
+    const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
+    if (!messageId || answeringAsk(messageId)) return false;
+    const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
+    if (!message || message.linkedSender) return false;
+    if (message.senderThreadId === undefined) return message.createdBy === "user";
+    if (message.senderThreadId === current) return false;
+    runId = dispatchingTurn(current, messageId);
+    current = message.senderThreadId;
+  }
+  return false;
+});
+
+/** What an Off row tells the agent. */
+export const offMessage = (name: string) =>
+  `${name} is off for this thread. Ask the person to change it in Banneret settings.`;
+
+const changes = Stream.unwrap(
+  Effect.gen(function* () {
+    const queue = yield* Queue.sliding<void>(1);
+    yield* Effect.acquireRelease(
+      Effect.sync(() => listeners.add(queue)),
+      () => Effect.sync(() => listeners.delete(queue)),
+    );
+    const features = yield* Features;
+    return Stream.merge(Stream.fromQueue(queue), features.changes);
+  }),
+);
+
+const unavailable = () =>
+  new BanneretSettingsError({ message: "Could not save this Banneret setting." });
+
+const groupPrefix = "group:";
+
+/** `personSession`: whether the calling session is a person's; only a person changes these settings. */
+export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
+  [BANNERET_SETTINGS_WS_METHODS.watch]: ({ target }: { readonly target: Target }) =>
+    changes.pipe(
+      Stream.mapEffect(() => stateFor(target)),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      Stream.orDie,
+    ),
+  [BANNERET_SETTINGS_WS_METHODS.set]: Effect.fn("ThreadSettings.set")(
+    function* ({
+      target,
+      id,
+      value,
+    }: {
+      readonly target: Target;
+      readonly id: string;
+      readonly value: ToolSettingValue | null;
+    }) {
+      if (!(yield* personSession))
+        return yield* new BanneretSettingsError({
+          message: "Only a person can change Banneret settings, from the Hub on their device.",
+        });
+      if (id.startsWith(groupPrefix)) {
+        if (target === null || (value !== null && value !== "off")) return yield* unavailable();
+        const source = id.slice(groupPrefix.length);
+        const groups = yield* groupsFor(target.threadId);
+        if (!groups.some((group) => group.id === source)) return yield* unavailable();
+        yield* setLevel(target.threadId, source, value === "off" ? "none" : "read_write");
+        notify();
+        return yield* stateFor(target);
+      }
+      const current = (yield* stateFor(target)).rows.find((row) => row.id === id);
+      if (!current) return yield* unavailable();
+      if (current.source === "lock" || current.source === "unavailable")
+        return yield* new BanneretSettingsError({
+          message: "Set by your company. Ask a workspace admin to change it.",
+        });
+      if (value !== null && !current.choices.includes(value)) return yield* unavailable();
+      const apply = (values: Readonly<Record<string, ToolSettingValue>>) => {
+        const { [id]: _, ...rest } = values;
+        return value === null ? rest : { ...rest, [id]: value };
+      };
+      yield* save((stored) =>
+        target === null
+          ? { ...stored, personal: apply(stored.personal) }
+          : {
+              ...stored,
+              threads: {
+                ...stored.threads,
+                [target.threadId]: apply(stored.threads[target.threadId] ?? {}),
+              },
+            },
+      );
+      return yield* stateFor(target);
+    },
+    Effect.mapError((error) => (isSettingsError(error) ? error : unavailable())),
+  ),
+});

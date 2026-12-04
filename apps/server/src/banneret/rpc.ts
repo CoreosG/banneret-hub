@@ -7,8 +7,9 @@ import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
 import * as BanneretFeatures from "./Features.ts";
-import * as WorkspaceRelay from "./plugins/workspaceRelay.ts";
+import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
+import { isPersonSession } from "./personSession.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -37,7 +38,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretWorkspaces.rpcHandlers,
     ...scratchOwnershipRpcHandlers,
     ...BanneretFeatures.rpcHandlers,
-    ...WorkspaceRelay.rpcHandlers,
+    ...ThreadSettings.rpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,

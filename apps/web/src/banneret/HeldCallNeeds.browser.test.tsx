@@ -19,7 +19,6 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { fakeTimers, render } from "../../test/render";
 import { callApprovalsFeed } from "./CallApprovals";
-import { workspaceRelayFeed } from "./composerAccess";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
 
@@ -41,15 +40,15 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 const heldMove: CallApproval = {
-  id: "held-move",
+  id: "held-post",
   threadId: thread.id,
   threadTitle: thread.title,
   turn: "run",
   sensitive: false,
   source: "banneret",
-  name: "banneret_thread_move",
-  args: '{"action":"move","projectId":null}',
-  allowAlways: true,
+  name: "banneret_chat_post",
+  args: '{"channel":"general","text":"Done"}',
+  allowAlways: false,
   expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
   state: "pending",
   actor: "",
@@ -139,12 +138,6 @@ async function start(
   // A feed another test left mounted would answer from its own fake server.
   for (const input of [{}, { threadId: thread.id }])
     appAtomRegistry.refresh(callApprovalsFeed({ environmentId: ENVIRONMENT_ID, input }));
-  appAtomRegistry.refresh(
-    workspaceRelayFeed({
-      environmentId: ENVIRONMENT_ID,
-      input: { target: { threadId: thread.id } },
-    }),
-  );
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   return {
@@ -155,17 +148,16 @@ async function start(
   };
 }
 
-const question = () => page.getByText("Move this thread to another workspace?");
+const question = () => page.getByText("Approve this exact call?");
 const sidebarNeeds = () => page.getByLabelText("Held calls");
 
-it("lists a held move in Needs you, and approving there runs it and clears the thread card", async () => {
+it("lists a held call in Needs you, and approving there runs it and clears the thread card", async () => {
   await using resources = new AsyncDisposableStack();
   const { decided, router, app } = await start(resources, "/needs");
   await using _app = app;
   await expect.element(question()).toBeVisible();
   await expect.element(sidebarNeeds().getByTestId("needs-count")).toHaveTextContent("1");
-  await expect.element(page.getByText("No project", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("banneret_thread_move")).not.toBeInTheDocument();
+  await expect.element(page.getByText("banneret_chat_post")).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Always allow/ })).not.toBeInTheDocument();
 
   await userEvent.click(page.getByRole("button", { name: "Approve once" }));
@@ -190,7 +182,7 @@ it("lists a held move in Needs you, and approving there runs it and clears the t
   await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
 });
 
-it("denies a held move from Needs you with a reason for the agent", async () => {
+it("denies a held call from Needs you with a reason for the agent", async () => {
   await using resources = new AsyncDisposableStack();
   const { decided, app } = await start(resources, "/needs");
   await using _app = app;
@@ -220,7 +212,7 @@ it("opens the thread from the item, and a decision on the thread card removes th
   await expect.element(sidebarNeeds()).not.toBeInTheDocument();
 });
 
-forEachViewport("Needs you with one held move", async (at) => {
+forEachViewport("Needs you with one held call", async (at) => {
   await using resources = new AsyncDisposableStack();
   const { app } = await start(resources, "/needs", false);
   await using _app = app;

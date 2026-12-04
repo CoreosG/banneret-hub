@@ -261,20 +261,20 @@ The move is also a service method with three WS calls and one agent tool (`banne
 | in a project's own folder, or in an empty No project folder, and working               | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                             |
 | in a project's own folder, or in an empty No project folder, and idle                  | move        | Keeps its id, history and provider session record                                                                                         |
 
-**An agent moving its own thread.** The calling turn is the thread's unfinished work, so an approved
-`banneret_thread_move` `move` of the caller's own thread that `plan` would allow once that turn ends is kept for
-the turn's end. The agent reads `Will move when this turn ends.`, and the approval card shows **Waiting for the
-turn to end** with a **Cancel** button. When that run ends, however it ends, the same move runs again with no new
-question: the approval stands, but the source must still be writable, and the move checks the thread's lease, its
-workspace and every row above again. A failure then shows on the card as **Failed** with its reason, for example
-`Finish or stop the current turn first.` when a queued message already started the next run. A thread keeps one
-such move: the one approved later replaces the other, even when it was kept first, and the other card says `A
-later call replaced this one.` A move that Workspace & relay on Allow let run without a card runs only if Allow
-still covers it when the turn ends (see [Safety](safety.md)). A restart keeps the move, and a turn that ended while the Hub was down runs it at start. Any other unfinished work
-refuses at once, as does every move of another thread that is working
-[apps/server/src/banneret/agents/threadHandlers.ts] [apps/server/src/banneret/agents/turnEndCalls.ts]
-[apps/server/src/banneret/plugins/approvals.ts]. **Agent decision, pending approval:** the later approved move
-replaces the earlier one, because the latest approved intent is the one to honour; the person can still cancel it.
+**An agent moving its own thread.** An agent's `banneret_thread_move` runs without an approval card and adds no
+**Needs you** item; there is no company lock for moves. It keeps every rule on this page, and an agent moves
+only within its own workspace. **Agent decision, pending approval:** a move in a turn that answers another
+agent's question is refused, because that turn is not the person's and such a move used to be held. The calling
+turn is the thread's unfinished work, so a `move` of the caller's own thread that `plan` would allow once that
+turn ends is kept for the turn's end. The agent reads `Will move when this turn ends.` When that run ends,
+however it ends, the same move runs again through the same handler, which checks the thread's lease, its
+workspace and every row above again. A failure is logged and the thread stays where it is, for example when a
+queued message already started the next run. A thread keeps one such move: a later one replaces it. Kept moves
+are saved in `turn-end-moves.json`, so a restart keeps them, and a turn that ended while the Hub was down runs
+its move at start; a run that cannot be read leaves the move kept until its end event. Any other unfinished
+work refuses at once, as does every move of another thread that is working
+[apps/server/src/banneret/agents/threadHandlers.ts] [apps/server/src/banneret/agents/turnEndMoves.ts]
+[apps/server/src/banneret/plugins/approvals.ts].
 
 The copy rule looks at the thread's **own** folder only. Uncommitted changes in a project's shared root belong to
 every thread of that project, so a move leaves them where they are, and a copy would not carry them either.

@@ -32,7 +32,7 @@ import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
-import * as TurnEndCalls from "./turnEndCalls.ts";
+import * as TurnEndMoves from "./turnEndMoves.ts";
 import { renamedServersOf } from "../sources/ownCopies.ts";
 import { JOIN_URI, type JoinAgent, joinText, skillRules } from "./join.ts";
 import { threadChat } from "../chat/AgentChat.ts";
@@ -469,7 +469,7 @@ export const layer = (
   ).pipe(
     Layer.provide(toolkitLevels),
     Layer.provide(AgentRelays.layer),
-    Layer.provide(TurnEndCalls.layer),
+    Layer.provide(TurnEndMoves.layer),
   );
 export { pluginRoute } from "../plugins/proxy.ts";
 export { withSkillResources } from "../skills/resources.ts";

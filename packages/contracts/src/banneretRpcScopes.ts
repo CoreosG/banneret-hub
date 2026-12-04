@@ -27,9 +27,10 @@ export const banneretRpcScopes = {
   ...BANNERET_RELAY_RPC_SCOPES,
   "server.banneretFeaturesWatch": AuthOrchestrationReadScope,
   "server.banneretFeaturesSet": AuthSettingsWriteScope,
-  "server.banneretWorkspaceRelayWatch": AuthOrchestrationReadScope,
-  // As strict as tool levels: Allow loosens the exact-call approval.
-  "server.banneretWorkspaceRelaySet": AuthEnvironmentMaintainScope,
+  "server.banneretSettingsWatch": AuthOrchestrationReadScope,
+  // As strict as tool levels: Allow loosens the exact-call approval. The handler also refuses any
+  // session that is not a person's (CLI-issued and MCP sessions), whatever its scopes.
+  "server.banneretSettingsSet": AuthEnvironmentMaintainScope,
   "banneretPause.status": AuthOrchestrationReadScope,
   "banneretPause.change": AuthOrchestrationOperateScope,
   "server.banneretCompanyPause": AuthEnvironmentMaintainScope,

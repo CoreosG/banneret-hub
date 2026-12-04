@@ -1,4 +1,5 @@
 import * as NodePath from "@effect/platform-node/NodePath";
+import { recordDispatchingTurn } from "./dispatchingTurns.ts";
 import {
   AuthEnvironmentMaintainScope,
   type EnvironmentId,
@@ -58,7 +59,8 @@ export const makeScratchCommandOwnership = Effect.fn("Banneret.makeScratchComman
   function* (getThreadShell: ThreadManagementService["Service"]["getThreadShell"]) {
     const state = yield* scratchState;
     const folders = yield* Effect.serviceOption(ManagedProjectFolders);
-    return (command: OrchestrationV2ServerCommand) =>
+    const scratchOwned =
+      (command: OrchestrationV2ServerCommand) =>
       <A, E, R>(operation: Effect.Effect<A, E, R>) => {
         if ((command.type !== "thread.fork" && command.type !== "thread.create") || !state)
           return operation;
@@ -95,6 +97,13 @@ export const makeScratchCommandOwnership = Effect.fn("Banneret.makeScratchComman
           return yield* operation.pipe(withScratchWorkspace(owner ?? "personal"));
         });
       };
+    // Every dispatch passes here, so an agent's send also records its sending turn first.
+    return (command: OrchestrationV2ServerCommand) =>
+      <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+        Effect.andThen(
+          recordDispatchingTurn(command, getThreadShell),
+          scratchOwned(command)(operation),
+        );
   },
 );
 

@@ -75,8 +75,7 @@ import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
-import { TurnEndCalls } from "./turnEndCalls.ts";
-import { ThreadMoveTool } from "./threadTools.ts";
+import { TurnEndMoves } from "./turnEndMoves.ts";
 
 const DEFAULT_BOARD_LIMIT = 50;
 const isTaskLeaseError = Schema.is(TaskLeaseError);
@@ -203,10 +202,10 @@ const make = Effect.gen(function* () {
         | ReturnType<typeof withdrawTask>
       >
     >();
-  const turnEnd = yield* Effect.serviceOption(TurnEndCalls);
+  const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (Option.isSome(turnEnd))
-    yield* turnEnd.value.register(ThreadMoveTool.name, (caller, args) =>
-      moveHandler(caller, args as Parameters<typeof moveHandler>[1]).pipe(
+    yield* turnEnd.value.register((caller, args) =>
+      moveHandler(caller, args as Parameters<typeof moveHandler>[1], false).pipe(
         Effect.mapError(reason),
         Effect.provideContext(threadContext),
       ),

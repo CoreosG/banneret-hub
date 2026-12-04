@@ -36,11 +36,14 @@ export function resolveThreadWorkspace(
   return project ? ownerOf(owners, project, environment) : null;
 }
 
-export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* (
+export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* <
+  E = never,
+  R = never,
+>(
   threadId: ThreadId,
   projectId: ProjectId,
   environment: EnvironmentId,
-  resolveRepositoryIdentity?: (root: string) => Effect.Effect<RepositoryIdentity | null>,
+  resolveRepositoryIdentity?: (root: string) => Effect.Effect<RepositoryIdentity | null, E, R>,
 ) {
   const project = yield* (yield* ProjectService).getShell(projectId);
   if (Option.isNone(project)) return null;

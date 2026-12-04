@@ -312,23 +312,6 @@ describe("tab context menu", () => {
   });
 });
 
-const trigger = () => page.getByRole("button", { name: /^Thread actions for / });
-const toolAccess = () => page.getByRole("dialog", { name: "Tool access" });
-
-async function openToolAccess() {
-  await trigger().click();
-  await page.getByRole("menuitem", { name: "Tool access…" }).click();
-}
-
-it("returns focus to the thread title after closing Tool access", async () => {
-  await go(threadPath(THREAD.id));
-  await openToolAccess();
-  await expect.element(toolAccess()).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(toolAccess()).not.toBeInTheDocument();
-  await expect.element(trigger()).toHaveFocus();
-});
-
 /** One layout test's bar: it starts the test's own tabs and leaves none, in memory or saved. */
 function ownTabs(): AsyncDisposable {
   return {
@@ -516,18 +499,4 @@ forEachViewport("the whole tab menu fits at the window's right edge", async (at)
   await at.screenshot();
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-});
-
-forEachViewport("Tool access dialog fits the chat window", async (at) => {
-  await using _tabs = ownTabs();
-  await openTabs(threadPath(THREAD.id));
-  await vi.waitFor(() => expectLayout());
-  await openToolAccess();
-  await expect.element(toolAccess()).toBeVisible();
-  await vi.waitFor(() => {
-    expectInside(toolAccess().element(), windowRect(), "Tool access dialog");
-  });
-  await at.screenshot();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(trigger()).toHaveFocus();
 });

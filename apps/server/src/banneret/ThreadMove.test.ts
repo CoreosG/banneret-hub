@@ -39,13 +39,13 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { selection } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
-import { heldMovePlaces } from "./heldMovePlaces.ts";
 import { copy as copyThread, move as moveThread, plan as planThread } from "./ThreadMove.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { moveHandler, orchestratorHandler } from "./agents/threadHandlers.ts";
-import { ApprovedCall, movesAtTurnEnd } from "./agents/threadTools.ts";
+import { movesAtTurnEnd } from "./agents/threadTools.ts";
+import { TurnEndMoves } from "./agents/turnEndMoves.ts";
 import * as Workspaces from "./Workspaces.ts";
 import {
   trackThreadRelease,
@@ -310,27 +310,6 @@ it.effect("a thread moves into No project with a folder of its own", () => {
   );
 });
 
-it.effect("a held self-move into No project keeps the place it was held from", () => {
-  const w = world();
-  const args = { action: "move", projectId: null };
-  return w.run(
-    Effect.gen(function* () {
-      const threads = yield* ThreadManagementService;
-      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-      const held = yield* heldMovePlaces(threads, id("in-company"), args, environment);
-      expect(held).toEqual({
-        fromPlace: "Company · company-app",
-        toPlace: "Company · No project",
-      });
-      yield* move({ threadId: id("in-company"), projectId: null });
-      expect(w.threads.get("in-company")?.projectId).toBe(scratch);
-      // The live place is now the destination, which is why the card keeps the held one.
-      const live = yield* heldMovePlaces(threads, id("in-company"), args, environment);
-      expect(live?.fromPlace).toBe("Company · No project");
-    }),
-  );
-});
-
 it.effect("moving one No project thread leaves the others where they are", () => {
   const w = world();
   w.threads.set("also-scratch", {
@@ -403,38 +382,41 @@ it.effect("a move is refused while the thread has unfinished work", () => {
   );
 });
 
-it.effect("an approved move of the caller's own thread waits for its turn to end", () => {
+it.effect("a move of the caller's own thread waits for its turn to end", () => {
   const running = ["in-company", "busy"];
   const w = world({ running });
   const kept: string[] = [];
-  const approved = { runAtTurnEnd: (note: string) => Effect.sync(() => void kept.push(note)) };
+  const approved = TurnEndMoves.of({
+    keep: (thread) => Effect.sync(() => void kept.push(thread)),
+    register: () => Effect.void,
+  });
   return w.run(
     Effect.gen(function* () {
       const ask = (caller: string, threadId = caller) =>
         moveHandler(id(caller), { action: "move", projectId: other, threadId: id(threadId) });
-      expect(yield* ask("in-company").pipe(Effect.provideService(ApprovedCall, approved))).toEqual({
+      expect(yield* ask("in-company").pipe(Effect.provideService(TurnEndMoves, approved))).toEqual({
         threadId: "in-company",
         status: movesAtTurnEnd,
       });
-      expect(kept).toEqual([movesAtTurnEnd]);
+      expect(kept).toEqual(["in-company"]);
       expect(w.threads.get("in-company")?.projectId).toBe(company);
       expect(w.commands).toEqual([]);
 
       // Another thread's unfinished work still refuses the move, approved or not.
       const other_ = yield* Effect.flip(
-        ask("in-company", "busy").pipe(Effect.provideService(ApprovedCall, approved)),
+        ask("in-company", "busy").pipe(Effect.provideService(TurnEndMoves, approved)),
       );
       expect(other_.message).toBe("Finish or stop the current turn first.");
-      // Without an approval to keep it, a busy thread's own move is refused as before.
+      // Without a keeper, a busy thread's own move is refused as before.
       expect((yield* Effect.flip(ask("in-company"))).message).toBe(
         "Finish or stop the current turn first.",
       );
       expect(kept).toHaveLength(1);
 
-      // The turn ends: the approval machine runs the same call again, and it moves.
+      // The turn ends: the keeper runs the same call again, and it moves.
       running.splice(running.indexOf("in-company"), 1);
       w.patch("in-company", { activeRunId: null });
-      expect(yield* ask("in-company").pipe(Effect.provideService(ApprovedCall, {}))).toEqual({
+      expect(yield* ask("in-company").pipe(Effect.provideService(TurnEndMoves, approved))).toEqual({
         threadId: "in-company",
       });
       expect(w.threads.get("in-company")?.projectId).toBe(other);

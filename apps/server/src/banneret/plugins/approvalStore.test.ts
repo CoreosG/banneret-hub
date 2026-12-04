@@ -46,7 +46,7 @@ test("pending survives restart and a destructive call cannot create or use an al
   const store = approvalStore(db);
   const first = store.hold(call);
   store.decide(first.id, "always", "Ana", "");
-  expect(store.hold({ ...call, args: "{}" }).state).toBe("running");
+  expect(store.hold({ ...call, args: "{}" }, "{}", false, true).state).toBe("running");
   const sensitive = store.hold({ ...call, sensitive: true, allowAlways: false });
   db.close();
   using reopened = new NodeSqlite.DatabaseSync(file);
@@ -125,7 +125,7 @@ test("a call an always rule ran has no actor and no card; decided and waiting ca
   const first = store.hold(call);
   store.decide(first.id, "always", "Desk", "");
   store.finish(first.id, "failed");
-  const ruled = store.hold({ ...call, args: '{"text":"later"}' });
+  const ruled = store.hold({ ...call, args: '{"text":"later"}' }, '{"text":"later"}', false, true);
   expect(ruled).toMatchObject({ state: "running", actor: "" });
   store.finish(ruled.id, "failed", "Refused by the server.");
   const waiting = store.hold({ ...call, name: "other" });
@@ -141,7 +141,7 @@ test("a call an always rule ran has no actor and no card; decided and waiting ca
   expect(store.list(call.threadId)).toHaveLength(3);
 });
 
-test("Workspace & relay Allow runs a call without a card, and a denial needs no reason", () => {
+test("an Auto row runs a call without a card, and a denial needs no reason", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
   const allowed = store.hold(call, call.args, true);
@@ -154,7 +154,7 @@ test("Workspace & relay Allow runs a call without a card, and a denial needs no 
     state: "refused",
     reason: deniedWithoutReason,
   });
-  // A call denied before is refused again at once, even under Allow.
+  // A call denied before is refused again at once, even on Auto.
   expect(store.hold({ ...call, args: '{"text":"held"}' }, '{"text":"held"}', true).state).toBe(
     "refused",
   );
@@ -220,115 +220,30 @@ test("a Deny covers one call: the same call in a later turn is held again", () =
   expect(store.list().map((row) => row.id)).toEqual([later.id]);
 });
 
-test("a call kept for its turn's end waits, survives restart, runs once, and can be cancelled", () => {
-  using dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "call-approvals-"));
-  const file = NodePath.join(dir.path, "calls.sqlite");
-  const db = new NodeSqlite.DatabaseSync(file);
+test("an always rule runs a call only where the hold says a rule may", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
-  const move = { ...call, name: "banneret_thread_move" };
-  const first = store.hold(move);
-  expect(() => store.runAtTurnEnd(first.id, "Later")).toThrow();
-  store.decide(first.id, "once", "Ana", "");
-  store.runAtTurnEnd(first.id, "Will move when this turn ends.");
-  expect(store.get(first.id)).toMatchObject({
-    state: "scheduled",
-    reason: "Will move when this turn ends.",
-  });
-  // The call returning to the agent does not end the wait.
-  store.finish(first.id, "ran");
-  expect(store.get(first.id).state).toBe("scheduled");
-
-  // One per thread: a later approved move replaces the earlier one.
-  const second = store.hold({ ...move, args: '{"text":"second"}' });
-  store.decide(second.id, "once", "Ana", "");
-  store.runAtTurnEnd(second.id, "Will move when this turn ends.");
-  expect(store.get(first.id)).toMatchObject({
-    state: "failed",
-    reason: "A later call replaced this one.",
-  });
-  expect(store.waitingForTurnEnd()).toEqual([
-    { threadId: call.threadId, id: second.id, turn: call.turn },
-  ]);
-  expect(store.list(call.threadId).map((row) => row.state)).toEqual(["failed", "scheduled"]);
-  db.close();
-
-  using reopened = new NodeSqlite.DatabaseSync(file);
-  const recovered = approvalStore(reopened);
-  expect(recovered.get(second.id).state).toBe("scheduled");
-  expect(recovered.waitingForTurnEnd()).toHaveLength(1);
-  expect(recovered.claimAtTurnEnd(second.id)).toBe(true);
-  expect(recovered.claimAtTurnEnd(second.id)).toBe(false);
-  expect(recovered.waitingForTurnEnd()).toEqual([]);
-  recovered.finish(second.id, "failed", "Finish or stop the current turn first.");
-  expect(recovered.get(second.id)).toMatchObject({
-    state: "failed",
-    reason: "Finish or stop the current turn first.",
-  });
-
-  const third = recovered.hold({ ...move, args: '{"text":"third"}' });
-  recovered.decide(third.id, "once", "Ana", "");
-  recovered.runAtTurnEnd(third.id, "Will move when this turn ends.");
-  expect(recovered.decide(third.id, "refuse", "Leo", "").call).toMatchObject({
-    state: "refused",
-    actor: "Leo",
-    reason: "Cancelled before the turn ended.",
-  });
-  expect(recovered.waitingForTurnEnd()).toEqual([]);
-  expect(recovered.claimAtTurnEnd(third.id)).toBe(false);
+  store.decide(store.hold(call).id, "always", "Ana", "");
+  // A company lock, an unreadable policy, or a turn someone else started: the card shows again.
+  const locked = store.hold({ ...call, args: '{"text":"locked"}' }, '{"text":"locked"}');
+  expect(locked).toMatchObject({ state: "pending", authorized: "" });
+  const ruled = store.hold({ ...call, args: '{"text":"own"}' }, '{"text":"own"}', false, true);
+  expect(ruled).toMatchObject({ state: "running", authorized: "rule" });
 });
 
 test("records what let a call run, and in which order", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
   const allowed = store.hold({ ...call, args: '{"text":"allowed"}' }, undefined, true);
-  expect(allowed).toMatchObject({ state: "running", authorized: "allow", actor: "" });
+  expect(allowed).toMatchObject({ state: "running", authorized: "auto", actor: "" });
   const held = store.hold(call);
   expect(held).toMatchObject({ state: "pending", authorized: "", decided: 0 });
   store.decide(held.id, "always", "Ana", "");
   expect(store.get(held.id)).toMatchObject({ authorized: "person", actor: "Ana" });
   expect(store.get(held.id).decided).toBeGreaterThan(allowed.decided);
-  const ruled = store.hold({ ...call, args: '{"text":"ruled"}' }, undefined, true);
+  const ruled = store.hold({ ...call, args: '{"text":"ruled"}' }, undefined, true, true);
   expect(ruled).toMatchObject({ state: "running", authorized: "rule" });
   expect(ruled.decided).toBeGreaterThan(store.get(held.id).decided);
-});
-
-test("the move decided last waits for the turn's end, whichever asks first", () => {
-  using db = new NodeSqlite.DatabaseSync(":memory:");
-  const store = approvalStore(db);
-  const move = { ...call, name: "banneret_thread_move" };
-  const first = store.hold({ ...move, args: '{"projectId":"a"}' });
-  const second = store.hold({ ...move, args: '{"projectId":"b"}' });
-  store.decide(first.id, "once", "Ana", "");
-  store.decide(second.id, "once", "Ana", "");
-  // The second decision's planning finished first.
-  expect(store.runAtTurnEnd(second.id, "Will move when this turn ends.")).toBe(true);
-  expect(store.runAtTurnEnd(first.id, "Will move when this turn ends.")).toBe(false);
-  expect(store.get(first.id)).toMatchObject({
-    state: "failed",
-    reason: "A later call replaced this one.",
-  });
-  // The failure is final: finishing the returned call does not change it.
-  store.finish(first.id, "failed");
-  expect(store.get(first.id).reason).toBe("A later call replaced this one.");
-  expect(store.waitingForTurnEnd()).toEqual([
-    { threadId: call.threadId, id: second.id, turn: call.turn },
-  ]);
-  expect(store.get(second.id).state).toBe("scheduled");
-});
-
-test("a kept call nobody clicked keeps its card once it ran or failed", () => {
-  using db = new NodeSqlite.DatabaseSync(":memory:");
-  const store = approvalStore(db);
-  const move = { ...call, name: "banneret_thread_move" };
-  const quiet = store.hold({ ...move, args: '{"projectId":"quiet"}' }, undefined, true);
-  store.finish(quiet.id, "ran");
-  const kept = store.hold(move, undefined, true);
-  store.runAtTurnEnd(kept.id, "Will move when this turn ends.");
-  expect(store.claimAtTurnEnd(kept.id)).toBe(true);
-  store.finish(kept.id, "failed", "Workspace & relay changed to Ask first.");
-  expect(store.list(call.threadId)).toMatchObject([
-    { id: kept.id, state: "failed", actor: "", reason: "Workspace & relay changed to Ask first." },
-  ]);
 });
 
 test("opens a store written before calls recorded what let them run", () => {
@@ -343,28 +258,4 @@ test("opens a store written before calls recorded what let them run", () => {
   const store = approvalStore(db);
   expect(store.get("old")).toMatchObject({ state: "pending", authorized: "", decided: 0 });
   expect(store.decide("old", "once", "Ana", "").call).toMatchObject({ authorized: "person" });
-});
-test("a held move keeps the places it was held with, also in a store made before places existed", () => {
-  using db = new NodeSqlite.DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE calls (
-    id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turn TEXT NOT NULL, source TEXT NOT NULL,
-    threadTitle TEXT NOT NULL,destination TEXT NOT NULL,sensitive INTEGER NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, context TEXT NOT NULL, hash TEXT NOT NULL,
-    allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
-    actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '')`);
-  const store = approvalStore(db);
-  const plain = store.hold(call);
-  expect(plain).toMatchObject({ fromPlace: "", toPlace: "" });
-  const held = store.hold({
-    ...call,
-    name: "banneret_thread_move",
-    args: '{"action":"move","projectId":null}',
-    fromPlace: "Company · company-app",
-    toPlace: "Company · No project",
-  });
-  const decided = store.decide(held.id, "once", "person", "").call;
-  expect(decided).toMatchObject({
-    fromPlace: "Company · company-app",
-    toPlace: "Company · No project",
-  });
-  expect(approvalStore(db).get(held.id).fromPlace).toBe("Company · company-app");
 });

@@ -1,7 +1,7 @@
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
-  | "server.banneretWorkspaceRelayWatch"
+  | "server.banneretSettingsWatch"
   | "banneretRelay.feed"
   | "banneretWorkspaces.scratchOwners"
   | "leases.orchestratorChanges"

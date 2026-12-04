@@ -66,6 +66,7 @@ import type {
   BanneretProjectItem,
   BanneretFeature,
   BanneretFeatureLocks,
+  CompanyToolPolicy,
   ApprovalRequest,
   ApprovalRequestInput,
   ChatSecretPattern,
@@ -1019,7 +1020,11 @@ export interface FakeRelay {
     parts: Parameters<typeof capabilitiesSignaturePrefix>[0],
     bytes: Uint8Array,
   ) => Record<string, string>;
-  readonly setFeatureLocks: (locks?: BanneretFeatureLocks) => string;
+  /** Sets the feature locks and, with them, the company's Banneret tool rules. */
+  readonly setFeatureLocks: (
+    locks?: BanneretFeatureLocks,
+    toolPolicy?: CompanyToolPolicy,
+  ) => string;
   /**
    * A config change of owners and sources while running: validated as at start, then the capabilities
    * document changes. Chat and health keep their owners, since their routes are fixed at start.
@@ -1070,14 +1075,21 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     sources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
     ownershipError({ owners: next, sources });
   let pluginSources = checkedSources(options.sources);
-  const { featureLocks: initialLocks, ...workflow }: RelayWorkflow =
-    options.workflow ?? DEFAULT_WORKFLOW;
-  const validateLocks = (locks: unknown) => {
-    if (locks !== undefined && spec.check("FeatureLocks", locks))
+  const {
+    featureLocks: initialLocks,
+    toolPolicy: initialToolPolicy,
+    ...workflow
+  }: RelayWorkflow = options.workflow ?? DEFAULT_WORKFLOW;
+  const validateLocks = (locks: unknown, tools?: unknown) => {
+    if (
+      (locks !== undefined && spec.check("FeatureLocks", locks)) ||
+      (tools !== undefined && spec.check("ToolPolicy", tools))
+    )
       throw new RelayError("malformed", "Invalid feature lock configuration.");
   };
-  validateLocks(initialLocks);
+  validateLocks(initialLocks, initialToolPolicy);
   let featureLocks = initialLocks === undefined ? undefined : structuredClone(initialLocks);
+  let toolPolicy = initialToolPolicy === undefined ? undefined : structuredClone(initialToolPolicy);
   const featureOn = (feature: BanneretFeature) =>
     banneretFeatureEnabled(feature, (key) => featureLocks?.[key]?.enabled);
   const requireFeatures = (...features: BanneretFeature[]) => {
@@ -3202,9 +3214,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return capabilitiesVersion();
   };
 
-  const setFeatureLocks = (locks?: BanneretFeatureLocks) => {
-    validateLocks(locks);
+  const setFeatureLocks = (locks?: BanneretFeatureLocks, tools?: CompanyToolPolicy) => {
+    validateLocks(locks, tools);
     featureLocks = locks === undefined ? undefined : structuredClone(locks);
+    toolPolicy = tools === undefined ? undefined : structuredClone(tools);
     return bumpCapabilities();
   };
 
@@ -4613,6 +4626,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           workflow: {
             ...publishedWorkflow,
             ...(featureLocks !== undefined && { featureLocks }),
+            ...(featureLocks !== undefined && toolPolicy !== undefined && { toolPolicy }),
             ...(poolConfig?.queue_policy && {
               pool: { sandboxes: queueSettings(poolConfig.sandboxes) },
             }),
@@ -8399,8 +8413,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     }
     if (request.method === "POST" && route === "/capabilities/feature-locks") {
       const locks = input.featureLocks;
-      validateLocks(locks);
-      reply({ capabilitiesVersion: setFeatureLocks(locks as BanneretFeatureLocks | undefined) });
+      const tools = input.toolPolicy;
+      validateLocks(locks, tools);
+      reply({
+        capabilitiesVersion: setFeatureLocks(
+          locks as BanneretFeatureLocks | undefined,
+          tools as CompanyToolPolicy | undefined,
+        ),
+      });
       return;
     }
     if (request.method === "POST" && route === "/bundle") {

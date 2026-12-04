@@ -139,7 +139,7 @@ provider first, and GitHub as the shipped adapter second.
 
 | Page                                     | Covers                                                 |
 | ---------------------------------------- | ------------------------------------------------------ |
-| [safety.md](map/safety.md)               | Safety: tool access, approvals, Pause and agent limits |
+| [safety.md](map/safety.md)               | Safety: tool levels, approvals, Pause and agent limits |
 | [safety-limits.md](map/safety-limits.md) | Safety limits and secret scans                         |
 
 ## Area codes

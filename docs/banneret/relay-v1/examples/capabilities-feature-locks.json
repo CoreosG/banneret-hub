@@ -17,8 +17,11 @@
   "workflow": {
     "featureLocks": {
       "orchestrators": { "enabled": true },
-      "teamChat": { "enabled": false },
-      "workspaceRelayAllow": { "enabled": false }
+      "teamChat": { "enabled": false }
+    },
+    "toolPolicy": {
+      "relay": { "value": "ask", "locked": true },
+      "banneret_chat_post": { "value": "auto", "locked": false }
     }
   }
 }

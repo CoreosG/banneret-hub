@@ -16,7 +16,6 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   /** Close the portaled popup when its trigger hides. */
   hidden?: boolean;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
-  extra?: React.ReactNode;
 }) {
   const gt = useGT();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -51,7 +50,6 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             onRuntimeModeChange={props.onRuntimeModeChange}
           />
         ) : null}
-        {props.extra}
       </MenuPopup>
     </Menu>
   );

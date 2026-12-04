@@ -1327,6 +1327,7 @@ counters, permission checks and safety limits, and never a company's value. Clie
 |---|---|---|
 | `release.reasons` | The reasons a person may pick when releasing a task, in display order: `[{id, label, freeToContinueDefault}]`. `id` is an open token, `label` is plain words of 1 to 80 characters, `freeToContinueDefault` says whether the release form starts with `free to continue` on. `other` is always accepted and is never listed; the system reasons `lost_claim` and `take_failed` are never listed. | here |
 | `featureLocks` | On or off values keyed by workspace feature ID. | [Workspace feature locks](#workspace-feature-locks) |
+| `toolPolicy` | Auto, Ask or Off rules for the Hub's per-thread Banneret settings, keyed by tool id. | [Tool policy](#tool-policy) |
 | `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
 
 Until a relay serves a key, the Hub uses the defaults it ships.
@@ -1338,10 +1339,6 @@ The object maps stable workspace feature IDs to `{ "enabled": true }` or `{ "ena
 [enrolled example](examples/capabilities-feature-locks.json). The relay reads locks from company configuration,
 validates that each lock has a boolean value, and sends them only to an authenticated enrolled machine.
 Requests made by clients cannot set these values.
-
-`workspaceRelayAllow` is a lock-only ID with no member switch. Locked off, every thread of the workspace stays
-on the composer's Workspace & relay **Ask first**: each Hub write waits for an exact-call approval. Locked on, or
-absent, the member may choose **Allow**. A relay accepts it like any other feature ID.
 
 Clients ignore unknown feature IDs. A relay that has never advertised support supplies no locks.
 An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
@@ -1360,6 +1357,27 @@ to work already running. A relay that serves a locked feature refuses new member
 
 Changing locks changes `capabilitiesVersion` and the capabilities `ETag`, and sends `capabilities.changed`.
 An enrolled conditional GET with the current ETag returns a signed 304.
+
+### Tool policy
+
+A relay that supports company locks may also send `workflow.toolPolicy`. It maps a tool id, as an agent calls
+it, or `relay` for the Relay row, to `{ "value": "auto" | "ask" | "off", "locked": true | false }`. See the
+[enrolled example](examples/capabilities-feature-locks.json). The relay reads the map from company
+configuration and ships no rules of its own.
+
+- `locked` true fixes the row: the person cannot change it, and the Hub shows who set it.
+- `locked` false is a company default: the person's own thread or personal value wins over it.
+- On the `relay` row, `auto` means Allow; `off` is read as Ask first.
+- Plugin tools never run on Auto: `auto` on a plugin tool is read as Ask. Sensitive tools always ask unless
+  locked `off`.
+
+`featureLocks.workspaceRelayAllow` is deprecated: send `toolPolicy.relay` instead. While a relay still sends
+`workspaceRelayAllow` with `enabled` false, the Hub locks the Relay row to Ask first, whatever `toolPolicy`
+says.
+
+The map travels with `featureLocks` and follows the same rules for support, freshness, pinning and the last
+valid policy. A malformed map makes the whole policy unreadable, and the Hub then asks for every call in that
+workspace. Changing the map changes `capabilitiesVersion` and the `ETag`, and sends `capabilities.changed`.
 
 ## Open sets
 
