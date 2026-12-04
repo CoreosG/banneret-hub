@@ -39,6 +39,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { selection } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
+import { heldMovePlaces } from "./heldMovePlaces.ts";
 import { copy as copyThread, move as moveThread, plan as planThread } from "./ThreadMove.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
@@ -305,6 +306,27 @@ it.effect("a thread moves into No project with a folder of its own", () => {
         projectId: scratch,
         worktreePath: "/scratch/2026-01-01-incompany",
       });
+    }),
+  );
+});
+
+it.effect("a held self-move into No project keeps the place it was held from", () => {
+  const w = world();
+  const args = { action: "move", projectId: null };
+  return w.run(
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService;
+      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+      const held = yield* heldMovePlaces(threads, id("in-company"), args, environment);
+      expect(held).toEqual({
+        fromPlace: "Company · company-app",
+        toPlace: "Company · No project",
+      });
+      yield* move({ threadId: id("in-company"), projectId: null });
+      expect(w.threads.get("in-company")?.projectId).toBe(scratch);
+      // The live place is now the destination, which is why the card keeps the held one.
+      const live = yield* heldMovePlaces(threads, id("in-company"), args, environment);
+      expect(live?.fromPlace).toBe("Company · No project");
     }),
   );
 });

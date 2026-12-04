@@ -22,6 +22,8 @@ function card({
   state,
   actor,
   reason,
+  fromPlace,
+  toPlace,
 }: CallApproval): CallApproval {
   return {
     id,
@@ -37,6 +39,7 @@ function card({
     state,
     actor,
     reason,
+    ...(fromPlace && toPlace ? { fromPlace, toPlace } : {}),
   };
 }
 const failure = (e: Error) => new TaskLeaseError({ reason: "failed", detail: e.message });

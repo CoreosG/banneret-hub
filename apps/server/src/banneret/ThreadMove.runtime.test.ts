@@ -17,6 +17,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -45,6 +46,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { cleanUpDeletedThreadFolder } from "./scratchFolderCleanup.ts";
 import { move } from "./ThreadMove.ts";
 
 const layerPlatform = Layer.mergeAll(
@@ -259,5 +261,73 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
       yield* around(move({ threadId, projectId: APP }));
       assert.deepEqual([(yield* shell())?.projectId, (yield* shell())?.worktreePath], [APP, null]);
     }),
+  );
+
+  it.effect(
+    "a deleted thread's empty No project folder goes, unless it is shared or not its own",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "scratch-delete-runtime-" });
+        const first = ThreadId.make("delete-runtime-first");
+        const folder = `${root}/2026-01-01-notes-${normalized(first).slice(-8)}`;
+        yield* fs.makeDirectory(folder);
+        const create = (threadId: ThreadId, worktreePath = folder) =>
+          orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`delete-runtime-create:${threadId}`),
+            threadId,
+            projectId: SCRATCH,
+            title: "Scratch notes",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath,
+          });
+        // Each delete hands the cleanup the thread from its own event, as the Hub's listener does.
+        const deleteAndClean = Effect.fn(function* (threadId: ThreadId, worktreePath = folder) {
+          const { storedEvents } = yield* orchestrator.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`delete-runtime-delete:${threadId}`),
+            threadId,
+          });
+          const deleted = storedEvents.find(({ event }) => event.type === "thread.deleted")?.event;
+          assert.equal(deleted?.type, "thread.deleted");
+          if (deleted?.type !== "thread.deleted") return;
+          assert.equal(deleted.payload.worktreePath, worktreePath);
+          yield* cleanUpDeletedThreadFolder(deleted.payload).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                  namedProjectsRoot: "/projects",
+                  scratchRoot: Effect.succeedSome(root),
+                }),
+                Layer.mock(ProjectService.ProjectService)({
+                  getByWorkspaceRoot: () => Effect.succeedNone,
+                }),
+              ),
+            ),
+          );
+        });
+        const second = ThreadId.make("delete-runtime-second");
+        yield* create(first);
+        yield* create(second);
+        // The owner, named in the folder, is deleted while another thread still works there: it stays.
+        yield* deleteAndClean(first);
+        assert.isTrue(yield* fs.exists(folder));
+        // A delete removes only a folder named for that thread, so the other thread's delete keeps it.
+        yield* deleteAndClean(second);
+        assert.isTrue(yield* fs.exists(folder));
+        const alone = ThreadId.make("delete-runtime-alone");
+        const own = `${root}/2026-01-01-notes-${normalized(alone).slice(-8)}`;
+        yield* fs.makeDirectory(own);
+        yield* create(alone, own);
+        yield* deleteAndClean(alone, own);
+        assert.isFalse(yield* fs.exists(own));
+      }).pipe(Effect.scoped),
   );
 });

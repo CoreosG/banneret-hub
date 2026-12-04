@@ -344,3 +344,27 @@ test("opens a store written before calls recorded what let them run", () => {
   expect(store.get("old")).toMatchObject({ state: "pending", authorized: "", decided: 0 });
   expect(store.decide("old", "once", "Ana", "").call).toMatchObject({ authorized: "person" });
 });
+test("a held move keeps the places it was held with, also in a store made before places existed", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE calls (
+    id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turn TEXT NOT NULL, source TEXT NOT NULL,
+    threadTitle TEXT NOT NULL,destination TEXT NOT NULL,sensitive INTEGER NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, context TEXT NOT NULL, hash TEXT NOT NULL,
+    allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '')`);
+  const store = approvalStore(db);
+  const plain = store.hold(call);
+  expect(plain).toMatchObject({ fromPlace: "", toPlace: "" });
+  const held = store.hold({
+    ...call,
+    name: "banneret_thread_move",
+    args: '{"action":"move","projectId":null}',
+    fromPlace: "Company · company-app",
+    toPlace: "Company · No project",
+  });
+  const decided = store.decide(held.id, "once", "person", "").call;
+  expect(decided).toMatchObject({
+    fromPlace: "Company · company-app",
+    toPlace: "Company · No project",
+  });
+  expect(approvalStore(db).get(held.id).fromPlace).toBe("Company · company-app");
+});

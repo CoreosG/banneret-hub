@@ -118,6 +118,33 @@ it("shows a held thread move in plain words, without its arguments", async () =>
     .toBeVisible();
 });
 
+it("keeps the place a move was held from after the move ran", async () => {
+  const call = {
+    id: "moved",
+    threadTitle: "Fix sign-in redirect",
+    turn: "run",
+    sensitive: false,
+    threadId: "thread",
+    source: "banneret",
+    name: "banneret_thread_move",
+    args: '{"action":"move","projectId":null}',
+    allowAlways: true,
+    expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
+    state: "ran" as const,
+    actor: "person",
+    reason: "",
+    fromPlace: "Company · company-app",
+    toPlace: "Company · No project",
+  };
+  await using _view = await render(
+    <CallApprovalCard call={call} decide={vi.fn()} environmentId={EnvironmentId.make("desk")} />,
+  );
+  // The thread now lives in No project, so only the held place can still name its origin.
+  await expect.element(page.getByText("From", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Company · company-app", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Company · No project", { exact: true })).toBeVisible();
+});
+
 it("counts down to the machine's expiry, then shows the call as expired with only Dismiss", async () => {
   const held = Date.parse("2026-12-04T09:00:00.000Z");
   const call = {
