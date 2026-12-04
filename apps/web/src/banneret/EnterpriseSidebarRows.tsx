@@ -3,7 +3,8 @@ import { useEnvironmentScope } from "../state/session";
 // Banneret Hub: the company rows above the thread list (Today, Needs you with its count, the Board,
 // the Map, the Feed, the Team and Personas), shown only for an Enterprise workspace this machine has joined, and only for sections the
 // relay offers. Board, Map and Feed open with the filters last set on them in this window.
-import { useFeature } from "./featuresStore";
+import { useActiveWorkspaceId, useFeature, useFeaturePages } from "./featuresStore";
+import { useHeldCallCount } from "./CallApprovals";
 import { ChannelRows } from "./chat/ChannelRows";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
@@ -45,7 +46,60 @@ export function EnterpriseSidebarRows() {
       <OutsideWorkspace />
       <CompanyRows />
       <PersonalRows />
+      <HeldCallsRow />
     </>
+  );
+}
+
+function NeedsYouItem(props: { active: boolean; count: string | null; onClick: () => void }) {
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton isActive={props.active} onClick={props.onClick}>
+        <InboxIcon />
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="truncate">Needs you</span>
+          {props.count === null || props.count === "0" ? null : (
+            <span
+              data-testid="needs-count"
+              className="ml-auto rounded-full bg-primary/10 px-1.5 text-primary text-xs tabular-nums"
+            >
+              {props.count}
+            </span>
+          )}
+        </span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
+/** Held calls stay reachable where the company row is missing: Personal, Solo, or no Needs you offered. */
+function HeldCallsRow() {
+  const enterprise = useEnterpriseFeed();
+  const held = useHeldCallCount();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const showsPage = useFeaturePages();
+  const workspaceId = useActiveWorkspaceId();
+  if (
+    held === 0 ||
+    (enterprise && offersSection(enterprise.feed, "needs")) ||
+    !showsPage("/needs", workspaceId)
+  )
+    return null;
+  return (
+    <SidebarGroup>
+      <SidebarMenu aria-label="Held calls">
+        <NeedsYouItem
+          active={pathname === "/needs"}
+          count={String(held)}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            void navigate({ to: "/needs" });
+          }}
+        />
+      </SidebarMenu>
+    </SidebarGroup>
   );
 }
 function CompanyRows() {
@@ -63,6 +117,7 @@ function CompanyRows() {
   );
   const connected = useConnectedEnvironmentIds();
   const views = useEnrolmentStore((state) => state.views);
+  const held = useHeldCallCount();
   const login = enterprise?.enrolment.me?.login.toLowerCase();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the designation from the selected company's machine
   useEffect(() => {
@@ -107,11 +162,12 @@ function CompanyRows() {
       search: restoredSearch(workspace.id, to, feed.board?.value ?? null),
     } as never);
   };
-  const count = needsCountLabel({
+  const relayCount = needsCountLabel({
     needsCount: feed.needsCount,
     loaded: feed.needs?.length ?? null,
     more: feed.needsNextCursor !== null,
   });
+  const count = (relayCount === null || relayCount === "0") && held > 0 ? String(held) : relayCount;
   return (
     // It gives up height only through the pinned chats, which scroll (chat.css). On a window too
     // short for the pins' two rows the group itself scrolls, and its fade says so.
@@ -136,22 +192,11 @@ function CompanyRows() {
             </SidebarMenuItem>
           ) : null}
           {showNeeds ? (
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={pathname === "/needs"} onClick={() => go("/needs")}>
-                <InboxIcon />
-                <span className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="truncate">Needs you</span>
-                  {count === null || count === "0" ? null : (
-                    <span
-                      data-testid="needs-count"
-                      className="ml-auto rounded-full bg-primary/10 px-1.5 text-primary text-xs tabular-nums"
-                    >
-                      {count}
-                    </span>
-                  )}
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            <NeedsYouItem
+              active={pathname === "/needs"}
+              count={count}
+              onClick={() => go("/needs")}
+            />
           ) : null}
           {showBoard ? (
             <SidebarMenuItem>

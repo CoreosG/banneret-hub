@@ -140,11 +140,9 @@ export function NeedsPage() {
           )
         }
       />
-      {(filter === "All" || filter === "Reviews") && (
-        <>
-          <WorkflowNeeds />
-          <LocalCallApprovals />
-        </>
+      {(filter === "All" || filter === "Reviews") && <WorkflowNeeds />}
+      {(filter === "All" || filter === "Reviews" || filter === "Approvals") && (
+        <LocalCallApprovals />
       )}
       {filter === "All" && (
         <>

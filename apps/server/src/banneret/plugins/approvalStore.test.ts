@@ -154,3 +154,24 @@ test("Workspace & relay Allow runs a call without a card, and a denial needs no 
     "refused",
   );
 });
+
+test("Needs you lists every thread's held calls until each is decided or expires", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const token = ["gh", "p_", "Y".repeat(36)].join("");
+  const move = store.hold({ ...call, threadId: "a", name: "banneret_thread_move" });
+  const masked = store.hold({ ...call, threadId: "b", args: JSON.stringify({ text: token }) });
+  const denied = store.hold({ ...call, threadId: "c" });
+  const lapsed = store.hold({ ...call, threadId: "d" });
+  store.hold({ ...call, threadId: "e" }, call.args, true);
+  store.decide(denied.id, "refuse", "Ana", "");
+  store.expire(lapsed.id);
+  expect(store.list().map((row) => row.id)).toEqual([move.id, masked.id]);
+  expect(JSON.stringify(store.list())).not.toContain(token);
+
+  // The first decision wins whichever place made it; the loser gets the saved row back.
+  expect(store.decide(move.id, "once", "Needs you", "").won).toBe(true);
+  expect(store.decide(move.id, "refuse", "Thread card", "Late").won).toBe(false);
+  expect(store.list().map((row) => row.id)).toEqual([masked.id]);
+  expect(store.list("a")).toMatchObject([{ id: move.id, state: "running", actor: "Needs you" }]);
+});
