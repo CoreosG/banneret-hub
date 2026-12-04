@@ -35,6 +35,7 @@ import {
   letterAvatar,
   machineLabelFrom,
   remoteUrlsOf,
+  renewalOf,
   revokedMessage,
   connectedLine,
   staleIdentityLine,
@@ -323,6 +324,10 @@ function CodeStep(props: { readonly target: RelayTarget; readonly view: Banneret
           <p className="text-center text-muted-foreground text-xs">
             Expires in {countdown(props.view.expiresAt, now)}
           </p>
+          <p className="text-muted-foreground text-xs">
+            If the sign-in page shows 404, switch to the account that belongs to this company and
+            try again.
+          </p>
         </>
       )}
       <div className="flex justify-end gap-2">
@@ -335,6 +340,55 @@ function CodeStep(props: { readonly target: RelayTarget; readonly view: Banneret
             Open sign-in page
           </Button>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** The code lapsed before sign-in: a new one for the same machine name and type, in place. */
+function ExpiredStep(props: {
+  readonly target: RelayTarget;
+  readonly view: BanneretEnrolmentView;
+  readonly onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const renew = async () => {
+    const renewal = renewalOf(props.view);
+    if (renewal === null) return;
+    setBusy(true);
+    setError(null);
+    const result = await enrolmentRpc.start(props.target.environmentId, renewal);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      void refreshEnrolment(props.target.environmentId);
+      return;
+    }
+    storeEnrolmentView(props.target.environmentId, result.value);
+    openSignIn(result.value.browserUrl);
+  };
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <CompanyAvatar name={props.view.displayName ?? ""} />
+        <p className="min-w-0 truncate font-medium text-sm">Join {props.view.displayName}</p>
+      </div>
+      <p role="status" className="text-sm">
+        This code expired.
+      </p>
+      {error !== null ? (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={props.onClose}>
+          Close
+        </Button>
+        <Button type="button" disabled={busy} onClick={() => void renew()}>
+          Get a new code
+        </Button>
       </div>
     </div>
   );
@@ -680,6 +734,8 @@ export function EnterpriseWizard(props: {
             />
           ) : step === "code" || step === "awaiting" ? (
             <CodeStep target={target} view={view} />
+          ) : step === "expired" ? (
+            <ExpiredStep target={target} view={view} onClose={props.onClose} />
           ) : step === "finishing" ? (
             <FinishingStep target={target} view={view} />
           ) : step === "revoked" ? (

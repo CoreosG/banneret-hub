@@ -27,6 +27,13 @@ import {
 } from "../state/entities";
 import type { Project } from "../types";
 import { enrolmentRpc, refreshEnrolment, useEnrolmentStore } from "./enrolmentStore";
+import {
+  expectClickable,
+  expectNoOverlap,
+  expectNoPageScroll,
+  expectReadableLines,
+  forEachViewport,
+} from "./test/viewports";
 import { WorkspacesHost } from "./WorkspacesHost";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import {
@@ -235,13 +242,28 @@ function setup(displayName = "Example Company") {
   };
 }
 
-async function prepareScreen(stack: DisposableStack) {
-  await page.viewport(1280, 800);
+function appStyles(stack: DisposableStack) {
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
 }
+
+async function prepareScreen(stack: DisposableStack) {
+  await page.viewport(1280, 800);
+  appStyles(stack);
+}
+
+const SIGN_IN_HINT =
+  "If the sign-in page shows 404, switch to the account that belongs to this company and try again.";
+
+/** What the server shows once the relay says the code lapsed before sign-in. */
+const expiredCode = (pending: BanneretEnrolmentView): BanneretEnrolmentView => ({
+  ...none("code_expired"),
+  displayName: pending.displayName!,
+  label: pending.label!,
+  kind: "server",
+});
 
 function Harness() {
   return (
@@ -862,4 +884,86 @@ describe("EnterpriseWizard", () => {
     expect(page.getByRole("button", { name: "Join Example Company" }).query()).toBeNull();
     expect(server.spies.start).not.toHaveBeenCalled();
   });
+
+  it("shows the sign-in hint, and an expired code gets a new one without leaving the wizard", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    await using _screen = await render(<Harness />);
+    await act(() => openWorkspaceDialog({ kind: "enterprise" }));
+    await userEvent.fill(page.getByLabelText("Relay address"), ORIGIN);
+    await userEvent.click(page.getByRole("button", { name: "Continue" }));
+    await userEvent.click(page.getByRole("button", { name: "Server" }));
+    await userEvent.click(page.getByRole("button", { name: "Join Example Company" }));
+    await expect.element(page.getByLabelText("Confirm code")).toHaveTextContent("ABCD2345");
+    await expect.element(page.getByText(SIGN_IN_HINT)).toBeVisible();
+
+    await server.setView(expiredCode(server.pending));
+    await expect.element(page.getByRole("status")).toHaveTextContent("This code expired.");
+    expect(page.getByLabelText("Relay address").query()).toBeNull();
+
+    const renewed = { ...server.pending, confirmCode: "EFGH6789", pairingId: "pr_2" };
+    server.spies.start.mockImplementationOnce(async () => ({ ok: true, value: renewed }));
+    await userEvent.click(page.getByRole("button", { name: "Get a new code" }));
+    expect(server.spies.start).toHaveBeenLastCalledWith(LOCAL, {
+      origin: ORIGIN,
+      label: "Ada laptop",
+      kind: "server",
+    });
+    await expect.element(page.getByLabelText("Confirm code")).toHaveTextContent("EFGH6789");
+    await expect.element(page.getByText(SIGN_IN_HINT)).toBeVisible();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    expect(page.getByText("This code expired.").query()).toBeNull();
+  });
+
+  it("keeps the expired screen and says why when a new code cannot be had", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    await using _screen = await render(<Harness />);
+    await server.setView(expiredCode(server.pending));
+    await act(() => openWorkspaceDialog({ kind: "enterprise", origin: ORIGIN }));
+    server.spies.start.mockImplementationOnce(async () => ({
+      ok: false,
+      message: "The relay is unavailable.",
+    }));
+    await userEvent.click(page.getByRole("button", { name: "Get a new code" }));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("The relay is unavailable.");
+    await expect.element(page.getByText("This code expired.")).toBeVisible();
+    // The step's own Close, not the dialog's corner button.
+    await userEvent.click(page.getByText("Close", { exact: true }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  for (const screen of ["code", "expired"] as const) {
+    forEachViewport(`join wizard ${screen} screen`, async (at) => {
+      using stack = new DisposableStack();
+      appStyles(stack);
+      const server = setup();
+      await using _screen = await render(<Harness />);
+      // A real code's ten minutes, so the countdown reads as a person would see it.
+      vi.setSystemTime(Date.parse("2026-12-01T12:00:00.000Z"));
+      stack.defer(() => vi.useRealTimers());
+      const expiresAt = "2026-12-01T12:10:00.000Z";
+      await server.setView(
+        screen === "code" ? { ...server.pending, expiresAt } : expiredCode(server.pending),
+      );
+      await act(() => openWorkspaceDialog({ kind: "enterprise", origin: ORIGIN }));
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog).toBeVisible();
+      const primary =
+        screen === "code"
+          ? page.getByRole("button", { name: "Open sign-in page" })
+          : page.getByRole("button", { name: "Get a new code" });
+      const text =
+        screen === "code" ? page.getByText(SIGN_IN_HINT) : page.getByText("This code expired.");
+      await expect.element(text).toBeVisible();
+      await expect.element(primary).toBeVisible();
+      expectClickable(primary.element(), "primary button");
+      expectNoOverlap({ text: text.element(), primary: primary.element() });
+      expectReadableLines(text.element(), `${screen} text`);
+      expectNoPageScroll();
+      await at.screenshot();
+    });
+  }
 });

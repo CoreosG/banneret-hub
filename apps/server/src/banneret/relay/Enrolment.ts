@@ -200,6 +200,14 @@ const Persisted = Schema.Union([
     refusedLogin: Schema.optional(Schema.String),
     reason: Schema.optional(Schema.String),
     message: Schema.optional(Schema.String),
+    /** After `code_expired`: what the wizard's "Get a new code" starts again with. */
+    renew: Schema.optional(
+      Schema.Struct({
+        displayName: Schema.String,
+        label: Schema.String,
+        kind: BanneretMachineKind,
+      }),
+    ),
   }),
   Schema.Struct({
     state: Schema.Literals(["requested", "awaiting_approval"]),
@@ -873,6 +881,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     message?: string,
     refusedLogin?: string,
     repairPending = recovering() || current.state === "configured",
+    extra?: { readonly renew?: { displayName: string; label: string; kind: MachineKind } },
   ) {
     const held = repairPending ? heldOf(current) : undefined;
     yield* persist(
@@ -883,6 +892,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         ...(refusedLogin ? { refusedLogin } : {}),
         reason,
         ...(message === undefined ? {} : { message }),
+        ...(extra?.renew && { renew: extra.renew }),
       },
       repairPending,
     );
@@ -1301,12 +1311,18 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         return 0;
       }
       case "refused":
-      case "expired":
+      case "expired": {
+        const reason = reply.reason ?? reply.state;
+        const renew =
+          reason === "code_expired" && from.state === "requested"
+            ? { displayName: from.displayName, label: from.label, kind: from.kind }
+            : undefined;
         yield* whileStill(
           from,
-          toNone(reply.reason ?? reply.state, undefined, reply.account?.login),
+          toNone(reason, undefined, reply.account?.login, undefined, renew && { renew }),
         );
         return 0;
+      }
     }
   });
 
@@ -1738,6 +1754,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.refusedLogin ? { refusedLogin: state.refusedLogin } : {}),
           ...(state.reason === undefined ? {} : { reason: state.reason }),
           ...(state.message === undefined ? {} : { message: state.message }),
+          ...state.renew,
         };
       case "requested":
       case "awaiting_approval":
