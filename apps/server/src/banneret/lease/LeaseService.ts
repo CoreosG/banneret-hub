@@ -615,8 +615,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     claimAgent: string | undefined,
     sandboxId?: string,
     admitted: TaskLeaseRef = ref,
+    claimJustWritten = true,
   ) {
-    yield* admitClaimed(admitted, sandboxId, claimAgent);
+    // Finish rechecks before any write, so its refusal stays a plain refusal.
+    yield* (claimJustWritten ? admitClaimed : admit)(admitted, sandboxId, claimAgent);
     const assigned = yield* attempt(assignHolder(ref, viewer));
     if (assigned !== null) {
       return yield* result(ref, "incomplete", `Assigning you failed: ${assigned}`);
@@ -940,7 +942,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         const viewer = yield* requireAvailable(before);
         const claimants = before.fold.lease?.claimants ?? [];
         if (claimants[0] !== undefined && same(claimants[0], viewer)) {
-          return yield* settleTake(ref, viewer, before.fold.sandboxAgent);
+          return yield* settleTake(ref, viewer, before.fold.sandboxAgent, undefined, ref, false);
         }
         if (claimants.length === 0 && ownRelease(before) !== null) {
           return yield* settleRelease(ref, viewer, false);
