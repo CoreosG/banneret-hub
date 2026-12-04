@@ -16,6 +16,7 @@ import {
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
 const missing = (threadId: ThreadId) =>
@@ -44,6 +45,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   projects: Pick<ProjectService["Service"], "listShells">,
 ) {
   const filter = yield* makeWorkspaceThreadListFilter;
+  const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
   const callerShell = (caller: McpInvocationScope) =>
     caller.thread === undefined
@@ -56,6 +58,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   ) {
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null || target.deletedAt !== null) return null;
+    if (yield* reachesEveryWorkspace(caller)) return target;
     const link = caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
     const fullAccessLink = link?.access === "full-access";
     if (link && !fullAccessLink && target.linkOrigin?.sessionId !== link.sessionId) return null;
@@ -179,7 +182,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
       const caller = yield* scope;
       const listed = yield* threads.listProjectThreads(input);
-      if (caller === undefined) return listed;
+      if (caller === undefined || (yield* reachesEveryWorkspace(caller))) return listed;
       if (caller.thread === undefined && caller.client?.linked) return [];
       return yield* filter(projects, caller.environmentId, yield* callerShell(caller), listed).pipe(
         Effect.orElseSucceed(() => []),
