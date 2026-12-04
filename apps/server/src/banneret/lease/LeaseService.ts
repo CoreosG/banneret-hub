@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
+import { agentAccess } from "../memory/agentAccess.ts";
 import * as NodeCrypto from "node:crypto";
 import { makePauseStore } from "../PauseStore.ts";
 import { featureEnabled } from "../Features.ts";
@@ -1673,8 +1674,12 @@ export const rpcHandlers = {
     const driver = records?.providerThreads.find(
       (provider) => provider.providerInstanceId === records.thread.providerInstanceId,
     )?.driver;
+    // Only notes this thread's Memory value delivers can be left out of its index.
+    const scoped = serves ? yield* agentAccess(threadId, environmentId) : undefined;
+    const omitted = scoped?.notes
+      ? yield* scoped.open((store) => store.index({ thread: threadId, driver }).omitted, "watcher")
+      : 0;
     return yield* access.open((store) => {
-      const omitted = serves ? store.index({ thread: threadId, driver }).omitted : 0;
       if (access.orchestrator) {
         const watcher = store.reminders(threadId);
         return {

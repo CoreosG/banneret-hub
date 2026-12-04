@@ -19,7 +19,8 @@ import * as Effect from "effect/Effect";
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
-import { hubServes, memoryAccess } from "./access.ts";
+import { hubServes } from "./access.ts";
+import { agentAccess, agentMemoryScope } from "./agentAccess.ts";
 import type { PromptHook } from "./promptHook.ts";
 import { switchNoteText } from "./switchNote.ts";
 
@@ -68,11 +69,12 @@ export function switchSide(driver: ProviderDriverKind): ProviderSwitchSide {
   };
 }
 
-/** Only threads that can receive a private index show its count. */
+/** Only threads whose Memory value reads notes receive a private index and show its count. */
 const indexedNotes = Effect.fn("BanneretMemory.indexedNotes")(
   function* (threadId: ThreadId, environment: EnvironmentId) {
     if (!(yield* hubServes(threadId, environment, "memory"))) return null;
-    const access = yield* memoryAccess(threadId, environment);
+    const access = yield* agentAccess(threadId, environment);
+    if (!access.notes) return null;
     // The watcher mode never waits for a lock, so a turn cannot stall here, and starts no git copy.
     return yield* access.open((store) => store.counts().total, "watcher");
   },
@@ -131,7 +133,11 @@ export function runSwitch(
 }
 
 /** The note for the first turn of a run that moved the thread to another provider. */
-const switchContextNotes = (change: ReturnType<typeof runSwitch>, noteIndex: boolean) =>
+const switchContextNotes = (
+  change: ReturnType<typeof runSwitch>,
+  noteIndex: boolean,
+  chatSummary: boolean,
+) =>
   change
     ? [
         {
@@ -141,13 +147,16 @@ const switchContextNotes = (change: ReturnType<typeof runSwitch>, noteIndex: boo
             from: nameOf(change.from),
             resumed: change.resumed,
             noteIndex,
+            chatSummary,
           }),
           updatedAt: DateTime.formatIso(change.item.updatedAt),
         },
       ]
     : [];
 
-export const setupSwitchNote = Effect.gen(function* () {
+export const setupSwitchNote = Effect.fn("BanneretMemory.setupSwitchNote")(function* (chat: {
+  readonly hasSummary: (thread: ThreadId) => boolean;
+}) {
   const threads = yield* ThreadManagementService;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const note = Effect.fn("BanneretMemory.switchNote")(
@@ -159,9 +168,13 @@ export const setupSwitchNote = Effect.gen(function* () {
       if (!turnItems.some((item) => item.type === "handoff")) return [];
       const records = yield* threads.getThreadRecords(threadId, ["runs", "providerThreads"]);
       const change = runSwitch({ ...records, turnItems }, runId);
-      return change
-        ? switchContextNotes(change, (yield* indexedNotes(threadId, environment)) !== null)
-        : [];
+      if (!change) return [];
+      const scope = yield* agentMemoryScope(threadId, environment);
+      return switchContextNotes(
+        change,
+        (yield* indexedNotes(threadId, environment)) !== null,
+        scope.value !== "off" && chat.hasSummary(threadId),
+      );
     },
     Effect.catchCause(() => Effect.succeed([])),
   );

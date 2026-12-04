@@ -3,47 +3,70 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import type { setupChatMemory } from "./chatSummary.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { inlineIndexDrivers, type PromptHook } from "./promptHook.ts";
 
-export const setupIndexHook = Effect.gen(function* () {
+type ChatMemory = Pick<Effect.Success<typeof setupChatMemory>, "deliver">;
+
+/**
+ * The turn's memory context, by the thread's Memory value: the note index under "+ project" and
+ * "+ global", and the chat's own summary once after a switch or compaction under any value but Off.
+ */
+export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(function* (
+  chat: ChatMemory,
+) {
   const threads = yield* ThreadManagementService;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const epochs = Effect.fn("BanneretMemory.epochs")(function* (thread: ThreadId, run: RunId) {
+    const { runs, providerThreads, turnItems } = yield* threads.getThreadRecords(
+      thread,
+      ["runs", "providerThreads", "turnItems"],
+      { runIds: [run], turnItemTypes: ["handoff", "compaction"] },
+    );
+    const instance = runs.find(({ id }) => id === run)?.providerInstanceId;
+    const driver = providerThreads.find(
+      (provider) => provider.providerInstanceId === instance,
+    )?.driver;
+    const done = turnItems.filter((item) => item.status === "completed");
+    return {
+      instance,
+      driver,
+      index:
+        done.findLast(
+          (item) =>
+            item.type === "handoff" ||
+            (item.type === "compaction" && inlineIndexDrivers.has(driver ?? "")),
+        )?.ordinal ?? 0,
+      chat: done.at(-1)?.ordinal ?? 0,
+    };
+  });
   const index = Effect.fn("BanneretMemory.turnIndex")(
     function* (thread: ThreadId, run: RunId) {
+      const epoch = yield* epochs(thread, run);
       const result = yield* modelOutput(thread, environment, (access) =>
         Effect.gen(function* () {
-          const { runs, providerThreads, turnItems } = yield* threads.getThreadRecords(
-            thread,
-            ["runs", "providerThreads", "turnItems"],
-            { runIds: [run], turnItemTypes: ["handoff", "compaction"] },
-          );
-          const instance =
-            runs.find(({ id }) => id === run)?.providerInstanceId ?? access.providerInstanceId;
-          if (instance !== access.providerInstanceId) return [];
-          const driver = providerThreads.find(
-            (provider) => provider.providerInstanceId === instance,
-          )?.driver;
-          const epoch =
-            turnItems.findLast(
-              (item) =>
-                item.status === "completed" &&
-                (item.type === "handoff" ||
-                  (item.type === "compaction" && inlineIndexDrivers.has(driver ?? ""))),
-            )?.ordinal ?? 0;
+          if (
+            !access.notes ||
+            (epoch.instance ?? access.providerInstanceId) !== access.providerInstanceId
+          )
+            return [];
           const { parts } = yield* access.open(
-            (store) => store.index({ thread, driver }),
+            (store) => store.index({ thread, driver: epoch.driver }),
             "watcher",
           );
           const updatedAt = DateTime.formatIso(yield* DateTime.now);
           return parts.map((text, i) => ({
-            key: `banneret_memory_index_${epoch}_${i}`,
+            key: `banneret_memory_index_${epoch.index}_${i}`,
             text,
             updatedAt,
           }));
         }),
+      ).pipe(
+        Effect.map(({ value }) => value),
+        Effect.catchCause(() => Effect.succeed([])),
       );
-      return result.value;
+      return [...result, ...(yield* chat.deliver(thread, run, epoch.chat))];
     },
     Effect.catchCause(() => Effect.succeed([])),
   );

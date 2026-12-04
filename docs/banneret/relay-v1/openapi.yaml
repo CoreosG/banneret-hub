@@ -8669,6 +8669,27 @@ components:
         properties:
           value: {type: string, enum: [auto, ask, off]}
           locked: {type: boolean}
+    MemoryScope:
+      type: string
+      enum: ['off', chat, project, global]
+    MemoryRule:
+      type: object
+      additionalProperties: false
+      properties:
+        default: {$ref: '#/components/schemas/MemoryScope'}
+        ceiling: {$ref: '#/components/schemas/MemoryScope'}
+    MemoryPolicy:
+      description: |
+        The company's default and ceiling for the Hub's per-thread Memory setting, by thread role. Values are
+        ordered off, chat, project, global; a value above the ceiling is lowered to it. Sent only with
+        `featureSwitchLocks: true`. A malformed map makes the whole policy unreadable, and the Hub then keeps
+        every thread at chat or below.
+      type: object
+      additionalProperties: false
+      properties:
+        ordinary: {$ref: '#/components/schemas/MemoryRule'}
+        projectOrchestrator: {$ref: '#/components/schemas/MemoryRule'}
+        globalOrchestrator: {$ref: '#/components/schemas/MemoryRule'}
     Workflow:
       description: |
         The company's workflow document: the policy values the product needs, served inline with the capabilities
@@ -8679,6 +8700,7 @@ components:
       properties:
         featureLocks: {$ref: '#/components/schemas/FeatureLocks'}
         toolPolicy: {$ref: '#/components/schemas/ToolPolicy'}
+        memoryPolicy: {$ref: '#/components/schemas/MemoryPolicy'}
         pool:
           type: object
           additionalProperties: false

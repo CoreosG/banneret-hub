@@ -66,6 +66,7 @@ import type {
   BanneretProjectItem,
   BanneretFeature,
   BanneretFeatureLocks,
+  CompanyMemoryPolicy,
   CompanyToolPolicy,
   ApprovalRequest,
   ApprovalRequestInput,
@@ -1020,10 +1021,11 @@ export interface FakeRelay {
     parts: Parameters<typeof capabilitiesSignaturePrefix>[0],
     bytes: Uint8Array,
   ) => Record<string, string>;
-  /** Sets the feature locks and, with them, the company's Banneret tool rules. */
+  /** Sets the feature locks and, with them, the company's Banneret tool and Memory rules. */
   readonly setFeatureLocks: (
     locks?: BanneretFeatureLocks,
     toolPolicy?: CompanyToolPolicy,
+    memoryPolicy?: CompanyMemoryPolicy,
   ) => string;
   /**
    * A config change of owners and sources while running: validated as at start, then the capabilities
@@ -1078,18 +1080,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const {
     featureLocks: initialLocks,
     toolPolicy: initialToolPolicy,
+    memoryPolicy: initialMemoryPolicy,
     ...workflow
   }: RelayWorkflow = options.workflow ?? DEFAULT_WORKFLOW;
-  const validateLocks = (locks: unknown, tools?: unknown) => {
+  const validateLocks = (locks: unknown, tools?: unknown, memory?: unknown) => {
     if (
       (locks !== undefined && spec.check("FeatureLocks", locks)) ||
-      (tools !== undefined && spec.check("ToolPolicy", tools))
+      (tools !== undefined && spec.check("ToolPolicy", tools)) ||
+      (memory !== undefined && spec.check("MemoryPolicy", memory))
     )
       throw new RelayError("malformed", "Invalid feature lock configuration.");
   };
-  validateLocks(initialLocks, initialToolPolicy);
+  validateLocks(initialLocks, initialToolPolicy, initialMemoryPolicy);
   let featureLocks = initialLocks === undefined ? undefined : structuredClone(initialLocks);
   let toolPolicy = initialToolPolicy === undefined ? undefined : structuredClone(initialToolPolicy);
+  let memoryPolicy =
+    initialMemoryPolicy === undefined ? undefined : structuredClone(initialMemoryPolicy);
   const featureOn = (feature: BanneretFeature) =>
     banneretFeatureEnabled(feature, (key) => featureLocks?.[key]?.enabled);
   const requireFeatures = (...features: BanneretFeature[]) => {
@@ -3214,10 +3220,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return capabilitiesVersion();
   };
 
-  const setFeatureLocks = (locks?: BanneretFeatureLocks, tools?: CompanyToolPolicy) => {
-    validateLocks(locks, tools);
+  const setFeatureLocks = (
+    locks?: BanneretFeatureLocks,
+    tools?: CompanyToolPolicy,
+    memory?: CompanyMemoryPolicy,
+  ) => {
+    validateLocks(locks, tools, memory);
     featureLocks = locks === undefined ? undefined : structuredClone(locks);
     toolPolicy = tools === undefined ? undefined : structuredClone(tools);
+    memoryPolicy = memory === undefined ? undefined : structuredClone(memory);
     return bumpCapabilities();
   };
 
@@ -4627,6 +4638,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ...publishedWorkflow,
             ...(featureLocks !== undefined && { featureLocks }),
             ...(featureLocks !== undefined && toolPolicy !== undefined && { toolPolicy }),
+            ...(featureLocks !== undefined && memoryPolicy !== undefined && { memoryPolicy }),
             ...(poolConfig?.queue_policy && {
               pool: { sandboxes: queueSettings(poolConfig.sandboxes) },
             }),
@@ -8414,11 +8426,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (request.method === "POST" && route === "/capabilities/feature-locks") {
       const locks = input.featureLocks;
       const tools = input.toolPolicy;
-      validateLocks(locks, tools);
+      const memory = input.memoryPolicy;
+      validateLocks(locks, tools, memory);
       reply({
         capabilitiesVersion: setFeatureLocks(
           locks as BanneretFeatureLocks | undefined,
           tools as CompanyToolPolicy | undefined,
+          memory as CompanyMemoryPolicy | undefined,
         ),
       });
       return;

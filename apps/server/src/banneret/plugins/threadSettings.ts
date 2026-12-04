@@ -5,7 +5,16 @@ import {
   BANNERET_SETTINGS_WS_METHODS,
   BanneretSettingsError,
   type BanneretSettingsState,
+  type CompanyMemoryPolicy,
+  type EnvironmentId,
   type CompanyToolPolicy,
+  MemoryRole,
+  MemoryScope,
+  type MemorySetting,
+  memoryChoices,
+  memoryCeiling,
+  memorySettingId,
+  resolveMemoryScope,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type RunId,
@@ -46,6 +55,15 @@ const Values = Schema.Record(Schema.String, ToolSettingValue);
 const Stored = Schema.Struct({
   personal: Values,
   threads: Schema.Record(Schema.String, Values),
+  /** Memory defaults by role, and Memory per thread. Optional: older files have neither. */
+  memoryPersonal: Schema.optionalKey(
+    Schema.Struct({
+      ordinary: Schema.optionalKey(MemoryScope),
+      projectOrchestrator: Schema.optionalKey(MemoryScope),
+      globalOrchestrator: Schema.optionalKey(MemoryScope),
+    }),
+  ),
+  memoryThreads: Schema.optionalKey(Schema.Record(Schema.String, MemoryScope)),
 });
 type Stored = typeof Stored.Type;
 const File = Schema.fromJsonString(Stored);
@@ -58,6 +76,21 @@ const listeners = new Set<Queue.Queue<void>>();
 const notify = () => {
   for (const queue of listeners) Queue.offerUnsafe(queue, undefined);
 };
+/** Memory values decide which memory tools a chat lists, so a change relists them. */
+const memoryListeners = new Set<Queue.Queue<void>>();
+const notifyMemory = () => {
+  for (const queue of memoryListeners) Queue.offerUnsafe(queue, undefined);
+};
+export const memorySettingChanges = Stream.unwrap(
+  Effect.gen(function* () {
+    const queue = yield* Queue.sliding<void>(1);
+    yield* Effect.acquireRelease(
+      Effect.sync(() => memoryListeners.add(queue)),
+      () => Effect.sync(() => memoryListeners.delete(queue)),
+    );
+    return Stream.fromQueue(queue);
+  }),
+);
 
 /** Built-in tools the approval hold covers, as `holdWrite` registers them: name → sensitive. */
 const builtinTools = new Map<string, boolean>();
@@ -151,20 +184,41 @@ const environment = Effect.serviceOption(ServerEnvironmentIdentity).pipe(
 const companyOf = Effect.fn("ThreadSettings.company")(function* (
   threadId: ThreadId,
   projectId: ProjectId | undefined,
+  /** The memory code knows its environment; the settings screens read it from the identity. */
+  knownEnvironment?: EnvironmentId,
 ) {
-  const env = yield* environment;
-  if (env === null || projectId === undefined) return { policy: null };
+  const env = knownEnvironment ?? (yield* environment);
+  const unknown = {
+    policy: null,
+    memory: null,
+    role: "ordinary" as MemoryRole,
+    hasProject: false,
+    name: undefined,
+  };
+  if (env === null || projectId === undefined) return unknown;
   const found = yield* threadWorkspace(threadId, projectId, env, strictRepositoryIdentity).pipe(
     Effect.orElseSucceed(() => null),
   );
-  if (found === null) return { policy: null };
+  if (found === null) return unknown;
+  const role: MemoryRole = found.main
+    ? "globalOrchestrator"
+    : found.orchestrator
+      ? "projectOrchestrator"
+      : "ordinary";
+  const known = { role, hasProject: !found.scratch };
   const owner = found.owner;
-  if (owner === undefined || owner.kind !== "enterprise") return { policy: undefined };
-  const policy: CompanyToolPolicy | null | undefined = yield* (yield* Features).toolPolicy(
+  if (owner === undefined || owner.kind !== "enterprise")
+    return { ...known, policy: undefined, memory: undefined, name: undefined };
+  const features = yield* Features;
+  const policy: CompanyToolPolicy | null | undefined = yield* features.toolPolicy(
     owner.relay?.origin,
     owner.id,
   );
-  return { policy, name: owner.name };
+  const memory: CompanyMemoryPolicy | null | undefined = yield* features.memoryPolicy(
+    owner.relay?.origin,
+    owner.id,
+  );
+  return { ...known, policy, memory, name: owner.name };
 });
 
 type Threads = Pick<
@@ -178,11 +232,19 @@ interface Context {
   readonly policy: CompanyToolPolicy | null | undefined;
   readonly company?: string | undefined;
   readonly takesDefaults: boolean;
+  /** Undefined for personal defaults, which have no thread. */
+  readonly memory?: {
+    readonly threadId: ThreadId;
+    readonly role: MemoryRole;
+    readonly hasProject: boolean;
+    readonly policy: CompanyMemoryPolicy | null | undefined;
+  };
 }
 
 const contextFor = Effect.fn("ThreadSettings.context")(function* (
   threads: Threads,
   target: Target,
+  knownEnvironment?: EnvironmentId,
 ) {
   const stored = yield* read;
   if (target === null)
@@ -190,15 +252,108 @@ const contextFor = Effect.fn("ThreadSettings.context")(function* (
   const shell = yield* threads
     .getThreadShell(target.threadId)
     .pipe(Effect.orElseSucceed(() => undefined));
-  const company = yield* companyOf(target.threadId, shell?.projectId ?? target.projectId);
+  const company = yield* companyOf(
+    target.threadId,
+    shell?.projectId ?? target.projectId,
+    knownEnvironment,
+  );
   return {
     stored,
     thread: stored.threads[target.threadId] ?? {},
     policy: company.policy,
     company: company.name,
     takesDefaults: takesDefaults(shell),
+    memory: {
+      threadId: target.threadId,
+      role: company.role,
+      hasProject: company.hasProject,
+      policy: company.memory,
+    },
   } as Context;
 });
+
+/** The thread's Memory row (docs/hub/map/memory.md#memory-scope), or one row per role for defaults. */
+const memoryFor = (context: Context): MemorySetting[] => {
+  const memory = context.memory;
+  if (memory === undefined)
+    return MemoryRole.literals.map((role) => {
+      const personal = context.stored.memoryPersonal?.[role];
+      const layers = { role, company: undefined, personal, takesDefaults: true, hasProject: true };
+      const resolved = resolveMemoryScope(layers);
+      return {
+        role,
+        ...resolved,
+        choices: memoryChoices(layers),
+        ...(personal !== undefined && {
+          resetTo: resolveMemoryScope({ ...layers, personal: undefined }).value,
+        }),
+      };
+    });
+  const company = memory.policy === null ? null : memory.policy?.[memory.role];
+  const layers = {
+    role: memory.role,
+    company,
+    thread: context.stored.memoryThreads?.[memory.threadId],
+    personal: context.stored.memoryPersonal?.[memory.role],
+    takesDefaults: context.takesDefaults,
+    hasProject: memory.hasProject,
+  };
+  const resolved = resolveMemoryScope(layers);
+  const ceiling = memoryCeiling(company);
+  return [
+    {
+      role: memory.role,
+      ...resolved,
+      choices: memoryChoices(layers),
+      ...(ceiling !== "global" && { ceiling }),
+      ...(layers.thread !== undefined && {
+        resetTo: resolveMemoryScope({ ...layers, thread: undefined }).value,
+      }),
+    },
+  ];
+};
+
+/**
+ * What a thread's agent may remember, for the memory hooks, tools and capture: the resolved Memory
+ * value and the thread's role. An unreadable settings file or policy fails closed to This chat only.
+ */
+export const threadMemoryScope = Effect.fn("ThreadSettings.memoryScope")(
+  function* (threadId: ThreadId, knownEnvironment?: EnvironmentId) {
+    const context = yield* contextFor(
+      yield* ThreadManagementService,
+      { threadId },
+      knownEnvironment,
+    );
+    const [row] = memoryFor(context);
+    return { value: row!.value, role: row!.role };
+  },
+  Effect.orElseSucceed(() => ({ value: "chat" as MemoryScope, role: "ordinary" as MemoryRole })),
+);
+
+/** Sets or clears (null) a thread's own Memory value. */
+export const saveThreadMemory = Effect.fn("ThreadSettings.saveThreadMemory")(function* (
+  threadId: ThreadId,
+  scope: MemoryScope | null,
+) {
+  if (((yield* read).memoryThreads?.[threadId] ?? null) === scope) return;
+  yield* save((stored) => {
+    const { [threadId]: _, ...rest } = stored.memoryThreads ?? {};
+    return { ...stored, memoryThreads: scope === null ? rest : { ...rest, [threadId]: scope } };
+  });
+  notifyMemory();
+});
+
+/** Drops a deleted thread's own Memory value. */
+export const forgetThreadMemorySetting = Effect.fn("ThreadSettings.forgetMemory")(
+  function* (threadId: ThreadId) {
+    if ((yield* read).memoryThreads?.[threadId] === undefined) return;
+    yield* save((stored) => {
+      const { [threadId]: _, ...rest } = stored.memoryThreads ?? {};
+      return { ...stored, memoryThreads: rest };
+    });
+  },
+  (effect) => Effect.ignoreCause(effect),
+);
 
 const rowFor = (
   context: Context,
@@ -287,6 +442,7 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
     rows: rowsFor(context, pluginGroups),
     groups,
     ...(context.company !== undefined && { company: context.company }),
+    memory: memoryFor(context),
   } satisfies BanneretSettingsState;
 });
 
@@ -383,6 +539,38 @@ const unavailable = () =>
 
 const groupPrefix = "group:";
 
+const setMemory = Effect.fn("ThreadSettings.setMemory")(function* (
+  target: Target,
+  id: string,
+  value: ToolSettingValue | MemoryScope | null,
+) {
+  const role = id.slice(memorySettingId.length + 1);
+  if ((target === null) !== (id !== memorySettingId)) return yield* unavailable();
+  const current = (yield* stateFor(target)).memory?.find(
+    (row) => target !== null || row.role === role,
+  );
+  if (!current) return yield* unavailable();
+  if (value !== null && !(current.choices as ReadonlyArray<string>).includes(value))
+    return yield* new BanneretSettingsError({
+      message:
+        current.source === "unavailable"
+          ? "Company settings are unavailable, so Memory stays at This chat only."
+          : "Your company does not allow this Memory setting here.",
+    });
+  const scope = value as MemoryScope | null;
+  const apply = <K extends string>(values: Readonly<Partial<Record<K, MemoryScope>>>, key: K) => {
+    const { [key]: _, ...rest } = values;
+    return scope === null ? rest : { ...rest, [key]: scope };
+  };
+  if (target !== null) yield* saveThreadMemory(target.threadId, scope);
+  else
+    yield* save((stored) => ({
+      ...stored,
+      memoryPersonal: apply(stored.memoryPersonal ?? {}, current.role),
+    })).pipe(Effect.tap(() => Effect.sync(notifyMemory)));
+  return yield* stateFor(target);
+});
+
 /** `personSession`: whether the calling session is a person's; only a person changes these settings. */
 export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
   [BANNERET_SETTINGS_WS_METHODS.watch]: ({ target }: { readonly target: Target }) =>
@@ -399,12 +587,14 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
     }: {
       readonly target: Target;
       readonly id: string;
-      readonly value: ToolSettingValue | null;
+      readonly value: ToolSettingValue | MemoryScope | null;
     }) {
       if (!(yield* personSession))
         return yield* new BanneretSettingsError({
           message: "Only a person can change Banneret settings, from the Hub on their device.",
         });
+      if (id === memorySettingId || id.startsWith(memorySettingId + ":"))
+        return yield* setMemory(target, id, value);
       if (id.startsWith(groupPrefix)) {
         if (target === null || (value !== null && value !== "off")) return yield* unavailable();
         const source = id.slice(groupPrefix.length);
@@ -420,10 +610,12 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
         return yield* new BanneretSettingsError({
           message: "Set by your company. Ask a workspace admin to change it.",
         });
-      if (value !== null && !current.choices.includes(value)) return yield* unavailable();
+      if (value !== null && !(current.choices as ReadonlyArray<string>).includes(value))
+        return yield* unavailable();
+      const toolValue = value as ToolSettingValue | null;
       const apply = (values: Readonly<Record<string, ToolSettingValue>>) => {
         const { [id]: _, ...rest } = values;
-        return value === null ? rest : { ...rest, [id]: value };
+        return toolValue === null ? rest : { ...rest, [id]: toolValue };
       };
       yield* save((stored) =>
         target === null

@@ -1,10 +1,17 @@
 // Banneret Hub: the composer's Banneret chip and its settings popover, and Settings → Banneret.
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  memoryCeiling,
+  memoryChoices,
+  resolveMemoryScope,
   resolveSetting,
   settingChoices,
   type BanneretSettingsState,
+  type CompanyMemoryRule,
   type CompanyToolRule,
+  type MemoryRole,
+  type MemoryScope,
+  type MemorySetting,
   type SettingRow,
   type ToolSettingValue,
 } from "@t3tools/contracts";
@@ -60,9 +67,45 @@ const TOOLS = [
 ] as const;
 
 interface World {
-  company?: { name: string; rules: Record<string, CompanyToolRule> };
-  thread: Record<string, ToolSettingValue>;
-  personal: Record<string, ToolSettingValue>;
+  company?: {
+    name: string;
+    rules: Record<string, CompanyToolRule>;
+    memory?: CompanyMemoryRule | null;
+  };
+  thread: Record<string, ToolSettingValue | MemoryScope>;
+  personal: Record<string, ToolSettingValue | MemoryScope>;
+  /** The thread's role; an ordinary chat unless a test says otherwise. */
+  role?: MemoryRole;
+}
+
+const roles: ReadonlyArray<MemoryRole> = ["ordinary", "projectOrchestrator", "globalOrchestrator"];
+
+/** The Memory rows, built with the same resolver the server uses. */
+function memoryOf(world: World, forThread: boolean): MemorySetting[] {
+  const company = forThread ? world.company?.memory : undefined;
+  return (forThread ? [world.role ?? "ordinary"] : roles).map((role) => {
+    const layers = {
+      role,
+      company,
+      thread: forThread ? (world.thread.memory as MemoryScope | undefined) : undefined,
+      personal: world.personal[`memory:${role}`] as MemoryScope | undefined,
+      takesDefaults: true,
+      hasProject: true,
+    };
+    const own = forThread ? layers.thread : layers.personal;
+    const ceiling = memoryCeiling(company);
+    return {
+      role,
+      ...resolveMemoryScope(layers),
+      choices: memoryChoices(layers),
+      ...(ceiling !== "global" && { ceiling }),
+      ...(own !== undefined && {
+        resetTo: resolveMemoryScope(
+          forThread ? { ...layers, thread: undefined } : { ...layers, personal: undefined },
+        ).value,
+      }),
+    };
+  });
 }
 
 /** The server's rows, built with the same resolver the server uses. */
@@ -70,8 +113,8 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
   const company = forThread ? world.company : undefined;
   const layers = (id: string) => ({
     company: company?.rules[id],
-    thread: forThread ? world.thread[id] : undefined,
-    personal: world.personal[id],
+    thread: forThread ? (world.thread[id] as ToolSettingValue | undefined) : undefined,
+    personal: world.personal[id] as ToolSettingValue | undefined,
     takesDefaults: true,
   });
   const row = (
@@ -110,6 +153,7 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
         ]
       : [],
     ...(company && { company: company.name }),
+    memory: memoryOf(world, forThread),
   };
 }
 
@@ -135,7 +179,7 @@ function serve(resources: DisposableStack, world: World) {
   resources.use(
     answerRpc(
       "server.banneretSettingsSet",
-      (input: { target: unknown; id: string; value: ToolSettingValue | null }) =>
+      (input: { target: unknown; id: string; value: ToolSettingValue | MemoryScope | null }) =>
         Effect.sync(() => {
           saved.push({ thread: input.target !== null, id: input.id, value: input.value });
           const values = input.target === null ? world.personal : world.thread;
@@ -374,5 +418,89 @@ forEachViewport("Banneret chip after the code chip", async (at) => {
     expect(controls.code.getBoundingClientRect().right).toBeLessThanOrEqual(
       chip().element().getBoundingClientRect().left,
     );
+  await at.screenshot();
+});
+
+const memorySection = () => document.querySelector<HTMLElement>('[data-banneret-section="memory"]');
+
+it("sets this chat's Memory from the rail, counting it as a change", async () => {
+  using resources = new DisposableStack();
+  const { saved, app } = await start(resources, { thread: {}, personal: {} });
+  await using _app = app;
+  await userEvent.click(chip());
+  const memory = page.getByRole("button", { name: "Memory", exact: true });
+  await userEvent.click(memory);
+  await expect
+    .element(page.getByRole("radio", { name: /^This chat only/ }))
+    .toHaveAttribute("aria-checked", "true");
+  for (const label of ["Off", "This chat \\+ project", "This chat \\+ global"])
+    await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeEnabled();
+  expect(memorySection()?.textContent).toContain("Built-in for an ordinary chat");
+  expect(memorySection()?.textContent).toContain("Off never changes the provider's own memory.");
+  await userEvent.click(page.getByRole("radio", { name: /^This chat \+ project/ }));
+  expect(saved).toEqual([{ thread: true, id: "memory", value: "project" }]);
+  await expect.element(chip()).toHaveAccessibleName("Banneret settings, 1 change");
+  expect(memory.element().querySelector("[data-banneret-changed]")).not.toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Reset to This chat only" }));
+  await expect.element(chip()).toHaveAccessibleName("Banneret settings");
+});
+
+it("shows a company Memory ceiling as a lock row, with the values above it blocked", async () => {
+  using resources = new DisposableStack();
+  const world = companyWorld();
+  world.company!.memory = { ceiling: "chat" };
+  world.personal["memory:ordinary"] = "global";
+  const { saved, app } = await start(resources, world);
+  await using _app = app;
+  await userEvent.click(chip());
+  await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
+  await expect
+    .element(page.getByRole("radio", { name: /^This chat only/ }))
+    .toHaveAttribute("aria-checked", "true");
+  expect(memorySection()?.dataset.source).toBe("lock");
+  expect(memorySection()?.textContent).toContain("Capped by Example Company");
+  for (const label of ["This chat \\+ project", "This chat \\+ global"])
+    await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeDisabled();
+  expect(memorySection()?.textContent).toContain("Your company does not allow this here.");
+  await expect.element(page.getByRole("radio", { name: /^Off/ })).toBeEnabled();
+  expect(saved).toEqual([]);
+});
+
+it("sets each role's Memory default in Settings → Banneret", async () => {
+  using resources = new DisposableStack();
+  const { saved, app } = await start(resources, { thread: {}, personal: {} }, "/settings/banneret");
+  await using _app = app;
+  await expect.element(page.getByRole("heading", { name: "Memory per thread" })).toBeVisible();
+  const ordinary = page.getByRole("radiogroup", { name: "Memory for ordinary chats" });
+  await expect
+    .element(ordinary.getByRole("radio", { name: "Chat" }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect
+    .element(
+      page
+        .getByRole("radiogroup", { name: "Memory for main orchestrators" })
+        .getByRole("radio", { name: "+ Global" }),
+    )
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.click(ordinary.getByRole("radio", { name: "+ Project" }));
+  expect(saved).toEqual([{ thread: false, id: "memory:ordinary", value: "project" }]);
+  await expect
+    .element(ordinary.getByRole("radio", { name: "+ Project" }))
+    .toHaveAttribute("aria-checked", "true");
+});
+
+forEachViewport("Banneret settings Memory section", async (at) => {
+  using resources = new DisposableStack();
+  const world = companyWorld();
+  world.company!.memory = { ceiling: "project" };
+  world.thread.memory = "project";
+  const { app } = await start(resources, world);
+  await using _app = app;
+  await userEvent.click(chip());
+  await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
+  await expect.element(page.getByRole("radiogroup", { name: "Memory" })).toBeVisible();
+  const panel = document.querySelector<HTMLElement>("[data-banneret-settings]")!;
+  expectUnclipped(panel, "Banneret settings popover");
+  expectUnclipped(memorySection()!, "Memory section");
   await at.screenshot();
 });

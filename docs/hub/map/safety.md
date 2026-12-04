@@ -148,10 +148,11 @@ A person-level loosening of the exact-call approval, one value per tool, within 
 ([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
 
 - **Where.** A composer chip, **Banneret**, after the model picker. It opens a popover built like the model
-  picker: a rail with **Relay** and **Tools**, a pane, search over every row, and a footer link to Settings →
-  Banneret. Settings → Banneret holds the same sections as the person's own defaults, without the thread level.
-- **The chip** shows only what this thread changed: `Banneret · Allow` when the only change is Relay on Allow,
-  else `Banneret · N changes`. Company rules and defaults are not changes.
+  picker: a rail with **Relay**, **Tools** and **Memory**, a pane, search over every row, and a footer link to
+  Settings → Banneret. Settings → Banneret holds the same sections as the person's own defaults, without the
+  thread level. The Memory row is described on [memory](memory.md#memory-scope).
+- **The chip** shows only what this thread changed, the Memory row included: `Banneret · Allow` when the only
+  change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes.
 - **Relay row.** **Ask first** (the built-in) or **Allow**. A tool row that is not set on its own follows it:
   Ask first means Ask, Allow means Auto.
 - **Tool rows.** One per built-in write tool and per plugin write tool an agent has listed, with **Auto**,

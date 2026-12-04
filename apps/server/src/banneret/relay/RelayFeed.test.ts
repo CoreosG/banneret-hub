@@ -82,6 +82,7 @@ const onHub =
             changes: Stream.never,
             enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
             toolPolicy: () => Effect.undefined,
+            memoryPolicy: () => Effect.undefined,
           }),
         ),
       ),

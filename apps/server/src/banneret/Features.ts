@@ -5,6 +5,7 @@ import {
   BanneretFeatureError,
   type BanneretFeature,
   type BanneretFeatureSettings,
+  type CompanyMemoryPolicy,
   type CompanyToolPolicy,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -41,6 +42,11 @@ export interface FeatureService {
     origin?: string,
     localWorkspaceId?: string,
   ) => Effect.Effect<CompanyToolPolicy | null | undefined>;
+  /** The company's per-role Memory rules: undefined without any, null while its policy is unreadable. */
+  readonly memoryPolicy: (
+    origin?: string,
+    localWorkspaceId?: string,
+  ) => Effect.Effect<CompanyMemoryPolicy | null | undefined>;
   readonly set: (choice: BanneretFeatureChoice) => Effect.Effect<void, BanneretFeatureError>;
   readonly watch: Stream.Stream<BanneretFeatureSettings>;
   readonly changes: Stream.Stream<void>;
@@ -50,6 +56,7 @@ export class Features extends Context.Reference<FeatureService>("t3/banneret/Fea
   defaultValue: () => ({
     enabled: (feature) => Effect.succeed(banneretFeatureEnabled(feature, () => undefined)),
     toolPolicy: () => Effect.undefined,
+    memoryPolicy: () => Effect.undefined,
     set: () =>
       Effect.fail(new BanneretFeatureError({ message: "Feature settings are unavailable." })),
     watch: Stream.make({ choices: [] }),
@@ -199,6 +206,12 @@ export const layer = Layer.effect(
         const view = yield* viewFor(origin, localWorkspaceId);
         return view?.featurePolicy === null ? null : view?.featurePolicy?.tools;
       }),
+      memoryPolicy: Effect.fn("BanneretFeatures.memoryPolicy")(
+        function* (origin, localWorkspaceId) {
+          const view = yield* viewFor(origin, localWorkspaceId);
+          return view?.featurePolicy === null ? null : view?.featurePolicy?.memoryScopes;
+        },
+      ),
       enabled: Effect.fn("BanneretFeatures.enabled")(function* (feature, origin, localWorkspaceId) {
         const view = yield* viewFor(origin, localWorkspaceId);
         const workspaceId = view?.workspaceId ?? localWorkspaceId ?? null;

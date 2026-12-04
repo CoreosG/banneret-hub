@@ -148,6 +148,7 @@ import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
+import type { MemoryScope } from "@t3tools/contracts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
@@ -855,12 +856,27 @@ describe("agent toolkit listing", () => {
           Effect.map(({ skills }) => [...skills.keys()]),
           Effect.provide(Layer.mergeAll(local, enrolmentStub, feedStub)),
         ),
+        /** Memory on, with "+ global" for the test threads so the tool listings show memory. */
         setMemory: (enabled: boolean) =>
-          memorySettingsHandlers["memory.setSetting"]({ enabled }).pipe(Effect.provide(local)),
+          Effect.andThen(
+            memorySettingsHandlers["memory.setSetting"]({ enabled }),
+            Effect.forEach(THREAD_PROJECTS.keys(), (thread) =>
+              ThreadSettings.saveThreadMemory(ThreadId.make(thread), "global"),
+            ),
+          ).pipe(Effect.provide(local)),
+        setThreadMemory: (thread: ThreadId, scope: MemoryScope | null) =>
+          ThreadSettings.saveThreadMemory(thread, scope).pipe(Effect.provide(local)),
         companyLevel: (level: "none" | "read" | "read_write") =>
           setLevel(COMPANY_THREAD, toolkitSource, level).pipe(Effect.provide(local)),
         parkCompany: turns.get(COMPANY_THREAD)!,
         startCompany: activity.begin(COMPANY_THREAD),
+        soloNotes: Effect.gen(function* () {
+          const access = yield* memoryAccess(
+            ThreadId.make("thread-solo"),
+            EnvironmentId.make(ENVIRONMENT),
+          );
+          return yield* access.open((store) => store.list(true));
+        }).pipe(Effect.provide(Layer.merge(local, enrolmentStub))),
         confirmSoloSkill: Effect.fn("Test.confirmSoloSkill")(
           function* (key: string) {
             const access = yield* memoryAccess(
@@ -2316,6 +2332,8 @@ describe("agent toolkit listing", () => {
           relayTools = ALL_TOOLS;
           const {
             setMemory,
+            setThreadMemory,
+            soloNotes,
             configureKnowledge,
             confirmSoloSkill,
             companyLevel,
@@ -2526,6 +2544,28 @@ describe("agent toolkit listing", () => {
           expect(proposed.result?.structuredContent).toEqual({
             data: '{"key":"indent"}',
           });
+          // The thread's Memory value, not the agent, decides the tools and where a proposal goes.
+          const soloThread = ThreadId.make("thread-solo");
+          yield* setThreadMemory(soloThread, "project");
+          const asProject = yield* solo.call("banneret_memory_propose", {
+            key: "tabs",
+            why: "Make needs them.",
+            text: "Use tabs in Makefiles",
+            scope: "personal",
+            kind: "feedback",
+            source: "chat",
+          });
+          expect(asProject.result?.structuredContent).toEqual({ data: '{"key":"tabs"}' });
+          expect(
+            Object.fromEntries((yield* soloNotes).map((note) => [note.key, note.scope])),
+          ).toMatchObject({ indent: "personal", tabs: "project" });
+          for (const value of ["chat", "off"] as const) {
+            yield* setThreadMemory(soloThread, value);
+            expect(yield* solo.tools).not.toContain("banneret_memory_search");
+            const refused = yield* solo.call("banneret_memory_search", { query: "tabs" });
+            expect(refused.error ?? refused.result?.isError).toBeTruthy();
+          }
+          yield* setThreadMemory(soloThread, "global");
           const companySearch = company.call("banneret_memory_search", { query: "spaces" });
           expect((yield* companySearch).result).toMatchObject({ isError: true });
           const scannerRelay: Pick<Enrolment.RelayEnrolment, "secretScanner"> = {
@@ -2647,7 +2687,7 @@ describe("agent toolkit listing", () => {
       Effect.gen(function* () {
         // The thread's session starts before the Hub has read the relay's capabilities.
         relayTools = null;
-        const { setFeature, setMemory, setSoloSkills } = yield* serveAgents({
+        const { setFeature, setMemory, setSoloSkills, setThreadMemory } = yield* serveAgents({
           relistEvery: "20 millis",
         });
         const session = yield* mcpSessions;
@@ -2738,6 +2778,17 @@ describe("agent toolkit listing", () => {
           "notifications/tools/list_changed",
         );
         expect(yield* toolNames).toContain("banneret_memory_search");
+        // The person's Memory value for the chat decides its memory tools, and a change relists them.
+        for (const [value, listed] of [
+          ["chat", false],
+          ["global", true],
+        ] as const) {
+          yield* setThreadMemory(COMPANY_THREAD, value);
+          expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
+            "notifications/tools/list_changed",
+          );
+          expect((yield* toolNames).includes("banneret_memory_search")).toBe(listed);
+        }
         yield* setMemory(false);
         expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
           "notifications/tools/list_changed",

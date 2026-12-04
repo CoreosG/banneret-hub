@@ -7,6 +7,7 @@ import { setupWatcher } from "./memory/watcher.ts";
 import { nudge } from "./memory/nudge.ts";
 import { setupMemoryMode } from "./memory/mode.ts";
 import { setupCapture } from "./memory/capture.ts";
+import { forgetDeletedThread } from "./memory/chatSummary.ts";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
@@ -92,7 +93,9 @@ export const lifecycle = Layer.effectDiscard(
     yield* sweepOrphanedScratchFolders.pipe(Effect.forkScoped);
     yield* orchestrator.streamDomainEvents.pipe(
       Stream.runForEach((event) =>
-        event.type === "thread.deleted" ? cleanUpThreadScratchFolder(event.payload) : Effect.void,
+        event.type === "thread.deleted"
+          ? Effect.andThen(cleanUpThreadScratchFolder(event.payload), forgetDeletedThread(event))
+          : Effect.void,
       ),
       Effect.forkScoped,
     );
