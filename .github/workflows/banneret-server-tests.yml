@@ -1,8 +1,8 @@
 # Banneret Hub: runs the fork-owned server tests (relay enrolment, workspaces, the real-server wiring
 # check), the identity check and brand rewrite tests (including the built server's identity), the
 # contracts they share with the web app, the web app's fork-owned unit tests, the desktop app's
-# fork-owned and startup tests, and the web, server and desktop typechecks. Upstream's CI stays disabled in this repository, so this is the only check
-# these files get. Browser tests run in banneret-web-tests.yml.
+# fork-owned and startup tests, and the server, web, desktop and contracts typechecks.
+# Upstream CI is disabled here. Browser tests run in banneret-web-tests.yml.
 name: Banneret server tests
 
 on:
@@ -14,14 +14,16 @@ on:
       - apps/web/**
       - packages/**
       - scripts/mobile-behavior/fake-fx.ts
-      - scripts/lib/cli-*.ts
+      - scripts/lib/**
       - scripts/build-desktop-artifact.ts
       - vite.config.ts
+      - tsconfig.*.json
       - pnpm-workspace.yaml
       - package.json
       - scripts/banneret/**
       - pnpm-lock.yaml
       - .github/workflows/banneret-server-tests.yml
+      - .github/actions/setup-ci-deps/**
   push:
     branches: [main]
     paths:
@@ -30,14 +32,16 @@ on:
       - apps/web/**
       - packages/**
       - scripts/mobile-behavior/fake-fx.ts
-      - scripts/lib/cli-*.ts
+      - scripts/lib/**
       - scripts/build-desktop-artifact.ts
       - vite.config.ts
+      - tsconfig.*.json
       - pnpm-workspace.yaml
       - package.json
       - scripts/banneret/**
       - pnpm-lock.yaml
       - .github/workflows/banneret-server-tests.yml
+      - .github/actions/setup-ci-deps/**
 
 concurrency:
   group: banneret-server-tests-${{ github.ref }}
@@ -69,17 +73,24 @@ jobs:
       - name: Build and check server CLI executable imports
         run: node apps/server/scripts/cli.ts build-exe
 
+      # Use the Effect-patched TypeScript compiler. TSRS missed type errors in
+      # the workflow store and TanStack Source adapter on the same tsconfig.
       - name: Server typecheck
         working-directory: apps/server
-        run: vp run typecheck
+        # A single checker shares the server's large Effect type graph across files.
+        run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false --checkers 1 -p tsconfig.json
 
       - name: Web typecheck
         working-directory: apps/web
-        run: vp run typecheck
+        run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
 
       - name: Desktop typecheck
         working-directory: apps/desktop
-        run: vp run typecheck
+        run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
+
+      - name: Contracts typecheck
+        working-directory: packages/contracts
+        run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
 
       # The fork's attach to a running server, and upstream's tests of the startup it hooks into.
       - name: Desktop fork-owned and startup tests
