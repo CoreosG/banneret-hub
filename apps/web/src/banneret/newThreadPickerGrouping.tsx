@@ -22,6 +22,8 @@ import {
   useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { peerLinkEnvironment, useLinkedEnvironments } from "../state/peerLinks";
+import { useEnvironmentQuery } from "../state/query";
 import { noProjectName } from "./sidebarProjectSnapshots";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
@@ -162,15 +164,41 @@ export function notHeardFromRow(machine: PickerMachine, now: number): CommandPal
 
 const silentSince = new Map<string, number>();
 
+/**
+ * The machines this machine links to that this client has not added: known only through a link.
+ * Whether each answers comes from listing the links, which asks every linked machine, so it is read
+ * only while grouping is switched on; until then each counts as answering.
+ */
+function useLinkOnlyMachines(withHealth: boolean) {
+  const identities = useEnvironmentIdentities();
+  const primary = usePrimaryEnvironmentId();
+  const names = useLinkedEnvironments(primary);
+  const list = useEnvironmentQuery(
+    withHealth && primary !== null && names.size > 0
+      ? peerLinkEnvironment.list({ environmentId: primary, input: {} })
+      : null,
+  );
+  const added = new Set<string>(identities.map((entry) => entry.environmentId));
+  const status = new Map((list.data?.links ?? []).map((link) => [link.environmentId, link.status]));
+  return [...names]
+    .filter(([environmentId]) => !added.has(environmentId))
+    .map(([environmentId, label]) => ({
+      environmentId,
+      label,
+      answering: (status.get(environmentId) ?? "reachable") === "reachable",
+    }));
+}
+
 /** Every linked machine, with how long this client has found it silent, and the time that was read. */
 export function usePickerMachines(): { readonly machines: PickerMachine[]; readonly now: number } {
   const identities = useEnvironmentIdentities();
   const primary = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
+  const linkOnly = useLinkOnlyMachines(useGroupByMachineStore((state) => state.on));
   // Read once per picker, so the line does not tick while the person reads it.
   const [now] = useState(Date.now);
-  const machines = identities.map(({ environmentId, label }) => {
-    if (connected.includes(environmentId)) silentSince.delete(environmentId);
+  const machine = (environmentId: string, label: string, answering: boolean) => {
+    if (answering) silentSince.delete(environmentId);
     else if (!silentSince.has(environmentId)) silentSince.set(environmentId, now);
     return {
       environmentId,
@@ -178,13 +206,21 @@ export function usePickerMachines(): { readonly machines: PickerMachine[]; reado
       primary: environmentId === primary,
       silentSince: silentSince.get(environmentId) ?? null,
     };
-  });
+  };
+  const machines = [
+    ...identities.map(({ environmentId, label }) =>
+      machine(environmentId, label, connected.includes(environmentId)),
+    ),
+    ...linkOnly.map((link) => machine(link.environmentId, link.label, link.answering)),
+  ];
   return { machines, now };
 }
 
-/** True when the picker offers the switch: another machine is linked. */
+/** True when the picker offers the switch: another machine is added here or linked from this one. */
 export function useGroupingAvailable(): boolean {
-  return useEnvironmentIdentities().length > 1;
+  const added = useEnvironmentIdentities().length;
+  const linkOnly = useLinkOnlyMachines(false).length;
+  return added > 1 || linkOnly > 0;
 }
 
 /** The displayed groups, grouped by machine when the person chose it; shortcuts renumbered either way. */

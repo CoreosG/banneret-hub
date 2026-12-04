@@ -159,7 +159,8 @@ reconciliation loop per relay when the switch is on.
   home, with the same names as the sidebar headings. The row the shortcut starts comes first, and the other machines
   follow by name [apps/web/src/banneret/paletteProjects.ts] [apps/web/src/banneret/newThreadPickerRows.ts].
   Rows show the active workspace's name in place of a folder path; the flat list adds the machine.
-  **Group by machine** is a switch in the picker's footer, shown only while another machine is linked, off by
+  **Group by machine** is a switch in the picker's footer, shown only while another machine is linked (added to
+  this app, or known only through this machine's links, whether it answers or not), off by
   default and remembered per person on this device; Alt+G toggles it while the picker is open. When on, the list
   has one group per machine: this machine, then machines that answer by name, then machines not heard from. Each
   group starts with its No project row. A machine not heard from has one quiet line ("Not heard from for 2
@@ -168,7 +169,9 @@ reconciliation loop per relay when the switch is on.
   _Agent decisions:_ group headers are text (the machine's name), without the machine icon the mockup drew,
   because the palette's group label is plain text; "not heard from for" counts from when this window first saw
   the machine silent, since the Hub keeps no earlier time. Basis: no upstream edit fits the line budget, and no
-  disconnect time reaches the client.
+  disconnect time reaches the client. A machine known only through a link is not heard from when its link does
+  not answer; the palette lists links for that only while grouping is switched on, because listing asks every
+  linked machine.
 - **Agent decision: what counts as No project.** The server decides; clients read only its flags. No project is
   the machine's current scratch home, or a folder that is exactly one of the account's earlier scratch roots:
   `scratch` in T3 Code's data folder or in the Hub's default data folder (`~/.t3/scratch`, `~/.banneret/scratch`),
