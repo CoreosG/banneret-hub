@@ -4706,10 +4706,8 @@ describe("agent lease tools against the fake relay", () => {
           Effect.gen(function* () {
             // The relay does not name the toolkit yet when this machine joins.
             let named = false;
-            relay.rewrite = (request, body) =>
-              named || !request.url.startsWith("/relay/v1/capabilities")
-                ? body
-                : JSON.stringify({ ...JSON.parse(body), mcpTools: [] });
+            relay.rewriteSignedCapabilities = (body) =>
+              named ? body : JSON.stringify({ ...JSON.parse(body), mcpTools: [] });
             yield* joinWithBoard(fake, relay);
             const feed = yield* RelayFeed.BanneretRelayFeed;
             expect(yield* feed.mcpTools(relay.origin)).toEqual([]);
@@ -4883,8 +4881,8 @@ describe("agent lease tools against the fake relay", () => {
           newTracker(),
           Effect.gen(function* () {
             // A relay that wrongly names every tool still cannot get one past the Hub.
-            relay.rewrite = (request, body) =>
-              request.url.startsWith("/relay/v1/capabilities") && JSON.parse(body).mcpTools
+            relay.rewriteSignedCapabilities = (body) =>
+              JSON.parse(body).mcpTools
                 ? JSON.stringify({
                     ...JSON.parse(body),
                     mcpTools: BANNERET_AGENT_TOOLS.map((name) => ({ name })),
@@ -4951,8 +4949,7 @@ describe("agent lease tools against the fake relay", () => {
         onHub(
           newTracker(),
           Effect.gen(function* () {
-            relay.rewrite = (request, body) => {
-              if (!request.url.startsWith("/relay/v1/capabilities")) return body;
+            relay.rewriteSignedCapabilities = (body) => {
               const { owners: _owners, sources: _sources, ...rest } = JSON.parse(body);
               return JSON.stringify(rest);
             };

@@ -2478,22 +2478,38 @@ paths:
         With a valid signed device token it adds `sections`, `mcpTools`, `adapters` and `me`. A call
         that sends a token which fails (revoked, unknown, badly signed) is refused with 401 and its code, such as
         `token_revoked`; it never falls back to the public document. Nothing in this document is a secret. A client renders only the sections
-        listed here and ignores section kinds it does not know.
+        listed here and ignores section kinds it does not know. All enrolled 200 and 304 responses
+        carry the per-request signature described in README.md, Authenticating the enrolled response.
       security:
         - {}
         - deviceToken: []
       responses:
         "200":
           description: The capabilities document.
-          headers:
+          headers: &capabilitiesHeaders
+            X-Banneret-Capabilities-Revision:
+              description: Required for enrolled callers. Monotonic document revision.
+              schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+            X-Banneret-Capabilities-Expires:
+              description: Required for enrolled callers. Expiry in Unix seconds.
+              schema: { type: integer, minimum: 1 }
+            X-Banneret-Capabilities-Signature:
+              description: Required for enrolled callers. Base64 Ed25519 signature.
+              schema: { type: string, pattern: "^[A-Za-z0-9+/]{86}==$" }
+            Cache-Control:
+              description: Required for enrolled callers.
+              schema: { type: string, const: no-store }
             ETag:
               description: |
                 Changes whenever the document changes. It is the strong entity tag form, `capabilitiesVersion` from
                 facts responses in double quotes: `capabilitiesVersion` `c-7f3a` is sent as `ETag: "c-7f3a"`.
-              schema: { type: string, pattern: '^"[^"]{1,128}"$' }
+              schema: { type: string, pattern: '^"[!#-~]{1,128}"$' }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Capabilities" }
+        "304":
+          description: The enrolled caller supplied the current ETag. The relay signs the empty body.
+          headers: *capabilitiesHeaders
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -6330,6 +6346,11 @@ components:
             severities: { type: array, items: { type: string, minLength: 1 } }
             maxRounds: { type: integer, minimum: 1 }
         secretPatternVersion: { $ref: '#/components/schemas/SecretPatternVersion' }
+        secretPatternDigest:
+          description: >-
+            `sha256:` plus the lowercase hex SHA-256 of the exact `GET /chat/secret-patterns` response body
+            bytes for this version. Signed with the capabilities response, so a Hub installs only that document.
+          allOf: [{ $ref: '#/components/schemas/SecretPatternVersion' }]
         pinSuggestions:
           description: >-
             The channels, by name, a Hub suggests pinning to a person who has no pins. Optional: when absent a Hub
@@ -6774,10 +6795,11 @@ components:
           then:
             required: [chat]
             properties:
-              chat: { required: [secretPatternVersion] }
+              chat: { required: [secretPatternVersion, secretPatternDigest] }
           else:
             properties:
-              chat: { not: { required: [secretPatternVersion] } }
+              chat:
+                not: { anyOf: [{ required: [secretPatternVersion] }, { required: [secretPatternDigest] }] }
         - if: { required: [sections], properties: { sections: { contains: { properties: { kind: { const: team } } } } } }
           then: { required: [team] }
           else: { not: { required: [team] } }
@@ -6814,7 +6836,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: If present, the Hub refuses to apply feature locks at or after this UTC timestamp.
+          description: If present, the Hub refuses the response at or after this UTC timestamp.
         workflow: {$ref: '#/components/schemas/Workflow'}
         skills:
           description: Present for enrolled callers when the company registry is enabled.
@@ -6833,7 +6855,10 @@ components:
               description: Path on the relay's origin of the page where a person confirms enrolment after signing in through the staff directory.
               type: string
               pattern: "^/"
-        me: {$ref: "#/components/schemas/Me"}
+        me:
+          allOf:
+            - { $ref: "#/components/schemas/Me" }
+            - { required: [machineId] }
         sections:
           description: Present only for an authenticated caller. The client renders only these.
           type: array
@@ -7098,6 +7123,15 @@ components:
         - {$ref: '#/components/schemas/PoolPollResponse'}
         - if: {properties: {state: {const: refused}}}
           then: {required: [account]}
+        - properties:
+            memberId: { $ref: "#/components/schemas/Id" }
+            capabilitiesPublicKey:
+              description: Standard base64 of the relay's raw 32-byte Ed25519 public key.
+              type: string
+              pattern: "^[A-Za-z0-9+/]{43}=$"
+          if: {properties: {state: {const: approved}}}
+          then: {required: [memberId, capabilitiesPublicKey]}
+          else: {not: {anyOf: [{required: [memberId]}, {required: [capabilitiesPublicKey]}]}}
     PoolPollResponse:
       type: object
       required: [pairingId, state, expiresAt, retryAfterMs]
