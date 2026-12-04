@@ -397,6 +397,8 @@ it.effect("shows outside clients milestones only for threads they may discover",
     // Streams are read after their request ends, as a webhook's are.
     const peerStream = yield* following(peer("full-access"));
     const localStream = yield* following(orchestratorCaller);
+    // An OAuth client is the usual local reader of these events: it has no thread.
+    const outsideStream = yield* following(outsideAgent);
     const { cursor } = yield* hub.read({ cursor: null, limit: 10 });
     yield* Effect.forEach(milestones, hub.publish, { discard: true });
     const polled = (scope?: McpInvocationScope) => {
@@ -417,6 +419,8 @@ it.effect("shows outside clients milestones only for threads they may discover",
     expect(yield* shown(peerStream)).toEqual([peerWork]);
     expect(yield* polled(orchestratorCaller)).toEqual([personal, peerWork, workflow]);
     expect(yield* shown(localStream)).toEqual([personal, peerWork, workflow]);
+    expect(yield* polled(outsideAgent)).toEqual([personal, peerWork, workflow]);
+    expect(yield* shown(outsideStream)).toEqual([personal, peerWork, workflow]);
     expect(yield* polled(cli)).toEqual([company, personal, peerWork, peerChild, workflow]);
     expect(yield* polled()).toEqual([]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
