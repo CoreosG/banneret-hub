@@ -9,10 +9,65 @@ import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { scratchFolderName } from "./scratchFolderCleanup.ts";
 
+/** What the title service treats as "no title yet", so the thread keeps its current one. */
+const NO_TITLE = "New thread";
+/** The basename a No project title run sees: a plain word, so there is nothing to copy. */
+export const NEUTRAL_TITLE_FOLDER = "workspace";
+
+const core = (token: string) =>
+  token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
+const hexIds = (text: string) =>
+  [...text.matchAll(/[0-9a-f]{6,}/gi)]
+    .map((match) => match[0].toLowerCase())
+    .filter((run) => /\d/.test(run) && /[a-f]/.test(run));
+
 /**
- * A No project thread's folder is named after its first message (date, words, id). A title CLI
- * that runs there sees that name as its cwd and copies it into the title, so the title runs in an
- * empty folder instead, as Claude's title runs always do.
+ * Drops words a title CLI copied from where it ran rather than from the conversation: the run
+ * folder's name (and its parents' for a temp folder), a No project folder's date and id, temp
+ * folder prefixes and hex ids. A word the person wrote is always kept.
+ */
+export function stripFolderNames(
+  title: string,
+  input: {
+    readonly message: string;
+    readonly projectTitle?: string | undefined;
+    readonly folderNames: ReadonlyArray<string>;
+  },
+): string {
+  const message = input.message.toLowerCase();
+  const project = input.projectTitle?.toLowerCase();
+  const names = input.folderNames
+    .map((name) => name.toLowerCase())
+    .filter((name) => name.length > 0 && name !== project);
+  const parts = names.flatMap((name) => {
+    if (!scratchFolderName.test(name)) return [];
+    const [, date, words] = /^(\d{4}-\d{2}-\d{2})-(.*)$/.exec(name) ?? [];
+    return [date, ...(words?.split("-") ?? [])].filter((part) => part !== undefined);
+  });
+  const leaked = (token: string) => {
+    const word = core(token);
+    if (word.length === 0) return false;
+    if (message.includes(word)) return false;
+    return (
+      // A short name such as "api" only matches whole, or "rapid" would go too.
+      names.some((name) => word === name || (name.length >= 8 && word.includes(name))) ||
+      parts.includes(word) ||
+      word.includes("t3code-title") ||
+      hexIds(word).some((id) => !message.includes(id))
+    );
+  };
+  const kept = title
+    .split(/\s+/)
+    .filter((token) => token.length > 0 && !leaked(token))
+    .join(" ")
+    .trim();
+  return kept.length > 0 ? kept : NO_TITLE;
+}
+
+/**
+ * A title CLI copies its cwd's name into the title. No project folders are named after the first
+ * message, so their titles run in a plainly named empty folder. Project threads keep their folder
+ * (providers read project config there); every title then loses copied folder names.
  */
 export const scratchTitleCwd = Layer.effect(
   TextGeneration.TextGeneration,
@@ -27,22 +82,39 @@ export const scratchTitleCwd = Layer.effect(
       if (!scratchFolderName.test(path.basename(cwd))) return false;
       return (yield* realPath(path.dirname(cwd))) === (yield* realPath(root));
     });
+    const neutralFolder = Effect.gen(function* () {
+      const parent = yield* fs.makeTempDirectoryScoped();
+      const cwd = path.join(parent, NEUTRAL_TITLE_FOLDER);
+      yield* fs.makeDirectory(cwd);
+      return cwd;
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation: "generateThreadTitle",
+            detail: "Failed to create title directory",
+            cause,
+          }),
+      ),
+    );
     return TextGeneration.TextGeneration.of({
       ...generation,
-      generateThreadTitle: Effect.fn("Banneret.generateNoProjectThreadTitle")(function* (input) {
-        if (!(yield* isNoProjectFolder(input.cwd)))
-          return yield* generation.generateThreadTitle(input);
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-title-" }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new TextGenerationError({
-                operation: "generateThreadTitle",
-                detail: "Failed to create title directory",
-                cause,
-              }),
-          ),
-        );
-        return yield* generation.generateThreadTitle({ ...input, cwd });
+      generateThreadTitle: Effect.fn("Banneret.generateThreadTitle")(function* (input) {
+        const noProject = yield* isNoProjectFolder(input.cwd);
+        const cwd = noProject ? yield* neutralFolder : input.cwd;
+        const result = yield* generation.generateThreadTitle({ ...input, cwd });
+        const folderNames = [
+          path.basename(cwd),
+          ...(noProject ? [path.basename(path.dirname(cwd)), path.basename(input.cwd)] : []),
+        ];
+        return {
+          ...result,
+          title: stripFolderNames(result.title, {
+            message: input.message,
+            projectTitle: input.projectTitle,
+            folderNames,
+          }),
+        };
       }, Effect.scoped),
     });
   }),
