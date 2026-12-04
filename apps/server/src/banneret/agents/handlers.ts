@@ -80,10 +80,10 @@ const AGENT_NEEDS_KINDS = new Set([
   "pull_request",
   "pr_approval",
   "waiting_for_approver",
-  "founder_question",
+  "review_question",
   "promotion",
   "health",
-  "suggestion",
+  "recommendation",
 ]);
 const HIDDEN_NEED = "Not shown to agents. Your person can open it in Needs you.";
 

@@ -168,12 +168,12 @@ const NEEDS_ICONS: Readonly<Record<string, LucideIcon>> = {
   thread_approval: ShieldCheckIcon,
   pull_request: PullRequestGlyph.pullRequest,
   promotion: RocketIcon,
-  founder_question: CircleHelpIcon,
+  review_question: CircleHelpIcon,
   health: HeartPulseIcon,
   mention: AtSignIcon,
   agent_message: BotIcon,
-  persona_ask: UserRoundIcon,
-  suggestion: LightbulbIcon,
+  agent_question: UserRoundIcon,
+  recommendation: LightbulbIcon,
 };
 
 /** One thing that needs the person: kind icon, the subject, who asks and when, and where it opens. */

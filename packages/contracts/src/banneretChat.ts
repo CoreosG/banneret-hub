@@ -991,6 +991,11 @@ export const NamedRolePermissions = Schema.Struct({
   "leases.takeover": RoleFlag,
   "requests.approve": RoleFlag,
   "board.signOff": RoleFlag,
+  "persona.use": RoleFlag,
+  "persona.assume": RoleFlag,
+  "persona.approve": RoleFlag,
+  "persona.reports": RoleFlag,
+  "persona.manage": RoleFlag,
 });
 export type NamedRolePermission = keyof typeof NamedRolePermissions.Type;
 

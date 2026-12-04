@@ -291,6 +291,41 @@
       "outsideAllowed": false
     },
     {
+      "id": "persona.use",
+      "type": "flag",
+      "label": "Use company personas privately",
+      "group": "Personas",
+      "outsideAllowed": false
+    },
+    {
+      "id": "persona.assume",
+      "type": "flag",
+      "label": "Assume persona duty",
+      "group": "Personas",
+      "outsideAllowed": false
+    },
+    {
+      "id": "persona.approve",
+      "type": "flag",
+      "label": "Decide persona requests and grants",
+      "group": "Personas",
+      "outsideAllowed": false
+    },
+    {
+      "id": "persona.reports",
+      "type": "flag",
+      "label": "Read persona reports",
+      "group": "Personas",
+      "outsideAllowed": false
+    },
+    {
+      "id": "persona.manage",
+      "type": "flag",
+      "label": "Manage company personas",
+      "group": "Personas",
+      "outsideAllowed": false
+    },
+    {
       "id": "board.signOff",
       "type": "flag",
       "label": "Mark tasks checked",

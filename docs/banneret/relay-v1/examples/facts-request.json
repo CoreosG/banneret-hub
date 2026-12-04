@@ -21,7 +21,6 @@
       "provider": "claudeAgent",
       "providerVersion": "2.1.0",
       "model": "claude-opus-5-5[1m]",
-      "persona": "kb-steward",
       "state": "working",
       "tool": { "name": "Bash", "activity": "running_tests", "since": "2026-11-26T09:59:30Z" },
       "processRunning": true,

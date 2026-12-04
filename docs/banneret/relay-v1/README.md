@@ -21,6 +21,7 @@ All under `/relay/v1`.
 
 | Call | Purpose |
 |---|---|
+| `GET /personas`, `POST /personas/{personaId}` | Signed company persona catalog and commands. Available only when the enrolled capabilities advertise `personas`. |
 | `GET /capabilities` | Display name, icon and enrolment entry point for anyone; sections, MCP tools, adapters and `me` for an enrolled caller. |
 | `POST /enroll/start` | Start enrolment with the machine's public key and facts; returns a pairing id, confirm code and browser URL. |
 | `POST /enroll/poll` | `pending`, `awaiting_approval`, `approved`, `refused` or `expired`; the device token once, on approval. |
@@ -175,7 +176,7 @@ file contents. Shared threads and messages explicitly posted to chat use separat
   - a random `sessionId` and an optional `parentSessionId`;
   - T3's `threadId` and a `projectKey`;
   - the `branch` name and an optional `taskId`;
-  - `provider` (an open driver kind; known: `claudeAgent`, `codex`, `cursor`), its version, `model` and `persona`;
+  - `provider` (an open driver kind; known: `claudeAgent`, `codex`, `cursor`), its version and `model`;
   - `state` (`working`, `waiting`, `idle`, `stopped`), with `waiting` (`permission`, `question`, `input`) or
     `stopReason`;
   - the tool `name`, plus an `activity` from a fixed list;
@@ -302,9 +303,9 @@ class. [Orchestrator]
 | Class | Means | Kinds |
 |---|---|---|
 | 1 | An agent is blocked on a question or approval from you | `thread_question`, `thread_approval`, `chat_ask` |
-| 2 | Something waits on your review or decision | `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `founder_question`, `health`, `chat_join_requests`, `approval_request` |
-| 3 | You were mentioned, or an agent or persona wrote to you | `mention`, `agent_message`, `persona_ask`, `agent_inbox` |
-| 4 | A dispatcher suggestion | `suggestion` |
+| 2 | Something waits on your review or decision | `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `review_question`, `health`, `chat_join_requests`, `approval_request` |
+| 3 | You were mentioned, or an agent or persona wrote to you | `mention`, `agent_message`, `agent_question`, `agent_inbox` |
+| 4 | A recommendation | `recommendation` |
 | 5 | Any kind not listed above | `other` (the explicit catch-all), and any unknown kind |
 
 `kind` is an open set. A client shows an unknown kind as a generic item and never fails on it.
@@ -1089,6 +1090,89 @@ Needs. A decision removes a current request from Needs. A stale approval returns
 See [request](examples/approval-request.json), [Needs item](examples/approval-request-needs.json),
 [first-decision conflict](examples/approval-already-decided.json) and
 [head-change conflict](examples/approval-head-changed.json).
+
+## Personas
+
+A company persona uses a versioned bundle and relay-owned state. An enrolled, signed `GET /capabilities`
+can include `personas: {version: 1, dutyTimeoutSeconds}`. The attribute is absent by default and absent from the
+public document. While absent, persona routes return `404 not_found` to an authenticated caller. Enabling the
+capability on a fresh relay starts with an empty catalog. Templates belong to the picker and create no rows.
+
+| Request | Purpose |
+| --- | --- |
+| `GET /personas` | Read the catalog, including approved hashes, bot identities and duty status. |
+| `POST /personas/{personaId}` | Run one command. The closed request and response objects use the `op` discriminator. Both routes use the enrolled device signature. |
+
+| Command `op` | Required authority | Result `op` |
+| --- | --- | --- |
+| `configure`, `settings` | `persona.manage` | `configured`, `settings` |
+| `put_bundle`, `approve_bundle` | `persona.manage` | `bundle` |
+| `read_bundle` | `persona.manage` for any version, `persona.use` or `persona.assume` for the approved version | `bundle_content` |
+| `start`, `session_state` | `persona.use` in personal mode, `persona.assume` in duty mode | `session` |
+| `assume`, `heartbeat`, `release` | Session mode permission. Only duty sessions assume. Only the current holder can change the hand-off note. | `duty` |
+| `request` | Enrolled workspace member with access to the source and repository, if specified | `request` |
+| `approvals`, `decide_request`, `decide_grant` | `persona.approve` | `approvals`, `request`, `grant` |
+| `queue`, `judge` | Duty holder | `queue`, `request` |
+| `act` | Session mode permission. A request-bound action or channel post requires duty. A tool must appear in the bundle and the operator must hold its required permission. | `recorded` |
+| `report`, `reports` | Acting session for a write. `persona.reports` for a read. | `report`, `reports` |
+| `audit` | `persona.manage` | `audit` |
+| `propose_memory`, `memory_proposals`, `decide_memory` | Acting session to propose. `persona.manage` to review. | `memory`, `memory_proposals`, `memory` |
+| `propose_grant`, `use_grant` | Duty holder proposes on an accepted request. The requesting agent uses an approved grant within its scope. | `grant`, `recorded` |
+
+### Bundle, session and action admission
+
+- A bundle contains instructions, skills, a tool list and settings. The relay computes its lowercase SHA-256 hash
+  over UTF-8 bytes of the RFC 8785 canonical JSON bundle. Approving a hash changes the current version atomically.
+- A session belongs to its operator and enrolled machine. A start reports the approved hash and the provider/model
+  pair. Every session command repeats both in `proof` and passes the current permission check. A mismatched hash
+  returns `409 persona_bundle_outdated`. A disallowed model returns `403 persona_model_not_allowed`. Models are
+  ordered from tier 1 upwards. An empty list allows any model. A session must restart to change its model.
+- Repository names are canonical lowercase `host/owner/name` identities. The relay checks both the persona's
+  explicit list and the operator's current repository access. An empty scope allows no repository access.
+  Repository tools must identify their target and the relay verifies the actual target before acting. A
+  request-bound write must match the request repository when set. Do not treat an admission response as a reusable
+  authorization token. The relay checks again at the actual side effect.
+- A persona has its own identity from the identity provider. The relay records operator and requester separately,
+  resolves the requester from the accepted request, and records the operator as requester for self-directed work.
+  Neither comes from client-supplied attribution. Audit is on by default and covers tool calls in both modes.
+- Channel posts require channel access and duty. Persona DMs are refused with `403 chat_dm_restricted`. A
+  channel mention uses `@persona/<personaId>`, contributes its message once to the queue and wakes nothing.
+  The relay derives the mention from the stored message. Any requester text is data and does not change the bundle.
+
+### Duty, queue and memory
+
+| Current state | Event | Result |
+| --- | --- | --- |
+| Unheld | Valid assume | One holder, bound to the session. |
+| Held | Another session assumes | `409 persona_duty_held` with the holder's name. |
+| Held | Heartbeat before deadline | Renew the deadline and save any Goal/Done/Next note. |
+| Held or stale | Timeout, loss of permission or device revocation | Unheld. Keep the note and queue unfinished work. |
+| Held | Release or heartbeat reporting usage exhaustion | Unheld. Save any note and queue unfinished work. |
+| Held | Bundle changes | Stale. Refuse actions with the old hash. |
+| Stale | Holder loads and reports the approved hash | Held, if the model and permission still pass. |
+| Any | Relay restarts | Retain duty state, expiry, queue and note. |
+
+The default hold timeout is 60 seconds. Usage percentage is absent from duty views unless the company enables it.
+A queue read by the holder admits eligible buffered requests in arrival order. The requester-role policy can require
+approval, leave a request for the persona to judge, or accept automatically. An empty policy requires human approval.
+Approval appears in Needs you as a neutral review question. A pending decision is atomic and first wins. A second
+decision returns `409 persona_decision_closed`. Accepted work can be completed by posting a report. On release,
+unfinished accepted work is queued for the next holder and retains the approval that authorized it.
+
+Personal sessions are isolated. A personal conversation produces a report only through an explicit `report` command.
+A new memory note stays proposed until a decision. An accepted note is shared. A refused note stays available to
+its proposer in their personal sessions only. Notes never replace approved instructions or locked skills.
+
+### Scoped grants
+
+A proposal names one accepted request, recipient agent and permission, one target environment or one pull request
+and head, an expiry and conditions. The persona must be able to delegate the permission and its operator must hold
+it. A human with `persona.approve` accepts or refuses the proposal. At issue and use, the relay checks that authority
+and independently verifies configured conditions using current source facts. It checks the requester role, passing
+checks, clear review verdict and branch currency when configured. Missing facts fail closed. For pull-request
+grants it always checks the pinned head, even with no conditions. A new push voids the grant. Grant use authenticates
+the requesting agent, binds the operation and exact scope, and records it in the audit. An expired or unmet grant
+returns `409 persona_grant_condition_failed`.
 
 ## Checked
 
@@ -2149,7 +2233,7 @@ Chat, review and hand-off items have neutral titles (see Chat items have neutral
 hold text that people and agents wrote. So, as a second guard,
 `banneret_needs` gives an agent the title, recommendation, sender and link only for an item with no `chatRead`
 and one of these kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
-`waiting_for_approver`, `founder_question`, `promotion`, `health` and `suggestion`. Any other kind, including one
+`waiting_for_approver`, `review_question`, `promotion`, `health` and `recommendation`. Any other kind, including one
 the Hub does not know, gets a fixed title and none of those fields.
 
 ### Chat tools follow chat

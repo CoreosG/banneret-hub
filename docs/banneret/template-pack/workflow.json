@@ -70,13 +70,13 @@
       "pr_approval": 2,
       "waiting_for_approver": 2,
       "promotion": 2,
-      "founder_question": 2,
+      "review_question": 2,
       "health": 2,
       "agent_inbox": 3,
       "mention": 3,
       "agent_message": 3,
-      "persona_ask": 3,
-      "suggestion": 4
+      "agent_question": 3,
+      "recommendation": 4
     },
     "defaultClass": 5
   },

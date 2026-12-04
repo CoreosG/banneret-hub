@@ -7,6 +7,8 @@ import type {
   BanneretBoardLease,
   BanneretBoardTask,
   NamedRolePermission,
+  PersonaCommand,
+  PersonaResult,
   RelayOwners,
   RelaySource,
   PoolConfig,
@@ -1518,22 +1520,22 @@ describe("paging", () => {
     );
   });
 
-  it("ranks an agent_message above a suggestion", async () => {
+  it("ranks an agent_message above a recommendation", async () => {
     const machine = await enrol();
-    for (const kind of ["suggestion", "agent_message"]) {
+    for (const kind of ["recommendation", "agent_message"]) {
       await client.control("/needs", { machineId: machine.machineId, count: 1, kind });
     }
     const needs = await call(machine, "GET", "/relay/v1/needs");
     expectSchema("NeedsPage", needs.body);
     const items = (needs.body as { items: Array<{ kind: string }> }).items;
-    expect(items.map((item) => item.kind)).toEqual(["agent_message", "suggestion"]);
+    expect(items.map((item) => item.kind)).toEqual(["agent_message", "recommendation"]);
   });
 
   it("orders needs-you by class, then oldest first, in GET /needs and Today", async () => {
     const machine = await enrol();
     for (const kind of [
       "thread_approval",
-      "suggestion",
+      "recommendation",
       "mention",
       "pull_request",
       "thread_question",
@@ -1545,7 +1547,7 @@ describe("paging", () => {
       "thread_question",
       "pull_request",
       "mention",
-      "suggestion",
+      "recommendation",
     ];
     const needs = await call(machine, "GET", "/relay/v1/needs");
     expectSchema("NeedsPage", needs.body);
@@ -11415,4 +11417,275 @@ describe.skipIf(external)("chat policy and configurable limits", () => {
       }).then((relay) => relay.close());
     await expect(start()).rejects.toThrow(/chat\.limits.*hopCap/s);
   });
+});
+
+describe("company persona contract", () => {
+  const root = "/relay/v1/personas";
+  const config = {
+    name: "Release guide",
+    models: [{ provider: "codex", id: "worker-model" }],
+    repositories: ["github.com/example-org/example-app"],
+    requestPolicies: [],
+    bufferWhileHeld: false,
+    showUsage: false,
+    delegatePermissions: ["board.signOff"],
+  };
+  const bundle = {
+    instructions: "Review release notes.",
+    skills: [],
+    tools: [{ name: "review", repositoryAccess: true }],
+    settings: {},
+  };
+  const permissionRole = {
+    name: "Persona operator",
+    forOutside: false,
+    permissions: {
+      "persona.manage": true,
+      "persona.assume": true,
+      "persona.use": true,
+      "persona.approve": true,
+      "persona.reports": true,
+      "board.signOff": true,
+    },
+  };
+
+  it.skipIf(external)("keeps the persona capability and routes off by default", async () => {
+    const machine = await enrol();
+    const caps = await call(machine, "GET", "/relay/v1/capabilities");
+    expect(caps.body).not.toHaveProperty("personas");
+    expectError(await call(machine, "GET", root), 404, "not_found");
+  });
+
+  it("refuses a heartbeat activity record carrying the retired member", async () => {
+    const machine = await enrol();
+    const facts = factsFor(machine) as ReturnType<typeof factsFor> & {
+      activity: Record<string, unknown>[];
+    };
+    const invalid = { ...facts, activity: [{ ...facts.activity[0], persona: "release-guide" }] };
+    expectError(await call(machine, "POST", "/relay/v1/facts", invalid), 400, "malformed");
+    expect((await call(machine, "POST", "/relay/v1/facts", facts)).status).toBe(200);
+  });
+
+  it.skipIf(external)(
+    "binds the company persona duty, approvals and actions to live authority",
+    async () => {
+      let now = 1_800_000_000_000;
+      const originalHead = "a".repeat(40);
+      let head = originalHead;
+      const personas = {
+        clock: () => now,
+        change: () => ({
+          head,
+          checksPassed: true,
+          reviewClear: true,
+          upToDate: true,
+        }),
+      };
+      await onOwnFake({ personas, chat: true }, async () => {
+        const admin = await enrol();
+        expect(
+          (await call(admin, "PUT", "/relay/v1/roles/persona_operator", permissionRole)).status,
+        ).toBe(200);
+        const operator = await enrol({ role: "persona_operator" });
+        const second = await enrol({ role: "persona_operator" });
+        const requester = await enrol({ role: "staff" });
+        const samePersonOtherDevice = await enrol({
+          login: operator.login,
+          role: "persona_operator",
+        });
+        const invoke = (machine: Enrolled, command: PersonaCommand) =>
+          call(machine, "POST", root + "/release-guide", command);
+        const ok = async (machine: Enrolled, command: PersonaCommand) => {
+          const reply = await invoke(machine, command);
+          expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+          expectSchema("PersonaResult", reply.body);
+          return reply.body as PersonaResult;
+        };
+        expect((await call(operator, "GET", "/relay/v1/capabilities")).body).toHaveProperty(
+          "personas.version",
+          1,
+        );
+        expect(
+          (await client.send(operator.key, "GET", "/relay/v1/capabilities")).body,
+        ).not.toHaveProperty("personas");
+        expect((await call(operator, "GET", root)).body).toEqual({ items: [] });
+        expectError(await invoke(admin, { op: "configure", config }), 403, "forbidden");
+        await ok(operator, { op: "configure", config });
+        const stored = await ok(operator, { op: "put_bundle", bundle });
+        if (stored.op !== "bundle") throw new Error("expected an uploaded bundle");
+        const { bundleHash } = stored;
+        await ok(operator, { op: "approve_bundle", bundleHash });
+        const start = { op: "start", mode: "duty", bundleHash, model: config.models[0]! } as const;
+        expectError(
+          await invoke(operator, { ...start, model: { ...start.model, id: "other" } }),
+          403,
+          "persona_model_not_allowed",
+        );
+        const firstSession = await ok(operator, start);
+        const secondSession = await ok(second, start);
+        if (firstSession.op !== "session" || secondSession.op !== "session")
+          throw new Error("expected sessions");
+        const proof = { sessionId: firstSession.session.sessionId, bundleHash, model: start.model };
+        const secondProof = { ...proof, sessionId: secondSession.session.sessionId };
+        await ok(operator, { op: "assume", proof });
+        const blocked = await invoke(second, { op: "assume", proof: secondProof });
+        expectError(blocked, 409, "persona_duty_held");
+        expect(JSON.stringify(blocked.body)).toContain(operator.login);
+
+        const pending = await ok(requester, {
+          op: "request",
+          request: {
+            kind: "request",
+            requestType: "review",
+            text: "Review the notes",
+            repository: config.repositories[0]!,
+          },
+        });
+        if (pending.op !== "request") throw new Error("expected a request");
+        const requestId = pending.request.id;
+        expect((await call(second, "GET", "/relay/v1/needs")).body).toMatchObject({
+          items: expect.arrayContaining([
+            expect.objectContaining({ id: requestId, kind: "review_question" }),
+          ]),
+        });
+        const decide = {
+          op: "decide_request",
+          requestId,
+          decision: "accept",
+          reason: "In scope",
+        } as const;
+        await ok(second, decide);
+        expectError(await invoke(operator, decide), 409, "persona_decision_closed");
+        expect((await call(second, "GET", "/relay/v1/needs")).body).not.toMatchObject({
+          items: expect.arrayContaining([expect.objectContaining({ id: requestId })]),
+        });
+        const action = {
+          op: "act",
+          proof,
+          requestId,
+          target: { kind: "tool", name: "review", repository: config.repositories[0]! },
+        } as const;
+        const wrongHash = (bundleHash[0] === "f" ? "0" : "f") + bundleHash.slice(1);
+        expectError(
+          await invoke(operator, { ...action, proof: { ...proof, bundleHash: wrongHash } }),
+          409,
+          "persona_bundle_outdated",
+        );
+        expectError(await invoke(samePersonOtherDevice, action), 403, "forbidden");
+        expectError(
+          await invoke(operator, {
+            ...action,
+            target: { ...action.target, repository: "github.com/example-org/other" },
+          }),
+          403,
+          "forbidden",
+        );
+        expect(await ok(operator, action)).toMatchObject({
+          op: "recorded",
+          audit: { operator: { login: operator.login }, requester: { login: requester.login } },
+        });
+        expectError(
+          await call(requester, "POST", "/relay/v1/chat/conversations", {
+            kind: "dm",
+            members: ["release-guide"],
+          }),
+          403,
+          "chat_dm_restricted",
+        );
+
+        const agentId = "h_persona_requester";
+        expect(
+          (
+            await call(requester, "PUT", "/relay/v1/chat/handles/" + agentId, {
+              name: "release-helper",
+              provider: "codex",
+              threadRef: agentId,
+              machineId: requester.machineId,
+            })
+          ).status,
+        ).toBe(200);
+        const scope = {
+          kind: "pull_request",
+          repository: config.repositories[0]!,
+          number: 12,
+          head: originalHead,
+        } as const;
+        const permission = "board.signOff";
+        const proposed = await ok(operator, {
+          op: "propose_grant",
+          proof,
+          grant: {
+            permission,
+            agentId,
+            requestId,
+            scope,
+            expiresAt: rfc3339(now + 600_000),
+            conditions: [{ kind: "checks_passed" }, { kind: "requester_role", role: "staff" }],
+          },
+        });
+        if (proposed.op !== "grant") throw new Error("expected a grant");
+        const grantId = proposed.grant.id;
+        await ok(second, {
+          op: "decide_grant",
+          grantId,
+          decision: "accept",
+          reason: "Checks passed",
+        });
+        const useGrant = { op: "use_grant", grantId, agentId, permission, scope } as const;
+        expect((await ok(requester, useGrant)).op).toBe("recorded");
+        expectError(await invoke(second, useGrant), 403, "forbidden");
+        head = "b".repeat(40);
+        expectError(await invoke(requester, useGrant), 409, "persona_grant_condition_failed");
+        head = originalHead;
+        expectError(await invoke(requester, useGrant), 409, "persona_grant_condition_failed");
+
+        const note = { goal: "Review the notes", done: "Checked wording", next: "Verify links" };
+        expect(await ok(operator, { op: "heartbeat", proof, note, exhausted: true })).toEqual({
+          op: "duty",
+          duty: null,
+        });
+        await ok(second, { op: "assume", proof: secondProof });
+        expect(await ok(second, { op: "session_state", proof: secondProof })).toMatchObject({
+          note,
+        });
+        expect(await ok(second, { op: "queue", proof: secondProof })).toMatchObject({
+          items: expect.arrayContaining([
+            expect.objectContaining({ id: requestId, state: "accepted" }),
+          ]),
+        });
+        now += 60_001;
+        expect((await call(operator, "GET", root)).body).toMatchObject({ items: [{ duty: null }] });
+
+        const personal = await ok(operator, { ...start, mode: "personal" });
+        const otherPersonal = await ok(second, { ...start, mode: "personal" });
+        if (personal.op !== "session" || otherPersonal.op !== "session")
+          throw new Error("expected a personal session");
+        const privateProof = { ...proof, sessionId: personal.session.sessionId };
+        const proposal = await ok(operator, {
+          op: "propose_memory",
+          proof: privateProof,
+          text: "Proofread the title twice",
+        });
+        if (proposal.op !== "memory") throw new Error("expected proposed memory");
+        await ok(second, {
+          op: "decide_memory",
+          memoryId: proposal.memory.id,
+          decision: "refuse",
+          reason: "Keep it private",
+        });
+        expect(await ok(operator, { op: "session_state", proof: privateProof })).toMatchObject({
+          memory: [{ state: "private" }],
+        });
+        expect(
+          await ok(second, {
+            op: "session_state",
+            proof: { ...proof, sessionId: otherPersonal.session.sessionId },
+          }),
+        ).toMatchObject({
+          memory: [],
+        });
+        expect(await ok(second, { op: "reports" })).toEqual({ op: "reports", items: [] });
+      });
+    },
+  );
 });
