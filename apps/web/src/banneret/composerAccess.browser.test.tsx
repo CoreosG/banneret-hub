@@ -204,6 +204,8 @@ it("drops its label with the code chip's as the window narrows", async () => {
   for (let width = 900; width >= 300 && stages.at(-1) !== "icons"; width -= 20) {
     await page.viewport(width, 700);
     await vi.waitFor(() => expect(window.innerWidth).toBe(width));
+    // Let the resize observers run before reading, or a loaded machine reads the stage before it moves.
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const stage = accessStage();
     if (stage !== stages.at(-1)) stages.push(stage);
   }

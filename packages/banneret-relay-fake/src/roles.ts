@@ -17,6 +17,7 @@ const contractor = {
 const staff = {
   ...contractor,
   "usage.seeShared": true as const,
+  "staff.tools": true as const,
   ...enabled(
     "channels.seePublic channels.createPublic channels.createPrivate channels.invite dm.outsiders hub.health hub.pool",
   ),

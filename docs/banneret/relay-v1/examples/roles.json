@@ -331,6 +331,13 @@
       "label": "Mark tasks checked",
       "group": "Work and people",
       "outsideAllowed": false
+    },
+    {
+      "id": "staff.tools",
+      "type": "flag",
+      "label": "Use the company's staff tools",
+      "group": "Work and people",
+      "outsideAllowed": false
     }
   ]
 }

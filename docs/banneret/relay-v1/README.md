@@ -1468,6 +1468,7 @@ The Hub falls back to `relay.admin` on older relays.
 | `usage.seeShared` | See usage colleagues choose to share. |
 | `chat.deleteOthers` | Delete other people's messages in channels the holder can read. Authors can delete their own messages. |
 | `board.signOff` | Mark a task checked. |
+| `staff.tools` | Use the company's staff tools: read company tooling, legacy requests and persona records. Never on an outside role. |
 
 **Permission catalog.** GET /roles also returns `catalog`, so that a Hub can show a control for every key the relay accepts without a new Hub release. It holds one entry for every key a role on this relay may hold, and no other. An absent permission is off, whatever the type.
 

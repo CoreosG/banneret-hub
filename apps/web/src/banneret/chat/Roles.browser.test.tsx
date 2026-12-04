@@ -341,6 +341,7 @@ it("disables and clears exactly the keys an outside role cannot hold", async () 
     "Request task takeovers",
     "Approve requests",
     "Mark tasks checked",
+    "Use the company's staff tools",
   ]);
   await screen.getByRole("button", { name: "Save role" }).click();
   await expect.poll(() => relay.saved.length).toBe(1);
