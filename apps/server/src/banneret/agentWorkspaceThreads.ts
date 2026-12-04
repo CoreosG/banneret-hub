@@ -19,7 +19,8 @@ import {
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
-import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
+import { makePeerReachAudit, type PeerReachOp } from "./crossWorkspacePeers.ts";
+import { makeThreadWorkspace, makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
 const missing = (threadId: ThreadId) =>
   new OrchestratorProjectionError({
@@ -48,6 +49,8 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 ) {
   const filter = yield* makeWorkspaceThreadListFilter;
   const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
+  const auditPeerReach = yield* makePeerReachAudit;
+  const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
   const callerShell = (caller: McpInvocationScope) =>
     caller.thread === undefined
@@ -97,13 +100,22 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           );
     });
 
+  /** A thread named by ID. A linked peer's reach is logged for the coming grant rule. */
   const visibleThread = Effect.fn("Banneret.agentThreadVisible")(function* (
     caller: McpInvocationScope,
     threadId: ThreadId,
+    op: PeerReachOp,
   ) {
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null) return null;
     const [visible] = yield* visibleAmong(caller, [target]);
+    const link = linkOf(caller);
+    if (visible !== undefined && link !== undefined) {
+      const workspace = threadWorkspace(projects, caller.environmentId, visible).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      yield* auditPeerReach(link, visible, op, workspace);
+    }
     return visible ?? null;
   });
 
@@ -143,11 +155,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         : discoverableIds(caller, threadIds),
     );
 
-  const requireThread = (threadId: ThreadId) =>
+  const requireThread = (threadId: ThreadId, op: PeerReachOp = "read") =>
     scope.pipe(
       Effect.flatMap((caller) =>
         caller
-          ? visibleThread(caller, threadId).pipe(Effect.map((thread) => thread !== null))
+          ? visibleThread(caller, threadId, op).pipe(Effect.map((thread) => thread !== null))
           : Effect.succeed(true),
       ),
     );
@@ -156,25 +168,29 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     operation: Effect.Effect<A, E, R>,
     notFound: (id: ThreadId) => F,
+    op: PeerReachOp = "read",
   ) =>
-    requireThread(threadId).pipe(
+    requireThread(threadId, op).pipe(
       Effect.flatMap((allowed): Effect.Effect<A, E | F, R> =>
         allowed ? operation : Effect.fail(notFound(threadId)),
       ),
     );
 
-  const checked = <A, E, R>(threadId: ThreadId, operation: Effect.Effect<A, E, R>) =>
-    checkedWith(threadId, operation, missing);
+  const checked = <A, E, R>(
+    threadId: ThreadId,
+    operation: Effect.Effect<A, E, R>,
+    op: PeerReachOp = "read",
+  ) => checkedWith(threadId, operation, missing, op);
 
   const checkCommand = <A, E, R>(
     command: OrchestrationV2ServerCommand,
     operation: Effect.Effect<A, E, R>,
   ) =>
-    Effect.forEach(commandTargets(command), (id) => checked(id, Effect.void), {
+    Effect.forEach(commandTargets(command), (id) => checked(id, Effect.void, "command"), {
       discard: true,
     }).pipe(Effect.andThen(operation));
 
-  const filterIds = (ids: ReadonlyArray<ThreadId>) => Effect.filter(ids, requireThread);
+  const filterIds = (ids: ReadonlyArray<ThreadId>) => Effect.filter(ids, (id) => requireThread(id));
   const protectReads = (
     service: Pick<
       OrchestratorV2["Service"],
@@ -199,7 +215,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       getThreadShell: (id) =>
         scope.pipe(
           Effect.flatMap((caller) =>
-            caller ? visibleThread(caller, id) : service.getThreadShell(id),
+            caller ? visibleThread(caller, id, "read") : service.getThreadShell(id),
           ),
         ),
       getThreadRecords: (id, fields, options) =>
@@ -246,11 +262,16 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     getThreadTranscript: (id) => checked(id, threads.getThreadTranscript(id)),
     getTurnItem: (input) => checked(input.threadId, threads.getTurnItem(input)),
     sendToThread: (input) =>
-      checkedWith(input.threadId, threads.sendToThread(input), notFoundInProject(input)),
+      checkedWith(input.threadId, threads.sendToThread(input), notFoundInProject(input), "send"),
     waitForThread: (input) =>
-      checkedWith(input.threadId, threads.waitForThread(input), notFoundInProject(input)),
+      checkedWith(input.threadId, threads.waitForThread(input), notFoundInProject(input), "wait"),
     interruptThread: (input) =>
-      checkedWith(input.threadId, threads.interruptThread(input), notFoundInProject(input)),
+      checkedWith(
+        input.threadId,
+        threads.interruptThread(input),
+        notFoundInProject(input),
+        "interrupt",
+      ),
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
       const caller = yield* scope;
       const listed = yield* threads.listProjectThreads(input);

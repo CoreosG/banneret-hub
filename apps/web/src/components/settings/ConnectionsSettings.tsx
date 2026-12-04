@@ -45,7 +45,7 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
-import { BackgroundServiceRow, ownsBackend } from "../../banneret/BackgroundServiceRow";
+import { BackgroundServiceRow, PeerGrants, ownsBackend } from "../../banneret/BackgroundServiceRow";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1946,6 +1946,7 @@ function ConnectionsSettingsContent({
         : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+      <PeerGrants />
     </SettingsPageContainer>
   );
 }

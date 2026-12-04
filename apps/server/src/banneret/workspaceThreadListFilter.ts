@@ -11,20 +11,21 @@ import { readForMemory } from "./Workspaces.ts";
 
 type ThreadProject = { readonly id: ThreadId; readonly projectId: ProjectId };
 
-export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
+/**
+ * Resolves each thread's workspace: its id, null for Personal, undefined when unknown. Undefined
+ * as a whole when no workspace is set up.
+ */
+const makeWorkspaceResolver = Effect.gen(function* () {
   const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
   const folders = yield* ManagedProjectFolders;
   const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
-  return Effect.fn("Banneret.filterWorkspaceThreadList")(function* <T extends ThreadProject>(
+  return Effect.fn("Banneret.resolveThreadWorkspaces")(function* (
     projects: Pick<ProjectService["Service"], "listShells">,
     environmentId: EnvironmentId,
-    caller: ThreadProject | null | undefined,
-    threads: ReadonlyArray<T>,
+    threads: ReadonlyArray<ThreadProject>,
   ) {
-    // A linked or unresolved caller has no local workspace identity.
-    if (caller === null) return [];
     const workspaces = yield* readForMemory.pipe(Effect.provideContext(state));
-    if (workspaces.length === 0) return threads;
+    if (workspaces.length === 0) return undefined;
     // Unknown ownership hides every No project thread, and gives a No project caller nothing.
     const scratchOwners = yield* readScratchOwners.pipe(
       Effect.provideContext(state),
@@ -33,7 +34,7 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
     const projectOwners = ownersByKey(workspaces);
     const byId = new Map((yield* projects.listShells()).map((project) => [project.id, project]));
     const memberships = yield* Effect.forEach(
-      [...new Set(threads.map((thread) => thread.projectId).concat(caller?.projectId ?? []))],
+      [...new Set(threads.map((thread) => thread.projectId))],
       (id) =>
         Effect.gen(function* () {
           const project = byId.get(id);
@@ -65,6 +66,43 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
       );
       return owner === null ? undefined : (owner?.id ?? null);
     };
+    return workspaceOf;
+  });
+});
+
+/** The workspace `thread` belongs to: its id, "personal", or null when unknown. */
+export const makeThreadWorkspace = Effect.map(
+  makeWorkspaceResolver,
+  (resolve) =>
+    (
+      projects: Pick<ProjectService["Service"], "listShells">,
+      environmentId: EnvironmentId,
+      thread: ThreadProject,
+    ) =>
+      resolve(projects, environmentId, [thread]).pipe(
+        Effect.map((workspaceOf) => {
+          const id = workspaceOf?.(thread);
+          return id === undefined ? null : (id ?? "personal");
+        }),
+      ),
+);
+
+export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
+  const resolve = yield* makeWorkspaceResolver;
+  return Effect.fn("Banneret.filterWorkspaceThreadList")(function* <T extends ThreadProject>(
+    projects: Pick<ProjectService["Service"], "listShells">,
+    environmentId: EnvironmentId,
+    caller: ThreadProject | null | undefined,
+    threads: ReadonlyArray<T>,
+  ) {
+    // A linked or unresolved caller has no local workspace identity.
+    if (caller === null) return [];
+    const workspaceOf = yield* resolve(
+      projects,
+      environmentId,
+      caller ? [...threads, caller] : threads,
+    );
+    if (workspaceOf === undefined) return threads;
     const callerWorkspace = caller ? workspaceOf(caller) : null;
     return callerWorkspace === undefined
       ? []

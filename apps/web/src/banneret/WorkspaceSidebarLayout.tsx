@@ -12,3 +12,4 @@ export function AppSidebarLayout({ children, ...props }: ComponentProps<typeof L
     </WorkspaceBrandEnabled>
   );
 }
+export { BanneretDialogs } from "./BanneretDialogs";
