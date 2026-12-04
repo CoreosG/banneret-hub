@@ -319,7 +319,12 @@ export const enrolledAs = (
   Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
     ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
     ...(signedTakeover && {
-      relay: () => Effect.succeed({ signedTakeover } as BanneretEnrolment.RelayEnrolment),
+      relay: () =>
+        Effect.succeed({
+          signedTakeover,
+          signedGet: () =>
+            Effect.succeed({ status: 200, etag: undefined, body: {}, bytes: new Uint8Array() }),
+        } as BanneretEnrolment.RelayEnrolment),
     }),
     status: (relayOrigin: string) =>
       Effect.succeed({

@@ -272,9 +272,15 @@ export function startLease(
 }
 
 /** "Take on dev-server" with one machine; "Take…" when the next step asks which. */
-export function takeLabel(route: Extract<LeaseRoute, { kind: "ready" }>, continues: boolean) {
+export function takeLabel(
+  route: Extract<LeaseRoute, { kind: "ready" }>,
+  continues: boolean,
+  sandboxRequired = false,
+) {
   const verb = continues ? "Continue" : "Take";
-  return route.machines.length > 1 ? `${verb}…` : `${verb} on ${route.chosen.label}`;
+  return sandboxRequired || route.machines.length > 1
+    ? `${verb}…`
+    : `${verb} on ${route.chosen.label}`;
 }
 
 function ClaimAccount({
@@ -461,6 +467,21 @@ function LeaseConfirmDialog() {
 
   const [justClaim, setJustClaim] = useState(false);
   const feed = useEnvironmentFeed(target.relay);
+  const sandboxRequired = !!feed.pool && ["take", "takeover"].includes(target.operation);
+  const sharedMachines = useRelayFeature(
+    target.relay.environmentId,
+    target.relay.relayOrigin,
+    "sharedMachines",
+  );
+  const canBookSandbox =
+    !target.project?.selection.draftRepository &&
+    orchestrators &&
+    target.operation === "take" &&
+    !target.handoffId &&
+    target.source === undefined &&
+    sharedMachines &&
+    feed.sections.includes("pool") &&
+    (sandboxRequired || !justClaim);
   const [requestId] = useState(randomUUID);
   const [sending, setSending] = useState(false);
   const [destination, setDestination] = useState<Awaited<ReturnType<typeof sandboxHandoff>>>(null);
@@ -471,7 +492,7 @@ function LeaseConfirmDialog() {
   const triggerId = target.triggerId;
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
-    if (takeoverOff) return;
+    if (takeoverOff || sandboxRequired) return;
     if (target.handoffId) {
       if (!orchestrators) return;
       setSending(true);
@@ -530,7 +551,7 @@ function LeaseConfirmDialog() {
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {draft && (
+          {draft && !sandboxRequired && (
             <p className="text-sm text-muted-foreground">
               Create an issue in <strong>{draft}</strong> and take it using your tracker login,{" "}
               <strong>{target.project?.login}</strong>, on {machine.label}.
@@ -547,15 +568,24 @@ function LeaseConfirmDialog() {
               deadline. If they do neither, the claim passes to you.
             </p>
           )}
-          <MachinePicker
-            entry={entry}
-            target={target.operation === "take" && !draft ? target.relay : undefined}
-            machines={target.machines}
-            value={machine.environmentId}
-            onChange={setMachine}
-          />
+          {sandboxRequired && (
+            <p className="text-sm text-muted-foreground">
+              {canBookSandbox
+                ? "This company requires a sandbox for this task."
+                : "This company requires a sandbox, but sandbox booking is unavailable for this task here."}
+            </p>
+          )}
+          {!sandboxRequired && (
+            <MachinePicker
+              entry={entry}
+              target={target.operation === "take" && !draft ? target.relay : undefined}
+              machines={target.machines}
+              value={machine.environmentId}
+              onChange={setMachine}
+            />
+          )}
 
-          {orchestrators && target.handoffId && (
+          {!sandboxRequired && orchestrators && target.handoffId && (
             <label>
               Where it continues{" "}
               <select
@@ -568,28 +598,26 @@ function LeaseConfirmDialog() {
               </select>
             </label>
           )}
-          {!draft && orchestrators && target.operation === "take" && !target.handoffId && (
-            <label>
-              <input
-                type="checkbox"
-                checked={justClaim}
-                onChange={(event) => setJustClaim(event.target.checked)}
-              />{" "}
-              Just claim it
-            </label>
-          )}
+          {!sandboxRequired &&
+            !draft &&
+            orchestrators &&
+            target.operation === "take" &&
+            !target.handoffId && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={justClaim}
+                  onChange={(event) => setJustClaim(event.target.checked)}
+                />{" "}
+                Just claim it
+              </label>
+            )}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" onClick={() => openLeaseConfirm(null)}>
             Cancel
           </Button>
-          {!draft &&
-            orchestrators &&
-            target.operation === "take" &&
-            !target.handoffId &&
-            target.source === undefined &&
-            feed.sections.includes("pool") &&
-            !justClaim &&
+          {canBookSandbox &&
             (destination ? (
               <Link
                 to="/$environmentId/$threadId"
@@ -599,7 +627,7 @@ function LeaseConfirmDialog() {
               </Link>
             ) : (
               <Button
-                variant="outline"
+                variant={sandboxRequired ? "default" : "outline"}
                 disabled={sending}
                 onClick={async () => {
                   setSending(true);
@@ -613,20 +641,22 @@ function LeaseConfirmDialog() {
                 A new sandbox
               </Button>
             ))}
-          <Button
-            disabled={
-              takeoverOff || sending || !!destination || (!!target.handoffId && !orchestrators)
-            }
-            onClick={confirm}
-          >
-            {draft
-              ? "Create issue and take"
-              : target.handoffId
-                ? "Accept and take on " + machine.label
-                : target.operation === "takeover"
-                  ? words.action
-                  : `${words.action} on ${machine.label}`}
-          </Button>
+          {!sandboxRequired && (
+            <Button
+              disabled={
+                takeoverOff || sending || !!destination || (!!target.handoffId && !orchestrators)
+              }
+              onClick={confirm}
+            >
+              {draft
+                ? "Create issue and take"
+                : target.handoffId
+                  ? "Accept and take on " + machine.label
+                  : target.operation === "takeover"
+                    ? words.action
+                    : `${words.action} on ${machine.label}`}
+            </Button>
+          )}
           {problem && (
             <div role="alert">
               <Ending {...problem} />
@@ -682,6 +712,7 @@ export function LeaseButtons(props: {
     props.target.relayOrigin,
     "tasksAndLeases",
   );
+  const sandboxRequired = !!useEnvironmentFeed(props.target).pool;
   if (!enabled) return null;
   const { entry } = props;
   const running = entry?.phase.kind === "running" ? entry.phase.operation : null;
@@ -705,15 +736,19 @@ export function LeaseButtons(props: {
   const run = (operation: LeaseOperation) => startLease(props, operation);
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2" data-testid="lease-buttons">
-      <MachineSwitcher
-        entry={entry}
-        relayOrigin={props.target.relayOrigin}
-        route={props.route}
-        disabled={disabled}
-      />
+      {(!sandboxRequired || !status.actions.take) && (
+        <MachineSwitcher
+          entry={entry}
+          relayOrigin={props.target.relayOrigin}
+          route={props.route}
+          disabled={disabled}
+        />
+      )}
       {status.actions.take ? (
         <Button size="sm" disabled={disabled} onClick={() => run("take")}>
-          {running === "take" ? "Taking…" : takeLabel(props.route, props.continues)}
+          {running === "take"
+            ? "Taking…"
+            : takeLabel(props.route, props.continues, sandboxRequired)}
         </Button>
       ) : null}
       {status.actions.takeover && (

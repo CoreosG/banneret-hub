@@ -38,7 +38,7 @@ import { threadChat } from "../chat/AgentChat.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
-import { taskPrompts } from "./startTask.ts";
+import { taskPrompts, taskPromptText } from "./startTask.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 import { isOrchestratorRead, orchestratorReadAccess, threadToolNames } from "./threadTools.ts";
 
@@ -295,7 +295,16 @@ const joinResource = Layer.effectDiscard(
           McpSchema.EnabledWhen,
           McpInvocationContext.hiddenFromOutsideClients,
         ),
-        content: () => Effect.succeed(prompt.text),
+        content: Effect.fn("BanneretTaskPrompts.get")(function* () {
+          const { thread } = yield* McpInvocationContext.McpInvocationContext;
+          const relay =
+            thread &&
+            (yield* relays.forThread(thread.threadId).pipe(Effect.orElseSucceed(() => null)));
+          return taskPromptText(
+            prompt.text,
+            !!(relay && workflowDocuments.get(relay.relayOrigin)?.pool),
+          );
+        }),
       });
     yield* McpServer.registerResource({
       uri: JOIN_URI,

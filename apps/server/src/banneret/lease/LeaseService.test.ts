@@ -49,6 +49,22 @@ describe("LeaseService take", () => {
     }),
   );
 
+  it.effect("requires verified sandbox admission even with a sandbox agent label", () =>
+    Effect.gen(function* () {
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, {
+        ...SHIPPED_WORKFLOW,
+        pool: { sandboxes: { required: "on" } },
+      });
+      const failure = yield* failureOf(service.take({ ...ref, agent: "sandbox-fake" }, true));
+      expect(failure).toMatchObject({
+        reason: "refused",
+        detail: expect.stringContaining("pool.sandboxes.required"),
+      });
+      expect(tracker.writes).toEqual([]);
+    }),
+  );
+
   it.effect("counts a claim one second ahead of the Hub clock without a takeover policy", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);

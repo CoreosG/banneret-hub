@@ -11,7 +11,14 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { enrolmentRpc, type RelayTarget } from "./enrolmentStore";
 import { useEnterpriseFeed } from "./useEnterpriseFeed";
-import { ResourceBar, bytes, sandboxSlotsLabel, usePoolResources } from "./ui/MachineResources";
+import {
+  ResourceBar,
+  SeatWarnings,
+  bytes,
+  sandboxSlotsLabel,
+  usePoolResources,
+  usePoolSeatReading,
+} from "./ui/MachineResources";
 import { PageHeader } from "./ui/PageHeader";
 
 import { SandboxControls } from "./SandboxControls";
@@ -46,6 +53,8 @@ function HostCard({
   const limits = host.policy?.limits;
   const contention = host.reporting ? host.contention : null;
   const quota = host.reporting ? seat?.resources : null;
+  const report = usePoolSeatReading(target, host, !!seat?.resources);
+  const own = report?.own;
   return (
     <section className="space-y-2 rounded-lg border bg-card p-4">
       <h2 className="font-semibold">{host.hostId}</h2>
@@ -79,11 +88,32 @@ function HostCard({
         {host.waitingCount} waiting
       </p>
       {state && <p role="status">Your workspace: {labels[state]}</p>}
-      {quota && (
+      {(quota || own) && (
         <div className="grid gap-3 sm:grid-cols-2">
-          <ResourceBar name="Storage quota" meter={quota.disk} format={bytes} />
-          <ResourceBar name="Inodes" meter={quota.inodes} />
+          <ResourceBar
+            name="Storage quota"
+            meter={quota?.disk ?? own?.disk ?? null}
+            format={bytes}
+          />
+          <ResourceBar name="Inodes" meter={quota?.inodes ?? own?.inodes ?? null} />
+          {own?.memory && <ResourceBar name="Memory" meter={own.memory} format={bytes} />}
+          {own?.pids && <ResourceBar name="Processes" meter={own.pids} />}
+          {report?.cpuCores != null && (
+            <ResourceBar
+              name="CPU cores"
+              meter={{
+                used: report.cpuCores,
+                limit: report.coreLimit,
+                warn: own?.cpu?.warn ?? false,
+              }}
+              format={(value) => value.toFixed(2)}
+            />
+          )}
         </div>
+      )}
+      <SeatWarnings quota={quota} report={report} />
+      {report?.recentOomKill && (
+        <span className="block text-destructive text-xs">Out-of-memory kill</span>
       )}
       {(state === "ready_to_join" || state === "active") && (
         <p>

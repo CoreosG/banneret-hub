@@ -28,7 +28,11 @@ import {
   saveIntent,
   type HandoffIntent,
 } from "./handoffIntents.ts";
-import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
+import {
+  SANDBOX_CLAIM_REQUIRED,
+  workflowForClaim,
+  WorkflowDocuments,
+} from "../relay/WorkflowDocument.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -489,6 +493,13 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   owner: ExternalTasks,
   threadId?: ThreadId,
 ) {
+  const workflow = yield* workflowForClaim(
+    input.relayOrigin,
+    yield* WorkflowDocuments,
+    yield* BanneretEnrolment,
+  );
+  if (workflow.pool)
+    return yield* new TaskLeaseError({ reason: "refused", detail: SANDBOX_CLAIM_REQUIRED });
   if (input.retryProjectStatus || input.projectBoard?.draftRepository)
     return yield* unavailable(
       "This task owner does not support project draft conversion or status retry.",
@@ -553,8 +564,14 @@ export const takeover = Effect.fn("BanneretProviderLeases.takeover")(function* (
   input: TaskLeaseRef,
   owner: ExternalTasks,
 ) {
-  if (!(yield* WorkflowDocuments).get(input.relayOrigin)?.leaseTakeover)
-    return yield* unavailable("Task takeovers are unavailable here.");
+  const workflow = yield* workflowForClaim(
+    input.relayOrigin,
+    yield* WorkflowDocuments,
+    yield* BanneretEnrolment,
+  );
+  if (workflow.pool)
+    return yield* new TaskLeaseError({ reason: "refused", detail: SANDBOX_CLAIM_REQUIRED });
+  if (!workflow?.leaseTakeover) return yield* unavailable("Task takeovers are unavailable here.");
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
   const { status, person, after } = yield* write(

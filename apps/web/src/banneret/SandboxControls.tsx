@@ -4,7 +4,19 @@ import { Select, SelectTrigger, SelectItem, SelectPopup } from "../components/ui
 import { Button } from "../components/ui/button";
 import { enrolmentRpc, type RelayTarget } from "./enrolmentStore";
 
-function Booking({ id, target, enabled }: { id: string; target: RelayTarget; enabled: boolean }) {
+const providerNames = { claudeAgent: "Claude", codex: "Codex", cursor: "Cursor" };
+
+function Booking({
+  id,
+  target,
+  enabled,
+  canExtend,
+}: {
+  id: string;
+  target: RelayTarget;
+  enabled: boolean;
+  canExtend: boolean;
+}) {
   const [data, setData] = useState<typeof SandboxReceipt.Type | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -57,6 +69,12 @@ function Booking({ id, target, enabled }: { id: string; target: RelayTarget; ena
       {data?.proposedEndsAt && (
         <p>Pending extension: {new Date(data.proposedEndsAt).toLocaleString()}</p>
       )}
+      {!!data?.missingSignIns?.length && (
+        <p>
+          Missing sign-ins:{" "}
+          {data.missingSignIns.map((provider) => providerNames[provider]).join(", ")}.
+        </p>
+      )}
       {data?.reason && <p>{data.reason.replaceAll("_", " ")}</p>}
       {data?.state === "starting" && (
         <p>
@@ -70,7 +88,8 @@ function Booking({ id, target, enabled }: { id: string; target: RelayTarget; ena
       {data?.state === "running" && (
         <p>
           Select the paired sandbox environment for machine {data.machineId}. Open a project there
-          and start a thread. Sign in to your providers in the sandbox.
+          and start a thread. If the host shares your provider sign-ins, the sandbox uses them
+          read-only. Sign in inside the sandbox if the host has not configured shared sign-ins.
         </p>
       )}
       {data && ["offered", "waiting", "starting", "running"].includes(data.state) && (
@@ -78,8 +97,11 @@ function Booking({ id, target, enabled }: { id: string; target: RelayTarget; ena
           Cancel sandbox
         </Button>
       )}
-      {data?.state === "running" && (
-        <Button disabled={!enabled || pending} onClick={() => void change("extend")}>
+      {data?.state === "running" && canExtend && data.endsAt && (
+        <Button
+          disabled={!enabled || pending || !!data.proposedEndsAt}
+          onClick={() => void change("extend")}
+        >
           Extend sandbox
         </Button>
       )}
@@ -139,8 +161,11 @@ export function SandboxControls({
       {policy && size && (
         <div className="space-y-2 border-t pt-3">
           <p>
-            Time limit: {policy.time_limit} · Idle limit: {policy.idle_limit} · Extension:{" "}
-            {policy.extend}
+            Time limit: {policy.time_limit ?? "none"} · Idle limit: {policy.idle_limit ?? "none"} ·
+            Extension:{" "}
+            {policy.extension === "always" || policy.extension === "when_line_empty"
+              ? policy.extend
+              : "off"}
           </p>
           <p>
             Unkept work is deleted at expiry. Push your commits or copy files out before it ends.
@@ -179,7 +204,11 @@ export function SandboxControls({
       )}
       {error && <p role="alert">{error}</p>}
       {[...ids].map((id) => (
-        <Booking key={id} {...{ id, target, enabled }} />
+        <Booking
+          key={id}
+          {...{ id, target, enabled }}
+          canExtend={policy?.extension === "always" || policy?.extension === "when_line_empty"}
+        />
       ))}
     </div>
   );

@@ -65,8 +65,11 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 - While an extension is pending, the booking card shows the proposal separately from the confirmed deadline.
   The current host checks its deadline before acknowledging an applied extension on the same offer and machine.
   The container runtime enforces the local cap. Acknowledgement clears the pending directive.
+  Extend is hidden when extensions are off and disabled while a proposal is pending.
 - When `pool.sandboxes.required` is on, the Pool must be enabled and have an approved image.
   Every signed caller receives the requirement, including people who cannot browse the Pool.
+  Take and the start-task prompt offer only sandboxes. If booking is unavailable, the Hub
+  explains why before writing a claim.
 - With `missing_sign_ins`, the host can report provider IDs for the current offer.
   Only the owner sees the nonempty list in its booking. An empty list clears it.
 - With `oom_kill`, a host that has received the flag in its facts reply can report a seat OOM-kill warning.
@@ -202,9 +205,13 @@ sandbox claim as usual before cancelling through MCP.
 **Sandbox runtime (shipped).** `podman run` through `systemd-run --user --machine <login>@.host` with
 `--runtime=runsc` (gVisor), `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pull=never`,
 `--image-volume=ignore`, `--cpus`, `--memory`, `--storage-opt size=`, and the Hub published on
-`127.0.0.1::3793`. Nothing from the host home is mounted [scripts/banneret/pool/sandbox.py:36-59]
-[docs/banneret/pool-host.md:76-88]. The host needs rootless Podman with `runsc`, subordinate ID ranges and
-a container store inside the seat's home [docs/banneret/pool-host.md:74-79].
+`127.0.0.1::3793`. The host needs rootless Podman with `runsc`, subordinate ID ranges and a
+container store inside the seat's home. The root-owned host file's `runner.sign_ins` map specifies
+which provider directories are mounted read-only. Sources are owner-owned directories relative to
+the booking owner's seat home or their dedicated `runner.accounts` home. A missing or symlinked
+source is skipped. When the relay advertises `missing_sign_ins`, the host returns provider IDs
+at the running acknowledgement and the owner sees the names on the Booking card.
+An empty mount map mounts nothing. See the [host guide](../../banneret/pool-host.md#sandbox-runner).
 
 **Booking states.** Relay states are stored in `pool_bookings`; host phases in `/var/lib/banneret-pool/bookings.json`.
 
@@ -263,6 +270,10 @@ Rules that hold across states:
   Samples live in memory only [relay-v1/README.md:1846-1854] [scripts/banneret/pool/facts.py:63-74].
 - A missing source shows "Not measured" (`notMeasured: missing_files`, `macos`, `windows`)
   [relay-v1/README.md:1835-1837].
+
+The Pool card and the machine resource summary fall back to the reporting host's owner-only seat
+warnings for memory, OOM kills, CPU throttling, process limits and pressure. A direct seat reading
+takes precedence for each measured resource.
 
 ## Interactions
 
@@ -326,7 +337,7 @@ the app server [apps/server/src/banneret/resources/OwnCgroup.ts:11-18].
 | Report interval                                                                                         | mechanism timer                 | 30 s                                                                                                                               | host code                                     | [scripts/banneret/pool/banneret:130]                                                 |
 | Host verifies signature, host, size, image, ceilings before running                                     | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/sandbox.py:92-121]                                            |
 | Seat ceilings never above the host file                                                                 | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/provision.py:57-75]                                           |
-| Sandbox: gVisor runtime, no capabilities, no host mounts, loopback port                                 | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/sandbox.py:53-59]                                             |
+| Sandbox: gVisor runtime, no capabilities, owner-only read-only sign-in mounts, loopback port            | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/sandbox.py:53-59]                                             |
 | No human activity in reports; quotas only to their owner                                                | fixed rule                      | on                                                                                                                                 | host and relay code                           | [relay-v1/README.md:1840-1842] [relay internal/hub/pool/store.go:102-108]            |
 | Seat port range 20000–29999, UID 1000–59999, login `[a-z][a-z0-9_]{0,24}`                               | default, hard-coded (Known gap) | fixed                                                                                                                              | host code                                     | [scripts/banneret/pool/provision.py:79-87]                                           |
 | Paths `/srv/banneret-data`, `/srv/banneret-homes`, `/var/lib/banneret-pool`, `/etc/banneret-pool.json`  | default, hard-coded (Known gap) | fixed                                                                                                                              | host code                                     | [scripts/banneret/pool/provision.py:10-12] [scripts/banneret/pool/banneret:55, 63]   |
@@ -336,15 +347,8 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
 
 ## Known gaps
 
-- The Hub booking card still needs to hide Extend when queue policy disables extension →
-  [PRD-POOL-configurable-queue-policy](../prd/PRD-POOL-configurable-queue-policy.md).
-- Sandboxes start without the person's provider sign-ins → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md).
-- Take and start-task still need to enforce the signed sandbox requirement →
-  [PRD-POOL-sandbox-required-setting](../prd/PRD-POOL-sandbox-required-setting.md).
 - Sandbox release accepts only two literal reasons, and the procedure is fixed text →
   [PRD-POOL-sandbox-release-neutral](../prd/PRD-POOL-sandbox-release-neutral.md).
-- Seat memory, CPU and PID warnings reach the Pool page only through a direct link to the seat →
-  [PRD-POOL-quota-and-pressure-display](../prd/PRD-POOL-quota-and-pressure-display.md).
 - The external relay still checks the Founder template and `hub.pool` for pool administration.
   [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
 - Seats cannot be removed; suspension and "active" are documented but not built →

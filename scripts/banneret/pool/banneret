@@ -60,7 +60,11 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.command == "filesystem":
             return filesystem(root, args.size)
-        config = json.loads((root / "etc/banneret-pool.json").read_text())
+        with (root / "etc/banneret-pool.json").open() as host_file:
+            config = json.load(host_file)
+            info = os.fstat(host_file.fileno())
+            if (config.get("runner") or {}).get("sign_ins") and (info.st_uid != 0 or info.st_mode & 0o022):
+                raise ValueError("The host config for provider sign-ins must be writable only by root")
         credentials = directory / "credential.json"
         if args.command == "join":
             return join(credentials, config["origin"], config["limits"]["id"], config["hubVersion"])
@@ -86,7 +90,9 @@ def main():
             previous = json.loads(policy.read_text()) if policy.exists() else {}
             warnings = previous.get("warnings", config["warnings"])
             seats_path = directory / "seats.json"
-            seats = [s for s in json.loads(seats_path.read_text()) if s["ready"]] if seats_path.exists() else []
+            all_seats = json.loads(seats_path.read_text()) if seats_path.exists() else []
+            seats = [s for s in all_seats if s["ready"]]
+            flags = previous.get("flags", ())
             quotas = []
             for flag, scale in (("-b", 1024), ("-i", 1)):
                 report = ""
@@ -116,6 +122,7 @@ def main():
                         seat["resources"]["warnings"].pop("oomKill", None)
                     effective = post(state, "facts", facts, enrolled=True)
                 save(policy, effective)
+                flags = effective.get("flags", ())
                 directives = effective["directives"]
                 if bookings and config.get("runner"):
                     for size, free in facts["contention"]["freeSlots"].items():
@@ -126,7 +133,7 @@ def main():
                         pull = post(state, "next", {"size":size}, enrolled=True)
                         directives = pull["directives"]
                         if pull["offer"]:
-                            bookings.accept(pull["offer"], size, effective, seats)
+                            bookings.accept(pull["offer"], size, effective, all_seats)
             except (URLError, TimeoutError, InvalidSignature, ValueError) as err:
                 if args.once:
                     raise
@@ -134,7 +141,7 @@ def main():
             if bookings:
                 for key in list(bookings.jobs):
                     try:
-                        bookings.step(key, directives)
+                        bookings.step(key, directives, flags)
                     except (URLError, TimeoutError) as err:
                         if args.once:
                             raise

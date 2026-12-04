@@ -595,6 +595,62 @@ describe("Team page", () => {
     await expect.element(page.getByText("Storage quota", { exact: true })).toBeVisible();
   });
 
+  it("shows owner seat warnings on the Pool card until a direct reading arrives", async () => {
+    using stack = new DisposableStack();
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([]);
+    vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({
+      ok: true,
+      value: {
+        ...poolExample,
+        me: {
+          workspaces: poolExample.me.workspaces.map((seat) => ({
+            ...seat,
+            resources: {
+              disk: null,
+              inodes: null,
+              ...seat.resources,
+              warnings: { memory: true, cpu: false, pids: false, pressure: false, oomKill: true },
+            },
+          })),
+        },
+      },
+    });
+    const direct = vi.spyOn(enrolmentRpc, "resources").mockResolvedValue({
+      ok: true,
+      value: {
+        own: ownExample,
+        host: rawPool.hosts[0]!.contention,
+        cpuCores: 1.25,
+        coreLimit: 4,
+        recentOomKill: false,
+      },
+    });
+    const { emit, screen } = await openTeam(stack, "/pool");
+    await using _screen = screen;
+    await emit(state(["pool"], null));
+    const warnings = page.getByText("Memory near limit · Out-of-memory kill");
+    await expect.element(warnings).toBeVisible();
+    expect(direct).not.toHaveBeenCalled();
+    const machines = useEnrolmentStore.getState().machines;
+    stack.defer(() => useEnrolmentStore.setState({ machines }));
+    await act(() => {
+      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([LOCAL]);
+      useEnrolmentStore.setState({
+        machines: {
+          ...machines,
+          [LOCAL]: {
+            environmentId: LOCAL,
+            hostname: "Ada server",
+            hubVersion: "0.1.0",
+            poolHostId: "dev",
+          },
+        },
+      });
+    });
+    await expect.element(page.getByText("1.25 / 4.00")).toBeVisible();
+    await expect.element(warnings).not.toBeInTheDocument();
+  });
+
   it("launches, follows and cancels the owner's booking", async () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
@@ -647,7 +703,11 @@ describe("Team page", () => {
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({
       ok: true,
-      value: { ...poolExample, bookings: [{ id: "sb1", hostId: "dev" }] },
+      value: {
+        ...poolExample,
+        sandboxes: { ...poolExample.sandboxes!, extension: "always", extend: "30m" },
+        bookings: [{ id: "sb1", hostId: "dev" }],
+      },
     });
     const endsAt = "2030-01-01T22:00:00Z";
     const proposedEndsAt = "2030-01-01T22:30:00Z";
@@ -663,6 +723,7 @@ describe("Team page", () => {
           place: null,
           waitSeconds: null,
           machineId: "sandbox-machine",
+          missingSignIns: ["claudeAgent", "codex"],
           endsAt,
           reason: null,
           ...(extending && { proposedEndsAt }),
@@ -674,11 +735,13 @@ describe("Team page", () => {
     await emit(state(["pool"], null));
     const confirmed = page.getByText("End time: " + new Date(endsAt).toLocaleString());
     await expect.element(confirmed).toBeVisible();
+    await expect.element(page.getByText("Missing sign-ins: Claude, Codex.")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Extend sandbox" }));
     await expect
       .element(page.getByText("Pending extension: " + new Date(proposedEndsAt).toLocaleString()))
       .toBeVisible();
     await expect.element(confirmed).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Extend sandbox" })).toBeDisabled();
   });
 
   it("shows host queue counts while names are off", async () => {
@@ -744,6 +807,7 @@ describe("Team page", () => {
               inodes: null,
               ...w.resources,
               disk: { used: 51 * 2 ** 30, limit: 60 * 2 ** 30, warn: true },
+              warnings: { memory: true, cpu: false, pids: false, pressure: false, oomKill: true },
             },
           })),
         },
@@ -779,11 +843,13 @@ describe("Team page", () => {
     const panel = page.getByTestId("person-panel");
     await userEvent.click(panel.getByText("Ada server", { exact: true }));
     await vi.waitFor(() => expect(panel.element().textContent).toContain("14.0 GiB"));
+    expect(panel.element().textContent).not.toContain("Out-of-memory kill");
     await userEvent.click(personRow("bo-example")!.querySelector("button")!);
     await userEvent.click(panel.getByText("Bo laptop", { exact: true }));
     await vi.waitFor(() => expect(panel.element().textContent).toContain("Host available"));
     expect(panel.element().textContent).not.toContain("Storage quota");
     expect(panel.element().textContent).not.toContain("CPU cores");
+    expect(panel.element().textContent).not.toContain("Out-of-memory kill");
     expect(read.mock.calls.every(([id]) => id === LOCAL)).toBe(true);
   });
   it("reads each room's file, draws twelve desks of 500 and windows the list", async () => {

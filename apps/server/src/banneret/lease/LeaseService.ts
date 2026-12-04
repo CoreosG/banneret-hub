@@ -75,7 +75,11 @@ import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
-import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
+import {
+  SANDBOX_CLAIM_REQUIRED,
+  workflowForClaim,
+  WorkflowDocuments,
+} from "../relay/WorkflowDocument.ts";
 
 /** How long a take waits before reading back who claimed first. */
 const alreadyTaken = (machine?: string) =>
@@ -97,6 +101,7 @@ export interface LeaseServiceShape {
   readonly take: (
     input: TaskLeaseTakeInput,
     person?: boolean,
+    sandboxClaim?: boolean,
   ) => Effect.Effect<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError>;
   readonly release: (
     input: TaskLeaseReleaseInput,
@@ -1040,7 +1045,13 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
   const takeScoped = Effect.fn("LeaseService.takeScoped")(function* (
     input: TaskLeaseTakeInput,
     person = false,
+    sandboxClaim = false,
   ): Effect.fn.Return<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError> {
+    if (!input.retryProjectStatus && !sandboxClaim) {
+      const workflow = yield* workflowForClaim(input.relayOrigin, workflowDocuments, enrolment);
+      if (workflow.pool)
+        return yield* new TaskLeaseError({ reason: "refused", detail: SANDBOX_CLAIM_REQUIRED });
+    }
     const selection = yield* projectSelection(input);
     const store = projectStatuses;
     if (input.retryProjectStatus && (!selection || !store))
@@ -1185,12 +1196,12 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
 });
 
 export const takeTask = Effect.fn("LeaseService.takeTask")(
-  function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false) {
+  function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false, sandboxClaim = false) {
     yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
     if (owner) yield* requireProviderTasks(input.relayOrigin);
     if (owner) return yield* ProviderLeases.take(input, owner, threadId);
-    const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person);
+    const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxClaim);
     if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
     return yield* Orchestrator.routeTake(input, handoff, answer);
   },
@@ -1276,6 +1287,25 @@ export const rpcHandlers = {
           reason: "unavailable",
           detail: `Sandbox tools are unavailable. Relay account: ${view.me?.login ?? "Not available"}.`,
         });
+      if ((yield* WorkflowDocuments).get(input.relayOrigin)?.pool) {
+        const pool = yield* BanneretEnrolment.poolResources(input).pipe(
+          Effect.mapError(
+            (error) => new TaskLeaseError({ reason: "unavailable", detail: error.message }),
+          ),
+        );
+        if (
+          !pool.sandboxes?.images.length ||
+          !pool.hosts.some(
+            (host) =>
+              host.reporting &&
+              Object.values(host.policy?.limits.sandbox_slots ?? {}).some((count) => count > 0),
+          )
+        )
+          return yield* new TaskLeaseError({
+            reason: "unavailable",
+            detail: "This company requires a sandbox, but no reporting host offers one.",
+          });
+      }
       const card = (yield* feed.task(input.relayOrigin, input.taskId)).value;
       if (!card)
         return yield* new TaskLeaseError({

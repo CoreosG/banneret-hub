@@ -25,6 +25,7 @@ function LeaseItems(props: {
   readonly onOpen: ((task: BanneretBoardTask) => void) | undefined;
 }) {
   const { card, target } = props;
+  const sandboxRequired = !!useEnvironmentFeed(target).pool;
   const route = useLeaseRoute(target, card.task);
   const entry = useLeaseCheck(
     target,
@@ -78,7 +79,7 @@ function LeaseItems(props: {
             id: "take",
             label: props.project?.takeStatus
               ? `Take · ${props.project.takeStatus}…`
-              : takeLabel(route, false),
+              : takeLabel(route, false, sandboxRequired),
             act: () => run("take"),
           }
       : null,

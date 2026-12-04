@@ -1818,6 +1818,7 @@ describe("agent toolkit listing", () => {
             ]),
           );
           const procedure = JSON.stringify((yield* company.prompt("banneret_start_task")).result);
+          expect(procedure).not.toContain("Offer only sandboxes");
           for (const instruction of [
             "banneret_task",
             "banneret://join",
@@ -4461,6 +4462,11 @@ describe("agent lease tools against the fake relay", () => {
             Effect.gen(function* () {
               yield* joinWithBoard(fake, relay);
               const taskId = "t_free";
+              expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
+                reason: "refused",
+                detail: expect.stringContaining("pool.sandboxes.required"),
+              });
+              expect(tracker.writes).toEqual([]);
               const offered = yield* (yield* AgentRelays.BanneretAgentRelays).offered(
                 COMPANY_THREAD,
               );
@@ -4513,6 +4519,7 @@ describe("agent lease tools against the fake relay", () => {
               const sandboxId = booking.id;
               expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
                 code: "capability_denied",
+                message: expect.stringContaining("pool.sandboxes.required"),
               });
               expect(yield* call("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
                 code: "capability_denied",
@@ -4610,7 +4617,7 @@ describe("agent lease tools against the fake relay", () => {
             ...(poolFixture as PoolConfig),
             enabled: true,
             hosts: (poolFixture as PoolConfig).hosts.map((host) => ({ ...host, sandbox_slots })),
-            sandboxes: { ...(poolFixture as PoolConfig).sandboxes, sizes },
+            sandboxes: { ...(poolFixture as PoolConfig).sandboxes, sizes, required: "on" },
           },
         },
       );

@@ -107,7 +107,10 @@ export function handoffsForMachine(
     const give =
       h.step === "waiting_release" && me.id === h.from.id && machineId === h.fromMachineId;
     const take =
-      h.step === "waiting_take" && me.id === h.to.id && (!h.machineId || machineId === h.machineId);
+      h.step === "waiting_take" &&
+      me.id === h.to.id &&
+      (!h.machineId || machineId === h.machineId) &&
+      !workflows.get(relay.origin)?.pool;
     if (!give && !take) return;
     const ref = yield* taskRef(relay, read, h.taskId);
     const current = yield* leases.check(ref);
@@ -140,6 +143,10 @@ export function handoffsForMachine(
     byRule: boolean,
     newThread = false,
   ) {
+    if (workflows.get(relay.origin)?.pool)
+      return yield* invalid(
+        "This company requires a sandbox. Accepting a hand-off directly is unavailable.",
+      );
     const { me, machineId } = yield* relay.status;
     if (h.state !== "offered" || !machineId || me?.id !== h.to.id)
       return yield* invalid("Only the named receiver can accept an open offer.");

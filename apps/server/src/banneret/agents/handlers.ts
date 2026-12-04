@@ -56,6 +56,7 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { checkTask, LeaseService, releaseTask, takeTask } from "../lease/LeaseService.ts";
 import { follow, hasHandoff } from "./SandboxHandoff.ts";
 import { poolResources, sandboxBooking, BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
+import { SANDBOX_CLAIM_REQUIRED, WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { type AgentRelay, BanneretAgentRelays } from "./AgentRelays.ts";
 import { verifyPushedWork } from "../chat/pushedWork.ts";
@@ -1124,8 +1125,9 @@ const make = Effect.gen(function* () {
         )
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message:
-              "This task has a sandbox booking. Claim it on the running sandbox Hub with its sandboxId.",
+            message: (yield* WorkflowDocuments).get(relayOrigin)?.pool
+              ? SANDBOX_CLAIM_REQUIRED
+              : "This task has a sandbox booking. Claim it on the running sandbox Hub with its sandboxId.",
           });
         if (sandboxId !== undefined) {
           const booking = yield* sandbox({ kind: "read", id: sandboxId });
@@ -1148,6 +1150,8 @@ const make = Effect.gen(function* () {
             agent: sandboxId ? "sandbox-" + relayHash(sandboxId) : yield* agentFor(thread),
           },
           thread.threadId,
+          false,
+          sandboxId !== undefined,
         ).pipe(Effect.provideContext(threadContext));
         if (result.outcome === "taken") {
           if (sourceTask)

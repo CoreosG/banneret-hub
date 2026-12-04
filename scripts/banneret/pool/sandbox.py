@@ -4,14 +4,23 @@ import hashlib
 import json
 import pwd
 import re
+import stat
 import subprocess
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from relay import save
+
+SIGN_IN_ENV = {
+    "claudeAgent": "CLAUDE_CONFIG_DIR",
+    "codex": "CODEX_HOME",
+    "cursor": "CURSOR_DATA_DIR",
+}
+SIGN_IN_ROOT = "/run/banneret-sign-ins"
 
 
 def timestamp(value):
@@ -31,14 +40,35 @@ def lower_limit(*limits):
     return min((limit for limit in limits if limit is not None), default=None)
 
 
+def booking_account(job):
+    try:
+        account = pwd.getpwnam(job["login"])
+    except KeyError as error:
+        raise RuntimeError("Sandbox account missing") from error
+    if account.pw_uid != job["uid"] or account.pw_uid < 1000:
+        raise RuntimeError("Sandbox account changed")
+    return account
+
+
+def sign_in_source(account, relative):
+    home = Path(account.pw_dir)
+    try:
+        if not home.is_absolute() or home.resolve(strict=True) != home:
+            return None
+        source = home
+        for part in ("", *relative.split("/")):
+            source = source / part
+            info = source.lstat()
+            if info.st_uid != account.pw_uid or not stat.S_ISDIR(info.st_mode):
+                return None
+        return source if ":" not in str(source) else None
+    except (OSError, RuntimeError):
+        return None
+
+
 class Podman:
     def command(self, job, *args):
-        try:
-            account = pwd.getpwnam(job["login"])
-        except KeyError as error:
-            raise RuntimeError("Sandbox account missing") from error
-        if account.pw_uid != job["uid"] or account.pw_uid < 1000:
-            raise RuntimeError("Sandbox account changed")
+        booking_account(job)
         result = subprocess.run(["systemd-run", "--user", "--machine", job["login"] + "@.host",
                                  "--quiet", "--pipe", "--wait", "--collect", "--", "/usr/bin/podman",
                                  *args], text=True, capture_output=True, timeout=45, check=True)
@@ -53,8 +83,26 @@ class Podman:
         return ids
 
     def start(self, job):
-        if self.containers(job):
-            return
+        sign_ins = job.get("sign_ins", {})
+        containers = self.containers(job)
+        if containers:
+            if not sign_ins:
+                return []
+            destinations = self.command(job, "inspect", "--format",
+                                        "{{range .Mounts}}{{println .Destination}}{{end}}",
+                                        containers[0]).splitlines()
+            return [provider for provider in sign_ins if f"{SIGN_IN_ROOT}/{provider}" not in destinations]
+        mounts, missing = [], []
+        if sign_ins:
+            account = booking_account(job)
+            for provider, relative in sign_ins.items():
+                source = sign_in_source(account, relative)
+                if source is None:
+                    missing.append(provider)
+                    continue
+                target = f"{SIGN_IN_ROOT}/{provider}"
+                mounts.extend(["--volume", f"{source}:{target}:ro,nosuid,nodev,noexec",
+                               "-e", f"{SIGN_IN_ENV[provider]}={target}"])
         size = job["limits"]
         host_until = job.get("host_until")
         timeout = []
@@ -69,7 +117,8 @@ class Podman:
                      "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
                      "--label", "banneret.booking=" + job["name"],
                      "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
-                     "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
+                     *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
+        return missing
 
     def machine(self, job):
         path = "/tmp/banneret/userdata/banneret/relays/" + hashlib.sha256(job["origin"].encode()).hexdigest()[:16] + ".json"
@@ -98,6 +147,12 @@ class Bookings:
         self.path = directory / "bookings.json"
         self.jobs = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.config, self.runtime, self.report, self.boot, self.now = config, runtime, report, boot, now
+        self.sign_ins = (config.get("runner") or {}).get("sign_ins", {})
+        if not isinstance(self.sign_ins, dict) or any(
+                provider not in SIGN_IN_ENV or not isinstance(path, str) or any(
+                    part in (".", "..") or not re.fullmatch(r"[a-zA-Z0-9._-]+", part) for part in path.split("/")
+                ) for provider, path in self.sign_ins.items()):
+            raise ValueError("runner.sign_ins must map built-in providers to directories relative to the seat home")
 
     def persist(self):
         save(self.path, self.jobs)
@@ -132,9 +187,11 @@ class Bookings:
             return int(value[:-1]) * 1024 ** ("KMG".index(value[-1]) + 1)
         if any(capacity(limits[k]) > capacity(ceiling[k]) for k in ("disk", "memory")):
             return
-        seat = next((s for s in seats if s["person"] == offer["personId"]), None)
+        person = offer["personId"]
+        accounts = cfg.get("accounts", {})
+        seat = next((s for s in seats if s["person"] == person), None)
         if not seat:
-            login = cfg.get("accounts", {}).get(offer["personId"])
+            login = accounts.get(person)
             if login:
                 try:
                     account = pwd.getpwnam(login)
@@ -143,7 +200,18 @@ class Bookings:
                 else:
                     if account.pw_uid >= 1000:
                         seat = {"name": account.pw_name, "uid": account.pw_uid}
-        if not seat:
+        if seat and self.sign_ins:
+            other_logins = {login for owner, login in accounts.items() if owner != person}
+            other_logins.update(s["name"] for s in seats if s["person"] != person)
+            for login in other_logins:
+                try:
+                    other = pwd.getpwnam(login)
+                except KeyError:
+                    continue
+                if other.pw_uid == seat["uid"]:
+                    seat = None
+                    break
+        if not seat or not seat.get("ready", True):
             self.jobs[key] = dict(id=offer["id"], offer=offer["offerId"], size=size, phase="offer",
                                   reason="member_account_missing", machine=None)
             self.persist()
@@ -160,6 +228,8 @@ class Bookings:
                               size=size, limits=policy["sizes"][size], image=cfg["images"][digest]+"@"+digest,
                               name="banneret-"+key, origin=self.config["origin"], boot=self.boot, phase="offer",
                               machine=None, reason=None, until=self.now()+180, idle=self.now())
+        if self.sign_ins:
+            self.jobs[key]["sign_ins"] = self.sign_ins
         if queue_policy is not None:
             self.jobs[key]["host_time_limit"] = local_time
         self.persist()
@@ -214,7 +284,7 @@ class Bookings:
         job.update(phase="ending", reason="startup_timeout" if startup_timeout else "expired")
         return True
 
-    def step(self, key, directives):
+    def step(self, key, directives, flags=()):
         j = self.jobs[key]
         now = self.now()
         directive = next((d for d in directives if (d["sandboxId"], d["offerId"]) == (j["id"],j["offer"])), {})
@@ -253,14 +323,22 @@ class Bookings:
                 j["until"] = lower_limit(j["until"], j["host_until"])
                 self.persist()
             try:
-                self.runtime.start(j)
+                if "missing_sign_ins" not in j:
+                    missing = self.runtime.start(j)
+                    if j.get("sign_ins"):
+                        j["missing_sign_ins"] = missing
+                        self.persist()
                 machine=self.runtime.machine(j)
             except (RuntimeError, subprocess.SubprocessError, ValueError):
                 j.update(phase="ending",reason="startup_failed")
             else:
                 if not self.expire(j) and machine:
                     j["machine"]=machine
-                    reply=self.send(j,"running")
+                    sign_ins = (
+                        {"missingSignIns": j.get("missing_sign_ins", [])}
+                        if "missing_sign_ins" in flags else {}
+                    )
+                    reply=self.send(j,"running", **sign_ins)
                     if reply:
                         relay_until = timestamp(reply["endsAt"]) if reply.get("endsAt") is not None else None
                         limit = j["time_limit"]

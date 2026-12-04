@@ -1,9 +1,11 @@
 import base64
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from unittest.mock import Mock, patch
 
@@ -153,6 +155,54 @@ class SandboxTest(unittest.TestCase):
         facts = {"contention": {"freeSlots": {}}}
         self.jobs.facts(facts, {"gpu": 1})
         self.assertEqual(facts["contention"]["freeSlots"], {"gpu": 0})
+
+    def test_read_only_sign_ins_from_only_the_booking_owner_home(self):
+        podman = Podman()
+        owner = self.jobs.path.parent / "alice"
+        owner.mkdir()
+        (owner / ".claude").mkdir()
+        other = self.jobs.path.parent / "bob"
+        other.mkdir()
+        (owner / ".cursor").symlink_to(other, target_is_directory=True)
+        account = SimpleNamespace(pw_dir=str(owner), pw_uid=os.getuid())
+        job = dict(id="sandbox", name="booking", image="example/image",
+                   limits={"cpu": 1, "memory": "1G", "disk": "1G"},
+                   sign_ins={"claudeAgent": ".claude", "codex": ".codex", "cursor": ".cursor"})
+        with (patch.object(podman, "containers", return_value=[]),
+              patch.object(podman, "command") as command,
+              patch("sandbox.booking_account", return_value=account)):
+            self.assertEqual(podman.start(job), ["codex", "cursor"])
+        args = command.call_args.args
+        self.assertEqual(args.count("--volume"), 1)
+        self.assertIn(f"{owner}/.claude:/run/banneret-sign-ins/claudeAgent:ro,nosuid,nodev,noexec", args)
+        self.assertIn("CLAUDE_CONFIG_DIR=/run/banneret-sign-ins/claudeAgent", args)
+
+    def test_mapped_sign_in_account_cannot_be_shared_with_a_seat(self):
+        self.jobs.sign_ins = {"codex": ".codex"}
+        self.jobs.config["runner"]["accounts"] = {"p1": "alias"}
+        self.seats = [dict(person="p2", name="alice", uid=1234)]
+        accounts = {
+            "alias": SimpleNamespace(pw_name="alias", pw_uid=1234),
+            "alice": SimpleNamespace(pw_name="alice", pw_uid=1234),
+        }
+        with patch("sandbox.pwd.getpwnam", side_effect=accounts.__getitem__):
+            self.jobs.step(self.accept(), [], ["missing_sign_ins"])
+        self.runtime.start.assert_not_called()
+        self.assertEqual(self.report.call_args.args[1]["reason"], "member_account_missing")
+
+    def test_missing_sign_ins_follow_the_host_flag_and_survive_startup(self):
+        self.jobs.sign_ins = {"claudeAgent": ".claude"}
+        self.runtime.start.return_value = ["claudeAgent"]
+        self.runtime.machine.side_effect = [None, "sandbox-machine"]
+        key = self.accept()
+        self.jobs.step(key, [])
+        self.assertEqual(self.report.call_args.args[1]["state"], "starting")
+        self.assertNotIn("missingSignIns", self.report.call_args.args[1])
+        self.jobs.step(key, [], ["missing_sign_ins"])
+        self.runtime.start.assert_called_once()
+        state = self.report.call_args.args[1]
+        self.assertEqual(state["state"], "running")
+        self.assertEqual(state["missingSignIns"], ["claudeAgent"])
 
     def test_idle_timeout_is_local(self):
         key=self.accept()
