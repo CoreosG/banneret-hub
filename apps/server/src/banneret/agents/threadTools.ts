@@ -23,15 +23,6 @@ const dependencies = [
   ThreadManagementService.ThreadManagementService,
 ];
 
-/**
- * The held call the approval machine runs now. `runAtTurnEnd` lets the tool finish the call when the
- * calling turn ends instead; it is absent once that turn has ended.
- */
-export const ApprovedCall = Context.Reference<
-  | { readonly runAtTurnEnd?: (note: string) => Effect.Effect<void, OrchestratorMcpFailure> }
-  | undefined
->("banneret/ApprovedCall", { defaultValue: () => undefined });
-
 export const movesAtTurnEnd = "Will move when this turn ends.";
 const ThreadMoveLater = Schema.Struct({
   threadId: ThreadId,

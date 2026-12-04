@@ -1,0 +1,442 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  banneretFeatureEnabled,
+  banneretFeatureValue,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  BANNERET_SETTINGS_WS_METHODS,
+  type BanneretFeature,
+  type BanneretFeaturePolicy,
+  type ToolSettingValue,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../config.ts";
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
+import { Features, type FeatureService } from "../Features.ts";
+import * as Workspaces from "../Workspaces.ts";
+import {
+  callSetting,
+  personStartedTurn,
+  registerBuiltinTool,
+  rpcHandlers,
+} from "./threadSettings.ts";
+
+const ENVIRONMENT = "env-relay-access";
+const ORIGIN = "https://relay.example.test";
+const company = ProjectId.make("company-app");
+const personal = ProjectId.make("personal-app");
+const unclaimed = ProjectId.make("unclaimed-app");
+
+interface Turn {
+  readonly createdBy?: "user" | "agent" | "system";
+  readonly creationSource?: "web" | "server" | "mcp";
+  readonly messageId?: string;
+  readonly senderThreadId?: string;
+  readonly linkedSender?: boolean;
+  /** The sender finished: its last turn is not active any more. */
+  readonly idle?: boolean;
+}
+
+const project = (id: ProjectId, root: string) =>
+  ({ id, workspaceRoot: root, repositoryIdentity: null }) as unknown as OrchestrationProjectShell;
+const projects = new Map([
+  [company, project(company, "/work/company")],
+  [personal, project(personal, "/work/solo")],
+  [unclaimed, project(unclaimed, "/elsewhere")],
+]);
+
+function world(
+  threads: Record<
+    string,
+    {
+      projectId?: ProjectId;
+      turn?: Turn;
+      guestShared?: boolean;
+    } & Partial<OrchestrationV2ThreadShell>
+  >,
+) {
+  const shells = new Map<string, OrchestrationV2ThreadShell>();
+  const shared = new Set<string>();
+  const turns = new Map<string, Turn>();
+  for (const [name, { turn, projectId, guestShared, ...patch }] of Object.entries(threads)) {
+    if (guestShared) shared.add(name);
+    const runId = RunId.make("run-" + name);
+    shells.set(name, {
+      ...liveThreadShell(ThreadId.make(name)),
+      projectId: projectId ?? personal,
+      activeRunId: turn?.idle ? null : runId,
+      latestRunId: runId,
+      ...patch,
+    });
+    if (turn) turns.set(name, turn);
+  }
+  const messageIdOf = (name: string) => turns.get(name)?.messageId ?? "message-" + name;
+  return Layer.mock(ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
+    getThreadRecords: ((id: ThreadId) =>
+      Effect.succeed({
+        ...(shared.has(id) && { thread: { guestShare: { id: "share" } } }),
+        runs: turns.has(id)
+          ? [{ id: RunId.make("run-" + id), userMessageId: MessageId.make(messageIdOf(id)) }]
+          : [],
+      })) as never,
+    getMessagesById: ((id: ThreadId) => {
+      const turn = turns.get(id);
+      return Effect.succeed(
+        new Map(
+          turn
+            ? [
+                [
+                  messageIdOf(id),
+                  {
+                    createdBy: turn.createdBy ?? "user",
+                    creationSource: turn.creationSource ?? "web",
+                    ...(turn.senderThreadId && { senderThreadId: turn.senderThreadId }),
+                    ...(turn.linkedSender && {
+                      linkedSender: {
+                        environmentId: EnvironmentId.make("other"),
+                        threadId: ThreadId.make("far"),
+                        title: "Far",
+                      },
+                    }),
+                  },
+                ],
+              ]
+            : [],
+        ),
+      );
+    }) as never,
+  });
+}
+
+/** Feature answers built from a company policy, as the Features service builds them. */
+const features = (policy: BanneretFeaturePolicy | undefined): FeatureService => ({
+  enabled: (feature: BanneretFeature, origin?: string) =>
+    Effect.succeed(
+      banneretFeatureEnabled(feature, (key) =>
+        banneretFeatureValue(key, origin === ORIGIN ? policy : undefined, undefined),
+      ),
+    ),
+  toolPolicy: (origin?: string) =>
+    Effect.succeed(
+      origin !== ORIGIN ? undefined : policy === null ? null : (policy?.tools ?? undefined),
+    ),
+  set: () => Effect.void,
+  watch: Stream.empty,
+  changes: Stream.make(undefined),
+});
+
+const layer = (threads: Parameters<typeof world>[0], dir: string) =>
+  Layer.mergeAll(
+    world(threads),
+    Layer.mock(ProjectService)({
+      getShell: (id) => Effect.succeed(Option.fromNullishOr(projects.get(id))),
+    }),
+    Layer.succeed(ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make(ENVIRONMENT)),
+    }),
+    SecureRandom.layerWebCrypto,
+  ).pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+const workspaces = Workspaces.put({
+  workspaces: [
+    {
+      id: "ent-company",
+      name: "Company",
+      kind: "enterprise",
+      projectKeys: [`path:${ENVIRONMENT}:/work/company`],
+      updatedAt: "2100-01-01T00:00:00.000Z",
+      relay: { origin: ORIGIN, displayName: "Example Company" },
+    },
+    {
+      id: "solo-personal",
+      name: "Personal",
+      kind: "solo",
+      projectKeys: [`path:${ENVIRONMENT}:/work/solo`],
+      updatedAt: "2100-01-01T00:00:00.000Z",
+    },
+  ],
+});
+
+registerBuiltinTool("banneret_chat_post", false);
+registerBuiltinTool("banneret_lease_release", false);
+registerBuiltinTool("banneret_skill_delete", true);
+
+const target = (threadId: string | null, projectId?: ProjectId) =>
+  threadId === null ? null : { threadId: ThreadId.make(threadId), ...(projectId && { projectId }) };
+const set = (threadId: string | null, id: string, value: ToolSettingValue | null) =>
+  rpcHandlers[BANNERET_SETTINGS_WS_METHODS.set]({ target: target(threadId), id, value });
+const state = (threadId: string | null, projectId?: ProjectId) =>
+  rpcHandlers[BANNERET_SETTINGS_WS_METHODS.watch]({ target: target(threadId, projectId) }).pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+const row = (threadId: string | null, id: string, projectId?: ProjectId) =>
+  Effect.map(state(threadId, projectId), (s) => {
+    const found = s.rows.find((r) => r.id === id);
+    if (!found) throw new Error("No row " + id);
+    return {
+      value: found.value,
+      source: found.source,
+      ...(found.resetTo && { resetTo: found.resetTo }),
+    };
+  });
+const decided = (threadId: string, name = "banneret_chat_post", sensitive = false) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService;
+    return yield* callSetting(threads, ThreadId.make(threadId), "banneret", name, sensitive);
+  });
+
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof layer>>>,
+  threads: Parameters<typeof world>[0],
+  policy?: BanneretFeaturePolicy,
+) =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    return yield* Effect.gen(function* () {
+      yield* workspaces;
+      return yield* effect;
+    }).pipe(Effect.provideService(Features, features(policy)), Effect.provide(layer(threads, dir)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+it.effect("Ask first is built in, and an unset tool row follows the Relay row", () =>
+  run(
+    Effect.gen(function* () {
+      expect(yield* row("mine", "relay")).toEqual({ value: "ask", source: "builtin" });
+      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "ask", source: "relay" });
+      expect(yield* decided("mine")).toBe("ask");
+      yield* set("mine", "relay", "auto");
+      expect(yield* row("mine", "relay")).toEqual({
+        value: "auto",
+        source: "thread",
+        resetTo: "ask",
+      });
+      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "auto", source: "relay" });
+      expect(yield* decided("mine")).toBe("auto");
+    }),
+    { mine: { turn: {} } },
+  ),
+);
+
+it.effect("a thread setting beats the Relay row, and Reset returns to it", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set("mine", "relay", "auto");
+      yield* set("mine", "banneret_lease_release", "ask");
+      expect(yield* row("mine", "banneret_lease_release")).toEqual({
+        value: "ask",
+        source: "thread",
+        resetTo: "auto",
+      });
+      yield* set("mine", "banneret_chat_post", "off");
+      expect(yield* decided("mine")).toBe("off");
+      yield* set("mine", "banneret_chat_post", null);
+      expect(yield* decided("mine")).toBe("auto");
+    }),
+    { mine: { turn: {} } },
+  ),
+);
+
+it.effect(
+  "a personal default applies to new threads and drafts, never to delegated or linked ones",
+  () =>
+    run(
+      Effect.gen(function* () {
+        yield* set(null, "relay", "auto");
+        yield* set(null, "banneret_chat_post", "off");
+        expect(yield* row(null, "relay")).toEqual({ value: "auto", source: "personal" });
+        expect(yield* row("draft-thread", "relay", personal)).toEqual({
+          value: "auto",
+          source: "personal",
+        });
+        expect(yield* row("mine", "banneret_chat_post")).toEqual({
+          value: "off",
+          source: "personal",
+        });
+        for (const thread of ["delegated", "linked", "subagent", "launched"]) {
+          expect(yield* row(thread, "relay")).toEqual({ value: "ask", source: "builtin" });
+          expect(yield* row(thread, "banneret_chat_post")).toEqual({
+            value: "ask",
+            source: "relay",
+          });
+        }
+        // Each can still be set on its own thread.
+        expect((yield* row("delegated", "relay")).value).toBe("ask");
+        yield* set("delegated", "relay", "auto");
+        expect((yield* row("delegated", "relay")).value).toBe("auto");
+      }),
+      {
+        mine: { turn: {} },
+        delegated: {
+          delegatedFrom: {
+            environmentId: EnvironmentId.make(ENVIRONMENT),
+            threadId: ThreadId.make("mine"),
+            title: "Mine",
+          },
+        },
+        linked: { linkOrigin: { sessionId: "s1", label: "Laptop" } },
+        subagent: {
+          lineage: {
+            rootThreadId: ThreadId.make("mine"),
+            parentThreadId: ThreadId.make("mine"),
+            relationshipToParent: "subagent",
+          },
+        },
+        launched: { creationSource: "mcp" },
+      },
+    ),
+);
+
+it.effect("a company lock wins over every other layer and cannot be changed here", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set(null, "banneret_lease_release", "auto");
+      expect(yield* row("company", "banneret_lease_release")).toEqual({
+        value: "ask",
+        source: "lock",
+      });
+      expect(
+        yield* set("company", "banneret_lease_release", "auto").pipe(Effect.flip),
+      ).toMatchObject({ message: "Set by your company. Ask a workspace admin to change it." });
+      expect(yield* set("company", "relay", "auto").pipe(Effect.flip)).toMatchObject({
+        message: "Set by your company. Ask a workspace admin to change it.",
+      });
+      expect(yield* row("company", "relay")).toEqual({ value: "ask", source: "lock" });
+      // An unlocked company value is a default the person may change.
+      expect(yield* row("company", "banneret_chat_post")).toEqual({
+        value: "auto",
+        source: "company",
+      });
+      yield* set("company", "banneret_chat_post", "ask");
+      expect(yield* decided("company")).toBe("ask");
+      expect((yield* state("company")).company).toBe("Company");
+      // Personal has no company rows.
+      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "ask", source: "relay" });
+      expect((yield* state("mine")).company).toBeUndefined();
+    }),
+    { company: { projectId: company, turn: {} }, mine: { turn: {} } },
+    {
+      tools: {
+        relay: { value: "ask", locked: true },
+        banneret_lease_release: { value: "ask", locked: true },
+        banneret_chat_post: { value: "auto", locked: false },
+      },
+    },
+  ),
+);
+
+it.effect("an unreadable company policy or an unknown workspace means Ask", () =>
+  run(
+    Effect.gen(function* () {
+      expect(yield* row("company", "relay")).toEqual({ value: "ask", source: "unavailable" });
+      expect(yield* row("company", "banneret_chat_post")).toEqual({
+        value: "ask",
+        source: "unavailable",
+      });
+      expect(yield* row("ghost", "relay", ProjectId.make("missing"))).toEqual({
+        value: "ask",
+        source: "unavailable",
+      });
+      yield* set("unclaimed", "relay", "auto");
+      expect((yield* row("unclaimed", "relay")).value).toBe("auto");
+    }),
+    { company: { projectId: company, turn: {} }, unclaimed: { projectId: unclaimed, turn: {} } },
+    null,
+  ),
+);
+
+it.effect("a sensitive tool always asks and offers no choice", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set("mine", "relay", "auto");
+      const sensitive = (yield* state("mine")).rows.find((r) => r.id === "banneret_skill_delete");
+      expect(sensitive).toMatchObject({ value: "ask", source: "sensitive", choices: [] });
+      expect(yield* set("mine", "banneret_skill_delete", "auto").pipe(Effect.flip)).toMatchObject({
+        message: "Could not save this Banneret setting.",
+      });
+      expect(yield* decided("mine", "banneret_skill_delete", true)).toBe("ask");
+    }),
+    { mine: { turn: {} } },
+  ),
+);
+
+it.effect("a tool source can be turned off for the thread and back on", () =>
+  run(
+    Effect.gen(function* () {
+      expect((yield* state("mine")).groups).toEqual([
+        { id: "banneret", name: "Banneret tools", on: true },
+      ]);
+      expect((yield* set("mine", "group:banneret", "off")).groups[0]?.on).toBe(false);
+      expect((yield* set("mine", "group:banneret", null)).groups[0]?.on).toBe(true);
+      expect(yield* set("mine", "group:nope", "off").pipe(Effect.flip)).toMatchObject({
+        message: "Could not save this Banneret setting.",
+      });
+    }),
+    { mine: { turn: {} } },
+  ),
+);
+
+it.effect("personStartedTurn holds only for the person's own turns", () =>
+  run(
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService;
+      const started = (thread: string) => personStartedTurn(threads, ThreadId.make(thread));
+      expect(yield* started("mine")).toBe(true);
+      expect(yield* started("worker")).toBe(true);
+      // An answer to another person's agent.
+      expect(yield* started("answer")).toBe(false);
+      // A relay chat message from another person.
+      expect(yield* started("delivery")).toBe(false);
+      // A message from a linked environment.
+      expect(yield* started("linkedMessage")).toBe(false);
+      // A local agent thread that is itself answering another person.
+      expect(yield* started("relayed")).toBe(false);
+      expect(yield* started("review-abc")).toBe(false);
+      expect(yield* started("system")).toBe(false);
+      // A guest's message, sent on by the host.
+      expect(yield* started("guest")).toBe(false);
+      expect(yield* started("loop")).toBe(false);
+      expect(yield* started("far")).toBe(false);
+    }),
+    {
+      mine: { turn: {} },
+      worker: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
+      lead: { turn: { idle: true } },
+      answer: {
+        turn: { createdBy: "agent", creationSource: "server", messageId: "agent-ask:a1:d1" },
+      },
+      delivery: { turn: { createdBy: "agent", creationSource: "server" } },
+      linkedMessage: { turn: { createdBy: "agent", linkedSender: true } },
+      relayed: { turn: { createdBy: "agent", senderThreadId: "answering" } },
+      answering: { turn: { createdBy: "agent", messageId: "agent-ask:a2:d2" } },
+      "review-abc": { turn: {} },
+      system: { turn: { createdBy: "system" } },
+      guest: { turn: {}, guestShared: true },
+      loop: { turn: { createdBy: "agent", senderThreadId: "loop" } },
+      far: { turn: { createdBy: "agent", senderThreadId: "f1" } },
+      f1: { turn: { createdBy: "agent", senderThreadId: "f2" } },
+      f2: { turn: { createdBy: "agent", senderThreadId: "f3" } },
+      f3: { turn: { createdBy: "agent", senderThreadId: "f4" } },
+      f4: { turn: {} },
+    },
+  ),
+);

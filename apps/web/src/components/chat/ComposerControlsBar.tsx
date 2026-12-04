@@ -30,7 +30,8 @@ import {
   describeComposerEffort,
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
-import { resolveComposerControlsOwnership, RelayAccess } from "~/banneret/composerAccess";
+import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { BanneretChip } from "~/banneret/BanneretSettings";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -287,7 +288,6 @@ export function ComposerControlsBar(props: {
               )}
             >
               {def.content}
-              <RelayAccess.Chip thread={routeThreadRef} size={controlSize} hidden={hidden} />
             </div>
           );
         })}
@@ -307,10 +307,10 @@ export function ComposerControlsBar(props: {
             hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions}
-            extra={<RelayAccess.Section thread={routeThreadRef} />}
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>
+        <BanneretChip thread={routeThreadRef} size={controlSize} />
       </>
     </>
   );

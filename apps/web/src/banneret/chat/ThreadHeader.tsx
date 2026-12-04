@@ -12,8 +12,6 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
-  DialogClose,
-  DialogFooter,
   DialogHeader,
   DialogPanel,
   DialogPopup,
@@ -27,7 +25,6 @@ import {
   PopoverTrigger,
 } from "../../components/ui/popover";
 import { changePause, registerPauseChip, usePauseActions } from "../Pause";
-import { LevelsPanel, useThreadToolLevels } from "../ThreadToolLevels";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { ThreadWakeSettings } from "./AgentSettings";
@@ -37,7 +34,7 @@ import { ThreadStopDialog } from "./ThreadStopDialog";
 import { EmbeddedThreadTitleButton } from "./EmbeddedThreadTitle";
 
 type HeaderProps = ComponentProps<typeof BaseHeader>;
-type DialogKind = "tools" | "wake" | "stop";
+type DialogKind = "wake" | "stop";
 
 export function ChatHeader({
   activeThreadLinkOrigin,
@@ -131,8 +128,6 @@ function ThreadHeader({
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const memory = useMemoryAvailability((state) => Boolean(state.threads[key]));
   const memoryOpen = useMemoryPanel((state) => memory && Boolean(state[key]));
-  const tools = useThreadToolLevels(thread);
-  const limited = tools.rows?.some(({ level }) => level !== "read_write");
   const enterprise = useEnterpriseFeed();
   const flags = enterprise?.environmentId === id ? enterprise.feed.chatFlags : undefined;
   const wake = flags?.includes("agents")
@@ -166,19 +161,12 @@ function ThreadHeader({
   const close = () => setDialog(null);
   const open = (kind: DialogKind, trigger?: HTMLElement) => {
     setOpener(trigger ?? null);
-    if (kind === "tools") tools.refresh();
     setDialog(kind);
   };
   const settings = [
     ...(memory
       ? [{ id: "header:memory", label: "Memory…", activate: () => setMemoryPanel(thread, true) }]
       : []),
-    {
-      id: "header:tools",
-      label: "Tool access…",
-      disabled: !tools.readable,
-      activate: () => open("tools"),
-    },
     ...(wake
       ? [
           {
@@ -222,7 +210,7 @@ function ThreadHeader({
           : []),
       ]
     : [];
-  const hasChips = showPauseChip || memoryOpen || limited;
+  const hasChips = showPauseChip || memoryOpen;
 
   return (
     <HeaderActions
@@ -287,32 +275,7 @@ function ThreadHeader({
             Memory
           </Badge>
         )}
-        {limited && (
-          <Badge
-            size="sm"
-            variant="outline"
-            render={<button type="button" className="[-webkit-app-region:no-drag]" />}
-            aria-label="Tool access limited. Open Tool access"
-            aria-haspopup="dialog"
-            onClick={(event) => open("tools", event.currentTarget)}
-          >
-            Tool access
-          </Badge>
-        )}
       </div>
-      <Dialog open={dialog === "tools" && tools.readable} onOpenChange={(next) => !next && close()}>
-        <DialogPopup finalFocus={finalFocus} bottomStickOnMobile={false}>
-          <DialogHeader>
-            <DialogTitle>Tool access</DialogTitle>
-          </DialogHeader>
-          <DialogPanel>
-            <LevelsPanel {...tools} />
-          </DialogPanel>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Done</DialogClose>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
       <Dialog
         open={dialog === "wake" && wake === "thread"}
         onOpenChange={(next) => !next && close()}

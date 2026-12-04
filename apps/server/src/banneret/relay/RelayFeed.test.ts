@@ -81,6 +81,7 @@ const onHub =
             watch: Stream.make({ choices: [] }),
             changes: Stream.never,
             enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
+            toolPolicy: () => Effect.undefined,
           }),
         ),
       ),

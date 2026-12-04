@@ -1,4 +1,5 @@
 import type { BanneretFeatureLocks } from "./banneretFeatures.ts";
+import type { CompanyToolPolicy } from "./banneretThreadSettings.ts";
 import * as Schema from "effect/Schema";
 
 import type { PoolQueuePolicy, PoolRequirement } from "./banneretPool.ts";
@@ -63,6 +64,8 @@ export type RelayReleaseReason = LeaseReasonEntry;
 export interface RelayWorkflow {
   release?: { reasons?: readonly RelayReleaseReason[] };
   featureLocks?: BanneretFeatureLocks;
+  /** Rules for the Hub's per-thread Banneret settings; sent only with `featureLocks`. */
+  toolPolicy?: CompanyToolPolicy;
   pool?: { sandboxes: PoolQueuePolicy };
   [key: string]: unknown;
 }

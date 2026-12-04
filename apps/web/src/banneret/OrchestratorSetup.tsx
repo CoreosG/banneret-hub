@@ -50,7 +50,7 @@ import {
   type SetupCard,
 } from "./orchestratorSetupStore";
 import { useEnvironmentFeed } from "./relayFeedStore";
-import { toolLevelCommands } from "./ThreadToolLevels";
+import { toolLevelCommands } from "./toolLevelCommands";
 import { designateMain, designationsOf, pickableThreads, scopeOf, type Scope } from "./threadMenu";
 import { QuietLine } from "./ui/QuietLine";
 import { useRouteProject } from "./useRouteProject";

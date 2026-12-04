@@ -5,6 +5,7 @@ import {
   type ThreadMoveInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { featureEnabled } from "../Features.ts";
@@ -17,7 +18,8 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
-import { ApprovedCall, movesAtTurnEnd } from "./threadTools.ts";
+import { movesAtTurnEnd } from "./threadTools.ts";
+import { TurnEndMoves } from "./turnEndMoves.ts";
 import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
 
 const invalid = (message: string) =>
@@ -100,16 +102,16 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
     }
   }
   if (input.action === "plan") return yield* ThreadMove.plan(move);
-  const approved = yield* ApprovedCall;
+  const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (
     input.action === "move" &&
     move.threadId === caller &&
     thread.activeRunId &&
-    approved?.runAtTurnEnd &&
+    Option.isSome(turnEnd) &&
     (yield* ThreadMove.plan(move, undefined, undefined, thread.activeRunId)).mode === "move"
   ) {
     // The calling turn is this thread's unfinished work, so the move waits for it to end.
-    yield* approved.runAtTurnEnd(movesAtTurnEnd);
+    yield* turnEnd.value.keep(caller, thread.activeRunId, { ...input });
     return { threadId: move.threadId, status: movesAtTurnEnd } as const;
   }
   if (input.action === "move") return yield* ThreadMove.move(move);

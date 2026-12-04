@@ -992,6 +992,40 @@ describe("capabilities", () => {
       }),
   );
 
+  it.skipIf(external)("publishes and changes the company's tool rules with the locks", async () =>
+    onOwnFake(
+      {
+        workflow: {
+          featureLocks: {},
+          toolPolicy: { relay: { value: "ask", locked: true } },
+        },
+      },
+      async () => {
+        const device = await enrol();
+        const path = "/relay/v1/capabilities";
+        expect((await call(device, "GET", path)).body).toMatchObject({
+          featureSwitchLocks: true,
+          workflow: { featureLocks: {}, toolPolicy: { relay: { value: "ask", locked: true } } },
+        });
+        await expect(
+          client.control("/capabilities/feature-locks", {
+            featureLocks: {},
+            toolPolicy: { banneret_chat_post: { value: "yes", locked: false } },
+          }),
+        ).rejects.toThrow("Invalid feature lock configuration");
+        await client.control("/capabilities/feature-locks", {
+          featureLocks: {},
+          toolPolicy: { banneret_chat_post: { value: "auto", locked: false } },
+        });
+        expect((await call(device, "GET", path)).body).toMatchObject({
+          workflow: { toolPolicy: { banneret_chat_post: { value: "auto", locked: false } } },
+        });
+        await client.control("/capabilities/feature-locks", { featureLocks: {} });
+        expect((await call(device, "GET", path)).body).not.toHaveProperty("workflow.toolPolicy");
+      },
+    ),
+  );
+
   it.skipIf(external)(
     "signs the enrolled capability policy and its conditional response",
     async () =>

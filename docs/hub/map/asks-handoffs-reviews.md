@@ -321,7 +321,7 @@ memory, search and chat. It is listed when the thread is offered at least one re
 capabilities elsewhere, or when Banneret Hub serves skills or orchestrator memory to the thread.
 [apps/server/src/banneret/agents/join.ts:1-205] [apps/server/src/banneret/agents/mcp.ts:135-160, 230-312]
 
-The chat paragraph names only the chat tools the thread may call: those it is offered that its Banneret tool access
+The chat paragraph names only the chat tools the thread may call: those it is offered that its Banneret tool level
 allows, by the rule that refuses a call. `banneret_agent_answer` stays named at any access but None, because an
 answer turn may use it. The paragraph is absent when the thread may call no chat tool, so at None. The hand-off rule
 appears only when the thread may call `banneret_handoff_offer`.

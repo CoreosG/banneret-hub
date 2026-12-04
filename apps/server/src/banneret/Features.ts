@@ -5,6 +5,7 @@ import {
   BanneretFeatureError,
   type BanneretFeature,
   type BanneretFeatureSettings,
+  type CompanyToolPolicy,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -35,6 +36,11 @@ export interface FeatureService {
     origin?: string,
     localWorkspaceId?: string,
   ) => Effect.Effect<boolean>;
+  /** The company's per-tool rules: undefined without any, null while its policy is unreadable. */
+  readonly toolPolicy: (
+    origin?: string,
+    localWorkspaceId?: string,
+  ) => Effect.Effect<CompanyToolPolicy | null | undefined>;
   readonly set: (choice: BanneretFeatureChoice) => Effect.Effect<void, BanneretFeatureError>;
   readonly watch: Stream.Stream<BanneretFeatureSettings>;
   readonly changes: Stream.Stream<void>;
@@ -43,6 +49,7 @@ export interface FeatureService {
 export class Features extends Context.Reference<FeatureService>("t3/banneret/Features", {
   defaultValue: () => ({
     enabled: (feature) => Effect.succeed(banneretFeatureEnabled(feature, () => undefined)),
+    toolPolicy: () => Effect.undefined,
     set: () =>
       Effect.fail(new BanneretFeatureError({ message: "Feature settings are unavailable." })),
     watch: Stream.make({ choices: [] }),
@@ -177,14 +184,23 @@ export const layer = Layer.effect(
         ...(problem !== undefined && { problem }),
       };
     });
+    const viewFor = Effect.fn("BanneretFeatures.view")(function* (
+      origin?: string,
+      localWorkspaceId?: string,
+    ) {
+      return origin !== undefined
+        ? yield* enrolment.status(origin)
+        : localWorkspaceId !== undefined
+          ? (yield* enrolment.list).find((entry) => entry.workspaceId === localWorkspaceId)
+          : undefined;
+    });
     return {
+      toolPolicy: Effect.fn("BanneretFeatures.toolPolicy")(function* (origin, localWorkspaceId) {
+        const view = yield* viewFor(origin, localWorkspaceId);
+        return view?.featurePolicy === null ? null : view?.featurePolicy?.tools;
+      }),
       enabled: Effect.fn("BanneretFeatures.enabled")(function* (feature, origin, localWorkspaceId) {
-        const view =
-          origin !== undefined
-            ? yield* enrolment.status(origin)
-            : localWorkspaceId !== undefined
-              ? (yield* enrolment.list).find((entry) => entry.workspaceId === localWorkspaceId)
-              : undefined;
+        const view = yield* viewFor(origin, localWorkspaceId);
         const workspaceId = view?.workspaceId ?? localWorkspaceId ?? null;
         const memberId = view ? member(view) : null;
         return banneretFeatureEnabled(feature, (key) =>

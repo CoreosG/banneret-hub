@@ -20,30 +20,26 @@ export interface HeldCall {
   args: string;
   context: string;
   allowAlways: boolean;
-  /** A thread move's places when it was held; empty for every other call. */
-  fromPlace?: string;
-  toPlace?: string;
 }
 /** `dismiss` hides an expired call from its thread and Needs you; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
 /**
- * What let a call run: a person's decision on its card, an always rule, or Workspace & relay on Allow.
+ * What let a call run: a person's decision on its card, an always rule, or its row set to Auto.
  * Empty while nobody has let it run.
  */
-export type Authorized = "" | "person" | "rule" | "allow";
+export type Authorized = "" | "person" | "rule" | "auto";
 /** How long a held call waits for a person before it expires. */
 export const heldCallLifetimeMs = 86_400_000;
 /** What the agent reads when nobody decided its call in time. */
 export const expiredByAgeMessage = "This approval expired after 24 hours; ask again.";
 /** What the agent reads when the person denies a call without giving a reason. */
 export const deniedWithoutReason = "The person denied this call.";
-const replaced = "A later call replaced this one.";
 export interface Approval extends HeldCall {
   id: string;
   created: number;
   /** When a pending call expires, on this machine's clock. */
   expiresAt: number;
-  state: "pending" | "running" | "scheduled" | "ran" | "failed" | "unknown" | "refused" | "expired";
+  state: "pending" | "running" | "ran" | "failed" | "unknown" | "refused" | "expired";
   actor: string;
   reason: string;
   authorized: Authorized;
@@ -111,9 +107,8 @@ export function approvalStore(
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
     CREATE TABLE IF NOT EXISTS dismissed(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
-    CREATE TABLE IF NOT EXISTS turnEnd(threadId TEXT PRIMARY KEY, id TEXT NOT NULL, turn TEXT NOT NULL);
     UPDATE calls SET state='unknown' WHERE state='running';
-    DELETE FROM turnEnd WHERE id NOT IN (SELECT id FROM calls WHERE state='scheduled');
+    UPDATE calls SET state='failed' WHERE state='scheduled';
     UPDATE calls SET state='expired' WHERE state='pending' AND context='null'`);
   const columns = new Set(
     db
@@ -125,11 +120,6 @@ export function approvalStore(
     db.exec("ALTER TABLE calls ADD COLUMN authorized TEXT NOT NULL DEFAULT ''");
   if (!columns.has("decided"))
     db.exec("ALTER TABLE calls ADD COLUMN decided INTEGER NOT NULL DEFAULT 0");
-  // A call kept for its turn's end keeps its card after it runs, even when nobody clicked it.
-  if (!columns.has("kept")) db.exec("ALTER TABLE calls ADD COLUMN kept INTEGER NOT NULL DEFAULT 0");
-  for (const column of ["fromPlace", "toPlace"])
-    if (!columns.has(column))
-      db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
   const nextDecision = "(SELECT COALESCE(MAX(decided),0)+1 FROM calls)";
   const maskedCallKey = NodeCrypto.randomBytes(32);
   // Only an age expiry gets this reason, which keeps it apart from a turn that ended.
@@ -153,17 +143,6 @@ export function approvalStore(
     return row;
   }
   const get = (id: string) => unpack(getRow(id));
-  function transaction<T>(body: () => T) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = body();
-      db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
-  }
   return {
     get,
     list(thread?: string) {
@@ -172,7 +151,7 @@ export function approvalStore(
         thread
           ? db
               .prepare(
-                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR kept=1 OR state IN ('pending','expired')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
+                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
               )
               .all(thread)
           : db
@@ -189,7 +168,7 @@ export function approvalStore(
         .all()
         .map(unpack);
     },
-    /** `allowed`: Workspace & relay is on Allow, so the call runs like one an always rule matches. */
+    /** `allowed`: the call's row is on Auto, so it runs like one an always rule matches. */
     hold(input: HeldCall, exactArgs = input.args, allowed = false) {
       const call = maskRow(input);
       const { threadId, turn, source, name, args, context, allowAlways } = call;
@@ -212,9 +191,9 @@ export function approvalStore(
           .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);
       const id = NodeCrypto.randomUUID();
-      const authorized: Authorized = rule ? "rule" : allowed ? "allow" : "";
+      const authorized: Authorized = rule ? "rule" : allowed ? "auto" : "";
       db.prepare(
-        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided,fromPlace,toPlace) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"},?,?)`,
+        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"})`,
       ).run(
         id,
         threadId,
@@ -230,8 +209,6 @@ export function approvalStore(
         Number(allowAlways),
         authorized ? "running" : "pending",
         authorized,
-        call.fromPlace ?? "",
-        call.toPlace ?? "",
       );
       return get(id);
     },
@@ -266,18 +243,6 @@ export function approvalStore(
               call.destination,
               decision.actor,
             );
-        } else if (row.state === "scheduled" && choice === "refuse") {
-          won = true;
-          const decision = maskRow({
-            actor: actor.trim() || "Unknown client",
-            reason: reason.trim() || "Cancelled before the turn ended.",
-          });
-          db.prepare("UPDATE calls SET state='refused', actor=?, reason=? WHERE id=?").run(
-            decision.actor,
-            decision.reason,
-            id,
-          );
-          db.prepare("DELETE FROM turnEnd WHERE id=?").run(id);
         }
         db.exec("COMMIT");
       } catch (error) {
@@ -292,59 +257,6 @@ export function approvalStore(
         maskRow({ reason }).reason,
         id,
       );
-    },
-    /**
-     * The running call asks to finish when its turn ends: one per thread, so the one decided last wins,
-     * whichever asks first. `note` is what its card says meanwhile. False when a call decided later is
-     * already waiting: this one then fails.
-     */
-    runAtTurnEnd(id: string, note: string) {
-      return transaction(() => {
-        const row = getRow(id);
-        if (row.state !== "running") throw new Error("This call is no longer running.");
-        const threadId = row.threadId as string;
-        const earlier = db
-          .prepare(
-            "SELECT turnEnd.id, calls.decided FROM turnEnd JOIN calls ON calls.id=turnEnd.id WHERE turnEnd.threadId=?",
-          )
-          .get(threadId);
-        if (earlier && earlier.id !== id) {
-          const superseded = (earlier.decided as number) > (row.decided as number);
-          db.prepare(
-            "UPDATE calls SET state='failed', reason=? WHERE id=? AND state IN ('running','scheduled')",
-          ).run(replaced, superseded ? id : (earlier.id as string));
-          if (superseded) return false;
-        }
-        db.prepare("INSERT OR REPLACE INTO turnEnd VALUES(?,?,?)").run(
-          threadId,
-          id,
-          row.turn as string,
-        );
-        db.prepare("UPDATE calls SET state='scheduled', kept=1, reason=? WHERE id=?").run(
-          maskRow({ note }).note,
-          id,
-        );
-        return true;
-      });
-    },
-    /** Calls waiting for their turn to end. */
-    waitingForTurnEnd() {
-      return db.prepare("SELECT threadId,id,turn FROM turnEnd").all() as Array<{
-        threadId: string;
-        id: string;
-        turn: string;
-      }>;
-    },
-    /** Takes a waiting call to run it; false when it already ran or was cancelled. */
-    claimAtTurnEnd(id: string) {
-      return transaction(() => {
-        db.prepare("DELETE FROM turnEnd WHERE id=?").run(id);
-        return (
-          db
-            .prepare("UPDATE calls SET state='running', reason='' WHERE id=? AND state='scheduled'")
-            .run(id).changes > 0
-        );
-      });
     },
     expire(id: string) {
       db.prepare("UPDATE calls SET state='expired' WHERE id=? AND state='pending'").run(id);
