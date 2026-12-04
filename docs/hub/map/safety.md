@@ -164,6 +164,15 @@ A person-level loosening of the exact-call approval, which a company can lock
 Storage: `workspace-relay.json` beside the workspaces file, written atomically; a missing or damaged file
 means Ask first. [plugins/workspaceRelay.ts; plugins/approvals.ts; web banneret/composerAccess.tsx]
 
+**Agent decisions** (not part of SAFE-04):
+
+- Plugin tools and calls with a masked secret stay outside Allow: they always ask.
+- A message from a linked machine counts as another person's, because the Hub cannot prove it is the same
+  person.
+- Agent-made and workflow-step threads join delegated and linked ones in starting on Ask first.
+- The model picker's Permissions footer does not repeat the control: the chip is always visible.
+- Mobile has no chip yet. Its threads follow the value saved on the machine, which starts on Ask first.
+
 **Who decides.** Any client of the machine's server that can call `plugins.decide`. The actor recorded is the
 deciding client's session label, or `Local owner` [apps/server/src/banneret/lease/LeaseService.ts:1059-1066].
 The first decision wins. A later click returns the stored result and the actor who decided

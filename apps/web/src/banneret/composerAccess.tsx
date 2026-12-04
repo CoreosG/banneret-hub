@@ -54,7 +54,7 @@ const saveValue = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "server.banneretWorkspaceRelaySet",
 });
 
-export const workspaceRelayOptions = {
+const workspaceRelayOptions = {
   ask: {
     label: "Ask first",
     icon: HandIcon,
@@ -69,7 +69,7 @@ export const workspaceRelayOptions = {
 const values = ["ask", "allow"] as const;
 
 /** Saves a value for a thread, or the Settings default when `thread` is null. */
-export async function saveWorkspaceRelay(
+async function saveWorkspaceRelay(
   environmentId: ScopedThreadRef["environmentId"],
   target: { threadId: ThreadId; projectId?: ProjectId } | null,
   value: WorkspaceRelayAccess,
@@ -95,7 +95,7 @@ function useThreadState(thread: ScopedThreadRef) {
 }
 
 /** Two radio rows with their descriptions, then the note. Lives inside a Menu. */
-export function WorkspaceRelayRows(props: {
+function WorkspaceRelayRows(props: {
   state: WorkspaceRelayState;
   onChange: (value: WorkspaceRelayAccess) => void;
 }) {
@@ -120,6 +120,7 @@ export function WorkspaceRelayRows(props: {
               key={value}
               value={value}
               label={option.label}
+              aria-label={option.label}
               disabled={value === "allow" && locked !== undefined}
               aria-describedby={`${descriptionId}-${value}`}
               closeOnClick

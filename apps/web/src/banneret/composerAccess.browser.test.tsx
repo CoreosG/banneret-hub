@@ -1,6 +1,7 @@
 // Banneret Hub: the composer's Workspace & relay chip, its menu, and how it collapses with the
 // code Permissions chip (labels, then icons, then the ⋯ menu).
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { WorkspaceRelayState } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -18,7 +19,14 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { getRouter } from "~/router";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
-import { resolveComposerControlsOwnership } from "./composerAccess";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { CompactComposerControlsMenu } from "~/components/chat/CompactComposerControlsMenu";
+import { resolveRuntimeModeOption, runtimeModeOptions } from "~/components/chat/runtimeModeConfig";
+import {
+  RelayAccess,
+  resolveComposerControlsOwnership,
+  workspaceRelayFeed,
+} from "./composerAccess";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectNoOverlap, expectUnclipped, forEachViewport } from "./test/viewports";
 
@@ -79,6 +87,13 @@ async function start(resources: DisposableStack, initial: WorkspaceRelayState = 
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const saved = serve(resources, initial);
+  // A feed another test left mounted would answer from its own fake server.
+  appAtomRegistry.refresh(
+    workspaceRelayFeed({
+      environmentId: ENVIRONMENT_ID,
+      input: { target: { threadId: thread.id } },
+    }),
+  );
   const router = getRouter(
     createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
   );
@@ -127,15 +142,17 @@ it("keeps Allow off and says why when the company locks it", async () => {
   using resources = new DisposableStack();
   const { saved, app } = await start(resources, { ...ask, lockedReason: LOCKED });
   await using _app = app;
+  const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]');
+  await chip("Ask first").hover();
+  await vi.waitFor(
+    () => expect(tooltip()?.textContent).toBe(`Workspace & relay: Ask first. ${LOCKED}`),
+    { timeout: 3_000 },
+  );
   await userEvent.click(chip("Ask first"));
   await expect
     .element(page.getByRole("menuitemradio", { name: "Allow" }))
     .toHaveAttribute("aria-disabled", "true");
   await expect.element(page.getByText(LOCKED)).toBeVisible();
-  await userEvent.hover(chip("Ask first"));
-  await expect
-    .element(page.getByText(`Workspace & relay: Ask first. ${LOCKED}`))
-    .toBeInTheDocument();
   expect(saved).toEqual([]);
 });
 
@@ -163,17 +180,58 @@ it("collapses with the code chip: labels, then icons, then both in the ⋯ menu"
   expect(at(0, false)).toMatchObject({ accessDisplay: "label", pickerOwnsModeShortcut: false });
 });
 
-it("moves into the ⋯ menu beside Permissions when the composer is crowded", async () => {
+/** The stage the access block is in: its labels, icons only, or inside the ⋯ menu. */
+function accessStage() {
+  const block = document.querySelector<HTMLElement>('[data-resting-block="mode"]');
+  if (!block) return "missing";
+  if (block.getAttribute("aria-hidden") === "true") return "overflow";
+  return block.dataset.composerBlockIconOnly === "true" ? "icons" : "labels";
+}
+
+it("drops its label with the code chip's as the window narrows", async () => {
   using resources = new DisposableStack();
   const before = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(520, 700);
   await using _size = { [Symbol.asyncDispose]: () => page.viewport(before.width, before.height) };
+  await page.viewport(900, 700);
   const { app } = await start(resources, { ...ask, value: "allow", chosen: "allow" });
   await using _app = app;
-  const more = page.getByRole("button", { name: "More composer controls" });
-  await expect.element(more).toBeVisible();
-  await userEvent.click(more);
+  await expect.element(chip("Allow")).toBeVisible();
+  const stages: string[] = [];
+  for (let width = 900; width >= 300 && stages.at(-1) !== "icons"; width -= 20) {
+    await page.viewport(width, 700);
+    await vi.waitFor(() => expect(window.innerWidth).toBe(width));
+    const stage = accessStage();
+    if (stage !== stages.at(-1)) stages.push(stage);
+  }
+  expect(stages).toEqual(["labels", "icons"]);
+  // The tooltip keeps the name and value, and a dot marks Allow without its label.
+  await expect.element(chip("Allow")).toBeVisible();
+  expect(getComputedStyle(document.querySelector("[data-workspace-relay-dot]")!).visibility).toBe(
+    "visible",
+  );
+});
+
+it("shows both sections in the ⋯ menu once the access block moves there", async () => {
+  using resources = new DisposableStack();
+  const { app } = await start(resources, { ...ask, value: "allow", chosen: "allow" });
+  await using _app = app;
+  await expect.element(chip("Allow")).toBeVisible();
+  // The overflow menu as the composer renders it once the block no longer fits.
+  await using menu = await render(
+    <AppAtomRegistryProvider>
+      <CompactComposerControlsMenu
+        runtimeMode="full-access"
+        runtimeModeOptions={runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode))}
+        showPermissions
+        onRuntimeModeChange={() => {}}
+        extra={<RelayAccess.Section thread={scopeThreadRef(ENVIRONMENT_ID, thread.id)} />}
+      />
+    </AppAtomRegistryProvider>,
+    { router: false },
+  );
+  await userEvent.click(menu.getByRole("button", { name: "More composer controls" }));
   await expect.element(page.getByText("Permissions", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: "Full access" })).toBeVisible();
   await expect
     .element(page.getByRole("menuitemradio", { name: "Allow" }))
     .toHaveAttribute("aria-checked", "true");
