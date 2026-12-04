@@ -4,7 +4,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { readProject, readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
 import { openPortsDialog, portsDialogEnvironmentAtom } from "../state/banneretPorts";
 import { openTaskDialog, useTaskDialogStore } from "./taskStore";
-import { workspaceIdForProject } from "./workspaces.logic";
+import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {
@@ -193,7 +193,9 @@ export function useThreadWorkspaceId(ref: ScopedThreadRef | null, fallback: stri
     ref && thread ? { environmentId: ref.environmentId, projectId: thread.projectId } : null,
   );
   const workspaces = useWorkspaces();
-  return project && !project.isScratch ? workspaceIdForProject(project, workspaces) : fallback;
+  return project && !isWorkspaceScratch(project)
+    ? workspaceIdForProject(project, workspaces)
+    : fallback;
 }
 
 export function useActiveWorkspaceId() {

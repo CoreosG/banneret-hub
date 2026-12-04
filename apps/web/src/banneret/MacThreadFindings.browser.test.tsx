@@ -1643,6 +1643,8 @@ it.each([
   const projectId =
     target === "No project" ? scratch : target === "No project (project)" ? prior : other;
   const fromSidebar = entry === "sidebar button" || entry === "project menu";
+  // The sidebar names a No project folder after its machine.
+  const folder = target === "No project" ? "No project · Render scenarios" : target;
   const thread = {
     ...threadWithHistory("Prior tab", 1),
     projectId:
@@ -1739,7 +1741,7 @@ it.each([
     case "sidebar button": {
       const button = page
         .getByTestId("sidebar-project-folder")
-        .getByRole("button", { name: `New thread in ${target}`, exact: true });
+        .getByRole("button", { name: `New thread in ${folder}`, exact: true });
       await expect.element(button).toBeVisible();
       button.element().focus();
       await expect.element(button).toHaveFocus();
@@ -1747,12 +1749,12 @@ it.each([
       break;
     }
     case "project menu": {
-      const folder = page
+      const folderButton = page
         .getByTestId("sidebar-project-folder")
-        .getByRole("button", { name: target, exact: true });
-      await expect.element(folder).toBeVisible();
-      folder.element().focus();
-      await expect.element(folder).toHaveFocus();
+        .getByRole("button", { name: folder, exact: true });
+      await expect.element(folderButton).toBeVisible();
+      folderButton.element().focus();
+      await expect.element(folderButton).toHaveFocus();
       await userEvent.keyboard("{Shift>}{F10}{/Shift}");
       await expect
         .element(page.getByRole("menuitem", { name: "New thread", exact: true }))

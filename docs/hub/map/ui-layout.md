@@ -149,9 +149,20 @@ reconciliation loop per relay when the switch is on.
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
   this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].
-- **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine has a separate
-  No project heading when several machines have scratch homes [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
-  [apps/web/src/banneret/sidebarProjectSnapshots.ts].
+- **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine with No project
+  threads has one **No project · <machine>** heading, named with the machine's label and never a folder path. This
+  machine's heading comes first, the others follow by name, and a machine with no such threads has none. All of a
+  machine's scratch roots share its heading [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
+  [apps/web/src/banneret/sidebarProjectSnapshots.ts] [apps/web/src/banneret/sidebarSort.ts].
+- **Agent decision: what counts as No project.** The server decides; clients read only its flags. No project is
+  the machine's current scratch home, or a folder that is exactly one of the account's earlier scratch roots:
+  `scratch` in T3 Code's data folder or in the Hub's default data folder (`~/.t3/scratch`, `~/.banneret/scratch`),
+  compared without a trailing separator and without case on Windows and macOS. A folder is never No project by a
+  path suffix, nor when it has a repository identity or a workspace claims it on that machine. Any other folder the
+  user titled "No project" shows as **No project (project)**. Launches and the Move menu accept every flagged root,
+  so a thread in an earlier root can move into the home. Basis: a company repository checked out at a path ending
+  in `.t3/scratch` must stay in its workspace [apps/server/src/banneret/projectShellViews.ts]
+  [apps/server/src/banneret/scratchCreation.ts] [apps/web/src/banneret/workspaces.logic.ts].
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is
   not drawn and the page lays out as in T3 (below 48 rem the switcher moves into the page header; see Workspace

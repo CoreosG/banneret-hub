@@ -15,6 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { expect } from "vite-plus/test";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -28,7 +29,8 @@ import {
 import { makeAgentWorkspaceThreads } from "./agentWorkspaceThreads.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
-import { authorizeScratchLaunch, makeScratchCreation } from "./scratchCreation.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { authorizeScratchLaunch, flaggedScratch, makeScratchCreation } from "./scratchCreation.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { put, workspacesFilePath } from "./Workspaces.ts";
@@ -342,4 +344,50 @@ it.effect(
       )(beforeCreation([event(companyThread, null)]));
       expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("accepts a workspace's No project launch at an earlier root the server flags", () =>
+  Effect.gen(function* () {
+    yield* put({ workspaces: [company] });
+    const legacy = ProjectId.make("legacy");
+    const shell = (id: ProjectId, legacyScratch: boolean) =>
+      Option.some({
+        id,
+        title: "No project",
+        workspaceRoot: `/home/user-a/${id}`,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        ...(legacyScratch ? { legacyScratch: true as const } : {}),
+      });
+    const folders = yield* flaggedScratch.pipe(
+      Effect.provideService(
+        ProjectService,
+        ProjectService.of({
+          getShell: (id: ProjectId) => Effect.succeed(shell(id, id === legacy)),
+        } as unknown as ProjectService["Service"]),
+      ),
+    );
+    const owner = { scopes: [AuthOrchestrationOperateScope, AuthEnvironmentMaintainScope] };
+    const empty = { getThreadShell: () => Effect.succeed(null) };
+    const launch = (projectId: ProjectId) =>
+      authorizeScratchLaunch(
+        owner,
+        {
+          threadId: companyThread,
+          projectId,
+          commandId: CommandId.make("launch"),
+          scratchWorkspaceId: company.id,
+        } as OrchestrationV2ThreadLaunchInput,
+        empty,
+        folders,
+      );
+    expect((yield* Effect.result(launch(ProjectId.make("plain"))(Effect.void)))._tag).toBe(
+      "Failure",
+    );
+    const beforeCreation = yield* makeScratchCreation;
+    yield* launch(legacy)(beforeCreation([event(companyThread, null)]));
+    expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+  }).pipe(Effect.provide(testLayer)),
 );

@@ -54,7 +54,7 @@ import { toolLevelCommands } from "./ThreadToolLevels";
 import { designateMain, designationsOf, pickableThreads, scopeOf, type Scope } from "./threadMenu";
 import { QuietLine } from "./ui/QuietLine";
 import { useRouteProject } from "./useRouteProject";
-import { workspaceIdForProject } from "./workspaces.logic";
+import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { openWorkspaceDialog, useWorkspaces } from "./workspacesStore";
 
 type Wake = typeof ChatWake.Type;
@@ -329,7 +329,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
   const route = useRouteProject();
   const here =
     route?.project &&
-    !route.project.isScratch &&
+    !isWorkspaceScratch(route.project) &&
     workspaceIdForProject(route.project, workspaces) === scope.workspaceId
       ? route.project
       : null;

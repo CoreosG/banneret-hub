@@ -11,7 +11,7 @@ import { create } from "zustand";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { effectiveWorkspaceId, resolveWorkspaces } from "./workspaces.logic";
+import { effectiveWorkspaceId, isWorkspaceScratch, resolveWorkspaces } from "./workspaces.logic";
 import { useWorkspacesStore } from "./workspacesStore";
 
 const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -50,7 +50,7 @@ export function deriveDraftProjectKey(
   },
   settings: Parameters<typeof deriveLogicalProjectKeyFromSettings>[1],
 ) {
-  return project.isScratch || project.legacyScratch
+  return isWorkspaceScratch(project)
     ? scratchDraftKey(project.environmentId)
     : deriveLogicalProjectKeyFromSettings(project, settings);
 }

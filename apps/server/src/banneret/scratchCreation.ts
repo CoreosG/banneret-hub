@@ -19,6 +19,7 @@ import { ServerConfig } from "../config.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../project/ProjectService.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import {
@@ -138,13 +139,32 @@ export const authorizeScratchLaunch =
     });
   };
 
+/** The home, or an earlier root the server flags (see projectShellViews): both take No project launches. */
+export const flaggedScratch = Effect.gen(function* () {
+  const folders = yield* ManagedProjectFolders;
+  const projects = yield* ProjectService;
+  return {
+    isScratchProject: (projectId: ProjectId) =>
+      folders.isScratchProject(projectId).pipe(
+        Effect.flatMap((home) =>
+          home
+            ? Effect.succeed(true)
+            : projects.getShell(projectId).pipe(
+                Effect.map(Option.exists((project) => project.legacyScratch === true)),
+                Effect.orElseSucceed(() => false),
+              ),
+        ),
+      ),
+  };
+});
+
 export const scratchWorkspaceForMcpLaunch = Effect.fn("Banneret.scratchWorkspaceForMcpLaunch")(
   function* (
     caller: { readonly id: ThreadId; readonly projectId: ProjectId } | undefined,
     environmentId: EnvironmentId,
     target: ProjectId,
   ) {
-    if (!(yield* (yield* ManagedProjectFolders).isScratchProject(target))) return null;
+    if (!(yield* (yield* flaggedScratch).isScratchProject(target))) return null;
     if (!caller) return "personal";
     return (
       (yield* threadWorkspace(caller.id, caller.projectId, environmentId).pipe(
@@ -158,7 +178,7 @@ export const makeScratchLaunch = Effect.fn("Banneret.makeScratchLaunch")(functio
   session: Pick<AuthenticatedSession, "scopes">,
 ) {
   const threads = yield* ThreadManagementService;
-  const folders = yield* ManagedProjectFolders;
+  const folders = yield* flaggedScratch;
   const enrolment = yield* BanneretEnrolment;
   const state = (yield* Effect.context<Effect.Services<typeof readForMemory>>()).pipe(
     Context.add(BanneretEnrolment, enrolment),

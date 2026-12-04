@@ -1,5 +1,5 @@
 import { useScratchOwners } from "./scratchOwnership";
-import { workspaceIdForThread } from "./workspaces.logic";
+import { isWorkspaceScratch, workspaceIdForThread } from "./workspaces.logic";
 // Banneret Hub: what the thread menu adds to T3's: Move to…, and the orchestrator roles. The sidebar,
 // the chat header and the command palette all build their menu from here, so each shows the same
 // items. An orchestrator is designated per person in each workspace, Personal included.
@@ -186,9 +186,9 @@ export function banneretThreadMenu(
       header: true,
       disabled: true,
     });
-    const sourceIsScratch = project.isScratch || project.legacyScratch;
+    const sourceIsScratch = isWorkspaceScratch(project);
     const addDestination = (target: Project | null) => {
-      const projectTarget = target?.isScratch || target?.legacyScratch ? null : target;
+      const projectTarget = target && isWorkspaceScratch(target) ? null : target;
       if (
         !readFeature(
           group.environmentId,
@@ -200,7 +200,8 @@ export function banneretThreadMenu(
       const projectId = projectTarget?.id ?? null;
       const name = projectTarget?.title ?? "No project";
       const label = projectTarget && name === "No project" ? "No project (project)" : name;
-      const here = sameMachine && (projectId === null ? sourceIsScratch : projectId === project.id);
+      // The thread's own root, so a thread in an earlier root can move to the home.
+      const here = sameMachine && (target ? target.id === project.id : sourceIsScratch);
       const reason = !sameMachine
         ? "Different machine"
         : target?.archivedAt && projectId !== null
@@ -295,7 +296,7 @@ export function banneretThreadMenu(
     }
   }
 
-  const home = project.isScratch
+  const home = isWorkspaceScratch(project)
     ? null
     : scopes.find((scope) => scope.workspaceId === workspaceOf(project));
   if (home) {
@@ -400,7 +401,7 @@ async function designate(input: {
   const outside =
     projectId === undefined &&
     home !== null &&
-    !home.isScratch &&
+    !isWorkspaceScratch(home) &&
     workspaceIdForProject(home, input.workspaces) !== scope.workspaceId;
   const send = async (replace?: "settle" | "keep") => {
     await selectOrchestrator(scope.target, {

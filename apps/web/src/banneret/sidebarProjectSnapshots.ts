@@ -1,72 +1,76 @@
 export { useWorkspaceScopedProjects as useScope } from "./useWorkspaceScopedProjects";
-// Banneret Hub: the sidebar's project snapshots. Upstream puts every machine's No project home in
-// one group. Another group can still read "No project": a folder its server no longer uses as the
-// home (such as a database brought from another data directory), or a machine whose config names no
-// home. Such twins say where they are.
+// Banneret Hub: the sidebar's project snapshots. No project is per machine: every scratch root a
+// machine has (its home, T3 Code's old one, an earlier install's) shares one group named
+// "No project · <machine>", never a folder path. This machine's group comes first.
+import type { EnvironmentId } from "@t3tools/contracts";
+
 import {
   buildSidebarProjectSnapshots as buildUpstreamSnapshots,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
+import type { Project } from "../types";
+import { isWorkspaceScratch } from "./workspaces.logic";
 
 /** The title the server gives a No project home. */
 const HOME_TITLE = "No project";
 
 export function newThreadProjectLabel(
   label: string,
-  project: Pick<SidebarProjectSnapshot, "isScratch" | "legacyScratch" | "workspaceRoot">,
+  project: Pick<Project, "isScratch" | "legacyScratch">,
 ) {
-  if (label !== HOME_TITLE || project.isScratch) return label;
-  return project.legacyScratch ? `${label} · ${project.workspaceRoot}` : "No project (project)";
+  return label !== HOME_TITLE || isWorkspaceScratch(project) ? label : "No project (project)";
 }
 
-type Group = Pick<
-  SidebarProjectSnapshot,
-  "displayName" | "isScratch" | "memberProjects" | "workspaceRoot"
->;
+type Ordered = Pick<SidebarProjectSnapshot, "displayName" | "environmentPresence" | "isScratch">;
 
-const machinesOf = (group: Group) =>
-  [...new Set(group.memberProjects.flatMap((member) => member.environmentLabel ?? []))]
-    .toSorted()
-    .join(", ");
-
-function labelNoProjectTwins<TGroup extends Group>(groups: ReadonlyArray<TGroup>): TGroup[] {
-  const twins = groups.filter((group) => group.isScratch || group.displayName === HOME_TITLE);
-  if (twins.length < 2) return [...groups];
-  return groups.map((group) => {
-    if (!twins.includes(group)) return group;
-    const machines = machinesOf(group);
-    const namesIt = machines !== "" && twins.filter((t) => machinesOf(t) === machines).length === 1;
-    // On the same machine only the folder differs, and the home keeps the plain name.
-    const where = namesIt ? machines : group.isScratch ? null : group.workspaceRoot;
-    return where === null ? group : { ...group, displayName: `${group.displayName} · ${where}` };
-  });
+/** The No project groups as one block where the first of them sorts: this machine, then by name. */
+export function orderNoProjectGroups<TGroup extends Ordered>(groups: ReadonlyArray<TGroup>) {
+  const first = groups.findIndex((group) => group.isScratch);
+  if (first < 0) return [...groups];
+  const block = groups
+    .filter((group) => group.isScratch)
+    .toSorted(
+      (a, b) =>
+        Number(b.environmentPresence === "local-only") -
+          Number(a.environmentPresence === "local-only") ||
+        a.displayName.localeCompare(b.displayName),
+    );
+  const rest = groups.filter((group) => !group.isScratch);
+  return [...rest.slice(0, first), ...block, ...rest.slice(first)];
 }
 
 export const buildSidebarProjectSnapshots = (
   input: Parameters<typeof buildUpstreamSnapshots>[0],
   resolve?: Parameters<typeof buildUpstreamSnapshots>[1],
 ) => {
-  const machines = new Map<string, Array<(typeof input.projects)[number]>>();
+  const machines = new Map<EnvironmentId, Array<(typeof input.projects)[number]>>();
   const ordinary = input.projects.filter((project) => {
-    if (!project.isScratch && !project.legacyScratch) return true;
+    if (!isWorkspaceScratch(project)) return true;
+    // Every root on the machine joins one group; its home leads so the group opens and copies it.
     const scratch = { ...project, isScratch: true as const, repositoryIdentity: null };
-    const projects = machines.get(project.environmentId);
-    if (projects) projects.push(scratch);
-    else machines.set(project.environmentId, [scratch]);
+    const projects = machines.get(project.environmentId) ?? [];
+    machines.set(
+      project.environmentId,
+      project.isScratch && !project.legacyScratch ? [scratch, ...projects] : [...projects, scratch],
+    );
     return false;
   });
-  const machineGroups = [...machines.values()].flatMap((projects) =>
-    buildUpstreamSnapshots({ ...input, projects, groupScratchProjects: true }, resolve).map(
+  const machineGroups = [...machines].flatMap(([environmentId, projects]) => {
+    const machine =
+      input.resolveEnvironmentLabel(environmentId)?.trim() ||
+      (environmentId === input.primaryEnvironmentId ? "This machine" : "Unnamed machine");
+    return buildUpstreamSnapshots({ ...input, projects, groupScratchProjects: true }, resolve).map(
       (group) => ({
         ...group,
-        projectKey: `${group.projectKey}:${group.environmentId}`,
+        projectKey: `${group.projectKey}:${environmentId}`,
+        displayName: `${group.displayName} · ${machine}`,
       }),
-    ),
-  );
-  return labelNoProjectTwins([
+    );
+  });
+  return orderNoProjectGroups([
     ...machineGroups,
-    ...buildUpstreamSnapshots({ ...input, projects: ordinary }, resolve),
-  ]).map(withNewThreadLabel);
+    ...buildUpstreamSnapshots({ ...input, projects: ordinary }, resolve).map(withNewThreadLabel),
+  ]);
 };
 
 function withNewThreadLabel(group: SidebarProjectSnapshot) {
@@ -74,5 +78,11 @@ function withNewThreadLabel(group: SidebarProjectSnapshot) {
   return displayName === group.displayName ? group : { ...group, displayName };
 }
 
+/** The palette offers one No project entry per machine, so every scratch root counts as one. */
 export const buildPaletteProjectSnapshots = (input: Parameters<typeof buildUpstreamSnapshots>[0]) =>
-  buildUpstreamSnapshots(input).map(withNewThreadLabel);
+  buildUpstreamSnapshots({
+    ...input,
+    projects: input.projects.map((project) =>
+      isWorkspaceScratch(project) ? { ...project, isScratch: true as const } : project,
+    ),
+  }).map(withNewThreadLabel);

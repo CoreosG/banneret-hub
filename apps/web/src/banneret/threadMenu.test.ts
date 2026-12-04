@@ -36,12 +36,14 @@ const projects = [
   project("mine", "My app", "/me/app"),
   project("co", "Company app", "/co/app"),
   project("former-scratch", "No project", "/me/previous-scratch"),
+  project("legacy", "No project", "/Users/user-a/.t3/scratch", { legacyScratch: true }),
 ];
 const threads = [
   thread("in-mine", "mine", "Notes"),
   thread("other-mine", "mine", "Other notes"),
   thread("in-co", "co", "Guild invites"),
   thread("loose", "scratch", "Scratch pad"),
+  thread("old-loose", "legacy", "Old pad"),
 ];
 
 vi.mock("../state/entities", () => ({
@@ -135,6 +137,21 @@ describe("the thread menu's Banneret items", () => {
     expect(find(moveTo.children!, "No project")).toMatchObject({ disabled: true, checked: true });
   });
 
+  it("moves a thread from an earlier scratch root the server flags into the No project home", async () => {
+    vi.mocked(runAtomCommand).mockResolvedValue(
+      AsyncResult.success({ mode: "move", endedRoles: [] }) as never,
+    );
+    const menu = banneretThreadMenu(ref("old-loose"))!;
+    const home = find(find(menu.items, "Move to…")!.children!, "No project")!;
+    expect(home).toMatchObject({ disabled: false });
+    expect(home).not.toHaveProperty("checked");
+    await menu.run(home.id as `banneret-${string}`);
+    expect(runAtomCommand).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      environmentId: env,
+      input: { threadId: "old-loose", projectId: null },
+    });
+  });
+
   it("gives the main orchestrator Retire and Replace, and renames Archive", () => {
     useOrchestrators.setState({
       byRelay: {
@@ -149,7 +166,7 @@ describe("the thread menu's Banneret items", () => {
     expect(labels(roles(menu))).not.toContain("Make my main orchestrator for Personal");
     expect(labels(roles(menu))).toContain("Orchestrator setup…");
     const replace = find(roles(menu), "Replace main orchestrator for Personal…")!;
-    expect(labels(replace.children!)).toEqual(["Other notes", "Scratch pad"]);
+    expect(labels(replace.children!)).toEqual(["Other notes", "Scratch pad", "Old pad"]);
     const decorated = menu.decorate([{ id: "archive", label: "Archive" }]);
     expect(decorated[0]?.label).toBe("Archive orchestrator");
   });

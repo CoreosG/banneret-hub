@@ -86,6 +86,7 @@ type ScratchThread = {
 };
 
 type ScratchProject = Pick<Project, "isScratch" | "legacyScratch">;
+/** Whether a project is No project, as its server flags it. Every check for No project uses this. */
 export const isWorkspaceScratch = (project: ScratchProject) =>
   project.isScratch === true || project.legacyScratch === true;
 
