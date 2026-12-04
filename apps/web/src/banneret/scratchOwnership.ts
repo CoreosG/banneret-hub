@@ -11,8 +11,8 @@ import { create } from "zustand";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { effectiveWorkspaceId, isWorkspaceScratch, resolveWorkspaces } from "./workspaces.logic";
-import { useWorkspacesStore } from "./workspacesStore";
+import { effectiveWorkspaceId, isWorkspaceScratch } from "./workspaces.logic";
+import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "No project workspace ownership",
@@ -21,25 +21,38 @@ const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime
 });
 export const useScratchOwners = create<{
   byEnvironment: Readonly<Record<string, ScratchOwners>>;
-}>(() => ({ byEnvironment: {} }));
+  /** Machines whose ownership store cannot be read; their No project threads show in Personal. */
+  unreadable: Readonly<Record<string, true>>;
+}>(() => ({ byEnvironment: {}, unreadable: {} }));
 
 export function subscribeScratchOwners(environmentId: EnvironmentId) {
   const forget = () =>
     useScratchOwners.setState((state) => {
-      if (!Object.hasOwn(state.byEnvironment, environmentId)) return state;
-      const byEnvironment = { ...state.byEnvironment };
-      delete byEnvironment[environmentId];
-      return { byEnvironment };
+      const { [environmentId]: _owners, ...byEnvironment } = state.byEnvironment;
+      const { [environmentId]: _unreadable, ...unreadable } = state.unreadable;
+      return { byEnvironment, unreadable };
     });
   const unsubscribe = appAtomRegistry.subscribe(
     changes({ environmentId, input: {} }),
     (result) => {
-      // A lost stream drops the snapshot so its threads wait again; a first load keeps the last one.
+      // A lost stream drops the snapshot; the shells' own hints place threads meanwhile.
       if (AsyncResult.isFailure(result)) return forget();
       if (!AsyncResult.isSuccess(result)) return;
-      useScratchOwners.setState((state) => ({
-        byEnvironment: { ...state.byEnvironment, [environmentId]: result.value },
-      }));
+      const value = result.value;
+      if ("unreadable" in value && value.unreadable === true) {
+        forget();
+        useScratchOwners.setState((state) => ({
+          unreadable: { ...state.unreadable, [environmentId]: true },
+        }));
+        return;
+      }
+      useScratchOwners.setState((state) => {
+        const { [environmentId]: _unreadable, ...unreadable } = state.unreadable;
+        return {
+          byEnvironment: { ...state.byEnvironment, [environmentId]: value as ScratchOwners },
+          unreadable,
+        };
+      });
     },
     { immediate: true },
   );
@@ -50,8 +63,7 @@ export function subscribeScratchOwners(environmentId: EnvironmentId) {
 }
 
 function activeWorkspaceId() {
-  const { local, byEnvironment, activeId } = useWorkspacesStore.getState();
-  return effectiveWorkspaceId(activeId, resolveWorkspaces(local, ...Object.values(byEnvironment)));
+  return effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces());
 }
 
 const DRAFT_KEY = "banneret-scratch:";

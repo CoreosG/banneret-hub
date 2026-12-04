@@ -47,7 +47,10 @@ const readOrSeed = Effect.gen(function* () {
   const cached = cache.get(file);
   if (cached !== undefined) return cached;
   const fileOwners = yield* fs.readFileString(file).pipe(
-    Effect.flatMap(Schema.decodeEffect(json)),
+    // An empty file holds no owners, like a missing one: every No project thread is in Personal.
+    Effect.flatMap((text) =>
+      text.trim() === "" ? Effect.undefined : Schema.decodeEffect(json)(text),
+    ),
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
     // An unreadable file leaves every No project thread's workspace unknown, so reads fail until it
     // is repaired. Removing it instead would put every No project thread in Personal.
@@ -142,7 +145,10 @@ const ownershipChanges = Stream.unwrap(
     );
     return Stream.fromQueue(queue).pipe(
       Stream.prepend([undefined]),
-      Stream.mapEffect(() => readScratchOwners.pipe(Effect.orDie)),
+      // A client shows an unreadable store as a warning, never as hidden threads.
+      Stream.mapEffect(() =>
+        readScratchOwners.pipe(Effect.orElseSucceed(() => ({ unreadable: true as const }))),
+      ),
     );
   }).pipe(Effect.orDie),
 );

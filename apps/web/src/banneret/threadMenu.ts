@@ -35,8 +35,8 @@ import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchest
 import { moveGroups } from "./threadMove.logic";
 import { moveSubmenu, type MoveMenuEntry } from "./threadMoveMenu";
 import { askQuestion, planThreadMove, startThreadMove } from "./threadMoveStore";
-import { isWorkspaceScratch, resolveWorkspaces, workspaceIdForProject } from "./workspaces.logic";
-import { useWorkspacesStore } from "./workspacesStore";
+import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
+import { currentWorkspaces } from "./workspacesStore";
 
 type MenuId = `banneret-${string}`;
 const NO_DESIGNATIONS: OrchestratorDesignations = { main: null, projects: {} };
@@ -46,11 +46,6 @@ export interface Scope {
   readonly workspaceId: string | null;
   readonly name: string;
   readonly target: RelayTarget;
-}
-
-function currentWorkspaces() {
-  const state = useWorkspacesStore.getState();
-  return resolveWorkspaces(state.local, ...Object.values(state.byEnvironment));
 }
 
 function scopesOf(environmentId: EnvironmentId, workspaces: ReturnType<typeof currentWorkspaces>) {

@@ -19,7 +19,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { COMPOSER_DRAFT_STORAGE_KEY, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import {
@@ -55,7 +55,12 @@ import {
   resolveWorkspaces,
   workspaceProjectKey,
 } from "./workspaces.logic";
-import { loadEnvironmentWorkspaces, useWorkspacesStore, workspacesRpc } from "./workspacesStore";
+import {
+  loadEnvironmentWorkspaces,
+  UNSUPPORTED,
+  useWorkspacesStore,
+  workspacesRpc,
+} from "./workspacesStore";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
@@ -382,6 +387,77 @@ describe("WorkspaceSwitcher", () => {
     await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("personal");
   });
 
+  // The reported Mac: eight deleted workspaces and one Enterprise entry it never joined, no ownership
+  // snapshot, a shell with no owner hint, and an active workspace left over from that entry.
+  it.each([true, false])(
+    "lists and opens its own No project thread (enrolments read: %s)",
+    async (enrolmentsRead) => {
+      using stack = new DisposableStack();
+      await prepareScreen(stack);
+      const server = setup();
+      const deleted = Array.from({ length: 8 }, (_, index) => ({
+        ...clientWork([]),
+        id: `solo-${index}`,
+        deleted: true as const,
+      }));
+      const neverJoined: BanneretWorkspace = {
+        id: "ent-1111111111111111",
+        name: "Never joined",
+        kind: "enterprise",
+        projectKeys: ["a", "b", "c", "d", "e", "f"].map((key) => `repo:example/${key}`),
+        updatedAt: "2026-11-27T10:00:00.000Z",
+        relay: { origin: "https://never-joined.example", displayName: "Never joined" },
+      };
+      await workspacesRpc.put(LOCAL, [...deleted, neverJoined]);
+      expect(server.stored()).toHaveLength(9);
+      useWorkspacesStore.setState({ activeId: neverJoined.id });
+      if (enrolmentsRead) useEnrolmentStore.setState({ views: { [LOCAL]: [] } });
+      stack.defer(() => useEnrolmentStore.setState({ views: {} }));
+      const scratch = { ...project("scratch"), title: "No project", isScratch: true as const };
+      const thread = makeThreadFixture({
+        id: ThreadId.make("mac-chat"),
+        projectId: scratch.id,
+        environmentId: LOCAL,
+        title: "Mac chat",
+      });
+      expect(thread.source.scratchWorkspaceId).toBeUndefined();
+      vi.mocked(useProjects).mockReturnValue([scratch]);
+      vi.mocked(useProject).mockReturnValue(scratch);
+      vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+      vi.mocked(useThreadShell).mockReturnValue(thread);
+      const router = createThreadRouter();
+      await using _screen = await render(<RouterProvider router={router} />, { router: false });
+      const row = page.getByRole("button", { name: "Mac chat" });
+      await expect.element(row).toBeVisible();
+      await userEvent.click(row);
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/mac-chat"));
+      await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("mac-chat");
+      if (enrolmentsRead) {
+        await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+        await vi.waitFor(() => expect(checkedWorkspaces()).toEqual(["Personal"]));
+        await expect
+          .element(page.getByRole("menuitemradio", { name: /Never joined/ }))
+          .not.toBeInTheDocument();
+        await userEvent.keyboard("{Escape}");
+      }
+    },
+  );
+
+  it("warns once in the switcher when a machine's No project ownership cannot be read", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    setup();
+    useScratchOwners.setState({ unreadable: { [LOCAL]: true } });
+    stack.defer(() => useScratchOwners.setState({ unreadable: {} }));
+    const router = createThreadRouter();
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+    await expect
+      .element(page.getByRole("menuitem", { name: /No project ownership .* could not be read/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  });
+
   it("uses a generic notification body for a scratch thread owned by another workspace", () => {
     setup();
     const scratch = { ...project("scratch"), isScratch: true as const };
@@ -491,41 +567,53 @@ describe("loadEnvironmentWorkspaces", () => {
     updatedAt: "2026-11-26T10:00:00.000Z",
   };
 
-  it("keeps an environment that cannot answer unloaded, and its company threads out of Personal", async () => {
+  it("settles a machine that cannot answer on no workspaces, shows its threads and asks again", async () => {
     setup();
-    const scratch = { ...project("scratch"), isScratch: true as const };
-    const company = {
-      id: "company",
-      environmentId: LOCAL,
-      projectId: scratch.id,
-      source: { scratchWorkspaceId: "w1" },
-    };
-    const listed = () => {
-      const { local, byEnvironment } = useWorkspacesStore.getState();
-      return filterThreadsForWorkspace(
-        [company],
-        [scratch],
-        resolveWorkspaces(local, ...Object.values(byEnvironment)),
-        null,
-        {},
-        byEnvironment,
-      );
-    };
-    // A timed-out read answers null.
-    vi.mocked(workspacesRpc.list).mockResolvedValue(null);
-    await loadEnvironmentWorkspaces(LOCAL);
-    expect(Object.hasOwn(useWorkspacesStore.getState().byEnvironment, LOCAL)).toBe(false);
-    expect(listed()).toEqual([]);
-    // Only an answer, even an empty one, lets the machine's threads be placed.
-    vi.mocked(workspacesRpc.list).mockResolvedValue({ workspaces: [] });
-    await loadEnvironmentWorkspaces(LOCAL);
-    expect(useWorkspacesStore.getState().byEnvironment[LOCAL]).toEqual([]);
-    expect(listed()).toEqual([company]);
-    vi.mocked(workspacesRpc.list).mockResolvedValue(null);
-    useWorkspacesStore.setState({ byEnvironment: { [LOCAL]: [workspace] } });
-    await loadEnvironmentWorkspaces(LOCAL);
-    expect(useWorkspacesStore.getState().byEnvironment[LOCAL]).toEqual([workspace]);
-    expect(workspacesRpc.put).not.toHaveBeenCalled();
+    using _timers = fakeTimers();
+    {
+      const scratch = { ...project("scratch"), isScratch: true as const };
+      const company = {
+        id: "company",
+        environmentId: LOCAL,
+        projectId: scratch.id,
+        source: { scratchWorkspaceId: "w1" },
+      };
+      const copy = () => useWorkspacesStore.getState().byEnvironment[LOCAL];
+      const listed = () => {
+        const { local, byEnvironment } = useWorkspacesStore.getState();
+        return filterThreadsForWorkspace(
+          [company],
+          [scratch],
+          resolveWorkspaces(local, ...Object.values(byEnvironment)),
+          null,
+          {},
+          byEnvironment,
+        );
+      };
+      // A timed-out read settles on no workspaces: the thread shows in Personal meanwhile.
+      vi.mocked(workspacesRpc.list).mockResolvedValue(null);
+      await loadEnvironmentWorkspaces(LOCAL);
+      expect(copy()).toEqual([]);
+      expect(listed()).toEqual([company]);
+      // It asks again, and the answer places the thread in its workspace.
+      vi.mocked(workspacesRpc.list).mockResolvedValue({ workspaces: [workspace] });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(copy()).toEqual([workspace]);
+      expect(listed()).toEqual([]);
+      // A machine without the method has no workspaces, and is not asked again.
+      useWorkspacesStore.setState({ byEnvironment: {} });
+      vi.mocked(workspacesRpc.list).mockClear().mockResolvedValue(UNSUPPORTED);
+      await loadEnvironmentWorkspaces(LOCAL);
+      expect(copy()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(workspacesRpc.list).toHaveBeenCalledTimes(1);
+      // No answer keeps the last copy.
+      vi.mocked(workspacesRpc.list).mockResolvedValue(null);
+      useWorkspacesStore.setState({ byEnvironment: { [LOCAL]: [workspace] } });
+      await loadEnvironmentWorkspaces(LOCAL, 3);
+      expect(copy()).toEqual([workspace]);
+      expect(workspacesRpc.put).not.toHaveBeenCalled();
+    }
   });
 
   it("sends an environment that is behind the workspaces it lacks", async () => {

@@ -10,8 +10,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { useQuietThreadShell } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { useWorkspacesStore } from "./workspacesStore";
-import { resolveWorkspaces } from "./workspaces.logic";
+import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
 import { randomUUID } from "../lib/utils";
@@ -34,7 +33,7 @@ export const WORKFLOW_HINT = {
 /** Only a company workspace has a main orchestrator, and only while Banneret owns its memory. */
 export function workflowReviewOffered(environmentId: EnvironmentId) {
   const state = useWorkspacesStore.getState();
-  const relayOrigin = resolveWorkspaces(state.local, ...Object.values(state.byEnvironment)).find(
+  const relayOrigin = currentWorkspaces(state).find(
     (w) => w.id === state.activeId && w.kind === "enterprise",
   )?.relay?.origin;
   if (!relayOrigin) return false;

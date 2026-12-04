@@ -82,6 +82,10 @@ export const clearPendingMove = (threadId: string) =>
 
 const refused = (message: string) => new BanneretThreadMoveError({ message });
 const denied = () => refused("This session cannot move threads between those workspaces.");
+const unreadable = () =>
+  refused(
+    "This machine's workspace records (workspaces.json or scratch-owners.json) could not be read. Repair them before moving threads.",
+  );
 
 export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authorize")(function* (
   thread: OrchestrationV2ThreadShell,
@@ -100,7 +104,7 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
     thread.projectId,
     environmentId,
     resolveIdentity,
-  ).pipe(Effect.mapError(() => denied()));
+  ).pipe(Effect.mapError(unreadable));
   if (!source) return yield* denied();
   const workspaces = yield* readForMemory;
   const projects = yield* ProjectService;

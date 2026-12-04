@@ -31,8 +31,8 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
-import { effectiveWorkspaceId, resolveWorkspaces } from "./workspaces.logic";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { effectiveWorkspaceId } from "./workspaces.logic";
+import { currentWorkspaces, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 const watch = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "banneret:features:watch",
@@ -183,8 +183,7 @@ export function useWorkspaceFeatures(
 }
 
 export function readActiveWorkspaceId() {
-  const { activeId, local, byEnvironment } = useWorkspacesStore.getState();
-  return effectiveWorkspaceId(activeId, resolveWorkspaces(local, ...Object.values(byEnvironment)));
+  return effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces());
 }
 
 export function useThreadWorkspaceId(ref: ScopedThreadRef | null, fallback: string | null = null) {
@@ -220,8 +219,7 @@ function closeUnavailablePanels(id: EnvironmentId) {
   if (task?.environmentId === id && !readRelayFeature(id, task.relayOrigin, "tasksAndLeases"))
     openTaskDialog(null);
   const panels = useRightPanelStore.getState();
-  const { local, byEnvironment } = useWorkspacesStore.getState();
-  const workspaces = resolveWorkspaces(local, ...Object.values(byEnvironment));
+  const workspaces = currentWorkspaces();
   for (const [key, panel] of Object.entries(panels.byThreadKey)) {
     const ref = parseScopedThreadKey(key);
     if (!ref) continue;
