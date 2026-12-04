@@ -17,6 +17,10 @@ export const specDirectory = NodeURL.fileURLToPath(
 const specUrl = "https://relay-v1.invalid/openapi.json";
 
 export type SchemaName =
+  | "MemoryCopyToken"
+  | "MemoryCopyEnvelope"
+  | "MemoryCopyNote"
+  | "MemoryCopyPage"
   | "RoleWrite"
   | "RoleDetail"
   | "Roles"
@@ -301,6 +305,7 @@ export const loadSpec = (): SpecValidator => {
 
 /** The valid examples and the schema each one shows; the same map as the Go contract test. */
 export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
+  "memory-copy-note.json": "MemoryCopyNote",
   "chat-person.json": "ChatPerson",
   "chat-member.json": "ChatMember",
   "chat-me.json": "ChatMe",

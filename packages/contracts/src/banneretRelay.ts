@@ -452,3 +452,4 @@ export {
   type MemoryProviderImport,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";
+export * from "./banneretMemoryCopy.ts";

@@ -6,6 +6,14 @@ import type { SecretScanner } from "../safety/secretScan.ts";
 import { makeSecretPolicy } from "./SecretPolicy.ts";
 import {
   LEASE_TAKEOVER_PATH,
+  MEMORY_COPY_PATH,
+  MEMORY_COPY_VERSION,
+  MemoryCopyCapability,
+  MemoryCopyEnvelope,
+  MemoryCopyNote,
+  MemoryCopyPage,
+  MemoryCopyToken,
+  type MemoryCopyCall,
   SECRET_PATTERNS_UNAVAILABLE,
   type TaskLeaseRef,
 } from "@t3tools/contracts";
@@ -234,6 +242,19 @@ const PublicCapabilities = Schema.Struct({
   displayName: Schema.String,
   enrolment: Schema.Struct({ start: Schema.String, browser: Schema.String }),
 });
+const isMemoryCopyToken = Schema.is(MemoryCopyToken);
+const decodeMemoryCopyEnvelope = Schema.decodeUnknownOption(MemoryCopyEnvelope, {
+  onExcessProperty: "error",
+});
+const decodeMemoryCopyNote = Schema.decodeUnknownOption(MemoryCopyNote, {
+  onExcessProperty: "error",
+});
+const decodeMemoryCopyPage = Schema.decodeUnknownOption(MemoryCopyPage, {
+  onExcessProperty: "error",
+});
+const decodeMemoryCopyCapability = Schema.decodeUnknownOption(
+  Schema.Struct({ memory: MemoryCopyCapability }),
+);
 const EnrolledCapabilities = Schema.Struct({
   ...RelayPauseCapability.fields,
   me: RelayMe,
@@ -418,6 +439,7 @@ export interface RelayEnrolment {
     id: string,
     decision: ApprovalDecisionInput,
   ) => Effect.Effect<RelayReply, RelayCallError>;
+  readonly signedMemoryCopy: (call: MemoryCopyCall) => Effect.Effect<RelayReply, RelayCallError>;
   readonly signedGet: (
     target: string,
     options?: { readonly ifNoneMatch?: string; readonly maxResponseBytes?: number },
@@ -1960,6 +1982,76 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           decision,
         ),
       ),
+    signedMemoryCopy: Effect.fn("BanneretEnrolment.signedMemoryCopy")(function* (
+      call: MemoryCopyCall,
+    ) {
+      const from = yield* configuredNow;
+      const id = "id" in call ? call.id : undefined;
+      const cursor = "cursor" in call ? call.cursor : undefined;
+      const revision = "revision" in call ? call.revision : undefined;
+      const envelope =
+        call.method === "PUT"
+          ? Option.getOrUndefined(decodeMemoryCopyEnvelope(call.envelope))
+          : undefined;
+      if (
+        (id !== undefined && !isMemoryCopyToken(id)) ||
+        (cursor !== undefined && !isMemoryCopyToken(cursor)) ||
+        (revision !== undefined &&
+          !isMemoryCopyToken(revision) &&
+          !(call.method === "PUT" && revision === "absent")) ||
+        (call.method === "PUT" && envelope === undefined)
+      ) {
+        return yield* new RelayCallError({
+          status: 0,
+          code: "malformed",
+          message: "Invalid memory copy request.",
+          retryable: false,
+        });
+      }
+      const { body } = yield* readCapabilities(from);
+      const capability = decodeMemoryCopyCapability(body);
+      const versions = Option.isSome(capability)
+        ? (capability.value.memory.envelopeVersions ?? [])
+        : [];
+      if (
+        Option.isNone(capability) ||
+        capability.value.memory.relayCopy !== true ||
+        !versions.includes(MEMORY_COPY_VERSION)
+      ) {
+        return yield* new RelayCallError({
+          status: 0,
+          code: "feature_unavailable",
+          message: "This company does not offer a supported encrypted memory copy.",
+          retryable: false,
+        });
+      }
+      if (current.state !== "configured" || current.machineId !== from.machineId)
+        return yield* notConfigured;
+      const target =
+        MEMORY_COPY_PATH +
+        (id === undefined ? "" : "/" + id) +
+        (revision !== undefined ? "?revision=" + revision : cursor ? "?cursor=" + cursor : "");
+      const reply = yield* signedCall(from, call.method, target, undefined, envelope);
+      if (call.method === "DELETE") return reply;
+      const decoded =
+        id === undefined
+          ? Option.getOrUndefined(decodeMemoryCopyPage(reply.body))
+          : Option.getOrUndefined(
+              Option.filter(
+                decodeMemoryCopyNote(reply.body),
+                (note) => note.id === id && versions.includes(note.envelope.version),
+              ),
+            );
+      if (decoded === undefined) {
+        return yield* new RelayCallError({
+          status: reply.status,
+          code: "bad_response",
+          message: "The relay's memory copy answer did not match the request.",
+          retryable: true,
+        });
+      }
+      return { ...reply, body: decoded };
+    }),
     signedGet: (target, options = {}) =>
       Effect.flatMap(configuredNow, (from) =>
         target === "/relay/v1/capabilities"

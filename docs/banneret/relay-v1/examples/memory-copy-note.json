@@ -1,0 +1,10 @@
+{
+  "id": "AAAAAAAAAAAAAAAAAAAAAA",
+  "revision": "AQEBAQEBAQEBAQEBAQEBAQ",
+  "envelope": {
+    "version": 1,
+    "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "nonce": "AgICAgICAgICAgIC",
+    "ciphertext": "RlQxGZvS2teJL2z-a6igBQpnpIPkV0Ekv7fuq5_0vaUjFGoXfsxijB-SHE_RJXNgqyE"
+  }
+}

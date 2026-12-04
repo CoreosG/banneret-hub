@@ -66,6 +66,12 @@ When it runs: 1,200 ms after a note change in that store, on **Sync now**, and o
 Syncs of one store are serialised. The last status message is stored and shown [apps/server/src/banneret/memory/repoSync.ts:17-28].
 A remote note with a bad name, key or scope stops the sync with an error [apps/server/src/banneret/memory/gitCopy.ts:176-177, 219-220].
 
+### Relay copy contract
+
+The [relay copy contract](../../banneret/relay-v1/memory-copies.md) defines signed capabilities,
+a list and note resource scoped to the authenticated person ID, and a versioned ciphertext envelope. The fake relay implements
+the contract for conformance. The Hub's signed relay client can address the resource.
+
 ### Knowledge search (local)
 
 - An orchestrator's Memory preferences hold a list of absolute folder paths. Clearing the list turns search
@@ -120,7 +126,8 @@ A remote note with a bad name, key or scope stops the sync with an error [apps/s
 
 - The Git copy accepts only GitHub. Other remotes need a privacy check. See
   [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
-- The opt-in copy on the relay does not exist. See [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
+- Relay copy setup and sync are pending. See [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md) and
+  [Encrypt memory copies with a recovery phrase](../prd/PRD-MEM-encrypted-memory-copies.md).
 - The relay knowledge browser downloads a fixed repository name from the configured organisation
   [relay internal/hub/github/kb_archive.go:34], and its link parser and head read use a fixed organisation and
   repository [relay internal/hub/knowledge/index.go:252],

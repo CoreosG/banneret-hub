@@ -1,5 +1,9 @@
 import {
   CHAT_ANSWER_MODE_FLAG,
+  MEMORY_COPY_VERSION,
+  type MemoryCopyCapability,
+  type MemoryCopyEnvelope,
+  type MemoryCopyNote,
   CHAT_LIMITS_FLAG,
   CHAT_POLICY_FLAG,
   decodeConfigurableChatLimits,
@@ -147,6 +151,8 @@ type ErrorCode =
   | "persona_decision_closed"
   | "persona_grant_condition_failed"
   | "approval_already_decided"
+  | "revision_mismatch"
+  | "revision_required"
   | "approval_binding_changed"
   | "approval_head_changed"
   | "search_query_too_long"
@@ -267,6 +273,7 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     text: string;
     locked: boolean;
   }>;
+  readonly memory?: Pick<MemoryCopyCapability, "personalRepo" | "relayCopy">;
   readonly roles?: { default?: string; outsideDefault?: string };
   readonly pauseResource?: boolean;
   /** Omit to keep the catalog and persona operations unavailable. */
@@ -712,6 +719,8 @@ const STATUS: Record<ErrorCode, number> = {
   persona_grant_condition_failed: 409,
   approval_already_decided: 409,
   approval_binding_changed: 409,
+  revision_mismatch: 412,
+  revision_required: 428,
   approval_head_changed: 409,
   search_query_too_long: 400,
   stale_offer: 409,
@@ -1115,6 +1124,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     ApprovalRequest,
     "typeTitle" | "handling" | "persona" | "nextStep" | "canDecide"
   >;
+  const memoryNotes = new Map<string, Map<string, MemoryCopyNote>>();
+  const memoryCapability = options.memory && {
+    ...options.memory,
+    ...(options.memory.relayCopy === true && { envelopeVersions: [MEMORY_COPY_VERSION] }),
+  };
   const approvalRecords = new Map<string, StoredApproval>();
   // Task threads are on only where a board names its channel.
   const taskLinksEnabled = !!chatConfig?.boards?.length && chatConfig.taskLinks?.enabled !== false;
@@ -4561,6 +4575,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           ...(personas && { personas: personas.capability }),
           ...(options.skills && { skills: { registry: true } }),
+          ...(memoryCapability && { memory: memoryCapability }),
           me: {
             id: caller.person.id,
             login: caller.person.login,
@@ -4849,6 +4864,79 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         result,
         result.op === "agent_session" ? { "cache-control": "no-store" } : {},
       );
+    }
+    if (route === "/memory/notes" || route.startsWith("/memory/notes/")) {
+      response.setHeader("cache-control", "no-store");
+      if (memoryCapability?.relayCopy !== true)
+        throw new RelayError("not_found", "Relay memory copies are disabled.");
+      const token = (value: string) => spec.check("MemoryCopyToken", value) === null;
+      const personId = caller.person.id;
+      const notes = memoryNotes.get(personId);
+      const checkedQuery = (...keys: string[]) => {
+        for (const key of query.keys()) {
+          if (!keys.includes(key) || query.getAll(key).length !== 1)
+            throw new RelayError("malformed", "Unexpected or repeated query parameter.");
+        }
+      };
+      if (method !== "PUT" && body.length !== 0)
+        throw new RelayError("malformed", "This operation takes no body.");
+
+      if (route === "/memory/notes" && method === "GET") {
+        checkedQuery("cursor", "limit");
+        const cursor = query.get("cursor");
+        const rawLimit = query.get("limit") ?? "50";
+        if ((cursor !== null && !token(cursor)) || !/^(?:[1-9][0-9]?|100)$/.test(rawLimit))
+          throw new RelayError("malformed", "Invalid page parameters.");
+        const limit = Number(rawLimit);
+        const ids = [...(notes?.keys() ?? [])]
+          .sort()
+          .filter((id) => cursor === null || id > cursor);
+        const items = ids.slice(0, limit).map((id) => ({ id, revision: notes!.get(id)!.revision }));
+        sendJson(response, 200, "MemoryCopyPage", {
+          items,
+          nextCursor: ids.length > limit ? ids[limit - 1] : null,
+        });
+        return;
+      }
+
+      const id = route.slice("/memory/notes/".length);
+      if (!token(id)) throw new RelayError("not_found", "Unknown memory note.");
+      const current = notes?.get(id);
+      if (method === "GET") {
+        checkedQuery();
+        if (!current) throw new RelayError("not_found", "Unknown memory note.");
+        sendJson(response, 200, "MemoryCopyNote", current);
+        return;
+      }
+      if (method !== "PUT" && method !== "DELETE")
+        throw new RelayError("not_found", "Unknown memory operation.");
+
+      checkedQuery("revision");
+      const revision = query.get("revision");
+      if (revision === null)
+        throw new RelayError("revision_required", "Supply the expected memory note revision.");
+      const creating = method === "PUT" && revision === "absent";
+      if (!creating && !token(revision))
+        throw new RelayError("malformed", "Invalid expected memory note revision.");
+      const envelope =
+        method === "PUT"
+          ? (parseJson(body, "MemoryCopyEnvelope", true) as MemoryCopyEnvelope)
+          : undefined;
+      // The comparison and update share a synchronous turn.
+      if (creating ? current !== undefined : current?.revision !== revision)
+        throw new RelayError("revision_mismatch", "The memory note revision does not match.");
+      if (envelope === undefined) {
+        notes!.delete(id);
+        if (notes!.size === 0) memoryNotes.delete(personId);
+        response.writeHead(204).end();
+      } else {
+        const record = { id, revision: NodeCrypto.randomBytes(16).toString("base64url"), envelope };
+        const target = notes ?? new Map<string, MemoryCopyNote>();
+        target.set(id, record);
+        memoryNotes.set(personId, target);
+        sendJson(response, creating ? 201 : 200, "MemoryCopyNote", record);
+      }
+      return;
     }
     if (method === "POST" && route === "/leases/takeover") {
       requireFeatures("tasksAndLeases", "providerIntegrations", "leaseTakeover");

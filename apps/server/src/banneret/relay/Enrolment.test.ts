@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalTimersInEffect:off globalJsonInEffect:off globalTimers:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
+import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
+import memoryCopyExample from "../../../../../docs/banneret/relay-v1/examples/memory-copy-note.json" with { type: "json" };
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -83,7 +85,7 @@ const hubLayer = (
         NodeSqliteClient.layer({ filename: ":memory:" }),
       ),
     ),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer)),
   );
 
 const makeBaseDir = Effect.gen(function* () {
@@ -207,6 +209,136 @@ const requestsDuring = (relay: Forwarder, windowMs = 500) =>
   });
 
 describe("BanneretEnrolment", () => {
+  it.live("round-trips an encrypted memory note through the signed relay client", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          const { id } = memoryCopyExample;
+          const phrase = "example recovery phrase";
+          const plaintext = "Private note for the contract test";
+          const salt = Buffer.alloc(16, 1);
+          const nonce = Buffer.alloc(12, 2);
+          const aad = Buffer.from("banneret-memory-copy:v1:" + id);
+          const key = NodeCrypto.argon2Sync("argon2id", {
+            message: Buffer.from(phrase.normalize("NFKC")),
+            nonce: salt,
+            memory: 65_536,
+            passes: 3,
+            parallelism: 4,
+            tagLength: 32,
+          });
+          const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, nonce).setAAD(aad);
+          const envelope = {
+            version: 1 as const,
+            salt: salt.toString("base64url"),
+            nonce: nonce.toString("base64url"),
+            ciphertext: Buffer.concat([
+              cipher.update(plaintext, "utf8"),
+              cipher.final(),
+              cipher.getAuthTag(),
+            ]).toString("base64url"),
+          };
+          expect(envelope).toEqual(memoryCopyExample.envelope);
+          const invalid = { ...envelope, plaintext };
+          const refused = yield* device
+            .signedMemoryCopy({
+              method: "PUT",
+              id,
+              revision: "absent",
+              envelope: invalid,
+            })
+            .pipe(Effect.flip);
+          expect(refused.code).toBe("malformed");
+          expect(relay.requests.some(({ url }) => url.startsWith("/relay/v1/memory/notes"))).toBe(
+            false,
+          );
+
+          const created = yield* device.signedMemoryCopy({
+            method: "PUT",
+            id,
+            revision: "absent",
+            envelope,
+          });
+          expect(created.status).toBe(201);
+          const read = yield* device.signedMemoryCopy({ method: "GET", id });
+          const body = read.body as { revision: string; envelope: typeof envelope };
+          expect(body).toMatchObject({ id, envelope });
+          const sealed = Buffer.from(body.envelope.ciphertext, "base64url");
+          const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", key, nonce)
+            .setAAD(aad)
+            .setAuthTag(sealed.subarray(-16));
+          expect(
+            Buffer.concat([decipher.update(sealed.subarray(0, -16)), decipher.final()]).toString(
+              "utf8",
+            ),
+          ).toBe(plaintext);
+          const put = relay.requests.find(
+            ({ method, url }) => method === "PUT" && url.startsWith("/relay/v1/memory/notes/"),
+          );
+          expect(JSON.parse(put!.body)).toEqual(envelope);
+          expect(put!.headers["x-banneret-signature"]).toBeTruthy();
+          const deleted = yield* device.signedMemoryCopy({
+            method: "DELETE",
+            id,
+            revision: body.revision,
+          });
+          expect(deleted.status).toBe(204);
+        }).pipe(onFreshHub()),
+      { memory: { relayCopy: true } },
+    ),
+  );
+
+  it.live("refuses memory copy replies that do not match the request", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          const { id, envelope } = memoryCopyExample;
+          const otherId = "BAAAAAAAAAAAAAAAAAAAAA";
+          for (const noteId of [id, otherId]) {
+            yield* device.signedMemoryCopy({
+              method: "PUT",
+              id: noteId,
+              revision: "absent",
+              envelope: { ...envelope, version: 1 },
+            });
+          }
+          const notePath = `/relay/v1/memory/notes/${id}`;
+          const readOf = (edit: (note: Record<string, unknown>) => unknown) => {
+            relay.rewrite = (request, body) =>
+              request.method === "GET" && request.url === notePath
+                ? JSON.stringify(edit(JSON.parse(body)))
+                : body;
+            return device.signedMemoryCopy({ method: "GET", id }).pipe(Effect.flip);
+          };
+
+          const futureVersion = yield* readOf((note) => ({
+            ...note,
+            envelope: { ...envelope, version: 2 },
+          }));
+          expect(futureVersion.code).toBe("bad_response");
+          const otherNote = (yield* device.signedMemoryCopy({ method: "GET", id: otherId })).body;
+          const swapped = yield* readOf(() => otherNote);
+          expect(swapped.code).toBe("bad_response");
+          relay.rewrite = (request, body) =>
+            request.url === "/relay/v1/memory/notes"
+              ? JSON.stringify({ ...JSON.parse(body), extra: true })
+              : body;
+          const page = yield* device.signedMemoryCopy({ method: "GET" }).pipe(Effect.flip);
+          expect(page.code).toBe("bad_response");
+          relay.rewrite = undefined;
+          expect((yield* device.signedMemoryCopy({ method: "GET", id })).body).toMatchObject({
+            id,
+            envelope,
+          });
+        }).pipe(onFreshHub()),
+      { memory: { relayCopy: true } },
+    ),
+  );
+
   it.live("keeps the built-in chat limit without a signed advertisement", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

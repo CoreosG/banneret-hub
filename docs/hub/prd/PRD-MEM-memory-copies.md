@@ -11,9 +11,8 @@ copy. The local store also works independently of recovery-phrase encryption for
 
 - Only a Git copy exists. Its URL must be `https://github.com/...`, and the repository must be private and owned
   by the signed-in login, checked through the GitHub API [apps/server/src/banneret/memory/gitCopy.ts:64-114].
-- There is no copy on the relay. The contract does not define one.
-- The company permission is read from `memory.personalRepo` in capabilities, which the contract does not
-  define [apps/server/src/banneret/memory/gitCopy.ts:52-62].
+- Relay copy setup and sync are pending. The [relay copy contract](../../banneret/relay-v1/memory-copies.md)
+  defines the encrypted storage format and the signed capability fields.
 
 ## Requirements
 
